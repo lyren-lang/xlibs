@@ -213,7 +213,17 @@ But for `refuted_law` and `no_solution`, they are about small models of these st
 
 `just refute proofs/jobs.smt2` does the same for a formula of SMT-LIB over truth values and differences of whole numbers. It does not record what [smt](pkgs/smt) does: a [reader](reference/src/refute/formula.rs) of its own gives the formula, [another part](reference/src/refute/clauses.rs) makes clauses, and a [third one](reference/src/refute/cycles.rs) looks for cycles below zero until the SAT solver finds no more values. The last theorem is about the formula and not about the clauses: the checker has to take each clause, each cycle and each reason. So a proof also confirms an answer of `smt` without trust in it. What remains to be trusted is that the formula in the proof is that of the file, with sums already gathered and `<` and `=` written with "at most". On 797 random formulas the answers were those of `smt` and of the crate, and all 334 without a solution got a proof.
 
-`just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about such terms and about what `negate` and `fold` make of them, about clauses, chains of differences and refutations by the solver, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
+The meaning of [TLA+](https://lamport.azurewebsites.net/tla/tla.html) can be written in the same way. [tla](proofs/tla.lyr) does not read TLA+ files. It defines the temporal logic of actions in Lyren: a behaviour is a function from `nat` to states, a formula is a proposition about a behaviour, and `[]`, `<>`, `~>`, `[A]_v`, `<<A>>_v`, `ENABLED`, `WF_v` and `SF_v` are functions on formulas and actions. A specification is then a type, and a proof of `Spec => []Inv` is a program of that type. The states can have any type, where TLA+ has sets without types. These rules hold for all specifications:
+
+- [invariant](proofs/tla.lyr): the rule INV1, that what holds at first and is kept by each step always holds.
+- [stutters](proofs/tla.lyr): a specification `Init /\ [][Next]_v` still holds if states are repeated.
+- [implements](proofs/tla.lyr): a mapping of states that takes steps to steps, or to none, takes behaviours of one specification to behaviours of the other.
+- [fair_step](proofs/tla_liveness.lyr): the rule WF1, by which weak fairness makes something happen. It assumes excluded middle, which Lyren does not have, as an input. There is no such rule for `SF_v` yet.
+- [certified_law](proofs/tla_checked.lyr): if a model checker takes a list of states, the invariant always holds.
+
+[tla_die_hard](proofs/tla_die_hard.lyr) checks the 16 states of the jugs from the film "Die Hard 3" and has a behaviour that gets to 4 gallons. [tla_examples](proofs/tla_examples.lyr) has a countdown that ends if it is fair, and a clock that implements a simpler one.
+
+`just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about terms and about what `negate` and `fold` make of them, about clauses, chains of differences, refutations by the solver, temporal formulas over one behaviour and answers of the model checker, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
 
 ## Add a port
 

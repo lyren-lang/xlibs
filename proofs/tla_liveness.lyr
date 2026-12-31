@@ -1,0 +1,106 @@
+// Rules for what has to happen at some time. They reason by cases on whether something
+// ever happens, which nobody can compute, so each takes excluded as an assumption.
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.tla.(
+  action, after, always, angle, behaviour, by_case, either, enabled, eventually,
+  formula, leads_to, left, never, now, right, square, step, weakly_fair
+)
+let env.smt_clauses.(absurd)
+
+let {pub} excluded : type 1 := ∀ (a : type 0) -> either a (a -> never)
+
+// p goes on as long as q does not hold.
+let stays :
+  ∀ {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) ->
+    (∀ (x y : s) -> p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)) ->
+    ∀ (b : behaviour s) ->
+    always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b ->
+    ∀ (n : nat) ->
+    p (b n) -> (eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never) ->
+    ∀ (m : nat) -> p (b (n + m)) := opaque
+      | {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) (
+        kept :
+          ∀ (x y : s) ->
+            p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)
+      ) (b : behaviour s)
+        (goes : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b)
+        (n : nat) (h : p (b n))
+        (no : eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never)
+        (m : nat) ->
+          elim (| (m : nat) -> p (b (n + m))) h (
+            | (m : nat) (r : p (b (n + m))) ->
+              by_case {a := p (b (n + m + 1))} {b := q (b (n + m + 1))} {
+                c := p (b (n + m + 1))
+              } (
+                kept (b (n + m)) (b (n + m + 1)) r (goes (n + m))
+              ) (| (y : p (b (n + m + 1))) -> y) (
+                | (y : q (b (n + m + 1))) ->
+                  absurd (p (b (n + m + 1))) (no (steps := m + 1, holds := y))
+              )
+          ) m
+
+let found_step :
+  ∀ {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0) ->
+    (∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y) ->
+    ∀ (n : nat) (b : behaviour s) ->
+    (∀ (m : nat) -> p (b (n + m))) ->
+    eventually {s := s} (
+      step {s := s} (angle {s := s} {t := t} a v)
+    ) (after {s := s} n b) ->
+    eventually {s := s} (now {s := s} q) (after {s := s} n b) := opaque
+      | {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0)
+        (done : ∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y) (n : nat)
+        (b : behaviour s) (holding : ∀ (m : nat) -> p (b (n + m))) (
+          e : eventually {s := s} (
+            step {s := s} (angle {s := s} {t := t} a v)
+          ) (after {s := s} n b)
+        ) -> (
+          steps := e.steps + 1,
+          holds := done (b (n + e.steps)) (
+            b (n + e.steps + 1)
+          ) (holding e.steps) e.holds,
+        )
+
+// The rule WF1: a step of next keeps p or gives q, one of a gives q, and p makes a step of
+// a possible. If a is treated fairly, p leads to q.
+let {pub} fair_step :
+  excluded ->
+    ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0) ->
+    (∀ (x y : s) -> p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)) ->
+    (∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y) ->
+    (∀ (x : s) -> p x -> enabled {s := s} (angle {s := s} {t := t} a v) x) ->
+    ∀ (b : behaviour s) ->
+    always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b ->
+    weakly_fair {s := s} {t := t} a v b ->
+    leads_to {s := s} (now {s := s} p) (now {s := s} q) b := opaque
+      | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
+        (p q : s -> type 0) (
+          kept :
+            ∀ (x y : s) ->
+              p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)
+        ) (done : ∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y)
+        (able : ∀ (x : s) -> p x -> enabled {s := s} (angle {s := s} {t := t} a v) x)
+        (b : behaviour s)
+        (goes : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b)
+        (fair : weakly_fair {s := s} {t := t} a v b) (n : nat) (h : p (b n)) ->
+          by_case {a := eventually {s := s} (now {s := s} q) (after {s := s} n b)} {
+            b := eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never
+          } {c := eventually {s := s} (now {s := s} q) (after {s := s} n b)} (
+            cases (eventually {s := s} (now {s := s} q) (after {s := s} n b))
+          ) (| (e : eventually {s := s} (now {s := s} q) (after {s := s} n b)) -> e) (
+            | (no : eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never) ->
+              found_step {s := s} {t := t} a v p q done n b (
+                stays {s := s} {t := t} next v p q kept b goes n h no
+              ) (
+                fair n (
+                  | (m : nat) ->
+                    able (b (n + m)) (
+                      stays {s := s} {t := t} next v p q kept b goes n h no m
+                    )
+                )
+              )
+          )

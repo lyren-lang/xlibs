@@ -9,7 +9,7 @@ const USED: &str = include_str!("../../../proofs/smt_used_clauses.lyr");
 const CYCLES: &str = include_str!("../../../proofs/smt_cycles.lyr");
 const REFUTATION: &str = include_str!("../../../proofs/sat_refutation.lyr");
 
-const IMPORTS: &str = "let env.core.(
+pub const IMPORTS: &str = "let env.core.(
   bool.(bool, false, true),
   num.(nat),
   proof.(elim, refl),
@@ -19,7 +19,7 @@ const IMPORTS: &str = "let env.core.(
 ";
 
 /// A statement and the same with a fault, of which one is drawn.
-fn either(kind: &'static str, d: &mut Dice, right: String, wrong: String) -> Case {
+pub fn either(kind: &'static str, d: &mut Dice, right: String, wrong: String) -> Case {
     if d.below(2) == 0 {
         Case { kind, wrong: false, base: "", source: right, twin: None }
     } else {
@@ -28,7 +28,7 @@ fn either(kind: &'static str, d: &mut Dice, right: String, wrong: String) -> Cas
 }
 
 /// A function on 0, 1 and all greater numbers.
-fn table(of: &str, at: [String; 3]) -> String {
+pub fn table(of: &str, at: [String; 3]) -> String {
     let [a, b, c] = at;
     format!(
         "| n -> elim (| (n : nat) -> {of}) {a} (| (n : nat) (r : {of}) -> \

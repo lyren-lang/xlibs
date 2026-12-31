@@ -1,0 +1,387 @@
+// A model checker for specifications with few states, and why it is right. It takes a list
+// of states and computes that the specification starts in it and never leaves it, and that
+// the invariant holds for each of them. Then the invariant holds for each behaviour.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.tla.(
+  action, always, back, behaviour, by_case, carry, either, invariant, left, never, now,
+  right, spec, square
+)
+let env.smt_clauses.(absurd, and, first, or, second, together)
+
+let {pub} row :=
+  | (s : type 0) : type 0 -> (
+    | end
+    | more (s, row s)
+  )
+
+// x is the first of the row, or the second one, and so on.
+let {pub} one_of : ∀ {s : type 0} -> s -> row s -> type 0 :=
+  | {s : type 0} (x : s) (r : row s) ->
+    elim (| (r : row s) -> type 0) never (
+      | (p : (s, row s)) (rest : type 0) -> either (x = p.0) rest
+    ) r
+
+let {pub} all : ∀ {s : type 0} -> (s -> bool) -> row s -> bool :=
+  | {s : type 0} (test : s -> bool) (r : row s) ->
+    elim (| (r : row s) -> bool) true (
+      | (p : (s, row s)) (rest : bool) -> and (test p.0) rest
+    ) r
+
+let {pub} is_in : ∀ {s : type 0} -> (s -> s -> bool) -> row s -> s -> bool :=
+  | {s : type 0} (same : s -> s -> bool) (r : row s) (x : s) ->
+    elim (| (r : row s) -> bool) false (
+      | (p : (s, row s)) (rest : bool) -> or (same x p.0) rest
+    ) r
+
+// A specification by its first states and the ones that can follow a state.
+let {pub} starts_in :=
+  | {s : type 0} (inits : row s) (x : s) : type 0 -> one_of {s := s} x inits
+
+let {pub} moves :=
+  | {s : type 0} (follow : s -> row s) : (action s) -> (
+    | (x y : s) -> one_of {s := s} y (follow x)
+  )
+
+let {pub} itself :=
+  | {s : type 0} (x : s) : s -> x
+
+let {pub} checked :
+  ∀ {s : type 0} ->
+    (s -> s -> bool) -> row s -> (s -> row s) -> (s -> bool) -> row s -> bool :=
+  | {s : type 0} (same : s -> s -> bool) (inits : row s) (follow : s -> row s)
+    (good : s -> bool) (seen : row s) ->
+      and (all {s := s} (is_in {s := s} same seen) inits) (
+        all {s := s} (
+          | (x : s) -> and (good x) (all {s := s} (is_in {s := s} same seen) (follow x))
+        ) seen
+      )
+
+let all_law :
+  ∀ {s : type 0} (test : s -> bool) (x : s) (r : row s) ->
+    all {s := s} test r = true -> one_of {s := s} x r -> test x = true := opaque
+      | {s : type 0} (test : s -> bool) (x : s) (r : row s) ->
+        elim (
+          | (r : row s) ->
+            all {s := s} test r = true -> one_of {s := s} x r -> test x = true
+        ) (| (h : true = true) (k : never) -> absurd (test x = true) k) (
+          | (p : (s, row s)) (
+            rest :
+              all {s := s} test p.1 = true -> one_of {s := s} x p.1 -> test x = true
+          ) (h : and (test p.0) (all {s := s} test p.1) = true)
+            (k : either (x = p.0) (one_of {s := s} x p.1)) ->
+              by_case {a := x = p.0} {
+                b := one_of {s := s} x p.1
+              } {c := test x = true} k (
+                | (q : x = p.0) ->
+                  carry {s := s} (| (z : s) -> test z = true) {x := p.0} {y := x} (
+                    back {s := s} {x := x} {y := p.0} q
+                  ) (first (test p.0) (all {s := s} test p.1) h)
+              ) (
+                | (q : one_of {s := s} x p.1) ->
+                  rest (second (test p.0) (all {s := s} test p.1) h) q
+              )
+        ) r
+
+let is_in_law :
+  ∀ {s : type 0} (same : s -> s -> bool) ->
+    (∀ (x y : s) -> same x y = true -> x = y) ->
+    ∀ (x : s) (r : row s) -> is_in {s := s} same r x = true -> one_of {s := s} x r :=
+  opaque
+    | {s : type 0} (same : s -> s -> bool)
+      (law : ∀ (x y : s) -> same x y = true -> x = y) (x : s) (r : row s) ->
+        elim (
+          | (r : row s) -> is_in {s := s} same r x = true -> one_of {s := s} x r
+        ) (| (h : false = true) -> h) (
+          | (p : (s, row s))
+            (rest : is_in {s := s} same p.1 x = true -> one_of {s := s} x p.1) ->
+              elim (
+                | (b : bool) ->
+                  (
+                    b = true -> x = p.0
+                  ) -> or b (
+                    is_in {s := s} same p.1 x
+                  ) = true -> either (x = p.0) (one_of {s := s} x p.1)
+              ) (
+                | (q : false = true -> x = p.0)
+                  (h : is_in {s := s} same p.1 x = true) -> right (rest h)
+              ) (
+                | (q : true = true -> x = p.0) (h : true = true) -> left (q refl)
+              ) (same x p.0) (law x p.0)
+        ) r
+
+// What the checker found for a state of the list.
+let looked_at :
+  ∀ {s : type 0} (same : s -> s -> bool) ->
+    (∀ (x y : s) -> same x y = true -> x = y) ->
+    ∀ (inits : row s) (follow : s -> row s) (good : s -> bool) (seen : row s) ->
+    checked {s := s} same inits follow good seen = true ->
+    ∀ (x : s) ->
+    is_in {s := s} same seen x = true ->
+    and (good x) (all {s := s} (is_in {s := s} same seen) (follow x)) = true := opaque
+      | {s : type 0} (same : s -> s -> bool)
+        (law : ∀ (x y : s) -> same x y = true -> x = y) (inits : row s)
+        (follow : s -> row s) (good : s -> bool) (seen : row s)
+        (h : checked {s := s} same inits follow good seen = true) (x : s)
+        (i : is_in {s := s} same seen x = true) ->
+          all_law {s := s} (
+            | (x : s) ->
+              and (good x) (all {s := s} (is_in {s := s} same seen) (follow x))
+          ) x seen (
+            second (all {s := s} (is_in {s := s} same seen) inits) (
+              all {s := s} (
+                | (x : s) ->
+                  and (good x) (all {s := s} (is_in {s := s} same seen) (follow x))
+              ) seen
+            ) h
+          ) (is_in_law {s := s} same law x seen i)
+
+// Whether a state is a right one and the list has all that can follow it.
+let {pub} looks_right :
+  ∀ {s : type 0} ->
+    (s -> s -> bool) -> (s -> row s) -> (s -> bool) -> row s -> s -> bool :=
+  | {s : type 0} (same : s -> s -> bool) (follow : s -> row s) (good : s -> bool)
+    (seen : row s) (x : s) ->
+      and (good x) (all {s := s} (is_in {s := s} same seen) (follow x))
+
+// The checker with the two parts of its work done one by one.
+let {pub} in_parts :
+  ∀ {s : type 0} (same : s -> s -> bool) (inits : row s) (follow : s -> row s)
+      (good : s -> bool) (seen : row s) ->
+    all {s := s} (is_in {s := s} same seen) inits = true ->
+    all {s := s} (looks_right {s := s} same follow good seen) seen = true ->
+    checked {s := s} same inits follow good seen = true := opaque
+      | {s : type 0} (same : s -> s -> bool) (inits : row s) (follow : s -> row s)
+        (good : s -> bool) (seen : row s)
+        (h : all {s := s} (is_in {s := s} same seen) inits = true)
+        (k : all {s := s} (looks_right {s := s} same follow good seen) seen = true) ->
+          together (all {s := s} (is_in {s := s} same seen) inits) (
+            all {s := s} (looks_right {s := s} same follow good seen) seen
+          ) h k
+
+// If the checker takes the list, the invariant always holds.
+let {pub} checked_law :
+  ∀ {s : type 0} (same : s -> s -> bool) ->
+    (∀ (x y : s) -> same x y = true -> x = y) ->
+    ∀ (inits : row s) (follow : s -> row s) (good : s -> bool) (seen : row s) ->
+    checked {s := s} same inits follow good seen = true ->
+    ∀ (b : behaviour s) ->
+    spec {s := s} {t := s} (
+      starts_in {s := s} inits
+    ) (moves {s := s} follow) (itself {s := s}) b ->
+    always {s := s} (now {s := s} (| (x : s) -> good x = true)) b := opaque
+      | {s : type 0} (same : s -> s -> bool)
+        (law : ∀ (x y : s) -> same x y = true -> x = y) (inits : row s)
+        (follow : s -> row s) (good : s -> bool) (seen : row s)
+        (h : checked {s := s} same inits follow good seen = true) (b : behaviour s) (
+          k : spec {s := s} {t := s} (
+            starts_in {s := s} inits
+          ) (moves {s := s} follow) (itself {s := s}) b
+        ) (n : nat) ->
+          first (good (b n)) (all {s := s} (is_in {s := s} same seen) (follow (b n))) (
+            looked_at {s := s} same law inits follow good seen h (b n) (
+              invariant {s := s} {t := s} (
+                starts_in {s := s} inits
+              ) (moves {s := s} follow) (itself {s := s}) (
+                | (x : s) -> is_in {s := s} same seen x = true
+              ) (
+                | (x : s) (i : one_of {s := s} x inits) ->
+                  all_law {s := s} (is_in {s := s} same seen) x inits (
+                    first (all {s := s} (is_in {s := s} same seen) inits) (
+                      all {s := s} (
+                        | (x : s) ->
+                          and (good x) (
+                            all {s := s} (is_in {s := s} same seen) (follow x)
+                          )
+                      ) seen
+                    ) h
+                  ) i
+              ) (
+                | (x y : s) (i : is_in {s := s} same seen x = true)
+                  (m : either (one_of {s := s} y (follow x)) (y = x)) ->
+                    by_case {a := one_of {s := s} y (follow x)} {b := y = x} {
+                      c := is_in {s := s} same seen y = true
+                    } m (
+                      | (m : one_of {s := s} y (follow x)) ->
+                        all_law {s := s} (is_in {s := s} same seen) y (follow x) (
+                          second (good x) (
+                            all {s := s} (is_in {s := s} same seen) (follow x)
+                          ) (looked_at {s := s} same law inits follow good seen h x i)
+                        ) m
+                    ) (
+                      | (q : y = x) ->
+                        carry {s := s} (
+                          | (z : s) -> is_in {s := s} same seen z = true
+                        ) {x := x} {y := y} (back {s := s} {x := y} {y := x} q) i
+                    )
+              ) b k n
+            )
+          )
+
+// States that each come with a proof. A specification with more than a few states needs
+// them: a theorem that names the whole check makes Lyren compute all of it at once.
+
+let {pub} certified :=
+  | {s : type 0} (test : s -> bool) : type 0 -> (x : s, holds : test x = true)
+
+let {pub} states :
+  ∀ {s : type 0} (test : s -> bool) -> row (certified {s := s} test) -> row s :=
+  | {s : type 0} (test : s -> bool) (r : row (certified {s := s} test)) ->
+    elim (| (r : row (certified {s := s} test)) -> row s) end (
+      | (p : (certified {s := s} test, row (certified {s := s} test))) (rest : row s) ->
+        more (p.0.x, rest)
+    ) r
+
+let states_law :
+  ∀ {s : type 0} (test : s -> bool) (r : row (certified {s := s} test)) ->
+    all {s := s} test (states {s := s} test r) = true := opaque
+      | {s : type 0} (test : s -> bool) (r : row (certified {s := s} test)) ->
+        elim (
+          | (r : row (certified {s := s} test)) ->
+            all {s := s} test (states {s := s} test r) = true
+        ) refl (
+          | (p : (certified {s := s} test, row (certified {s := s} test)))
+            (rest : all {s := s} test (states {s := s} test p.1) = true) ->
+              together (test p.0.x) (
+                all {s := s} test (states {s := s} test p.1)
+              ) (p.0.holds) rest
+        ) r
+
+let {pub} certificate :=
+  | {s : type 0} (same : s -> s -> bool) (inits : row s) (follow : s -> row s)
+    (good : s -> bool) : type 0 -> (
+      seen   : row s,
+      rows   : row (certified {s := s} (looks_right {s := s} same follow good seen)),
+      each   : states {s := s} (looks_right {s := s} same follow good seen) rows = seen,
+      starts : all {s := s} (is_in {s := s} same seen) inits = true,
+    )
+
+let {pub} certified_law :
+  ∀ {s : type 0} (same : s -> s -> bool) ->
+    (∀ (x y : s) -> same x y = true -> x = y) ->
+    ∀ (inits : row s) (follow : s -> row s) (good : s -> bool) ->
+    certificate {s := s} same inits follow good ->
+    ∀ (b : behaviour s) ->
+    spec {s := s} {t := s} (
+      starts_in {s := s} inits
+    ) (moves {s := s} follow) (itself {s := s}) b ->
+    always {s := s} (now {s := s} (| (x : s) -> good x = true)) b := opaque
+      | {s : type 0} (same : s -> s -> bool)
+        (law : ∀ (x y : s) -> same x y = true -> x = y) (inits : row s)
+        (follow : s -> row s) (good : s -> bool)
+        (c : certificate {s := s} same inits follow good) ->
+          checked_law {s := s} same law inits follow good c.seen (
+            in_parts {s := s} same inits follow good c.seen c.starts (
+              carry {s := row s} (
+                | (z : row s) ->
+                  all {s := s} (looks_right {s := s} same follow good c.seen) z = true
+              ) {
+                x := states {s := s} (
+                  looks_right {s := s} same follow good c.seen
+                ) c.rows
+              } {y := c.seen} c.each (
+                states_law {s := s} (
+                  looks_right {s := s} same follow good c.seen
+                ) c.rows
+              )
+            )
+          )
+
+// Runs that are written down, to show that something can happen
+
+// The states of a row after x, and the last one for ever.
+let {pub} run : ∀ {s : type 0} -> row s -> s -> behaviour s :=
+  | {s : type 0} (r : row s) ->
+    elim (| (r : row s) -> s -> nat -> s) (| (x : s) (n : nat) -> x) (
+      | (p : (s, row s)) (rest : s -> nat -> s) (x : s) (n : nat) ->
+        elim (| (n : nat) -> s) x (| (n : nat) (y : s) -> rest p.0 n) n
+    ) r
+
+let {pub} linked :
+  ∀ {s : type 0} -> (s -> s -> bool) -> (s -> row s) -> row s -> s -> bool :=
+  | {s : type 0} (same : s -> s -> bool) (follow : s -> row s) (r : row s) ->
+    elim (| (r : row s) -> s -> bool) (| (x : s) -> true) (
+      | (p : (s, row s)) (rest : s -> bool) (x : s) ->
+        and (is_in {s := s} same (follow x) p.0) (rest p.0)
+    ) r
+
+let run_starts : ∀ {s : type 0} (r : row s) (x : s) -> x = run {s := s} r x 0 := opaque
+  | {s : type 0} (r : row s) ->
+    elim (| (r : row s) -> ∀ (x : s) -> x = run {s := s} r x 0) (| (x : s) -> refl) (
+      | (p : (s, row s)) (rest : ∀ (x : s) -> x = run {s := s} p.1 x 0) (x : s) -> refl
+    ) r
+
+let {pub} run_law :
+  ∀ {s : type 0} (same : s -> s -> bool) ->
+    (∀ (x y : s) -> same x y = true -> x = y) ->
+    ∀ (follow : s -> row s) (r : row s) (x : s) ->
+    linked {s := s} same follow r x = true ->
+    ∀ (n : nat) ->
+    square {s := s} {t := s} (
+      moves {s := s} follow
+    ) (itself {s := s}) (run {s := s} r x n) (run {s := s} r x (n + 1)) :=
+  opaque
+    | {s : type 0} (same : s -> s -> bool)
+      (law : ∀ (x y : s) -> same x y = true -> x = y) (follow : s -> row s)
+      (r : row s) ->
+        elim (
+          | (r : row s) ->
+            ∀ (
+              x : s
+            ) -> linked {
+              s := s
+            } same follow r x = true -> ∀ (
+              n : nat
+            ) -> square {s := s} {t := s} (
+              moves {s := s} follow
+            ) (itself {s := s}) (run {s := s} r x n) (run {s := s} r x (n + 1))
+        ) (| (x : s) (h : true = true) (n : nat) -> right refl) (
+          | (p : (s, row s)) (
+            rest :
+              ∀ (x : s) ->
+                linked {s := s} same follow p.1 x = true ->
+                ∀ (n : nat) ->
+                square {s := s} {t := s} (
+                  moves {s := s} follow
+                ) (itself {s := s}) (run {s := s} p.1 x n) (run {s := s} p.1 x (n + 1))
+          ) (x : s) (
+            h : and (is_in {s := s} same (follow x) p.0) (
+              linked {s := s} same follow p.1 p.0
+            ) = true
+          ) (n : nat) ->
+            elim (
+              | (n : nat) ->
+                square {s := s} {t := s} (moves {s := s} follow) (itself {s := s}) (
+                  run {s := s} (more p) x n
+                ) (run {s := s} (more p) x (n + 1))
+            ) (
+              left (
+                carry {s := s} (
+                  | (z : s) -> one_of {s := s} z (follow x)
+                ) {x := p.0} {y := run {s := s} p.1 p.0 0} (
+                  run_starts {s := s} p.1 p.0
+                ) (
+                  is_in_law {s := s} same law p.0 (follow x) (
+                    first (is_in {s := s} same (follow x) p.0) (
+                      linked {s := s} same follow p.1 p.0
+                    ) h
+                  )
+                )
+              )
+            ) (
+              | (n : nat) (
+                r : square {s := s} {t := s} (moves {s := s} follow) (itself {s := s}) (
+                  run {s := s} (more p) x n
+                ) (run {s := s} (more p) x (n + 1))
+              ) ->
+                rest p.0 (
+                  second (is_in {s := s} same (follow x) p.0) (
+                    linked {s := s} same follow p.1 p.0
+                  ) h
+                ) n
+            ) n
+        ) r

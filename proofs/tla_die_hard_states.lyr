@@ -1,0 +1,204 @@
+// The jugs of tla_die_hard.lyr as a specification, and a certificate for its states.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.smt_clauses.(absurd, and, first, second)
+let env.tla_checked.(certificate, certified, end, looks_right, more, row)
+
+// The big jug and the small one.
+let {pub} jugs : type 0 := (nat, nat)
+
+let up_to : nat -> nat -> bool :=
+  | a ->
+    elim (| (a : nat) -> nat -> bool) (| (b : nat) -> true) (
+      | (a : nat) (r : nat -> bool) (b : nat) ->
+        elim (| (b : nat) -> bool) false (| (b : nat) (q : bool) -> r b) b
+    ) a
+
+let before : nat -> nat :=
+  | n -> elim (| (n : nat) -> nat) 0 (| (n r : nat) -> n) n
+
+// a less b, or 0
+let less : nat -> nat -> nat :=
+  | a b -> elim (| (b : nat) -> nat) a (| (b r : nat) -> before r) b
+
+let {pub} follow : jugs -> row jugs :=
+  | (j : jugs) ->
+    more (
+      (5, j.1),
+      more (
+        (j.0, 3),
+        more (
+          (0, j.1),
+          more (
+            (j.0, 0),
+            more (
+              when_true {a := jugs} (up_to (j.0 + j.1) 5) (j.0 + j.1, 0) (
+                5,
+                less (j.0 + j.1) 5
+              ),
+              more (
+                when_true {a := jugs} (up_to (j.0 + j.1) 3) (0, j.0 + j.1) (
+                  less (j.0 + j.1) 3,
+                  3
+                ),
+                end
+              )
+            )
+          )
+        )
+      )
+    )
+
+let {pub} first_jugs : row jugs := more ((0, 0), end)
+
+// Both jugs hold as much as they can or less.
+let {pub} fits : jugs -> bool :=
+  | j -> and (up_to j.0 5) (up_to j.1 3)
+
+let seen_last : row jugs := more (
+  (4, 3),
+  more ((1, 0), more ((4, 0), more ((1, 3), end)))
+)
+
+let seen_more : row jugs := more (
+  (2, 0),
+  more ((3, 3), more ((0, 2), more ((5, 1), more ((5, 2), more ((0, 1), seen_last)))))
+)
+
+let seen : row jugs := more (
+  (0, 0),
+  more ((5, 0), more ((0, 3), more ((5, 3), more ((2, 3), more ((3, 0), seen_more)))))
+)
+
+let same_nat : nat -> nat -> bool :=
+  | a ->
+    elim (| (a : nat) -> nat -> bool) (
+      | (b : nat) -> elim (| (b : nat) -> bool) true (| (b : nat) (q : bool) -> false) b
+    ) (
+      | (a : nat) (r : nat -> bool) (b : nat) ->
+        elim (| (b : nat) -> bool) false (| (b : nat) (q : bool) -> r b) b
+    ) a
+
+let same_nat_law : ∀ (a b : nat) -> same_nat a b = true -> a = b := opaque
+  | a ->
+    elim (| (a : nat) -> ∀ (b : nat) -> same_nat a b = true -> a = b) (
+      | (b : nat) ->
+        elim (
+          | (b : nat) -> same_nat 0 b = true -> 0 = b
+        ) (| (h : true = true) -> refl) (
+          | (b : nat) (r : same_nat 0 b = true -> 0 = b) (h : false = true) ->
+            absurd (0 = b + 1) h
+        ) b
+    ) (
+      | (a : nat) (r : ∀ (b : nat) -> same_nat a b = true -> a = b) (b : nat) ->
+        elim (
+          | (b : nat) -> same_nat (a + 1) b = true -> a + 1 = b
+        ) (| (h : false = true) -> absurd (a + 1 = 0) h) (
+          | (b : nat) (q : same_nat (a + 1) b = true -> a + 1 = b)
+            (h : same_nat a b = true) ->
+              elim (| (z : nat) (e : a = z) -> a + 1 = z + 1) refl (r b h)
+        ) b
+    ) a
+
+let {pub} same : jugs -> jugs -> bool :=
+  | x y -> and (same_nat x.0 y.0) (same_nat x.1 y.1)
+
+let {pub} same_law : ∀ (x y : jugs) -> same x y = true -> x = y := opaque
+  | (x y : jugs) (h : same x y = true) ->
+    elim (| (n : nat) (q : x.0 = n) -> x = (n, y.1)) (
+      elim (| (n : nat) (q : x.1 = n) -> x = (x.0, n)) refl (
+        same_nat_law x.1 y.1 (second (same_nat x.0 y.0) (same_nat x.1 y.1) h)
+      )
+    ) (same_nat_law x.0 y.0 (first (same_nat x.0 y.0) (same_nat x.1 y.1) h))
+
+// One theorem for each state, as Lyren has no room for all of them in one.
+let looked : jugs -> bool := looks_right {s := jugs} same follow fits seen
+
+let looked_0 : looked (0, 0) = true := opaque refl
+
+let looked_1 : looked (5, 0) = true := opaque refl
+
+let looked_2 : looked (0, 3) = true := opaque refl
+
+let looked_3 : looked (5, 3) = true := opaque refl
+
+let looked_4 : looked (2, 3) = true := opaque refl
+
+let looked_5 : looked (3, 0) = true := opaque refl
+
+let looked_6 : looked (2, 0) = true := opaque refl
+
+let looked_7 : looked (3, 3) = true := opaque refl
+
+let looked_8 : looked (0, 2) = true := opaque refl
+
+let looked_9 : looked (5, 1) = true := opaque refl
+
+let looked_10 : looked (5, 2) = true := opaque refl
+
+let looked_11 : looked (0, 1) = true := opaque refl
+
+let looked_12 : looked (4, 3) = true := opaque refl
+
+let looked_13 : looked (1, 0) = true := opaque refl
+
+let looked_14 : looked (4, 0) = true := opaque refl
+
+let looked_15 : looked (1, 3) = true := opaque refl
+
+let right_states_last : row (certified {s := jugs} looked) := more (
+  (x := (4, 3), holds := looked_12),
+  more (
+    (x := (1, 0), holds := looked_13),
+    more (
+      (x := (4, 0), holds := looked_14),
+      more ((x := (1, 3), holds := looked_15), end)
+    )
+  )
+)
+
+let right_states_more : row (certified {s := jugs} looked) := more (
+  (x := (2, 0), holds := looked_6),
+  more (
+    (x := (3, 3), holds := looked_7),
+    more (
+      (x := (0, 2), holds := looked_8),
+      more (
+        (x := (5, 1), holds := looked_9),
+        more (
+          (x := (5, 2), holds := looked_10),
+          more ((x := (0, 1), holds := looked_11), right_states_last)
+        )
+      )
+    )
+  )
+)
+
+let right_states : row (certified {s := jugs} looked) := more (
+  (x := (0, 0), holds := looked_0),
+  more (
+    (x := (5, 0), holds := looked_1),
+    more (
+      (x := (0, 3), holds := looked_2),
+      more (
+        (x := (5, 3), holds := looked_3),
+        more (
+          (x := (2, 3), holds := looked_4),
+          more ((x := (3, 0), holds := looked_5), right_states_more)
+        )
+      )
+    )
+  )
+)
+
+let {pub} proven : certificate {s := jugs} same first_jugs follow fits := opaque (
+  seen   := seen,
+  rows   := right_states,
+  each   := refl,
+  starts := refl,
+)

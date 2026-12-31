@@ -1,0 +1,243 @@
+// The temporal logic of actions: the part of TLA+ that says what a specification means. A
+// behaviour is an endless row of states, and a formula says something about a behaviour.
+// The states are of any type here, where TLA+ has sets without types.
+//
+// The laws at the end hold for all states, actions and behaviours.
+let env.core.(
+  bool.(false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+let {pub} never : type 0 := false = true
+
+let {pub} either :=
+  | (a b : type 0) : type 0 -> (
+    | left  (a)
+    | right (b)
+  )
+
+// Behaviours
+
+let {pub} behaviour :=
+  | (s : type 0) : type 0 -> nat -> s
+
+let {pub} formula :=
+  | (s : type 0) : type 1 -> (behaviour s) -> type 0
+
+// What is left of a behaviour after some steps.
+let {pub} after :=
+  | {s : type 0} (n : nat) (b : behaviour s) : behaviour s -> (| (m : nat) -> b (n + m))
+
+// A state predicate says something about one state, and an action about a state and the
+// next one, which TLA+ writes with a prime.
+let {pub} action :=
+  | (s : type 0) : type 1 -> s -> s -> type 0
+
+let {pub} now :=
+  | {s : type 0} (p : s -> type 0) : (formula s) -> (| (b : behaviour s) -> p (b 0))
+
+let {pub} step :=
+  | {s : type 0} (a : action s) : (formula s) -> (| (b : behaviour s) -> a (b 0) (b 1))
+
+// []F
+let {pub} always :=
+  | {s : type 0} (f : formula s) : (formula s) -> (
+    | (b : behaviour s) -> ∀ (n : nat) -> f (after n b)
+  )
+
+// <>F
+let {pub} eventually :=
+  | {s : type 0} (f : formula s) : (formula s) -> (
+    | (b : behaviour s) -> (steps : nat, holds : f (after steps b))
+  )
+
+// F ~> G: whenever F holds, G holds then or later.
+let {pub} leads_to :=
+  | {s : type 0} (f g : formula s) : (formula s) -> (
+    always {s := s} (| (b : behaviour s) -> f b -> eventually {s := s} g b)
+  )
+
+// Actions. The variables of a specification are a function of the state here, so that a
+// state may have more than the specification speaks of.
+
+// [A]_v: a step of A, or one that leaves the variables as they are.
+let {pub} square :=
+  | {s t : type 0} (a : action s) (v : s -> t) : (action s) -> (
+    | (x y : s) -> either (a x y) (v y = v x)
+  )
+
+// <<A>>_v: a step of A that changes the variables.
+let {pub} angle :=
+  | {s t : type 0} (a : action s) (v : s -> t) : (action s) -> (
+    | (x y : s) -> (does : a x y, changes : v y = v x -> never)
+  )
+
+let {pub} enabled :=
+  | {s : type 0} (a : action s) (x : s) : type 0 -> (next : s, by : a x next)
+
+// WF_v(A): if a step of A stays possible, there is one.
+let {pub} weakly_fair :=
+  | {s t : type 0} (a : action s) (v : s -> t) : (formula s) -> (
+    leads_to {s := s} (
+      always {s := s} (now {s := s} (enabled {s := s} (angle {s := s} {t := t} a v)))
+    ) (step {s := s} (angle {s := s} {t := t} a v))
+  )
+
+// SF_v(A): if a step of A is possible again and again, there is one.
+let {pub} strongly_fair :=
+  | {s t : type 0} (a : action s) (v : s -> t) : (formula s) -> (
+    leads_to {s := s} (
+      always {s := s} (
+        eventually {s := s} (
+          now {s := s} (enabled {s := s} (angle {s := s} {t := t} a v))
+        )
+      )
+    ) (step {s := s} (angle {s := s} {t := t} a v))
+  )
+
+// Init /\ [][Next]_v
+let {pub} spec :=
+  | {s t : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+    : (formula s) -> (
+      | (b : behaviour s) -> (
+        starts : init (b 0),
+        goes   : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b
+      )
+    )
+
+// Laws
+
+let {pub} back : ∀ {s : type 0} {x y : s} -> x = y -> y = x := opaque
+  | {s : type 0} {x y : s} (q : x = y) -> elim (| (z : s) (q : x = z) -> z = x) refl q
+
+let {pub} chain : ∀ {s : type 0} {x y z : s} -> x = y -> y = z -> x = z := opaque
+  | {s : type 0} {x y z : s} (p : x = y) (q : y = z) ->
+    elim (| (z : s) (q : y = z) -> x = z) p q
+
+// What holds for x holds for y.
+let {pub} carry : ∀ {s : type 0} (p : s -> type 0) {x y : s} -> x = y -> p x -> p y :=
+  opaque
+    | {s : type 0} (p : s -> type 0) {x y : s} (q : x = y) (h : p x) ->
+      elim (| (z : s) (q : x = z) -> p z) h q
+
+let {pub} by_case : ∀ {a b c : type 0} -> either a b -> (a -> c) -> (b -> c) -> c :=
+  opaque
+    | {a b c : type 0} (e : either a b) (f : a -> c) (g : b -> c) ->
+      elim (| (e : either a b) -> c) f g e
+
+// []F => F
+let {pub} always_now :
+  ∀ {s : type 0} (f : formula s) (b : behaviour s) -> always {s := s} f b -> f b :=
+  opaque
+    | {s : type 0} (f : formula s) (b : behaviour s) (h : always {s := s} f b) -> h 0
+
+// []F => [][]F
+let {pub} always_always :
+  ∀ {s : type 0} (f : formula s) (b : behaviour s) ->
+    always {s := s} f b -> always {s := s} (always {s := s} f) b := opaque
+      | {s : type 0} (f : formula s) (b : behaviour s) (h : always {s := s} f b)
+        (n m : nat) -> h (n + m)
+
+// [](F => G) => ([]F => []G)
+let {pub} always_implies :
+  ∀ {s : type 0} (f g : formula s) (b : behaviour s) ->
+    always {s := s} (| (b : behaviour s) -> f b -> g b) b -> always {s := s} f b ->
+    always {s := s} g b := opaque
+      | {s : type 0} (f g : formula s) (b : behaviour s)
+        (h : always {s := s} (| (b : behaviour s) -> f b -> g b) b)
+        (k : always {s := s} f b) (n : nat) -> h n (k n)
+
+// The rule INV1: what holds at first, and after each step if it did before, always holds.
+let {pub} invariant :
+  ∀ {s t : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+      (good : s -> type 0) ->
+    (∀ (x : s) -> init x -> good x) ->
+    (∀ (x y : s) -> good x -> square {s := s} {t := t} next v x y -> good y) ->
+    ∀ (b : behaviour s) ->
+    spec {s := s} {t := t} init next v b -> always {s := s} (now {s := s} good) b :=
+  opaque
+    | {s t : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+      (good : s -> type 0) (first : ∀ (x : s) -> init x -> good x)
+      (kept : ∀ (x y : s) -> good x -> square {s := s} {t := t} next v x y -> good y)
+      (b : behaviour s) (h : spec {s := s} {t := t} init next v b) (n : nat) ->
+        elim (| (n : nat) -> good (b n)) (first (b 0) h.starts) (
+          | (n : nat) (r : good (b n)) -> kept (b n) (b (n + 1)) r (h.goes n)
+        ) n
+
+// The same behaviour with some states more than once: each step of clock goes on by one or
+// stays. TLA cannot tell such behaviours apart, as clocks of two parts need not agree.
+let {pub} stuttering :=
+  | (clock : nat -> nat) : type 0 -> (
+    starts : clock 0 = 0,
+    goes : ∀ (n : nat) -> either (clock (n + 1) = clock n + 1) (clock (n + 1) = clock n)
+  )
+
+let {pub} stutters :
+  ∀ {s t : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+      (clock : nat -> nat) (b : behaviour s) ->
+    stuttering clock -> spec {s := s} {t := t} init next v b ->
+    spec {s := s} {t := t} init next v (| (n : nat) -> b (clock n)) := opaque
+      | {s t : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+        (clock : nat -> nat) (b : behaviour s) (c : stuttering clock)
+        (h : spec {s := s} {t := t} init next v b) -> (
+          starts := carry {s := nat} (
+            | (n : nat) -> init (b n)
+          ) {x := 0} {y := clock 0} (
+            back {s := nat} {x := clock 0} {y := 0} c.starts
+          ) h.starts,
+          goes :=
+            | (n : nat) ->
+              by_case {
+                a := clock (n + 1) = clock n + 1
+              } {b := clock (n + 1) = clock n} {
+                c := square {s := s} {t := t} next v (b (clock n)) (b (clock (n + 1)))
+              } (c.goes n) (
+                | (q : clock (n + 1) = clock n + 1) ->
+                  carry {s := nat} (
+                    | (m : nat) -> square {s := s} {t := t} next v (b (clock n)) (b m)
+                  ) {x := clock n + 1} {y := clock (n + 1)} (
+                    back {s := nat} {x := clock (n + 1)} {y := clock n + 1} q
+                  ) (h.goes (clock n))
+              ) (
+                | (q : clock (n + 1) = clock n) ->
+                  right (
+                    carry {s := nat} (
+                      | (m : nat) -> v (b m) = v (b (clock n))
+                    ) {x := clock n} {y := clock (n + 1)} (
+                      back {s := nat} {x := clock (n + 1)} {y := clock n} q
+                    ) refl
+                  )
+              ),
+        )
+
+// A specification implements another one if the states of the first can be read as states
+// of the second one, so that it starts right and each step is one of its steps or none.
+// good is an invariant that helps to show it.
+let {pub} implements :
+  ∀ {s t u w : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+      (init_of : u -> type 0) (next_of : action u) (w_of : u -> w) (read : s -> u)
+      (good : s -> type 0) ->
+    (∀ (x : s) -> init x -> init_of (read x)) ->
+    (
+      ∀ (x y : s) ->
+        good x -> square {s := s} {t := t} next v x y ->
+        square {s := u} {t := w} next_of w_of (read x) (read y)
+    ) ->
+    ∀ (b : behaviour s) ->
+    always {s := s} (now {s := s} good) b -> spec {s := s} {t := t} init next v b ->
+    spec {s := u} {t := w} init_of next_of w_of (| (n : nat) -> read (b n)) := opaque
+      | {s t u w : type 0} (init : s -> type 0) (next : action s) (v : s -> t)
+        (init_of : u -> type 0) (next_of : action u) (w_of : u -> w) (read : s -> u)
+        (good : s -> type 0) (first : ∀ (x : s) -> init x -> init_of (read x)) (
+          each :
+            ∀ (x y : s) ->
+              good x -> square {s := s} {t := t} next v x y ->
+              square {s := u} {t := w} next_of w_of (read x) (read y)
+        ) (b : behaviour s) (k : always {s := s} (now {s := s} good) b)
+        (h : spec {s := s} {t := t} init next v b) -> (
+          starts := first (b 0) h.starts,
+          goes   :=
+            | (n : nat) -> each (b n) (b (n + 1)) (k n) (h.goes n),
+        )

@@ -11,6 +11,8 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "../soundness/behaviour.rs"]
+mod behaviour;
 #[path = "../soundness/certificate.rs"]
 mod certificate;
 #[path = "../soundness/solver.rs"]
@@ -483,10 +485,12 @@ fn case(seed: u64, sat: &str) -> Option<Case> {
     let mut d = Dice(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let d = &mut d;
     let s = d.sort();
-    match d.below(15) {
+    match d.below(18) {
         11 => Some(solver::clauses(d)),
         12 => Some(solver::chain(d)),
         13..=14 => solver::refutation(d, sat),
+        15..=16 => behaviour::formula(d),
+        17 => Some(behaviour::machine(d)),
         kind @ 0..=1 => {
             let wide = d.below(3) == 0;
             let t = draw(d, &mut vec![], s, 4, wide);

@@ -1,0 +1,194 @@
+// A countdown that ends if it is fair, and a clock with minutes that is a clock.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.tla.(
+  action, always, angle, back, behaviour, by_case, carry, chain, either, eventually,
+  implements, left, never, now, right, spec, square, step, weakly_fair
+)
+let env.tla_checked.(itself)
+let env.tla_liveness.(excluded, fair_step)
+
+// Countdown: x = x' + 1
+
+let {pub} down : action nat :=
+  | (x y : nat) -> x = y + 1
+
+let before : nat -> nat :=
+  | n -> elim (| (n : nat) -> nat) 0 (| (n r : nat) -> n) n
+
+let less_one : ∀ (m n : nat) -> m + 1 = n + 1 -> m = n := opaque
+  | m n h -> elim (| (z : nat) (q : m + 1 = z) -> m = before z) refl h
+
+let not_next : ∀ (n : nat) -> n = n + 1 -> never := opaque
+  | n ->
+    elim (| (n : nat) -> n = n + 1 -> never) (
+      | h ->
+        elim (
+          | (z : nat) (q : before 1 = z) ->
+            false = elim (| (z : nat) -> bool) false (| (z : nat) (r : bool) -> true) z
+        ) refl h
+    ) (
+      | (n : nat) (r : n = n + 1 -> never) (h : n + 1 = n + 1 + 1) ->
+        r (less_one n (n + 1) h)
+    ) n
+
+let one_down :
+  excluded ->
+    ∀ (b : behaviour nat) ->
+    always {s := nat} (
+      step {s := nat} (square {s := nat} {t := nat} down (itself {s := nat}))
+    ) b ->
+    weakly_fair {s := nat} {t := nat} down (itself {s := nat}) b ->
+    ∀ (k n : nat) ->
+    b n = k + 1 ->
+    eventually {s := nat} (
+      now {s := nat} (| (x : nat) -> x = k)
+    ) (| (m : nat) -> b (n + m)) :=
+  opaque
+    | (cases : excluded) (b : behaviour nat) (
+      goes : always {s := nat} (
+        step {s := nat} (square {s := nat} {t := nat} down (itself {s := nat}))
+      ) b
+    ) (fair : weakly_fair {s := nat} {t := nat} down (itself {s := nat}) b) (k n : nat)
+      (h : b n = k + 1) ->
+        fair_step cases {s := nat} {t := nat} down down (itself {s := nat}) (
+          | (x : nat) -> x = k + 1
+        ) (| (x : nat) -> x = k) (
+          | (x y : nat) (p : x = k + 1)
+            (s : square {s := nat} {t := nat} down (itself {s := nat}) x y) ->
+              by_case {a := x = y + 1} {b := y = x} {
+                c := either (y = k + 1) (y = k)
+              } s (
+                | (q : x = y + 1) ->
+                  right (
+                    less_one y k (
+                      chain {s := nat} {x := y + 1} {y := x} {z := k + 1} (
+                        back {s := nat} {x := x} {y := y + 1} q
+                      ) p
+                    )
+                  )
+              ) (
+                | (q : y = x) ->
+                  left (chain {s := nat} {x := y} {y := x} {z := k + 1} q p)
+              )
+        ) (
+          | (x y : nat) (p : x = k + 1)
+            (s : angle {s := nat} {t := nat} down (itself {s := nat}) x y) ->
+              less_one y k (
+                chain {s := nat} {x := y + 1} {y := x} {z := k + 1} (
+                  back {s := nat} {x := x} {y := y + 1} s.does
+                ) p
+              )
+        ) (
+          | (x : nat) (p : x = k + 1) -> (
+            next := k,
+            by   := (
+              does    := p,
+              changes :=
+                | (q : k = x) ->
+                  not_next k (chain {s := nat} {x := k} {y := x} {z := k + 1} q p),
+            ),
+          )
+        ) b goes fair n h
+
+let {pub} ends :
+  excluded ->
+    ∀ (b : behaviour nat) ->
+    always {s := nat} (
+      step {s := nat} (square {s := nat} {t := nat} down (itself {s := nat}))
+    ) b ->
+    weakly_fair {s := nat} {t := nat} down (itself {s := nat}) b ->
+    eventually {s := nat} (now {s := nat} (| (x : nat) -> x = 0)) b := opaque
+      | (cases : excluded) (b : behaviour nat) (
+        goes : always {s := nat} (
+          step {s := nat} (square {s := nat} {t := nat} down (itself {s := nat}))
+        ) b
+      ) (fair : weakly_fair {s := nat} {t := nat} down (itself {s := nat}) b) ->
+        elim (
+          | (k : nat) ->
+            ∀ (
+              n : nat
+            ) -> b n = k -> eventually {s := nat} (
+              now {s := nat} (| (x : nat) -> x = 0)
+            ) b
+        ) (| (n : nat) (h : b n = 0) -> (steps := n, holds := h)) (
+          | (k : nat) (
+            r :
+              ∀ (n : nat) ->
+                b n = k ->
+                eventually {s := nat} (now {s := nat} (| (x : nat) -> x = 0)) b
+          ) (n : nat) (h : b n = k + 1) ->
+            r (
+              n + (one_down cases b goes fair k n h).steps
+            ) ((one_down cases b goes fair k n h).holds)
+        ) (b 0) 0 refl
+
+// Clocks: one that shows hours, and one that also knows whether half of the hour is over.
+
+let {pub} hour : action nat :=
+  | (x y : nat) -> y = x + 1
+
+let {pub} half_hour : action (nat, bool) :=
+  | (x y : (nat, bool)) ->
+    y = when_true {a := (nat, bool)} x.1 (x.0 + 1, false) (x.0, true)
+
+let {pub} is_clock :
+  ∀ (b : behaviour (nat, bool)) ->
+    spec {s := (nat, bool)} {t := (nat, bool)} (
+      | (x : (nat, bool)) -> x = (0, false)
+    ) half_hour (itself {s := (nat, bool)}) b ->
+    spec {s := nat} {t := nat} (| (x : nat) -> x = 0) hour (itself {s := nat}) (
+      | (n : nat) -> (b n).0
+    ) :=
+  opaque
+    | b h ->
+      implements {s := (nat, bool)} {t := (nat, bool)} {u := nat} {w := nat} (
+        | (x : (nat, bool)) -> x = (0, false)
+      ) half_hour (
+        itself {s := (nat, bool)}
+      ) (| (x : nat) -> x = 0) hour (itself {s := nat}) (| (x : (nat, bool)) -> x.0) (
+        | (x : (nat, bool)) -> true = true
+      ) (
+        | (x : (nat, bool)) (q : x = (0, false)) ->
+          elim (| (z : (nat, bool)) (q : x = z) -> x.0 = z.0) refl q
+      ) (
+        | (x y : (nat, bool)) (g : true = true) (
+          s : square {s := (nat, bool)} {t := (nat, bool)} half_hour (
+            itself {s := (nat, bool)}
+          ) x y
+        ) ->
+          by_case {
+            a := y = when_true {a := (nat, bool)} x.1 (x.0 + 1, false) (x.0, true)
+          } {b := y = x} {
+            c := square {s := nat} {t := nat} hour (itself {s := nat}) x.0 y.0
+          } s (
+            | (q : y = when_true {a := (nat, bool)} x.1 (x.0 + 1, false) (x.0, true)) ->
+              carry {s := (nat, bool)} (
+                | (z : (nat, bool)) ->
+                  square {s := nat} {t := nat} hour (itself {s := nat}) x.0 z.0
+              ) {
+                x := when_true {a := (nat, bool)} x.1 (x.0 + 1, false) (x.0, true)
+              } {y := y} (
+                back {s := (nat, bool)} {x := y} {
+                  y := when_true {a := (nat, bool)} x.1 (x.0 + 1, false) (x.0, true)
+                } q
+              ) (
+                elim (
+                  | (m : bool) ->
+                    square {s := nat} {t := nat} hour (
+                      itself {s := nat}
+                    ) x.0 (
+                      when_true {a := (nat, bool)} m (x.0 + 1, false) (x.0, true)
+                    ).0
+                ) (right refl) (left refl) x.1
+              )
+          ) (
+            | (q : y = x) ->
+              right (elim (| (z : (nat, bool)) (q : y = z) -> y.0 = z.0) refl q)
+          )
+      ) b (| (n : nat) -> refl) h
