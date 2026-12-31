@@ -1,0 +1,153 @@
+// The operations and cases of unsigned_varint.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  unsigned_varint, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data     -> (
+    let ns := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    harness.maybe_bytes runs (| (_ : u32) -> some (written ns))
+  )
+  | "decode_u32" runs data ->
+    harness.numbers runs (| (_ : u32) -> one_u32 (vec.view data))
+  | "decode_u64" runs data ->
+    harness.numbers runs (| (_ : u32) -> one_u64 (vec.view data))
+  | "decode_all" runs data -> harness.numbers runs (| (_ : u32) -> all (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+let gathered :
+  u32 -> u32 -> bytes -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | left at data ns when 0 < left ∧ at < slice.len data -> (
+    match vec.push (harness.key_at at data) ns with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gathered (left - 1) (at + 8) data ns
+  )
+  | _ _ _ _ -> ()
+
+let written : ref (vec u64) -> vec u8 / alloc, fail oom, state, diverge :=
+  | ns -> (
+    let out := mut (vec.empty ());
+    written_from 0 ns out;
+    out
+  )
+
+let written_from :
+  u32 -> ref (vec u64) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | i ns out when i < vec.len ns -> (
+    unsigned_varint.write ns[i] out;
+    written_from (i + 1) ns out
+  )
+  | _ _ _ -> ()
+
+// The place behind stands in the sum as well.
+let one_u32 : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt unsigned_varint.malformed
+      unsigned_varint.read_u32 0 data;
+    match done with
+      | ok (n, next) -> u64 n * 16 + u64 next
+      | err _        -> 0
+  )
+
+let one_u64 : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt unsigned_varint.malformed
+      unsigned_varint.read_u64 0 data;
+    match done with
+      | ok (n, next) -> u64.rotate_left 4 n ^ u64 next
+      | err _        -> 0
+  )
+
+let all : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt unsigned_varint.malformed
+      all_from 0 0 data;
+    match done with
+      | ok sum -> sum
+      | err _  -> 0
+  )
+
+let all_from : u32 -> u64 -> bytes -> u64 / fail unsigned_varint.malformed, diverge :=
+  | at sum data when at < slice.len data -> (
+    let (n, next) := unsigned_varint.read_u64 at data;
+    all_from next (u64.rotate_left 5 sum ^ n) data
+  )
+  | _ sum _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let count := dice.below 6 d;
+    let ns    := numbers_of count d;
+    harness.add "unsigned_varint.encode" i "${ns}" out;
+    let made := written_of (string.view ns);
+    let made := match dice.below 3 d with
+      | 0 -> dice.octets 12 4 d
+      | 1 -> harness.damaged (string.view made) d
+      | _ -> made;
+    let more := match i & 1 with
+      | 0 -> "ffffffffffffffffff"
+      | _ -> "808080";
+    harness.add "unsigned_varint.decode_u32" i "${made}" out;
+    harness.add "unsigned_varint.decode_u64" i "${more}${made}" out;
+    harness.add "unsigned_varint.decode_all" i made out
+  )
+
+// Numbers of 8 bytes each, of all sizes.
+let numbers_of : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | n d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    numbers_from n d out;
+    builder.text out
+  )
+
+let numbers_from :
+  u32 -> mut dice -> mut {r} builder -> () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _   -> ()
+  | n d out -> (
+    let size       := dice.below 9 d;
+    let some_bytes := dice.octets size 256 d;
+    let zeros      := dice.exactly "0" (16 - 2 * size) d;
+    builder.add (string.view some_bytes) out;
+    builder.add (string.view zeros) out;
+    numbers_from (n - 1) d out
+  )
+
+let written_of : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    let ns   := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    let made := written ns;
+    harness.digits_of (vec.view made)
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let ns   := numbers_of 200 d;
+    let made := written_of (string.view ns);
+    harness.add "unsigned_varint.encode"     200 ns   out;
+    harness.add "unsigned_varint.decode_all" 200 made out
+  )

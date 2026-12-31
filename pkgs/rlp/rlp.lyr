@@ -1,0 +1,146 @@
+// The Recursive Length Prefix of Ethereum, a port of the crate rlp 0.6.1.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.u32, num.u64, vec)
+
+// The bytes are no RLP.
+let {pub} malformed := new ()
+
+// Put a string of bytes behind the bytes of a vec.
+let {pub} add : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | data out when (slice.len data = 1) ∧ data[0] < 128 -> push data[0] out
+  | data out -> (
+    head 128 (slice.len data) out;
+    append data out
+  )
+
+// A number has no zeros in front, and zero has no bytes.
+let {pub} add_number : u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 out              -> push 128 out
+  | n out when n < 128 -> push (u8 n) out
+  | n out -> (
+    let size := 8 - (u64.leading_zeros n >> 3);
+    push (u8 ((128 + size) & 255)) out;
+    big_end 8 size n out
+  )
+
+// Start a list. The place that this answers is what close needs.
+let {pub} open : mut {r} (vec u8) -> u32 / alloc, fail oom, state r :=
+  | out -> (
+    push 192 out;
+    vec.len out
+  )
+
+// End the list that starts at a place. Everything behind it is in the list.
+let {pub} close : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from out when 0 < from ∧ from ≤ vec.len out -> (
+    let size := vec.len out - from;
+    match size < 56 with
+      | true  -> (
+        out[from - 1] := u8 (192 + size);
+      )
+      | false -> (
+        let more := 4 - (u32.leading_zeros size >> 3);
+        out[from - 1] := u8 ((247 + more) & 255);
+        big_end 8 more (u64 size) out;
+        vec.turn from (from + size) (vec.len out) out
+      )
+  )
+  | _ _ -> ()
+
+let head : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | kind size out when size < 56 -> push (u8 ((kind + size) & 255)) out
+  | kind size out -> (
+    let more := 4 - (u32.leading_zeros size >> 3);
+    push (u8 ((kind + 55 + more) & 255)) out;
+    big_end 8 more (u64 size) out
+  )
+
+// The lowest bytes of a number, the highest of them first.
+let big_end : u32 -> u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left size n out when 0 < left ∧ 0 < size -> (
+    let shift := (size - 1) * 8 & 63;
+    push (u8 (n >> shift & 255)) out;
+    big_end (left - 1) (size - 1) n out
+  )
+  | _ _ _ _ -> ()
+
+// What stands at a place: whether it is a list, and where its content starts and ends.
+// The next item starts at the end.
+let {pub} item := (
+  list : bool,
+  from : u32,
+  end  : u32
+)
+
+// Read the item at a place. Those of a list are read from its from to its end.
+let {pub} read : u32 -> u32 -> bytes -> item / fail malformed :=
+  | at end data when at < end ∧ end ≤ slice.len data -> (
+    match u32 data[at] with
+      | kind when kind < 128 -> item (list := false, from := at, end := at + 1)
+      | kind when kind < 184 -> (
+        let small := byte (at + 1) data < 128;
+        match (kind, small) with
+          | (129, true) -> broken ()
+          | _           -> inside false (at + 1) (kind - 128) end
+      )
+      | kind when kind < 192 -> long false (kind - 183) (at + 1) end data
+      | kind when kind < 248 -> inside true (at + 1) (kind - 192) end
+      | kind -> long true (kind - 247) (at + 1) end data
+  )
+  | _ _ _ -> fail (malformed ())
+
+let long : bool -> u32 -> u32 -> u32 -> bytes -> item / fail malformed :=
+  | list more at end data -> (
+    match byte at data with
+      | 0 -> fail (malformed ())
+      | _ -> ();
+    let size := number_from 8 more at 0 data;
+    match 55 < size ∧ size < 0xffffffff ∧ more ≤ end - at with
+      | true  -> inside list (at + more) (u32 (size & 0xffffffff)) end
+      | false -> fail (malformed ())
+  )
+
+let inside : bool -> u32 -> u32 -> u32 -> item / fail malformed :=
+  | list from size end when from ≤ end ∧ size ≤ end - from ->
+    item (list := list, from := from, end := from + size)
+  | _ _ _ _ -> fail (malformed ())
+
+// The number that the content of an item stands for.
+let {pub} number : bytes -> u64 / fail malformed :=
+  | data when slice.len data = 0 -> 0
+  | data when slice.len data ≤ 8 ∧ 0 < data[0] ->
+    number_from 8 (slice.len data) 0 0 data
+  | _                                          -> fail (malformed ())
+
+let number_from : u32 -> u32 -> u32 -> u64 -> bytes -> u64 :=
+  | left size at n data when 0 < left ∧ 0 < size ∧ at < slice.len data ->
+    number_from (left - 1) (size - 1) (at + 1) ((n << 8) | u64 data[at]) data
+  | _ _ _ n _ -> n
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let broken : () -> item / fail malformed :=
+  | () -> fail (malformed ())

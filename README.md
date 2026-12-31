@@ -12,12 +12,14 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.33 to 10.43 |
 | [cesu8](pkgs/cesu8) | [cesu8](https://crates.io/crates/cesu8) 1.1.0 | CESU-8 and the modified UTF-8 of Java | 1.04 to 4.41 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
+| [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 0.69 to 1.06 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.94 to 1.67 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [ripemd](pkgs/ripemd) | [ripemd](https://crates.io/crates/ripemd) 0.2.0 | RIPEMD-160 over bytes | 0.79 to 0.80 |
+| [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
@@ -27,6 +29,8 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.70 to 1.62 |
 | [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.91 to 7.84 |
 | [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.90 to 1.18 |
+| [unescaper](pkgs/unescaper) | [unescaper](https://crates.io/crates/unescaper) 0.2.0 | texts with escapes behind a backslash | 2.30 to 26.14 |
+| [unsigned_varint](pkgs/unsigned_varint) | [unsigned-varint](https://crates.io/crates/unsigned-varint) 0.8.0 | numbers in groups of 7 bits, as Multiformats has them | 0.85 to 1.20 |
 | [wildmatch](pkgs/wildmatch) | [wildmatch](https://crates.io/crates/wildmatch) 2.7.0 | `*` and `?` in UTF-8 text | 1.42 to 1.67 |
 | [xxhash](pkgs/xxhash) | [xxhash-rust](https://crates.io/crates/xxhash-rust) 0.8.21 | `xxh32` and `xxh64` over bytes | 0.50 to 1.32 |
 | [z85](pkgs/z85) | [z85](https://crates.io/crates/z85) 3.0.7 | Base85 of ZeroMQ, with the padding of the crate | 0.84 to 1.30 |
@@ -79,4 +83,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `bech32`, `natord`, `seahash`, `strsim`, `ulid` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `bech32`, `natord`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

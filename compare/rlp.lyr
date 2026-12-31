@@ -1,0 +1,254 @@
+// The operations and cases of rlp.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u32, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  rlp, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data ->
+    harness.maybe_bytes runs (| (_ : u32) -> some (made (vec.view data)))
+  | "encode_number" runs data -> (
+    let n := harness.key_at 0 (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> some (number_made n))
+  )
+  | "decode" runs data -> harness.maybe_bytes runs (| (_ : u32) -> flat (vec.view data))
+  | "decode_number" runs data ->
+    harness.numbers runs (| (_ : u32) -> number_read (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+// The input is a program: 255 starts a list, 254 ends one, and any other byte adds as
+// many of the bytes behind it.
+let made : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | steps -> (
+    let out := mut (vec.empty ());
+    all_steps 0 steps out;
+    out
+  )
+
+let all_steps :
+  u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at steps out when at < slice.len steps -> (
+    let next := step at steps out;
+    all_steps next steps out
+  )
+  | _ _ _ -> ()
+
+// Do the steps from a place on up to the end of the list.
+let step :
+  u32 -> bytes -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r, diverge :=
+  | at steps out when at < slice.len steps -> (
+    match u32 steps[at] with
+      | 255  -> (
+        let from := rlp.open out;
+        let next := inside (at + 1) steps out;
+        rlp.close from out;
+        next
+      )
+      | 254  -> at + 1
+      | size -> (
+        let end := u32.least (slice.len steps) (at + 1 + size);
+        rlp.add (part (at + 1) end steps) out;
+        end
+      )
+  )
+  | at _ _ -> at
+
+let inside :
+  u32 -> bytes -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r, diverge :=
+  | at steps out when at < slice.len steps -> (
+    match steps[at] with
+      | 254 -> at + 1
+      | _   -> (
+        let next := step at steps out;
+        inside next steps out
+      )
+  )
+  | at _ _ -> at
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let number_made : u64 -> vec u8 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let out := mut (vec.empty ());
+    rlp.add_number n out;
+    out
+  )
+
+let number_read : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt rlp.malformed
+      number_of data;
+    match done with
+      | ok n  -> n
+      | err _ -> 1000000
+  )
+
+let number_of : bytes -> u64 / fail rlp.malformed, diverge :=
+  | data -> (
+    let one := rlp.read 0 (slice.len data) data;
+    match one.list with
+      | true  -> fail (rlp.malformed ())
+      | false -> rlp.number (part one.from one.end data)
+  )
+
+// All that an item holds in brackets and quotes.
+let flat : bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out  := mut (vec.empty ());
+    let done := with attempt rlp.malformed
+      flat_item 0 (slice.len data) data out;
+    match done with
+      | ok _  -> some out
+      | err _ -> none
+  )
+
+let flat_item :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail rlp.malformed, state r, diverge :=
+  | at end data out -> (
+    let one := rlp.read at end data;
+    match one.list with
+      | true  -> (
+        push 91 out;
+        flat_items one.from one.end data out;
+        push 93 out
+      )
+      | false -> (
+        push 34 out;
+        append (part one.from one.end data) out;
+        push 34 out
+      );
+    one.end
+  )
+
+let flat_items :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail rlp.malformed, state r, diverge :=
+  | at end data out when at < end -> (
+    let next := flat_item at end data out;
+    flat_items next end data out
+  )
+  | _ _ _ _ -> ()
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let steps := program (dice.below 12 d) 90 d;
+    harness.add "rlp.encode" i "${steps}" out;
+    let data  := harness.octets (string.view steps);
+    let whole := made (vec.view data);
+    let whole := harness.digits_of (vec.view whole);
+    harness.add "rlp.decode" i "${whole}" out;
+    let bad := match i & 3 with
+      | 0 -> dice.octets 12 3 d
+      | 1 -> "b838${whole}"
+      | 2 -> "f8${whole}"
+      | _ -> harness.damaged (string.view whole) d;
+    harness.add "rlp.decode" (i + 1000) bad out;
+    let size  := dice.below 9 d;
+    let bytes := dice.octets size 256 d;
+    harness.add "rlp.encode_number" i "${bytes}" out;
+    let raw  := harness.octets (string.view bytes);
+    let n    := harness.key_at 0 (vec.view raw);
+    let made := number_made n;
+    let made := harness.digits_of (vec.view made);
+    let made := match i & 3 with
+      | 0 -> harness.damaged (string.view made) d
+      | _ -> made;
+    harness.add "rlp.decode_number" i made out
+  )
+
+let program : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | n most d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    programs n most d out;
+    builder.text out
+  )
+
+let programs :
+  u32 -> u32 -> mut dice -> mut {r} builder ->
+    () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _ _ -> ()
+  | n most d out -> (
+    match dice.below 5 d with
+      | 0 -> builder.add "ff" out
+      | 1 -> builder.add "fe" out
+      | 2 -> (
+        let one := dice.octets 1 256 d;
+        builder.add "01" out;
+        builder.add (string.view one) out
+      )
+      | _ -> (
+        let size  := dice.below most d;
+        let row   := [u8 (size & 255)];
+        let first := harness.digits_of row[0..1];
+        let more  := dice.octets size 256 d;
+        builder.add (string.view first) out;
+        builder.add (string.view more)  out
+      );
+    programs (n - 1) most d out
+  )
+
+// Lists of a number, an address, a hash and a longer string.
+let rows : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | n d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    rows_from n d out;
+    builder.text out
+  )
+
+let rows_from :
+  u32 -> mut dice -> mut {r} builder -> () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _   -> ()
+  | n d out -> (
+    let number  := dice.octets 4   256 d;
+    let address := dice.octets 20  256 d;
+    let hash    := dice.octets 32  256 d;
+    let more    := dice.octets 100 256 d;
+    let row     := "ff04${number}14${address}20${hash}64${more}fe";
+    builder.add (string.view row) out;
+    rows_from (n - 1) d out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let lines := rows 10 d;
+    let steps := "ff${lines}";
+    let data  := harness.octets (string.view steps);
+    let whole := made (vec.view data);
+    harness.add "rlp.encode" 10 steps out;
+    harness.add "rlp.decode" 10 (harness.digits_of (vec.view whole)) out
+  )

@@ -38,5 +38,9 @@ let {pub} compare := package (
     binary (name := "natord", deps := [core, dice, harness, external (package := "natord", name := "natord")]),
     binary (name := "cesu8", deps := [core, dice, harness, external (package := "cesu8", name := "cesu8")]),
     binary (name := "salsa20", deps := [core, dice, harness, external (package := "salsa20", name := "salsa20")]),
+    binary (name := "unsigned_varint", deps := [core, dice, harness, external (package := "unsigned_varint", name := "unsigned_varint")]),
+    binary (name := "unescaper", deps := [core, dice, harness, external (package := "unescaper", name := "unescaper")]),
+    binary (name := "crc", deps := [core, dice, harness, external (package := "crc", name := "crc")]),
+    binary (name := "rlp", deps := [core, dice, harness, external (package := "rlp", name := "rlp")]),
   ],
 )

@@ -63,6 +63,64 @@ fn bech32_text<C: bech32::Checksum>(prefix: &str, data: &[u8]) -> Option<String>
     bech32::encode::<C>(prefix, black_box(data)).ok()
 }
 
+/// The numbers in groups of eight bytes, the lowest byte first. The last may be shorter.
+fn u64s(data: &[u8]) -> Vec<u64> {
+    data.chunks(8).map(|row| row.iter().rev().fold(0, |n, &b| n << 8 | u64::from(b))).collect()
+}
+
+/// The steps are those of `made` in `compare/rlp.lyr`.
+fn rlp_made(steps: &[u8]) -> Vec<u8> {
+    let mut out = rlp::RlpStream::new();
+    let mut open = 0;
+    let mut at = 0;
+    while at < steps.len() {
+        let step = steps[at];
+        at += 1;
+        match step {
+            255 => {
+                out.begin_unbounded_list();
+                open += 1;
+            }
+            254 if open > 0 => {
+                out.finalize_unbounded_list();
+                open -= 1;
+            }
+            254 => {}
+            size => {
+                let end = steps.len().min(at + usize::from(size));
+                out.append(&&steps[at..end]);
+                at = end;
+            }
+        }
+    }
+    for _ in 0..open {
+        out.finalize_unbounded_list();
+    }
+    out.out().to_vec()
+}
+
+/// The iterator of the crate stops at a broken item, so the sizes have to add up.
+fn rlp_flat(item: &rlp::Rlp, out: &mut Vec<u8>) -> Result<(), rlp::DecoderError> {
+    if item.is_list() {
+        let mut left = item.payload_info()?.value_len;
+        out.push(b'[');
+        for one in item.iter() {
+            left -= one.as_raw().len();
+            rlp_flat(&one, out)?;
+        }
+        if left > 0 {
+            return Err(rlp::DecoderError::RlpIsTooShort);
+        }
+        out.push(b']');
+    } else {
+        out.push(b'"');
+        item.decoder().decode_value(|_| Ok(()))?;
+        out.extend_from_slice(item.data()?);
+        out.push(b'"');
+    }
+    Ok(())
+}
+
 fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
     let pair = || input.split_once('\n').ok_or("expected two lines".to_string());
     Ok(match op {
@@ -308,6 +366,101 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             || Ulid::from_string(black_box(input)),
             |id| id.map_or("malformed".into(), |id| format!("{} {}", (id.0 >> 64) as u64, id.0 as u64)),
         ),
+        op if op.starts_with("crc.") => {
+            use crc::Table;
+            let data = unhex(input)?;
+            macro_rules! sum {
+                ($size:ty, $name:ident) => {{
+                    let kind = crc::Crc::<$size, Table<16>>::new(&crc::$name);
+                    timed(runs, || black_box(&kind).checksum(black_box(&data)), |sum| sum.to_string())
+                }};
+            }
+            match &op[4..] {
+                "smbus_8" => sum!(u8, CRC_8_SMBUS),
+                "maxim_dow_8" => sum!(u8, CRC_8_MAXIM_DOW),
+                "umts_12" => sum!(u16, CRC_12_UMTS),
+                "arc_16" => sum!(u16, CRC_16_ARC),
+                "modbus_16" => sum!(u16, CRC_16_MODBUS),
+                "ibm_sdlc_16" => sum!(u16, CRC_16_IBM_SDLC),
+                "xmodem_16" => sum!(u16, CRC_16_XMODEM),
+                "openpgp_24" => sum!(u32, CRC_24_OPENPGP),
+                "iscsi_32" => sum!(u32, CRC_32_ISCSI),
+                "bzip2_32" => sum!(u32, CRC_32_BZIP2),
+                "iso_hdlc_32" => sum!(u32, CRC_32_ISO_HDLC),
+                _ => return Err(format!("unknown operation {op}")),
+            }
+        }
+        "unescaper.unescape" => {
+            timed(runs, || unescaper::unescape(black_box(input)).ok(), |text| {
+                text.map_or("malformed".into(), |t| format!(":{t}"))
+            })
+        }
+        "unsigned_varint.encode" => {
+            let numbers = u64s(&unhex(input)?);
+            let encoded = || {
+                let mut out = Vec::new();
+                let mut buffer = unsigned_varint::encode::u64_buffer();
+                for &n in black_box(&numbers) {
+                    out.extend_from_slice(unsigned_varint::encode::u64(n, &mut buffer));
+                }
+                out
+            };
+            timed(runs, encoded, hex)
+        }
+        "unsigned_varint.decode_u32" => {
+            let data = unhex(input)?;
+            timed(runs, || unsigned_varint::decode::u32(black_box(&data)).ok(), |all| {
+                all.map_or(0, |(n, rest)| u64::from(n) * 16 + (data.len() - rest.len()) as u64)
+                    .to_string()
+            })
+        }
+        "unsigned_varint.decode_u64" => {
+            let data = unhex(input)?;
+            timed(runs, || unsigned_varint::decode::u64(black_box(&data)).ok(), |all| {
+                all.map_or(0, |(n, rest)| n.rotate_left(4) ^ (data.len() - rest.len()) as u64)
+                    .to_string()
+            })
+        }
+        "unsigned_varint.decode_all" => {
+            let data = unhex(input)?;
+            let summed = || {
+                let mut rest = black_box(&data[..]);
+                let mut sum = 0u64;
+                while !rest.is_empty() {
+                    let Ok((n, more)) = unsigned_varint::decode::u64(rest) else { return 0 };
+                    sum = sum.rotate_left(5) ^ n;
+                    rest = more;
+                }
+                sum
+            };
+            timed(runs, summed, |sum| sum.to_string())
+        }
+        "rlp.encode" => {
+            let steps = unhex(input)?;
+            timed(runs, || rlp_made(black_box(&steps)), hex)
+        }
+        "rlp.encode_number" => {
+            let n = *u64s(&unhex(input)?).first().unwrap_or(&0);
+            timed(runs, || rlp::encode(&black_box(n)), hex)
+        }
+        "rlp.decode" => {
+            let data = unhex(input)?;
+            let flat = || {
+                let mut out = Vec::new();
+                let data = black_box(&data[..]);
+                // The iterator of the crate runs into the bytes behind a list.
+                let size = rlp::PayloadInfo::from(data)?.total();
+                let item = data.get(..size).ok_or(rlp::DecoderError::RlpIsTooShort)?;
+                rlp_flat(&rlp::Rlp::new(item), &mut out).map(|()| out)
+            };
+            timed(runs, flat, |out| out.map_or("malformed".into(), hex))
+        }
+        "rlp.decode_number" => {
+            let data = unhex(input)?;
+            timed(runs, || rlp::Rlp::new(black_box(&data)).as_val::<u64>(), |n| {
+                n.unwrap_or(1000000).to_string()
+            })
+        }
         _ => return Err(format!("unknown operation {op}")),
     })
 }

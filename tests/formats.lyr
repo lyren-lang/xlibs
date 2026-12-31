@@ -1,0 +1,110 @@
+// Published values and edges of crc, rlp, unescaper and unsigned_varint.
+let env.core.(
+  array.(slice),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), testing.(expect, it, suite), vec)
+let env.deps.(crc, rlp, unescaper, unsigned_varint)
+
+let main :=
+  | () -> with suite
+    with it "crc"
+      // The check values of the catalogue.
+      expect (check crc.smbus_8)     "244"
+      expect (check crc.maxim_dow_8) "161"
+      expect (check crc.umts_12)     "3503"
+      expect (check crc.arc_16)      "47933"
+      expect (check crc.modbus_16)   "19255"
+      expect (check crc.ibm_sdlc_16) "36974"
+      expect (check crc.xmodem_16)   "12739"
+      expect (check crc.openpgp_24)  "2215682"
+      expect (check crc.iso_hdlc_32) "3421780262"
+      expect (check crc.iscsi_32)    "3808858755"
+      expect (check crc.bzip2_32)    "4236843288"
+    with it "rlp"
+      // The list of cat and dog, the number 1024 and an empty list, out of the Ethereum wiki.
+      expect (animals ()) "c88363617483646f67820400c0"
+      expect (first_of "83646f67") "646f67"
+      expect (first_of "8105")     "malformed"
+      expect (first_of "b800")     "malformed"
+      expect (first_of "83646f")   "malformed"
+    with it "unescaper"
+      expect (plain "\\u{1f600} \\x41\\102\\n") "\u{1f600} AB\n"
+      expect (plain "\\q")         "malformed"
+      expect (plain "\\ud800")     "malformed"
+      expect (plain "\\u{110000}") "malformed"
+    with it "unsigned_varint"
+      expect (written 300) "ac02"
+      expect (written 18446744073709551615) "ffffffffffffffffff01"
+      expect (read_back "ac02ff") "300 2"
+      expect (read_back "8000")   "malformed"
+      expect (read_back "ff")     "malformed"
+
+let check : crc.algorithm -> string / alloc, fail oom, state :=
+  | kind -> (
+    let kind := crc.prepared kind;
+    let sum  := crc.checksum kind (str.bytes "123456789");
+    "${sum}"
+  )
+
+let animals : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let out  := mut (vec.empty ());
+    let from := rlp.open out;
+    rlp.add (str.bytes "cat") out;
+    rlp.add (str.bytes "dog") out;
+    rlp.close from out;
+    rlp.add_number 1024 out;
+    let from := rlp.open out;
+    rlp.close from out;
+    hex.encode lower (vec.view out)
+  )
+
+let first_of : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let _    := with attempt hex.problem
+      hex.into data digits;
+    let done := with attempt rlp.malformed
+      rlp.read 0 (vec.len data) (vec.view data);
+    match done with
+      | ok one -> hex.encode lower (part one.from one.end (vec.view data))
+      | err _  -> "malformed"
+  )
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let plain : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt unescaper.malformed
+      unescaper.unescape text;
+    match done with
+      | ok made -> made
+      | err _   -> "malformed"
+  )
+
+let written : u64 -> string / alloc, fail oom, state :=
+  | n -> (
+    let out := mut (vec.empty ());
+    unsigned_varint.write n out;
+    hex.encode lower (vec.view out)
+  )
+
+let read_back : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let _    := with attempt hex.problem
+      hex.into data digits;
+    let done := with attempt unsigned_varint.malformed
+      unsigned_varint.read_u64 0 (vec.view data);
+    match done with
+      | ok (n, next) -> "${n} ${next}"
+      | err _        -> "malformed"
+  )

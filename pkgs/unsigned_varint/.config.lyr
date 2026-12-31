@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} unsigned_varint := package (targets := [lib (name := "unsigned_varint")],)

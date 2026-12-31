@@ -1,0 +1,109 @@
+// Numbers in groups of 7 bits, the lowest first, a port of the crate unsigned-varint 0.8.0.
+let env.core.(
+  arith.(div),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.u64, vec)
+
+// The number stops too early, does not fit or has a zero group at its end.
+let {pub} malformed := new ()
+
+// Put a number behind the bytes of a vec.
+let {pub} write : u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out when n < 128 -> push (u8 n) out
+  | n out -> (
+    let size := div (70 - u64.leading_zeros n) 7;
+    let row  := mut (stack.array u8 16);
+    row[0] := u8 (n & 127 | 128);
+    row[1] := u8 (n >> 7 & 127 | 128);
+    row[2] := u8 (n >> 14 & 127 | 128);
+    row[3] := u8 (n >> 21 & 127 | 128);
+    row[4] := u8 (n >> 28 & 127 | 128);
+    row[5] := u8 (n >> 35 & 127 | 128);
+    row[6] := u8 (n >> 42 & 127 | 128);
+    row[7] := u8 (n >> 49 & 127 | 128);
+    row[8] := u8 (n >> 56 & 127 | 128);
+    row[9] := u8 (n >> 63 & 127 | 128);
+    match 0 < size ∧ size ≤ 10 with
+      | true  -> (
+        row[size - 1] := row[size - 1] & 127;
+        append row[0..size] out
+      )
+      | false -> ()
+  )
+
+// The number that starts at a place, and the place behind it. As in the crate, bits
+// above the highest one fall away in the last group.
+let {pub} read_u64 : u32 -> bytes -> (u64, u32) / fail malformed :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let word := u64 low | (u64 high << 32);
+    // A branch for each size lets the processor go on to the next number before it has
+    // this one, which a count of the zeros in front would not.
+    match 0 with
+      | _ when word & 0x80 = 0             -> (word & 127, at + 1)
+      | _ when word & 0x8000 = 0           -> whole 1 (word & 0x7fff)         (at + 2)
+      | _ when word & 0x800000 = 0         -> whole 2 (word & 0x7fffff)       (at + 3)
+      | _ when word & 0x80000000 = 0       -> whole 3 (word & 0x7fffffff)     (at + 4)
+      | _ when word & 0x8000000000 = 0     -> whole 4 (word & 0x7fffffffff)   (at + 5)
+      | _ when word & 0x800000000000 = 0   -> whole 5 (word & 0x7fffffffffff) (at + 6)
+      | _ when word & 0x80000000000000 = 0 -> whole 6 (word & 0x7fffffffffffff) (at + 7)
+      | _ when word & 0x8000000000000000 = 0 ->
+        whole 7 (word & 0x7fffffffffffffff) (at + 8)
+      | _                                    -> rest 2 56 (joined word) (at + 8) data
+  )
+  | at data -> rest 10 0 0 at data
+
+// A group of zeros at the end is refused.
+let whole : u32 -> u64 -> u32 -> (u64, u32) / fail malformed :=
+  | more word next -> match word >> (8 * more & 63) with
+    | 0 -> fail (malformed ())
+    | _ -> (joined word, next)
+
+// Bring the groups of 7 bits together, first two by two.
+let joined : u64 -> u64 :=
+  | x -> (
+    let x := (x & 0x007f007f007f007f) | ((x & 0x7f007f007f007f00) >> 1);
+    let x := (x & 0x00003fff00003fff) | ((x & 0x3fff00003fff0000) >> 2);
+    (x & 0x0fffffff) | ((x >> 4) & 0x00fffffff0000000)
+  )
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let {pub} read_u32 : u32 -> bytes -> (u32, u32) / fail malformed :=
+  | at data when at < slice.len data ∧ data[at] < 128 -> (u32 data[at], at + 1)
+  | at data -> (
+    let (n, next) := rest 5 0 0 at data;
+    (u32 (n & 0xffffffff), next)
+  )
+
+let rest : u32 -> u32 -> u64 -> u32 -> bytes -> (u64, u32) / fail malformed :=
+  | left shift n at data when 0 < left ∧ at < slice.len data -> (
+    let group := u64 data[at];
+    let n     := n | ((group & 127) << (shift & 63));
+    match 0 with
+      | _ when 127 < group             -> rest (left - 1) (shift + 7) n (at + 1) data
+      | _ when 0 < group ∨ (shift = 0) -> (n, at + 1)
+      | _                              -> fail (malformed ())
+  )
+  | _ _ _ _ _ -> fail (malformed ())
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

@@ -1,0 +1,90 @@
+// The operations and cases of unescaper.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  unescaper, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "unescape" runs input -> harness.maybe_text runs (| (_ : u32) -> made input)
+  | name runs _           -> harness.wrong runs "unknown operation ${name}"
+
+let made : str -> option string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt unescaper.malformed
+      unescaper.unescape input;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out when i < 300 -> (
+    let picks := dice.text "0123456789abcdefghijklmnopqrstuvw" 6 d;
+    let room  := arena 4294967295;
+    let text  := mut (builder.empty_in room);
+    pieces 0 (str.bytes (string.view picks)) text;
+    harness.add "unescaper.unescape" i (builder.text text) out
+  )
+  | i d out ->
+    harness.add "unescaper.unescape" i (dice.text "\\\\\\ux{}+0127dFé" 12 d) out
+
+let pieces : u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i picks out when i < slice.len picks -> (
+    builder.add (piece (u32 picks[i])) out;
+    pieces (i + 1) picks out
+  )
+  | _ _ _ -> ()
+
+let piece : u32 -> str :=
+  | 48  -> "\\n"
+  | 49  -> "\\b"
+  | 50  -> "\\f"
+  | 51  -> "\\r"
+  | 52  -> "\\t"
+  | 53  -> "\\v"
+  | 54  -> "\\'"
+  | 55  -> "\\\""
+  | 56  -> "\\\\"
+  | 57  -> "\\/"
+  | 97  -> "\\u65e5"
+  | 98  -> "\\u{1f600}"
+  | 99  -> "\\u{0000000041}"
+  | 100 -> "\\u{+41}"
+  | 101 -> "\\x+5"
+  | 102 -> "\\xe9"
+  | 103 -> "\\x41"
+  | 104 -> "\\377"
+  | 105 -> "\\477"
+  | 106 -> "\\0"
+  | 107 -> "\\18"
+  | 108 -> "\\7x"
+  | 109 -> "\\u{10ffff}"
+  | 110 -> "\\u07ff"
+  | 111 -> "\\uffff"
+  | 112 -> "a long run of plain text without anything"
+  | _   -> "é日😀 plain"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "unescaper.unescape/plain" 200 (
+      dice.exactly "abcdefgh ijklmnop" 200 d
+    ) out;
+    harness.add "unescaper.unescape/escapes" 200 (
+      "say \\\"hello\\\" to \\u{1f600} and\\n\\tthe \\x41\\u65e5 of C:\\\\path\\\\file, then \\101 and more\\r\\n"
+    ) out
+  )

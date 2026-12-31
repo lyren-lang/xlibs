@@ -1,0 +1,245 @@
+// Checksums by polynomial division, a port of the crate crc 3.4.0 for up to 32 bits.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+let env.std.num.u32
+
+// The parameters as the catalogue of Greg Cook has them, for 1 to 32 bits.
+let {pub} algorithm := (
+  width  : u32,
+  poly   : u32,
+  init   : u32,
+  refin  : bool,
+  refout : bool,
+  xorout : u32
+)
+
+let {pub} smbus_8 : algorithm := algorithm (
+  width  := 8,
+  poly   := 0x07,
+  init   := 0,
+  refin  := false,
+  refout := false,
+  xorout := 0
+)
+
+let {pub} maxim_dow_8 : algorithm := algorithm (
+  width  := 8,
+  poly   := 0x31,
+  init   := 0,
+  refin  := true,
+  refout := true,
+  xorout := 0
+)
+
+let {pub} umts_12 : algorithm := algorithm (
+  width  := 12,
+  poly   := 0x80f,
+  init   := 0,
+  refin  := false,
+  refout := true,
+  xorout := 0
+)
+
+let {pub} arc_16 : algorithm := algorithm (
+  width  := 16,
+  poly   := 0x8005,
+  init   := 0,
+  refin  := true,
+  refout := true,
+  xorout := 0
+)
+
+let {pub} modbus_16 : algorithm := algorithm (
+  width  := 16,
+  poly   := 0x8005,
+  init   := 0xffff,
+  refin  := true,
+  refout := true,
+  xorout := 0
+)
+
+let {pub} ibm_sdlc_16 : algorithm := algorithm (
+  width  := 16,
+  poly   := 0x1021,
+  init   := 0xffff,
+  refin  := true,
+  refout := true,
+  xorout := 0xffff
+)
+
+let {pub} xmodem_16 : algorithm := algorithm (
+  width  := 16,
+  poly   := 0x1021,
+  init   := 0,
+  refin  := false,
+  refout := false,
+  xorout := 0
+)
+
+let {pub} openpgp_24 : algorithm := algorithm (
+  width  := 24,
+  poly   := 0x864cfb,
+  init   := 0xb704ce,
+  refin  := false,
+  refout := false,
+  xorout := 0
+)
+
+let {pub} iso_hdlc_32 : algorithm := algorithm (
+  width  := 32,
+  poly   := 0x04c11db7,
+  init   := 0xffffffff,
+  refin  := true,
+  refout := true,
+  xorout := 0xffffffff
+)
+
+let {pub} iscsi_32 : algorithm := algorithm (
+  width  := 32,
+  poly   := 0x1edc6f41,
+  init   := 0xffffffff,
+  refin  := true,
+  refout := true,
+  xorout := 0xffffffff
+)
+
+let {pub} bzip2_32 : algorithm := algorithm (
+  width  := 32,
+  poly   := 0x04c11db7,
+  init   := 0xffffffff,
+  refin  := false,
+  refout := false,
+  xorout := 0xffffffff
+)
+
+// An algorithm with its 16 tables of 256 numbers. For an algorithm that starts with the
+// highest bit, the register and the tables stand with their bytes turned round, so that
+// one loop does for both kinds.
+let {pub} crc := (
+  algorithm : algorithm,
+  one       : array u32 1024,
+  two       : array u32 1024,
+  three     : array u32 1024,
+  four      : array u32 1024
+)
+
+let {pub} prepared : algorithm -> crc :=
+  | algorithm -> (
+    let one   := mut (stack.array u32 1024);
+    let two   := mut (stack.array u32 1024);
+    let three := mut (stack.array u32 1024);
+    let four  := mut (stack.array u32 1024);
+    first 256 0 algorithm one[0..1024];
+    let base := one;
+    others 768 0 base one[0..1024];
+    behind 256 0 base one two[0..1024];
+    others 768 0 base two[0..1024];
+    behind 256 0 base two three[0..1024];
+    others 768 0 base three[0..1024];
+    behind 256 0 base three four[0..1024];
+    others 768 0 base four[0..1024];
+    crc (algorithm := algorithm, one := one, two := two, three := three, four := four)
+  )
+
+let first : u32 -> u32 -> algorithm -> mut {r} (slice u32 1024) -> () / state r :=
+  | left i algorithm tables when 0 < left ∧ i < 1024 -> (
+    let poly := algorithm.poly << ((32 - algorithm.width) & 31);
+    tables[i] := match algorithm.refin with
+      | true  -> low_bits 8 (u32.reverse_bits poly) i
+      | false -> u32.reverse_bytes (high_bits 8 poly (i << 24));
+    first (left - 1) (i + 1) algorithm tables
+  )
+  | _ _ _ _ -> ()
+
+let low_bits : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ x       -> x
+  | left poly x -> low_bits (left - 1) poly ((x >> 1) ^ ((x & 1) * poly))
+
+let high_bits : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ x       -> x
+  | left poly x -> high_bits (left - 1) poly ((x << 1) ^ ((x >> 31) * poly))
+
+// Each number goes on from the one of the table in front with a zero byte.
+let others :
+  u32 -> u32 -> ref (array u32 1024) -> mut {r} (slice u32 1024) -> () / state r :=
+  | left i base tables when 0 < left ∧ i < 768 -> (
+    let x := tables[i];
+    tables[i + 256] := (x >> 8) ^ base[x & 255];
+    others (left - 1) (i + 1) base tables
+  )
+  | _ _ _ _ -> ()
+
+// The first table of four out of the last one of the four in front.
+let behind :
+  u32 -> u32 -> ref (array u32 1024) -> ref (array u32 1024) ->
+    mut {r} (slice u32 1024) -> () / state r :=
+  | left i base front tables when 0 < left ∧ i < 256 -> (
+    let x := front[768 + i];
+    tables[i] := (x >> 8) ^ base[x & 255];
+    behind (left - 1) (i + 1) base front tables
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} checksum : ref crc -> bytes -> u32 :=
+  | crc data -> (
+    let algorithm := crc.algorithm;
+    let spare     := (32 - algorithm.width) & 31;
+    let sum       := match algorithm.refin with
+      | true  -> u32.reverse_bits algorithm.init >> spare
+      | false -> u32.reverse_bytes (algorithm.init << spare);
+    let sum := blocks (slice.len data) 0 sum crc data;
+    let sum := match algorithm.refin with
+      | true  -> sum
+      | false -> u32.reverse_bytes sum;
+    let sum := match (algorithm.refin, algorithm.refout) with
+      | (true, true)   -> sum
+      | (false, false) -> sum >> spare
+      | (true,  false) -> u32.reverse_bits sum >> spare
+      | (false, true)  -> u32.reverse_bits sum;
+    sum ^ algorithm.xorout
+  )
+
+let blocks : u32 -> u32 -> u32 -> ref crc -> bytes -> u32 :=
+  | left at sum all data
+    when 0 < left ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+      let a := four data[at] data[at + 1] data[at + 2] data[at + 3] ^ sum;
+      let b := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+      let c := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let d := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let b := all.three[768 + (b & 255)]
+        ^ all.three[512 + (b >> 8 & 255)]
+        ^ all.three[256 + (b >> 16 & 255)]
+        ^ all.three[b >> 24];
+      let c := all.two[768 + (c & 255)]
+        ^ all.two[512 + (c >> 8 & 255)]
+        ^ all.two[256 + (c >> 16 & 255)]
+        ^ all.two[c >> 24];
+      let d := all.one[768 + (d & 255)]
+        ^ all.one[512 + (d >> 8 & 255)]
+        ^ all.one[256 + (d >> 16 & 255)]
+        ^ all.one[d >> 24];
+      // The next step waits for these four only, so the others are added up before.
+      let rest := b ^ c ^ d;
+      let sum  := (all.four[768 + (a & 255)] ^ all.four[512 + (a >> 8 & 255)])
+        ^ (all.four[256 + (a >> 16 & 255)] ^ (all.four[a >> 24] ^ rest));
+      blocks (left - 1) (at + 16) sum all data
+    )
+  | left at sum all data when 0 < left ∧ at < slice.len data ->
+    blocks (left - 1) (at + 1) (
+      (sum >> 8) ^ all.one[(sum ^ u32 data[at]) & 255]
+    ) all data
+  | _ _ sum _ _ -> sum
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

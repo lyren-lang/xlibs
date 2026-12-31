@@ -1,0 +1,216 @@
+// Texts with escapes behind a backslash, a port of the function unescape of the crate
+// unescaper 0.2.0.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// An escape stops too early, is unknown or stands for no character.
+let {pub} malformed := new ()
+
+let {pub} unescape : str -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    let at   := slash 0 data;
+    match at < slice.len data with
+      | false -> "${text}"
+      | true  -> (
+        let out := mut (vec.empty ());
+        room (slice.len data) out;
+        escapes 0 at data out;
+        match str.from_utf8 (vec.view out) with
+          | ok made -> "${made}"
+          | err _   -> fail (malformed ())
+      )
+  )
+
+// The bytes from from on are not written yet, and at has a backslash or the end.
+let escapes :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | from at data out -> (
+    append (part from at data) out;
+    match at < slice.len data with
+      | false -> ()
+      | true  -> (
+        let next := escape (at + 1) data out;
+        escapes next (slash next data) data out
+      )
+  )
+
+// Write what the escape stands for whose letter is at a place, and answer the place
+// behind it.
+let escape :
+  u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail malformed, state r, diverge :=
+  | at data out -> (
+    let one := match byte at data with
+      | 98  -> 8
+      | 102 -> 12
+      | 110 -> 10
+      | 114 -> 13
+      | 116 -> 9
+      | 118 -> 11
+      | 39  -> 39
+      | 34  -> 34
+      | 92  -> 92
+      | 47  -> 47
+      | _   -> 0;
+    match one with
+      | 0 -> number at data out
+      | _ -> (
+        push (u8 (one & 255)) out;
+        at + 1
+      )
+  )
+
+let number :
+  u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail malformed, state r, diverge :=
+  | at data out -> match (byte at data, byte (at + 1) data) with
+    | (117, 123) -> (
+      let end := closing (at + 2) data;
+      character (hex (at + 2) end data) out;
+      end + 1
+    )
+    | (117, _)   -> (
+      character (hex (at + 1) (at + 5) data) out;
+      at + 5
+    )
+    | (120, _)   -> (
+      character (hex (at + 1) (at + 3) data) out;
+      at + 3
+    )
+    | (first, second) when first - 48 < 8 -> (
+      let more := first - 48 < 4;
+      let one  := first - 48;
+      match second - 48 < 8 with
+        | false -> (
+          character one out;
+          at + 1
+        )
+        | true  -> (
+          let two   := one * 8 + (second - 48);
+          let third := byte (at + 2) data;
+          match more ∧ third - 48 < 8 with
+            | true  -> (
+              character (two * 8 + (third - 48)) out;
+              at + 3
+            )
+            | false -> (
+              character two out;
+              at + 2
+            )
+        )
+    )
+    | _                                   -> fail (malformed ())
+
+// The number of the digits between two places. As for the numbers of Rust, a plus may
+// stand in front.
+let hex : u32 -> u32 -> bytes -> u32 / fail malformed :=
+  | from end data -> match (byte from data, from + 1 < end) with
+    | (43, true) -> digits 0 (from + 1) end data
+    | _          -> digits 0 from end data
+
+let digits : u32 -> u32 -> u32 -> bytes -> u32 / fail malformed :=
+  | n at end data when at < end ∧ at < slice.len data -> (
+    let digit := digit_of (u32 data[at]);
+    let n     := (n & 0xffffff) * 16 + digit;
+    match digit < 16 ∧ n < 0x110000 with
+      | false -> fail (malformed ())
+      | true  -> match at + 1 < end with
+        | true  -> digits n (at + 1) end data
+        | false -> n
+  )
+  | _ _ _ _ -> fail (malformed ())
+
+let digit_of : u32 -> u32 :=
+  | c when c - 48 < 10       -> c - 48
+  | c when (c | 32) - 97 < 6 -> (c | 32) - 87
+  | _                        -> 16
+
+let character :
+  u32 -> mut {r} (vec u8) -> () / alloc, fail oom, fail malformed, state r :=
+  | code out when code < 128   -> push (u8 code) out
+  | code out when code < 2048  -> (
+    let first := code >> 6 & 31;
+    push (u8 (192 | first)) out;
+    push (last code) out
+  )
+  | code out when code < 65536 -> (
+    match code >> 11 with
+      | 27 -> fail (malformed ())
+      | _  -> ();
+    let first := code >> 12 & 15;
+    push (u8 (224 | first)) out;
+    push (last (code >> 6)) out;
+    push (last code) out
+  )
+  | code out -> (
+    let first := code >> 18 & 7;
+    push (u8 (240 | first)) out;
+    push (last (code >> 12)) out;
+    push (last (code >> 6))  out;
+    push (last code) out
+  )
+
+let last : u32 -> u8 :=
+  | code -> u8 (128 | (code & 63))
+
+// The place of the next backslash, or the length.
+let slash : u32 -> bytes -> u32 / diverge :=
+  | at data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let hits := simd.eq (simd.load data[at..at + 16]) (simd.splat 16 (u8 92));
+    match simd.any hits with
+      | false -> slash (at + 16) data
+      | true  -> near 16 at 92 data
+  )
+  | at data -> near 16 at 92 data
+
+let near : u32 -> u32 -> u8 -> bytes -> u32 :=
+  | left at c data when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | x when x = c -> at
+      | _            -> near (left - 1) (at + 1) c data
+  )
+  | _ at _ _ -> at
+
+let closing : u32 -> bytes -> u32 / fail malformed, diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 125 -> at
+      | _   -> closing (at + 1) data
+  )
+  | _ _ -> fail (malformed ())
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
