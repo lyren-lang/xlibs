@@ -16,10 +16,11 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [cityhash](pkgs/cityhash) | [cityhash-rs](https://crates.io/crates/cityhash-rs) 1.0.1 | CityHash with 128 bits in the versions 1.0.2, 1.0.3 and 1.1.0 | 0.85 to 0.91 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 1.21 to 1.97 |
+| [data_url](pkgs/data_url) | [data-url](https://crates.io/crates/data-url) 0.3.2 | the type and the bytes of `data:` URLs, by the rules of browsers | 1.03 to 4.41 |
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
-| [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.84 to 3.36 |
+| [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.90 to 3.24 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
-| [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.94 to 1.67 |
+| [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |

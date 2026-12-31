@@ -1,0 +1,192 @@
+// The operations and cases of data_url.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  data_url, oracle.dice, oracle.harness,
+  data_url.(problem),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "mime_type" runs input -> harness.texts       runs (| (_ : u32) -> mime_type input)
+  | "decode" runs input    -> harness.maybe_bytes runs (| (_ : u32) -> decoded   input)
+  | "fragment" runs input  -> harness.texts       runs (| (_ : u32) -> fragment  input)
+  | name runs _            -> harness.wrong runs "unknown operation data_url.${name}"
+
+let mime_type : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt problem
+      data_url.parse text;
+    match done with
+      | ok url -> data_url.mime_type url
+      | err data_url.not_a_data_url -> "not a data URL"
+      | err data_url.no_comma       -> "no comma"
+  )
+
+let decoded : str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt problem
+      data_url.parse text;
+    match done with
+      | err _  -> none
+      | ok url -> (
+        let body := with attempt data_url.invalid_base64
+          data_url.decode url;
+        match body with
+          | ok bytes -> some bytes
+          | err _    -> none
+      )
+  )
+
+let fragment : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt problem
+      data_url.parse text;
+    match (done, decoded text) with
+      | (ok url, some _) -> named (data_url.fragment url)
+      | _                -> "malformed"
+  )
+
+let named : option string -> string / alloc, fail oom :=
+  | some found -> "some ${found}"
+  | none       -> "none"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let start := match dice.below 14 d with
+      | 0 -> " \t data:"
+      | 1 -> "dA\tt\na\r:"
+      | 2 -> "DATA:"
+      | 3 -> "date:"
+      | 4 -> "\u{1}data:"
+      | 5 -> "dat"
+      | 6 -> "data;"
+      | _ -> "data:";
+    let kind  := header d;
+    let sixes := match dice.below 14 d with
+      | 0             -> "; BASE64"
+      | 1             -> "; ba\tse6\n4 "
+      | 2             -> " base64"
+      | 3             -> ";base64,"
+      | 4             -> "x;base64"
+      | 5             -> ";base 64"
+      | n when n < 11 -> ";base64"
+      | _             -> "";
+    let body := body_of d;
+    let last := match dice.below 5 d with
+      | 0 -> dice.text "#ab<> \"`é\t%" 9 d
+      | _ -> dice.text " \t" 2 d;
+    let text := "${start}${kind}${sixes},${body}${last}";
+    harness.add "data_url.mime_type" i "${text}" out;
+    harness.add "data_url.fragment"  i "${text}" out;
+    harness.add "data_url.decode"    i text      out
+  )
+
+let header : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 8 d with
+    | 0 -> dice.text "aB/;=\"\\ ?<é\t,#" 14 d
+    | 1 -> ""
+    | 2 -> (
+      let more := parameters d;
+      "text/HTML ${more}"
+    )
+    | 3 -> parameters d
+    | 4 -> "image/svg+xml"
+    | _ -> (
+      let more := parameters d;
+      let gap  := dice.text " a" 1 d;
+      "Text/plain${gap}${more}"
+    )
+
+let parameters : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let one := parameter d;
+    let two := parameter d;
+    match dice.below 4 d with
+      | 0 -> one
+      | 1 -> "${one}${two}"
+      | _ -> (
+        let three := parameter d;
+        "${one}${two}${three}"
+      )
+  )
+
+let parameter : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let name := match dice.below 5 d with
+      | 0 -> "charset"
+      | 1 -> "Charset"
+      | 2 -> "a"
+      | 3 -> " A "
+      | _ -> "b\"";
+    match dice.below 7 d with
+      | 0 -> ";${name}"
+      | 1 -> ";${name}="
+      | 2 -> ";${name}=utf-8 "
+      | 3 -> (
+        let value := dice.text "a/(\" \\?" 5 d;
+        ";${name}=${value}"
+      )
+      | _ -> (
+        let value := dice.text "ab;\\= \"é?" 7 d;
+        let close := dice.text "\"x" 2 d;
+        ";${name}=\"${value}${close}"
+      )
+  )
+
+let letters : str := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let body_of : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 7 d with
+    | 0 -> dice.text "Hello, World%20!é%4%z" 40 d
+    | 1 -> dice.text "ab%2\t\n0fF#" 60 d
+    | 2 -> (
+      let whole := dice.exactly letters (4 * dice.below 12 d) d;
+      let last  := match dice.below 8 d with
+        | 0 -> "QQ=="
+        | 1 -> "QQ"
+        | 2 -> "QUI="
+        | 3 -> "QUI"
+        | 4 -> "QU=="
+        | 5 -> "Q"
+        | 6 -> "Q==="
+        | _ -> "=";
+      "${whole}${last}"
+    )
+    | 3 -> (
+      let a := dice.exactly letters (dice.below 9 d) d;
+      let b := dice.exactly letters (dice.below 9 d) d;
+      "${a}\n${b}%3D"
+    )
+    | 4 -> (
+      let a := dice.exactly letters (dice.below 9 d) d;
+      let b := dice.exactly letters (dice.below 9 d) d;
+      "${a} %2b${b}%0c"
+    )
+    | 5 -> dice.text "AB= \t%=" 9 d
+    | _ -> dice.exactly letters (4 * dice.below 30 d) d
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let sixes := dice.exactly letters 4096 d;
+    let text  := dice.exactly "abcdefghijklmnop qrstuvwxyz%" 4096 d;
+    let plain := dice.exactly "abcdefghijklmnop qrstuvwxyz"  4096 d;
+    harness.add "data_url.decode/base64" 4096 "data:image/png;base64,${sixes}" out;
+    harness.add "data_url.decode/marks" 4096 "data:,${text}"  out;
+    harness.add "data_url.decode/plain" 4096 "data:,${plain}" out;
+    harness.add "data_url.mime_type" 24 "data:text/plain;charset=UTF-8," out;
+    harness.add "data_url.mime_type/quoted" 27 "data:text/html;title=\"a b\";q=1," out
+  )

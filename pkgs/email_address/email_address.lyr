@@ -10,7 +10,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(num.u32, text.builder, text.builder.(builder), encoding.hex)
-let env.package.kinds
+let env.deps.letters
 
 // least_labels is how many parts between dots the domain needs. literal allows an IP address
 // in brackets as the domain, display a name in front of the address in angle brackets, and
@@ -317,20 +317,8 @@ let letter : u32 -> bytes -> bool :=
     match (c < 128, c) with
       | (true, 45) -> false
       | (true, _)  -> 0 < allowed c label_low label_high
-      | _          -> 0 < kinds_of (scalar at data)
+      | _          -> 0 < letters.kind (scalar at data)
   )
-
-let kinds_of : u32 -> u32 :=
-  | c -> (
-    let page := six_at (c >> 12) kinds.pages;
-    let row  := (page * 32 + ((c >> 7) & 31)) * 2;
-    let row  := six_at row kinds.rows_of * 64 + six_at (row + 1) kinds.rows_of;
-    let two  := six_at (row * 64 + ((c >> 1) & 63)) kinds.kinds;
-    (two >> ((c & 1) * 2)) & 3
-  )
-
-let six_at : u32 -> str -> u32 :=
-  | i table -> byte i (str.bytes table) - 48
 
 // The character of two bytes or more.
 let scalar : u32 -> bytes -> u32 :=

@@ -58,5 +58,6 @@ let {pub} compare := package (
     binary (name := "des", deps := [core, dice, harness, external (package := "des", name := "des")]),
     binary (name := "email_address", deps := [core, dice, harness, external (package := "email_address", name := "email_address")]),
     binary (name := "primal_check", deps := [core, dice, harness, external (package := "primal_check", name := "primal_check")]),
+    binary (name := "data_url", deps := [core, dice, harness, external (package := "data_url", name := "data_url")]),
   ],
 )

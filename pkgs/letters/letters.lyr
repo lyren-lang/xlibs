@@ -1,0 +1,25 @@
+// Which characters are letters or digits, as rustc has it. The ports share this table, and
+// it is no port of its own.
+let env.core.(
+  array.(slice),
+  num.(u32),
+  text.(bytes, str),
+)
+let env.package.kinds
+
+// 0 for a gap, 1 for a small letter, 2 for a capital and 3 for any other letter or digit.
+let {pub} kind : u32 -> u32 :=
+  | c -> (
+    let page := six_at (c >> 12) kinds.pages;
+    let row  := (page * 32 + ((c >> 7) & 31)) * 2;
+    let row  := six_at row kinds.rows_of * 64 + six_at (row + 1) kinds.rows_of;
+    let two  := six_at (row * 64 + ((c >> 1) & 63)) kinds.kinds;
+    (two >> ((c & 1) * 2)) & 3
+  )
+
+let six_at : u32 -> str -> u32 :=
+  | i table -> byte i (str.bytes table) - 48
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 48

@@ -1,0 +1,677 @@
+// The URLs that hold their data, a port of the crate data-url 0.3.2.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder, text.builder.(builder), vec)
+
+// header is what stands before the comma, without the base64 at its end. body is all
+// behind the comma, with the fragment.
+let {pub} data_url := (
+  header : str,
+  base64 : bool,
+  body   : str
+)
+
+let {pub} problem := (
+  | not_a_data_url
+  | no_comma
+)
+
+let {pub} invalid_base64 := new ()
+
+let {pub} parse : str -> data_url / fail problem, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    let from := front 0 (slice.len data) 32 data;
+    let from := scheme 0 from data;
+    let end  := back from (slice.len data) 32 data;
+    let at   := comma from end data;
+    let head := front from at 9 data;
+    let last := back head at 9 data;
+    let (last, base64) := suffix head last data;
+    data_url (
+      header := part head last text,
+      base64 := base64,
+      body   := part (at + 1) end text
+    )
+  )
+
+let part : u32 -> u32 -> str -> str :=
+  | from end text -> match str.slice from end text with
+    | ok part -> part
+    | err _   -> ""
+
+// Leave out the characters up to 32, or with 9 only the space, the tab and line breaks.
+let front : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | from end most data when from < end ∧ from < slice.len data -> (
+    match left_out most (u32 data[from]) with
+      | true  -> front (from + 1) end most data
+      | false -> from
+  )
+  | from _ _ _ -> from
+
+let back : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | from end most data when from < end -> (
+    match left_out most (byte (end - 1) data) with
+      | true  -> back from (end - 1) most data
+      | false -> end
+  )
+  | _ end _ _ -> end
+
+let left_out : u32 -> u32 -> bool :=
+  | 32 c -> c ≤ 32
+  | _ 32 -> true
+  | _ c  -> is_skipped c
+
+// The tabs and line breaks that a URL may have anywhere.
+let is_skipped : u32 -> bool :=
+  | 9  -> true
+  | 10 -> true
+  | 13 -> true
+  | _  -> false
+
+// The place behind "data:".
+let scheme : u32 -> u32 -> bytes -> u32 / fail problem, diverge :=
+  | 5 at _ -> at
+  | i at data when at < slice.len data -> (
+    let c := u32 data[at];
+    match (is_skipped c, stands_at i c) with
+      | (true, _) -> scheme i (at + 1) data
+      | (_, true) -> scheme (i + 1) (at + 1) data
+      | _         -> fail not_a_data_url
+  )
+  | _ _ _ -> fail not_a_data_url
+
+let stands_at : u32 -> u32 -> bool :=
+  | 4 58 -> true
+  | 4 _  -> false
+  | i c  -> match (i, c | 32) with
+    | (0, 100) -> true
+    | (1, 97)  -> true
+    | (2, 116) -> true
+    | (3, 97)  -> true
+    | _        -> false
+
+let comma : u32 -> u32 -> bytes -> u32 / fail problem :=
+  | at end data when at < end -> (
+    match byte at data with
+      | 44 -> at
+      | 35 -> fail no_comma
+      | _  -> comma (at + 1) end data
+  )
+  | _ _ _ -> fail no_comma
+
+// The place in front of ";base64", if the header ends so.
+let suffix : u32 -> u32 -> bytes -> (u32, bool) / diverge :=
+  | from end data -> match base64_back 0 from end data with
+    | 0xffffffff -> (end, false)
+    | at         -> (at, true)
+
+let base64_back : u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | i from at data when from < at -> (
+    let c := byte (at - 1) data;
+    match (is_skipped c, i, c) with
+      | (true, _, _) -> base64_back i from (at - 1) data
+      | (_, 6, 59)   -> at - 1
+      | (_, 6, 32)   -> base64_back i from (at - 1) data
+      | (_, 6, _)    -> 0xffffffff
+      | (_, 0, 52)   -> base64_back 1 from (at - 1) data
+      | (_, 0, _)    -> 0xffffffff
+      | (_, 1, 54)   -> base64_back 2 from (at - 1) data
+      | (_, 1, _)    -> 0xffffffff
+      | _ -> match (c | 32) ^ base_letter i with
+        | 0 -> base64_back (i + 1) from (at - 1) data
+        | _ -> 0xffffffff
+  )
+  | _ _ _ _ -> 0xffffffff
+
+let base_letter : u32 -> u32 :=
+  | 2 -> 101
+  | 3 -> 115
+  | 4 -> 97
+  | _ -> 98
+
+// The type of the data in its usual spelling, such as text/plain;charset=US-ASCII, which
+// is also what a header without a right type stands for.
+let {pub} mime_type : data_url -> string / alloc, fail oom, state, diverge :=
+  | url -> match is_plain 0 (str.bytes url.header) with
+    | true  -> typed url.header
+    | false -> (
+      let made := encoded url.header;
+      typed (string.view made)
+    )
+
+// Whether the header stays as it is: nothing to leave out or to write with %.
+let is_plain : u32 -> bytes -> bool :=
+  | 0 data when 0 < slice.len data ∧ (byte 0 data = 59) -> false
+  | at data when at < slice.len data -> (
+    let c := u32 data[at];
+    match (32 ≤ c ∧ c < 127, c) with
+      | (true, 63) -> false
+      | (true, _)  -> is_plain (at + 1) data
+      | _          -> false
+  )
+  | _ _ -> true
+
+let encoded : str -> string / alloc, fail oom, diverge :=
+  | header -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    match byte 0 (str.bytes header) with
+      | 59 -> builder.add "text/plain" out
+      | _  -> ();
+    encode 0 false header out;
+    builder.text out
+  )
+
+let encode :
+  u32 -> bool -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at query text out when at < str.len text -> (
+    let c       := byte at (str.bytes text);
+    let special := match c with
+      | 32 -> query
+      | 34 -> query
+      | 60 -> query
+      | 62 -> query
+      | _  -> c < 32 ∨ 126 < c;
+    match (is_skipped c, special) with
+      | (true, _) -> ()
+      | (_, true) -> percent c out
+      | _         -> builder.add (part at (at + 1) text) out;
+    let query := match c with
+      | 63 -> true
+      | _  -> query;
+    encode (at + 1) query text out
+  )
+  | _ _ _ _ -> ()
+
+let percent : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | c out -> (
+    let code := u8 (c & 255);
+    builder.add "%" out;
+    builder.add (hex.digit hex.upper (code >> 4)) out;
+    builder.add (hex.digit hex.upper code) out
+  )
+
+let fallback : str := "text/plain;charset=US-ASCII"
+
+// text is ASCII without control characters.
+let typed : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let data  := str.bytes text;
+    let from  := front 0 (slice.len data) 9 data;
+    let end   := back from (slice.len data) 9 data;
+    let slash := token from end data;
+    let more  := token (slash + 1) end data;
+    match is_type from slash more end data with
+      | false -> "${fallback}"
+      | true  -> (
+        let room := arena 4294967295;
+        let out  := mut (builder.empty_in room);
+        lower from more text out;
+        let names := mut (vec.empty ());
+        parameters (front more end 9 data + 1) end names text out;
+        builder.text out
+      )
+  )
+
+// Whether two tokens around a slash are all there is in front of a semicolon or the end.
+let is_type : u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
+  | from slash more end data
+    when from < slash ∧ slash < end ∧ (byte slash data = 47) ∧ slash + 1 < more ->
+      ends_type (front more end 9 data) end data
+  | _ _ _ _ _ -> false
+
+let ends_type : u32 -> u32 -> bytes -> bool :=
+  | at end _ when end ≤ at           -> true
+  | at _ data when byte at data = 59 -> true
+  | _ _ _ -> false
+
+// Where the characters of an HTTP token end.
+let token : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end ∧ at < slice.len data -> (
+    match is_token (u32 data[at]) with
+      | 0 -> at
+      | _ -> token (at + 1) end data
+  )
+  | at _ _ -> at
+
+let is_token : u32 -> u32 :=
+  | c when c < 64  -> u32 ((token_low  >> (c & 63)) & 1)
+  | c when c < 128 -> u32 ((token_high >> (c & 63)) & 1)
+  | _              -> 0
+
+let token_low : u64 := 0x03ff6cfa00000000
+
+let token_high : u64 := 0x57ffffffc7fffffe
+
+// Add a part with small letters.
+let lower : u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | from end text out -> match capital from end (str.bytes text) with
+    | at when at < end -> (
+      builder.add (part from at text) out;
+      let c := byte at (str.bytes text);
+      builder.add (small c) out;
+      lower_rest (end - at - 1) (at + 1) text out
+    )
+    | _                -> builder.add (part from end text) out
+
+let lower_rest :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | left at text out when 0 < left -> (
+    let c := byte at (str.bytes text);
+    match 65 ≤ c ∧ c ≤ 90 with
+      | true  -> builder.add (small c) out
+      | false -> builder.add (part at (at + 1) text) out;
+    lower_rest (left - 1) (at + 1) text out
+  )
+  | _ _ _ _ -> ()
+
+let small : u32 -> str :=
+  | c -> part (c - 65) (c - 64) "abcdefghijklmnopqrstuvwxyz"
+
+let capital : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end ∧ at < slice.len data -> (
+    match u32 data[at] - 65 < 26 with
+      | true  -> at
+      | false -> capital (at + 1) end data
+  )
+  | at _ _ -> at
+
+// Each ";name=value". names has the places of the names so far.
+let parameters :
+  u32 -> u32 -> mut {s} (vec (u32, u32)) -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | from end names text out when from < end -> (
+    let data  := str.bytes text;
+    let from  := front from end 9 data;
+    let equal := find_either from end 61 59 data;
+    match (equal < end, byte equal data, byte (equal + 1) data) with
+      | (true, 61, 34) -> (
+        let close := closing (equal + 2) end data;
+        match is_name from equal names data with
+          | false -> ()
+          | true  -> (
+            remember from equal names;
+            let at := equal + 2;
+            head_of from equal text out;
+            quoted_value at close end text out
+          );
+        parameters (find_either close end 59 59 data + 1) end names text out
+      )
+      | (true, 61, _)  -> (
+        let stop := find_either equal end 59 59 data;
+        let last := back (equal + 1) stop 9 data;
+        match (equal + 1 < last, is_name from equal names data) with
+          | (true, true) -> (
+            remember from equal names;
+            head_of from equal text out;
+            match last ≤ token (equal + 1) last data with
+              | true  -> builder.add (part (equal + 1) last text) out
+              | false -> (
+                builder.add "\"" out;
+                escaped (equal + 1) last text out;
+                builder.add "\"" out
+              )
+          )
+          | _            -> ();
+        parameters (stop + 1) end names text out
+      )
+      | _              -> parameters (equal + 1) end names text out
+  )
+  | _ _ _ _ _ -> ()
+
+let head_of : u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | from end text out -> (
+    builder.add ";" out;
+    lower from end text out;
+    builder.add "=" out
+  )
+
+let remember :
+  u32 -> u32 -> mut {s} (vec (u32, u32)) -> () / alloc, fail oom, state s :=
+  | from end names -> match vec.push (from, end) names with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let find_either : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | at end a b data when at < end ∧ at < slice.len data -> (
+    let c := u32 data[at];
+    match (c ^ a, c ^ b) with
+      | (0, _) -> at
+      | (_, 0) -> at
+      | _      -> find_either (at + 1) end a b data
+  )
+  | at _ _ _ _ -> at
+
+// The quote that ends a value, or the end.
+let closing : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at end data when at < end -> (
+    match byte at data with
+      | 34 -> at
+      | 92 -> closing (at + 2) end data
+      | _  -> closing (at + 1) end data
+  )
+  | _ end _ -> end
+
+// A name is a token that no parameter so far has. The crate makes the earlier names small
+// but not this one, so a capital makes a name new.
+let is_name :
+  u32 -> u32 -> mut {s} (vec (u32, u32)) -> bytes -> bool / state s, diverge :=
+  | from end names data when from < end ∧ end ≤ token from end data ->
+    is_new 0 from end names data
+  | _ _ _ _ -> false
+
+let is_new :
+  u32 -> u32 -> u32 -> mut {s} (vec (u32, u32)) -> bytes -> bool / state s, diverge :=
+  | i from end names data when i < vec.len names -> (
+    let (a, b) := names[i];
+    match ((end - from) ^ (b - a), same (end - from) from a data) with
+      | (0, true) -> false
+      | _         -> is_new (i + 1) from end names data
+  )
+  | _ _ _ _ _ -> true
+
+let same : u32 -> u32 -> u32 -> bytes -> bool :=
+  | left at old data when 0 < left -> (
+    let c := byte old data;
+    let c := match c - 65 < 26 with
+      | true  -> c + 32
+      | false -> c;
+    match byte at data ^ c with
+      | 0 -> same (left - 1) (at + 1) (old + 1) data
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+// The value between quotes. It goes without them where it is a token.
+let quoted_value :
+  u32 -> u32 -> u32 -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | from close end text out -> (
+    let data := str.bytes text;
+    match from < close ∧ close ≤ token from close data with
+      | true  -> builder.add (part from close text) out
+      | false -> match unescaped_token false from close data with
+        | true  -> bare from close text out
+        | false -> (
+          builder.add "\"" out;
+          quoted from close text out;
+          builder.add "\"" out
+        )
+  )
+
+// Whether the value is a token once the backslashes are gone.
+let unescaped_token : bool -> u32 -> u32 -> bytes -> bool / diverge :=
+  | some_yet at end data when at < end -> (
+    let at := match byte at data with
+      | 92 -> at + 1
+      | _  -> at;
+    match (at < end, is_token (byte at data)) with
+      | (true, 1) -> unescaped_token true (at + 1) end data
+      | _         -> false
+  )
+  | some_yet _ _ _ -> some_yet
+
+let bare :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at end text out when at < end -> (
+    let at := match byte at (str.bytes text) with
+      | 92 -> at + 1
+      | _  -> at;
+    builder.add (part at (at + 1) text) out;
+    bare (at + 1) end text out
+  )
+  | _ _ _ _ -> ()
+
+// Read a backslash with the character behind it, and write one only where it must be.
+let quoted :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at end text out when at < end -> (
+    let data := str.bytes text;
+    let at   := match (byte at data, at + 1 < end) with
+      | (92, true) -> at + 1
+      | _          -> at;
+    escaped at (at + 1) text out;
+    quoted (at + 1) end text out
+  )
+  | _ _ _ _ -> ()
+
+let escaped :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at end text out when at < end -> (
+    match byte at (str.bytes text) with
+      | 34 -> builder.add "\\" out
+      | 92 -> builder.add "\\" out
+      | _  -> ();
+    builder.add (part at (at + 1) text) out;
+    escaped (at + 1) end text out
+  )
+  | _ _ _ _ -> ()
+
+// The bytes of the body, without the fragment.
+let {pub} decode :
+  data_url -> vec u8 / alloc, fail oom, fail invalid_base64, state, diverge :=
+  | url -> (
+    let data := str.bytes url.body;
+    // The output is never longer than the input, so this makes room at once.
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let size := match url.base64 with
+      | true  -> (
+        let values := values;
+        fours 0 0 values[0..256] data out
+      )
+      | false -> plain 0 0 data out;
+    vec.truncate size out;
+    out
+  )
+
+// Copy bytes and read each %xx, up to a #. from and to are the places in both.
+let plain : u32 -> u32 -> bytes -> mut {r} (vec u8) -> u32 / state r, diverge :=
+  | from to data out
+    when 16 ≤ slice.len data
+      ∧ from ≤ slice.len data - 16
+      ∧ 16 ≤ vec.len out
+      ∧ to ≤ vec.len out - 16 -> (
+        let row := simd.load data[from..from + 16];
+        // The bytes 9 to 13 hold two that stay, but they are rare.
+        let low   := simd.lt_u (row - simd.splat 16 (u8 9)) (simd.splat 16 (u8 5));
+        let signs := simd.or (simd.eq row (simd.splat 16 (u8 35))) (
+          simd.eq row (simd.splat 16 (u8 37))
+        );
+        match simd.any (simd.or low signs) with
+          | false -> (
+            simd.store row out[to..to + 16];
+            plain (from + 16) (to + 16) data out
+          )
+          | true  -> singles 16 from to data out
+      )
+  | from to data out when from < slice.len data -> singles 16 from to data out
+  | _ to _ _ -> to
+
+let singles :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> u32 / state r, diverge :=
+  | left from to data out when 0 < left ∧ from < slice.len data ∧ to < vec.len out -> (
+    let c := u32 data[from];
+    match c with
+      | 35 -> to
+      | 37 -> (
+        let (code, from) := percented from data;
+        write to code out;
+        singles (left - 1) from (to + 1) data out
+      )
+      | _  -> match is_skipped c with
+        | true  -> singles (left - 1) (from + 1) to data out
+        | false -> (
+          write to c out;
+          singles (left - 1) (from + 1) (to + 1) data out
+        )
+  )
+  | _ from to data out when from < slice.len data -> plain from to data out
+  | _ _ to _ _ -> to
+
+// The byte that %xx stands for, or the % where no two digits follow, and the place behind.
+let percented : u32 -> bytes -> (u32, u32) :=
+  | at data -> (
+    let high := digit (byte (at + 1) data);
+    let low  := digit (byte (at + 2) data);
+    match high | low < 16 with
+      | true  -> (high * 16 + low, at + 3)
+      | false -> (37, at + 1)
+  )
+
+let digit : u32 -> u32 :=
+  | c when c - 48 < 10       -> c - 48
+  | c when (c | 32) - 97 < 6 -> (c | 32) - 87
+  | _                        -> 16
+
+// Four letters of the usual kind are three bytes. One of anything else goes on in odd.
+let fours :
+  u32 -> u32 -> slice u8 -> bytes -> mut {r} (vec u8) ->
+    u32 / fail invalid_base64, state r, diverge :=
+  | from to values data out
+    when 256 ≤ slice.len values
+      ∧ 4 ≤ slice.len data
+      ∧ from ≤ slice.len data - 4
+      ∧ 3 ≤ vec.len out
+      ∧ to ≤ vec.len out - 3 -> (
+        let a := u32 values[u32 data[from]];
+        let b := u32 values[u32 data[from + 1]];
+        let c := u32 values[u32 data[from + 2]];
+        let d := u32 values[u32 data[from + 3]];
+        match (a | b | c | d) < 128 with
+          | true  -> (
+            let whole := (a << 18) | (b << 12) | (c << 6) | d;
+            out[to] := u8 (whole >> 16 & 255);
+            out[to + 1] := u8 (whole >> 8 & 255);
+            out[to + 2] := u8 (whole & 255);
+            fours (from + 4) (to + 3) values data out
+          )
+          | false -> odd 0 0 0 from to values data out
+      )
+  | from to values data out -> odd 0 0 0 from to values data out
+
+// count letters wait in held for the rest of their four, and pads is how many = came.
+let odd :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u8 -> bytes -> mut {r} (vec u8) ->
+    u32 / fail invalid_base64, state r, diverge :=
+  | count held pads from to values data out when from < slice.len data -> (
+    let (c, next) := match byte from data with
+      | 37 -> percented from data
+      | c  -> (c, from + 1);
+    let value := value_of c values;
+    match (byte from data, value < 128, c, pads) with
+      | (35, _, _, _)   -> ended count held pads to out
+      | (_, true, _, 0) -> (
+        match count with
+          | 3 -> (
+            let whole := (held << 6) | value;
+            write to (whole >> 16) out;
+            write (to + 1) (whole >> 8) out;
+            write (to + 2) whole out;
+            fours next (to + 3) values data out
+          )
+          | _ -> odd (count + 1) ((held << 6) | value) 0 next to values data out
+      )
+      | (_, true, _, _) -> fail (invalid_base64 ())
+      | (_, _, 61, _) -> odd count held (u32.least 9 (pads + 1)) next to values data out
+      | (_, _, 32, _) -> odd count held pads next to values data out
+      | (_, _, 9, _)  -> odd count held pads next to values data out
+      | (_, _, 10, _) -> odd count held pads next to values data out
+      | (_, _, 12, _) -> odd count held pads next to values data out
+      | (_, _, 13, _) -> odd count held pads next to values data out
+      | _             -> fail (invalid_base64 ())
+  )
+  | count held pads _ to _ _ out -> ended count held pads to out
+
+let ended :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / fail invalid_base64, state r :=
+  | 0 _ 0 to _ -> to
+  | 2 held pads to out when (pads = 0) ∨ (pads = 2) -> (
+    write to (held >> 4) out;
+    to + 1
+  )
+  | 3 held pads to out when pads ≤ 1 -> (
+    write to (held >> 10) out;
+    write (to + 1) (held >> 2) out;
+    to + 2
+  )
+  | _ _ _ _ _ -> fail (invalid_base64 ())
+
+let write : u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | at n out when at < vec.len out -> (
+    out[at] := u8 (n & 255);
+  )
+  | _ _ _ -> ()
+
+let value_of : u32 -> slice u8 -> u32 :=
+  | c values when c < slice.len values -> u32 values[c]
+  | _ _ -> 128
+
+// The value of each letter of base64, and 128 for all others.
+let values : array u8 256 := [
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 62, 128, 128, 128, 63, 52, 53, 54, 55,
+  56, 57, 58, 59, 60, 61, 128, 128, 128, 128, 128, 128, 128, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+  9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 128, 128, 128, 128,
+  128, 128, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+  45, 46, 47, 48, 49, 50, 51, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128,
+]
+
+// What stands behind the #, if there is one. The bytes that a URL may not have are written
+// with %.
+let {pub} fragment : data_url -> option string / alloc, fail oom, diverge :=
+  | url -> (
+    let data := str.bytes url.body;
+    match find_either 0 (slice.len data) 35 35 data with
+      | at when at < slice.len data -> (
+        let room := arena 4294967295;
+        let out  := mut (builder.empty_in room);
+        fragment_from (at + 1) url.body out;
+        some (builder.text out)
+      )
+      | _                           -> none
+  )
+
+let fragment_from :
+  u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at text out when at < str.len text -> (
+    let c       := byte at (str.bytes text);
+    let special := match c with
+      | 34 -> true
+      | 60 -> true
+      | 62 -> true
+      | 96 -> true
+      | _  -> c ≤ 32 ∨ 126 < c;
+    match (is_skipped c, special) with
+      | (true, _) -> ()
+      | (_, true) -> percent c out
+      | _         -> builder.add (part at (at + 1) text) out;
+    fragment_from (at + 1) text out
+  )
+  | _ _ _ -> ()
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

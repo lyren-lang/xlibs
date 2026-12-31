@@ -1,3 +1,7 @@
-let env.std.build.(lib, package)
+let env.std.build.(external, lib, package)
 
-let {pub} email_address := package (targets := [lib (name := "email_address")],)
+let letters := external (package := "letters", name := "letters")
+
+let {pub} email_address := package (
+  targets := [lib (name := "email_address", deps := [letters])],
+)

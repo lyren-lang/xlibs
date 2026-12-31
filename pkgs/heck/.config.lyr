@@ -1,3 +1,7 @@
-let env.std.build.(lib, package)
+let env.std.build.(external, lib, package)
 
-let {pub} heck := package (targets := [lib (name := "heck")],)
+let letters    := external (package := "letters", name := "letters")
+
+let {pub} heck := package (
+  targets := [lib (name := "heck", deps := [letters])],
+)

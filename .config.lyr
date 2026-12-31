@@ -51,6 +51,8 @@ let {pub} root := workspace (
     member (name := "des",                 path := "pkgs/des"),
     member (name := "email_address",       path := "pkgs/email_address"),
     member (name := "primal_check",        path := "pkgs/primal_check"),
+    member (name := "letters",             path := "pkgs/letters"),
+    member (name := "data_url",            path := "pkgs/data_url"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

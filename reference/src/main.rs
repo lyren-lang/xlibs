@@ -693,6 +693,32 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, parts, |text| text)
         }
+        "data_url.mime_type" => timed(
+            runs,
+            || match data_url::DataUrl::process(black_box(input)) {
+                Ok(url) => url.mime_type().to_string(),
+                Err(data_url::DataUrlError::NotADataUrl) => "not a data URL".into(),
+                Err(data_url::DataUrlError::NoComma) => "no comma".into(),
+            },
+            |text| text,
+        ),
+        "data_url.fragment" => timed(
+            runs,
+            || {
+                let url = data_url::DataUrl::process(black_box(input)).ok()?;
+                let (_, fragment) = url.decode_to_vec().ok()?;
+                Some(fragment.map_or("none".into(), |f| format!("some {}", f.to_percent_encoded())))
+            },
+            |found| found.unwrap_or("malformed".into()),
+        ),
+        "data_url.decode" => timed(
+            runs,
+            || {
+                let url = data_url::DataUrl::process(black_box(input)).ok()?;
+                url.decode_to_vec().ok()
+            },
+            |found| found.map_or("malformed".into(), |(body, _)| hex(body)),
+        ),
         "primal_check.miller_rabin" | "primal_check.as_perfect_power" | "primal_check.as_prime_power" => {
             let data = unhex(input)?;
             let n = u64::from_le_bytes(data.try_into().map_err(|_| "expected a number")?);

@@ -1,0 +1,49 @@
+// Values from the documents, and each way to fail, of data_url.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(data_url, data_url.(problem))
+
+let main :=
+  | () -> with suite
+    with it "data_url"
+      expect (all_of "data:,Hello%20World!") "text/plain;charset=US-ASCII|Hello World!|"
+      expect (all_of " DATA:text/HTML;base64,SGVs bG8=#a b") "text/html|Hello|a%20b"
+      expect (all_of "data:;charset=utf-8,a%zz") "text/plain;charset=utf-8|a%zz|"
+      expect (all_of "data:a/b;c=\"d;\\\"e\",")  "a/b;c=\"d;\\\"e\"||"
+      expect (all_of "data:;base64,SGVsbG8")     "text/plain;charset=US-ASCII|Hello|"
+      expect (all_of "data:;base64,A")    "base64"
+      expect (all_of "data:;base64,AA=A") "base64"
+      expect (all_of "date:,")  "no data"
+      expect (all_of "data:#,") "no comma"
+
+let all_of : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt problem
+      data_url.parse text;
+    match done with
+      | err data_url.not_a_data_url -> "no data"
+      | err data_url.no_comma       -> "no comma"
+      | ok url -> shown url
+  )
+
+let shown : data_url.data_url -> string / alloc, fail oom, state, diverge :=
+  | url -> (
+    let kind := data_url.mime_type url;
+    let done := with attempt data_url.invalid_base64
+      data_url.decode url;
+    let last := match data_url.fragment url with
+      | some text -> text
+      | none      -> "";
+    match done with
+      | err _    -> "base64"
+      | ok bytes -> match str.from_utf8 (vec.view bytes) with
+        | ok body -> "${kind}|${body}|${last}"
+        | err _   -> "no text"
+  )

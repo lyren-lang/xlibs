@@ -14,7 +14,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(text.builder, text.builder.(builder), text.case, text.utf8)
-let env.package.kinds
+let env.deps.letters
 
 let {pub} snake : str -> string / alloc, fail oom :=
   | text -> styled "_" small small text
@@ -59,23 +59,11 @@ let kind_of : u32 -> kind :=
   | c when 65 ≤ c ∧ c ≤ 90  -> upper
   | c when 48 ≤ c ∧ c ≤ 57  -> plain
   | c when c < 128          -> gap
-  | c -> match looked_up c with
+  | c -> match letters.kind c with
     | 1 -> lower
     | 2 -> upper
     | 3 -> plain
     | _ -> gap
-
-let looked_up : u32 -> u32 :=
-  | c -> (
-    let page := six_at (c >> 12) kinds.pages;
-    let row  := (page * 32 + ((c >> 7) & 31)) * 2;
-    let row  := six_at row kinds.rows_of * 64 + six_at (row + 1) kinds.rows_of;
-    let two  := six_at (row * 64 + ((c >> 1) & 63)) kinds.kinds;
-    (two >> ((c & 1) * 2)) & 3
-  )
-
-let six_at : u32 -> str -> u32 :=
-  | i table -> byte i (str.bytes table) - 48
 
 let styled : str -> style -> style -> str -> string / alloc, fail oom :=
   | between first others text -> (
@@ -161,10 +149,10 @@ let word :
       match builder.is_empty out with
         | true  -> ()
         | false -> builder.add between out;
-      letters (str.len part) true how part out
+      copied (str.len part) true how part out
     )
 
-let letters :
+let copied :
   u32 -> bool -> style -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | 0 _ _ _ _ -> ()
   | left first how part out -> match utf8.next part with
@@ -177,7 +165,7 @@ let letters :
       match raised with
         | true  -> raise code part rest out
         | false -> sink code part rest out;
-      letters (left - 1) false how rest out
+      copied (left - 1) false how rest out
     )
 
 // Below U+1F80 a letter whose upper case is several has no single one.
