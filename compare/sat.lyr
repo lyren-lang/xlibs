@@ -5,7 +5,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
@@ -13,7 +13,7 @@ let env.core.(
 )
 let env.std.(host.(exit), text, text.builder, text.builder.(builder), vec)
 let env.deps.(
-  oracle.dice, oracle.harness, sat,
+  oracle.dice, oracle.harness, sat, sat.proof, sat.refutation,
   oracle.dice.(dice),
   oracle.(case, reading),
 )
@@ -28,13 +28,21 @@ let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge 
 // its size in front.
 let act :
   str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
-  | "solve" runs data -> (
+  | "solve" runs data  -> (
     let words := all_words (vec.view data);
     harness.texts runs (| (_ : u32) -> solved (vec.view words))
   )
-  | "count" runs data -> (
+  | "count" runs data  -> (
     let words := all_words (vec.view data);
     harness.numbers runs (| (_ : u32) -> u64 (counted (vec.view words)))
+  )
+  | "refute" runs data -> (
+    let words := all_words (vec.view data);
+    harness.texts runs (| (_ : u32) -> refuted (vec.view words))
+  )
+  | "certificate" runs data -> (
+    let words := all_words (vec.view data);
+    harness.texts runs (| (_ : u32) -> certificate (vec.view words))
   )
   | name runs _ -> harness.wrong runs "unknown operation sat.${name}"
 
@@ -72,6 +80,52 @@ let solved : slice u32 -> string / alloc, fail oom, state, diverge :=
       )
   )
   | _                              -> "nothing"
+
+// As solved, but no answer counts only if the clauses that were learnt show it.
+let refuted : slice u32 -> string / alloc, fail oom, state, diverge :=
+  | words when 0 < slice.len words -> (
+    let given  := words[1..slice.len words];
+    let learnt := mut (vec.empty ());
+    match refutation.refute words[0] given learnt with
+      | none -> (
+        match proof.certificate words[0] given (vec.view learnt) with
+          | some _ -> "unsat"
+          | none   -> "a refutation that does not hold"
+      )
+      | some model -> (
+        match holds 1 words (vec.view model) with
+          | true  -> "sat"
+          | false -> "a model that does not fit"
+      )
+  )
+  | _                              -> "nothing"
+
+// The numbers of the certificate for soundness, which has proofs/sat_refutation.lyr read it.
+let certificate : slice u32 -> string / alloc, fail oom, state, diverge :=
+  | words when 0 < slice.len words -> (
+    let given  := words[1..slice.len words];
+    let learnt := mut (vec.empty ());
+    let room   := arena 4294967295;
+    let out    := mut (builder.empty_in room);
+    match refutation.refute words[0] given learnt with
+      | none   -> (
+        match proof.certificate words[0] given (vec.view learnt) with
+          | some all -> spelled 0 (vec.view all) out
+          | none     -> ()
+      )
+      | some _ -> ();
+    builder.text out
+  )
+  | _                              -> ""
+
+let spelled :
+  u32 -> slice u32 -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at all out when at < slice.len all -> (
+    let one := "${all[at]} ";
+    builder.add (string.view one) out;
+    spelled (at + 1) all out
+  )
+  | _ _ _ -> ()
 
 let filled :
   u32 -> slice u32 -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
@@ -223,17 +277,21 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
     let some_ := 20 + dice.below 40 d;
     let small := formula few (dice.below (few * 5) d) 4 false d;
     let three := formula some_ (some_ * 4 + dice.below 30 d) 3 true d;
-    harness.add "sat.count"       i "${small}" out;
-    harness.add "sat.solve"       i "${small}" out;
-    harness.add "sat.solve/three" i "${three}" out;
+    harness.add "sat.count"        i "${small}" out;
+    harness.add "sat.solve"        i "${small}" out;
+    harness.add "sat.solve/three"  i "${three}" out;
+    harness.add "sat.refute"       i "${small}" out;
+    harness.add "sat.refute/three" i "${three}" out;
     match mod i 10 with
       | 0 -> (
         let hard := formula 110 (440 + dice.below 60 d) 3 true d;
-        harness.add "sat.solve/hard" i "${hard}" out
+        harness.add "sat.solve/hard"  i "${hard}" out;
+        harness.add "sat.refute/hard" i "${hard}" out
       )
       | 1 when i < 60 -> (
         let birds := pigeons (div i 10 + 1);
-        harness.add "sat.solve/pigeons" i "${birds}" out
+        harness.add "sat.solve/pigeons"  i "${birds}" out;
+        harness.add "sat.refute/pigeons" i "${birds}" out
       )
       | _             -> ()
   )

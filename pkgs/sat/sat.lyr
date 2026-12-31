@@ -95,7 +95,8 @@ let blank := [
   0, 0, 0, 0, 0, 0
 ]
 
-let room : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+let {package} room :
+  u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
   | need mem when vec.len mem < need -> (
     let some_ : array u32 64 := blank;
     match vec.append some_[0..64] mem with
@@ -104,7 +105,7 @@ let room : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
   )
   | _ _ -> ()
 
-let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+let {package} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
   | x out -> match vec.push x out with
     | ok _  -> ()
     | err _ -> fail (oom ())
@@ -429,7 +430,7 @@ let taken :
 // What follows from the trail: the reason of a conflict or 0, the other literal of a
 // conflict of two, the ends of the part that was looked at and of the trail, and the end of
 // the memory. A reason of all ones asks for more memory.
-let propagated :
+let {package} propagated :
   u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
     (u32, u32, u32, u32, u32) / state r, diverge :=
   | n level head tail top m when head < tail -> (
@@ -759,7 +760,7 @@ let highest :
   )
   | _ _ _ best level _ -> (best, level)
 
-let learn :
+let {package} learn :
   u32 -> u32 -> mut book -> mut (vec u32) -> mut (vec f64) ->
     () / alloc, fail oom, state, diverge :=
   | reason lit s mem act -> (
@@ -877,7 +878,8 @@ let {pub} begin : mut solver -> () / state :=
 // Before the first conflict nothing tells the variables apart but how often they occur, and
 // the value that makes more clauses hold is the better guess. The other solver of a problem
 // with a theory knows more than the clauses, so begin does without.
-let primed : mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
+let {package} primed :
+  mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
   | s mem act -> (
     let n := s.size;
     counted s.given n (mut mem[0..vec.len mem]) (mut act[0..vec.len act]);
@@ -972,7 +974,7 @@ let noted : bool -> mut book -> () / state :=
     s.broken := true;
   )
 
-let one : u32 -> mut {r} (vec u32) -> u32 / state r :=
+let {package} one : u32 -> mut {r} (vec u32) -> u32 / state r :=
   | i mem when i < vec.len mem -> mem[i]
   | _ _ -> 0
 
@@ -1085,7 +1087,7 @@ let {pub} solve : mut solver -> option (vec u32) / alloc, fail oom, state, diver
         )
     )
 
-let read :
+let {package} read :
   u32 -> u32 -> mut (vec u32) -> mut (vec u32) ->
     () / alloc, fail oom, state, diverge :=
   | v n mem out when v < n -> (
@@ -1131,7 +1133,7 @@ let followed :
   )
 
 // Guesses the next variable. False if all have a value.
-let guessed :
+let {package} guessed :
   mut book -> mut (vec u32) -> mut (vec f64) ->
     bool / alloc, fail oom, state, diverge :=
   | s mem act -> (

@@ -15,9 +15,26 @@ sat.solve s                // some, with 1 for true and 0 for false, or none
 
 `2 * v` says that the variable `v` is true, and `2 * v + 1` that it is false. More clauses can follow after an answer.
 
-The answers have to be the same as those of the crate, and a comparison tests that the values fit all clauses. The values themselves may differ, since the port is a program of its own and not a translation. It learns from conflicts as [MiniSat](http://minisat.se) does and takes its settings from there and from batsat. It has no assumptions, no theories and no proofs.
+The answers have to be the same as those of the crate, and a comparison tests that the values fit all clauses. The values themselves may differ, since the port is a program of its own and not a translation. It learns from conflicts as [MiniSat](http://minisat.se) does and takes its settings from there and from batsat. It has no assumptions and no theories.
 
 All of its memory is one `vec u32`. A program of Lyren has 256 MiB unless it is built with `--memory`, and `solve` fails with `oom` if that is not enough.
+
+## Why there is no answer
+
+```
+let env.deps.(sat.proof, sat.refutation)
+
+let given  := [2, 0, 2, 1, 1, 1, 3];  // a or b, not a, not b: the clauses, each with its size in front
+let learnt := mut (vec.empty ());
+refutation.refute 2 given[0..7] learnt               // as solve, and notes what it learns
+proof.certificate 2 given[0..7] (vec.view learnt)    // some reasons, or none if they fail
+```
+
+`certificate` goes through the learnt clauses without trust in the solver. It gives those that are needed, each with the clauses that it follows from. `solve` itself does no more work than before.
+
+`refute` with the check took 2 to 3 times as long as `solve` on three formulas and 16 times on eight pigeonholes, as the check never forgets a clause.
+
+[proofs/sat_refutation.lyr](../../proofs/sat_refutation.lyr) checks these reasons once more with a proof that this is right. `just refute FILE` does so for a file in the format of DIMACS. It has room for small problems only: a random one with 40 variables and 220 clauses went through, and one with 60 and 320 did not.
 
 ## Speed
 

@@ -1,3 +1,7 @@
 let env.std.build.(lib, package)
 
-let {pub} sat := package (targets := [lib (name := "sat")],)
+let core := lib (name := "sat")
+
+let {pub} sat := package (
+  targets := [core, lib (name := "refutation", deps := [core]), lib (name := "proof")],
+)

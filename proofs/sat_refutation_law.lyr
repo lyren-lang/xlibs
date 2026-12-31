@@ -1,0 +1,445 @@
+// If the checker takes the steps, no values make all clauses hold.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.smt_clauses.(absurd, and, first, inverse, or, second, together)
+let env.sat_refutation.(
+  all_hold, also, among, at, clause, clauses, conflict, covers, done, empty, even,
+  follows, holds, is_empty, is_even, is_last, is_odd, last, literal, name, newest, next,
+  none, nothing, odd, older, one_holds, opposite, reasons, refuted, rest, same,
+  same_name, same_value, step, steps, with_
+)
+
+// Truth values
+
+let either :
+  ∀ (a b : bool) (claim : type 0) ->
+    or a b = true -> (a = true -> claim) -> (b = true -> claim) -> claim := opaque
+      | a b claim ->
+        elim (
+          | (a : bool) ->
+            or a b = true -> (a = true -> claim) -> (b = true -> claim) -> claim
+        ) (
+          | (h : b = true) (x : false = true -> claim) (y : b = true -> claim) -> y h
+        ) (
+          | (h : true = true) (x : true = true -> claim) (y : b = true -> claim) ->
+            x refl
+        ) a
+
+let or_left : ∀ (a b : bool) -> a = true -> or a b = true := opaque
+  | a b ->
+    elim (| (a : bool) -> a = true -> or a b = true) (
+      | (h : false = true) -> absurd (b = true) h
+    ) (| (h : true = true) -> refl) a
+
+let or_right : ∀ (a b : bool) -> b = true -> or a b = true := opaque
+  | a b ->
+    elim (
+      | (a : bool) -> b = true -> or a b = true
+    ) (| (h : b = true) -> h) (| (h : b = true) -> refl) a
+
+let not_both : ∀ (a : bool) (claim : type 0) -> a = true -> inverse a = true -> claim :=
+  opaque
+    | a claim ->
+      elim (| (a : bool) -> a = true -> inverse a = true -> claim) (
+        | (h : false = true) (k : true = true) -> absurd claim h
+      ) (| (h : true = true) (k : false = true) -> absurd claim k) a
+
+// Literals
+
+let last_law : ∀ (n : name) -> is_last n = true -> last = n := opaque
+  | n ->
+    elim (| (n : name) -> is_last n = true -> last = n) (| (h : true = true) -> refl) (
+      | (n : name) (r : is_last n = true -> last = n) (h : false = true) ->
+        absurd (last = even n) h
+    ) (
+      | (n : name) (r : is_last n = true -> last = n) (h : false = true) ->
+        absurd (last = odd n) h
+    ) n
+
+let even_law :
+  ∀ (m n : name) ->
+    (∀ (n : name) -> same_name m n = true -> m = n) ->
+    and (is_even n) (same_name m (rest n)) = true -> even m = n := opaque
+      | m n s ->
+        elim (
+          | (n : name) -> and (is_even n) (same_name m (rest n)) = true -> even m = n
+        ) (| (h : false = true) -> absurd (even m = last) h) (
+          | (n : name) (r : and (is_even n) (same_name m (rest n)) = true -> even m = n)
+            (h : same_name m n = true) ->
+              elim (| (z : name) (q : m = z) -> even m = even z) refl (s n h)
+        ) (
+          | (n : name) (r : and (is_even n) (same_name m (rest n)) = true -> even m = n)
+            (h : false = true) -> absurd (even m = odd n) h
+        ) n
+
+let odd_law :
+  ∀ (m n : name) ->
+    (∀ (n : name) -> same_name m n = true -> m = n) ->
+    and (is_odd n) (same_name m (rest n)) = true -> odd m = n := opaque
+      | m n s ->
+        elim (
+          | (n : name) -> and (is_odd n) (same_name m (rest n)) = true -> odd m = n
+        ) (| (h : false = true) -> absurd (odd m = last) h) (
+          | (n : name) (r : and (is_odd n) (same_name m (rest n)) = true -> odd m = n)
+            (h : false = true) -> absurd (odd m = even n) h
+        ) (
+          | (n : name) (r : and (is_odd n) (same_name m (rest n)) = true -> odd m = n)
+            (h : same_name m n = true) ->
+              elim (| (z : name) (q : m = z) -> odd m = odd z) refl (s n h)
+        ) n
+
+let same_name_law : ∀ (m n : name) -> same_name m n = true -> m = n := opaque
+  | m ->
+    elim (| (m : name) -> ∀ (n : name) -> same_name m n = true -> m = n) last_law (
+      | (m : name) (r : ∀ (n : name) -> same_name m n = true -> m = n) (n : name) ->
+        even_law m n r
+    ) (
+      | (m : name) (r : ∀ (n : name) -> same_name m n = true -> m = n) (n : name) ->
+        odd_law m n r
+    ) m
+
+let same_value_law : ∀ (a b : bool) -> same_value a b = true -> a = b := opaque
+  | a b ->
+    elim (| (a : bool) -> same_value a b = true -> a = b) (
+      elim (
+        | (b : bool) -> same_value false b = true -> false = b
+      ) (| (h : true = true) -> refl) (| (h : false = true) -> h) b
+    ) (
+      elim (
+        | (b : bool) -> same_value true b = true -> true = b
+      ) (
+        | (h : false = true) -> absurd (true = false) h
+      ) (| (h : true = true) -> refl) b
+    ) a
+
+let same_law :
+  ∀ (v : name -> bool) (k l : literal) ->
+    same k l = true -> holds v k = true -> holds v l = true := opaque
+      | (v : name -> bool) (k l : literal) (h : same k l = true) ->
+        elim (
+          | (n : name) (q : k.0 = n) -> holds v k = true -> holds v (n, l.1) = true
+        ) (
+          elim (
+            | (b : bool) (q : k.1 = b) -> holds v k = true -> holds v (k.0, b) = true
+          ) (| (x : holds v k = true) -> x) (
+            same_value_law k.1 l.1 (second (same_name k.0 l.0) (same_value k.1 l.1) h)
+          )
+        ) (same_name_law k.0 l.0 (first (same_name k.0 l.0) (same_value k.1 l.1) h))
+
+let turn :
+  ∀ (b x : bool) (claim : type 0) ->
+    when_true b x (inverse x) = true -> when_true (inverse b) x (inverse x) = true ->
+    claim := opaque
+      | b x claim ->
+        elim (
+          | (b : bool) ->
+            when_true b x (
+              inverse x
+            ) = true -> when_true (inverse b) x (inverse x) = true -> claim
+        ) (| (h : inverse x = true) (k : x = true) -> not_both x claim k h) (
+          | (h : x = true) (k : inverse x = true) -> not_both x claim h k
+        ) b
+
+let opposite_law :
+  ∀ (v : name -> bool) (l : literal) (claim : type 0) ->
+    holds v l = true -> holds v (opposite l) = true -> claim := opaque
+      | v l claim h k -> turn l.1 (v l.0) claim h k
+
+// Clauses
+
+let among_law :
+  ∀ (v : name -> bool) (l : literal) (f : clause) ->
+    among l f = true -> holds v l = true -> one_holds v f = true := opaque
+      | v l f ->
+        elim (
+          | (f : clause) -> among l f = true -> holds v l = true -> one_holds v f = true
+        ) (| (h : false = true) (x : holds v l = true) -> h) (
+          | (p : (literal, clause))
+            (r : among l p.1 = true -> holds v l = true -> one_holds v p.1 = true)
+            (h : or (same l p.0) (among l p.1) = true) (x : holds v l = true) ->
+              either (same l p.0) (among l p.1) (
+                or (holds v p.0) (one_holds v p.1) = true
+              ) h (
+                | (s : same l p.0 = true) ->
+                  or_left (holds v p.0) (one_holds v p.1) (same_law v l p.0 s x)
+              ) (
+                | (s : among l p.1 = true) ->
+                  or_right (holds v p.0) (one_holds v p.1) (r s x)
+              )
+        ) f
+
+let covers_law :
+  ∀ (v : name -> bool) (f c : clause) ->
+    covers f c = true -> one_holds v c = true -> one_holds v f = true := opaque
+      | v f c ->
+        elim (
+          | (c : clause) ->
+            covers f c = true -> one_holds v c = true -> one_holds v f = true
+        ) (| (h : true = true) (x : false = true) -> absurd (one_holds v f = true) x) (
+          | (p : (literal, clause))
+            (r : covers f p.1 = true -> one_holds v p.1 = true -> one_holds v f = true)
+            (h : and (among p.0 f) (covers f p.1) = true)
+            (x : or (holds v p.0) (one_holds v p.1) = true) ->
+              either (holds v p.0) (one_holds v p.1) (one_holds v f = true) x (
+                among_law v p.0 f (first (among p.0 f) (covers f p.1) h)
+              ) (r (second (among p.0 f) (covers f p.1) h))
+        ) c
+
+let nothing_law : ∀ (v : name -> bool) -> one_holds v nothing = true := opaque
+  | v -> elim (| (b : bool) -> or b (or (inverse b) false) = true) refl refl (v last)
+
+let newest_law :
+  ∀ (v : name -> bool) (d : clauses) ->
+    all_hold v d = true -> one_holds v (newest d) = true := opaque
+      | v d ->
+        elim (
+          | (d : clauses) -> all_hold v d = true -> one_holds v (newest d) = true
+        ) (| (h : true = true) -> nothing_law v) (
+          | (p : (clause, clauses))
+            (r : all_hold v p.1 = true -> one_holds v (newest p.1) = true) ->
+              first (one_holds v p.0) (all_hold v p.1)
+        ) d
+
+let older_law :
+  ∀ (v : name -> bool) (d : clauses) ->
+    all_hold v d = true -> all_hold v (older d) = true := opaque
+      | v d ->
+        elim (
+          | (d : clauses) -> all_hold v d = true -> all_hold v (older d) = true
+        ) (| (h : true = true) -> refl) (
+          | (p : (clause, clauses))
+            (r : all_hold v p.1 = true -> all_hold v (older p.1) = true) ->
+              second (one_holds v p.0) (all_hold v p.1)
+        ) d
+
+let at_law :
+  ∀ (v : name -> bool) (d : clauses) (n : nat) ->
+    all_hold v d = true -> one_holds v (at d n) = true := opaque
+      | v d n a ->
+        newest_law v (
+          elim (| (n : nat) -> clauses) d (| (n : nat) (r : clauses) -> older r) n
+        ) (
+          elim (
+            | (n : nat) ->
+              all_hold v (
+                elim (| (n : nat) -> clauses) d (| (n : nat) (r : clauses) -> older r) n
+              ) = true
+          ) a (
+            | (n : nat) (
+              r : all_hold v (
+                elim (| (n : nat) -> clauses) d (| (n : nat) (r : clauses) -> older r) n
+              ) = true
+            ) ->
+              older_law v (
+                elim (| (n : nat) -> clauses) d (| (n : nat) (r : clauses) -> older r) n
+              ) r
+          ) n
+        )
+
+// Steps
+
+// If the literal holds the rest has to, and if not, so does the clause.
+let split :
+  ∀ (v : name -> bool) (l : literal) (f : clause) ->
+    one_holds v (with_ (l, f)) = true -> one_holds v (with_ (opposite l, f)) = true ->
+    one_holds v f = true := opaque
+      | v l f h k ->
+        either (holds v l) (one_holds v f) (one_holds v f = true) h (
+          | (x : holds v l = true) ->
+            either (holds v (opposite l)) (one_holds v f) (one_holds v f = true) k (
+              opposite_law v l (one_holds v f = true) x
+            ) (| (y : one_holds v f = true) -> y)
+        ) (| (y : one_holds v f = true) -> y)
+
+let {pub} follows_law :
+  ∀ (v : name -> bool) (d : clauses) (h : reasons) (f : clause) ->
+    all_hold v d = true -> follows d h f = true -> one_holds v f = true := opaque
+      | v d h f a ->
+        elim (
+          | (h : reasons) ->
+            ∀ (f : clause) -> follows d h f = true -> one_holds v f = true
+        ) (
+          | (n : nat) (f : clause) (k : covers f (at d n) = true) ->
+            covers_law v f (at d n) k (at_law v d n a)
+        ) (
+          | (p : ((nat, literal), reasons))
+            (r : ∀ (f : clause) -> follows d p.1 f = true -> one_holds v f = true)
+            (f : clause) (
+              k : and (covers (with_ (p.0.1, f)) (at d p.0.0)) (
+                follows d p.1 (with_ (opposite p.0.1, f))
+              ) = true
+            ) ->
+              split v p.0.1 f (
+                covers_law v (with_ (p.0.1, f)) (at d p.0.0) (
+                  first (covers (with_ (p.0.1, f)) (at d p.0.0)) (
+                    follows d p.1 (with_ (opposite p.0.1, f))
+                  ) k
+                ) (at_law v d p.0.0 a)
+              ) (
+                r (with_ (opposite p.0.1, f)) (
+                  second (covers (with_ (p.0.1, f)) (at d p.0.0)) (
+                    follows d p.1 (with_ (opposite p.0.1, f))
+                  ) k
+                )
+              )
+        ) h f
+
+let empty_law :
+  ∀ (v : name -> bool) (c : clause) (claim : type 0) ->
+    is_empty c = true -> one_holds v c = true -> claim := opaque
+      | v c claim ->
+        elim (
+          | (c : clause) -> is_empty c = true -> one_holds v c = true -> claim
+        ) (| (h : true = true) (a : false = true) -> absurd claim a) (
+          | (q : (literal, clause))
+            (r : is_empty q.1 = true -> one_holds v q.1 = true -> claim)
+            (h : false = true) (a : or (holds v q.0) (one_holds v q.1) = true) ->
+              absurd claim h
+        ) c
+
+let {pub} refuted_law :
+  ∀ (d : clauses) (s : steps) (v : name -> bool) (claim : type 0) ->
+    refuted d s = true -> all_hold v d = true -> claim := opaque
+      | d s v claim ->
+        elim (
+          | (s : steps) ->
+            ∀ (d : clauses) -> refuted d s = true -> all_hold v d = true -> claim
+        ) (
+          | (d : clauses) (h : is_empty (newest d) = true) (a : all_hold v d = true) ->
+            empty_law v (newest d) claim h (newest_law v d a)
+        ) (
+          | (p : ((clause, reasons), steps)) (
+            r : ∀ (d : clauses) -> refuted d p.1 = true -> all_hold v d = true -> claim
+          ) (d : clauses)
+            (h : and (follows d p.0.1 p.0.0) (refuted (also (p.0.0, d)) p.1) = true)
+            (a : all_hold v d = true) ->
+              r (also (p.0.0, d)) (
+                second (follows d p.0.1 p.0.0) (refuted (also (p.0.0, d)) p.1) h
+              ) (
+                together (one_holds v p.0.0) (all_hold v d) (
+                  follows_law v d p.0.1 p.0.0 a (
+                    first (follows d p.0.1 p.0.0) (refuted (also (p.0.0, d)) p.1) h
+                  )
+                ) a
+              )
+        ) s d
+
+// The same in pieces, for a refutation that does not fit into one budget of the checker.
+// Each clause has a proof of its own that it holds whenever the given ones do, and one
+// reason after the other leads to it from the last one on. entails and within are sums, so
+// that nobody unfolds what they say, and the given clauses are a tree, which is less deep.
+let {pub} all_of : type 0 := (
+  | single (clause)
+  | both   (all_of, all_of)
+)
+
+let {pub} fit : (name -> bool) -> all_of -> bool :=
+  | v g ->
+    elim (| (g : all_of) -> bool) (| (c : clause) -> one_holds v c) (
+      | (p : (all_of, all_of)) (x y : bool) -> and x y
+    ) g
+
+let {pub} entails : all_of -> clause -> type 0 := (
+  | whenever {
+    given : all_of
+  } {
+    c : clause
+  } (
+    ∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true
+  ) : entails given c
+)
+
+let {pub} within : all_of -> all_of -> type 0 := (
+  | all_whenever {
+    given d : all_of
+  } (∀ (v : name -> bool) -> fit v given = true -> fit v d = true) : within given d
+)
+
+let use :
+  ∀ {given : all_of} {c : clause} ->
+    entails given c ->
+    ∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true := opaque
+      | h ->
+        elim (
+          | (given : all_of) (c : clause) (h : entails given c) ->
+            ∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true
+        ) (
+          | {given : all_of} {c : clause}
+            (h : ∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true) ->
+              h
+        ) h
+
+let use_all :
+  ∀ {given d : all_of} ->
+    within given d -> ∀ (v : name -> bool) -> fit v given = true -> fit v d = true :=
+  opaque
+    | h ->
+      elim (
+        | (given d : all_of) (h : within given d) ->
+          ∀ (v : name -> bool) -> fit v given = true -> fit v d = true
+      ) (
+        | {given d : all_of}
+          (h : ∀ (v : name -> bool) -> fit v given = true -> fit v d = true) -> h
+      ) h
+
+let {pub} all_given : ∀ (given : all_of) -> within given given := opaque
+  | given ->
+    all_whenever {given := given} {d := given} (
+      | (v : name -> bool) (a : fit v given = true) -> a
+    )
+
+let {pub} left_of :
+  ∀ (given c d : all_of) -> within given (both (c, d)) -> within given c := opaque
+    | given c d h ->
+      all_whenever {given := given} {d := c} (
+        | (v : name -> bool) (a : fit v given = true) ->
+          first (fit v c) (fit v d) (use_all h v a)
+      )
+
+let {pub} right_of :
+  ∀ (given c d : all_of) -> within given (both (c, d)) -> within given d := opaque
+    | given c d h ->
+      all_whenever {given := given} {d := d} (
+        | (v : name -> bool) (a : fit v given = true) ->
+          second (fit v c) (fit v d) (use_all h v a)
+      )
+
+let {pub} one_of :
+  ∀ (given : all_of) (c : clause) -> within given (single c) -> entails given c :=
+  opaque
+    | given c h ->
+      whenever {given := given} {c := c} (
+        | (v : name -> bool) (a : fit v given = true) -> use_all h v a
+      )
+
+// f follows from a clause with no literal but those of f. The clause may have l besides if
+// f also follows where l does not hold.
+let {pub} by_conflict :
+  ∀ (given : all_of) (f c : clause) ->
+    entails given c -> covers f c = true -> entails given f := opaque
+      | given f c h k ->
+        whenever {given := given} {c := f} (
+          | (v : name -> bool) (a : fit v given = true) ->
+            covers_law v f c k (use h v a)
+        )
+
+let {pub} by_reason :
+  ∀ (given : all_of) (l : literal) (f c : clause) ->
+    entails given c -> covers (with_ (l, f)) c = true ->
+    entails given (with_ (opposite l, f)) -> entails given f := opaque
+      | given l f c h k r ->
+        whenever {given := given} {c := f} (
+          | (v : name -> bool) (a : fit v given = true) ->
+            split v l f (covers_law v (with_ (l, f)) c k (use h v a)) (use r v a)
+        )
+
+let {pub} no_values :
+  ∀ (given : all_of) ->
+    entails given empty ->
+    ∀ (v : name -> bool) (claim : type 0) -> fit v given = true -> claim := opaque
+      | given h v claim a -> absurd claim (use h v a)

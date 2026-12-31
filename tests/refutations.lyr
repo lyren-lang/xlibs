@@ -1,0 +1,63 @@
+// Whether the clauses that the solver learns show that there is no answer.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(sat.proof, sat.refutation)
+
+let main :=
+  | () -> with suite
+    with it "sat gives clauses that show why there is no answer"
+      expect (refuted 2 "202203212213") "shown"
+      expect (refuted 1 "1011")         "shown"
+      expect (refuted 2 "2021113")      "shown"
+      expect (refuted 2 "202203212")    "sat"
+    with it "sat takes no clause that does not follow"
+      expect (checked 2 "202203212213" "")    "not shown"
+      expect (checked 2 "202203212213" "0")   "not shown"
+      expect (checked 2 "202203212213" "100") "shown"
+      expect (checked 2 "202203212"    "120") "not shown"
+      expect (checked 2 "202203212"    "0")   "not shown"
+      expect (checked 1 "1011"         "")    "shown"
+
+let refuted : u32 -> str -> string / alloc, fail oom, state, diverge :=
+  | n words -> (
+    let given  := mut (vec.empty ());
+    let learnt := mut (vec.empty ());
+    values_of 0 (str.bytes words) given;
+    match refutation.refute n (vec.view given) learnt with
+      | some _ -> "sat"
+      | none   -> shows n words (vec.view learnt)
+  )
+
+let checked : u32 -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | n words learnt -> (
+    let list := mut (vec.empty ());
+    values_of 0 (str.bytes learnt) list;
+    shows n words (vec.view list)
+  )
+
+let shows : u32 -> str -> slice u32 -> string / alloc, fail oom, state, diverge :=
+  | n words learnt -> (
+    let given := mut (vec.empty ());
+    values_of 0 (str.bytes words) given;
+    match proof.certificate n (vec.view given) learnt with
+      | some _ -> "shown"
+      | none   -> "not shown"
+  )
+
+let values_of : u32 -> bytes -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | at data out when at < slice.len data -> (
+    match vec.push (u32 data[at] - 48) out with
+      | ok _  -> values_of (at + 1) data out
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ -> ()

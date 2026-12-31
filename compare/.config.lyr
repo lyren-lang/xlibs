@@ -120,7 +120,7 @@ let {pub} compare := package (
     binary (name := "iban_validate", deps := [core, dice, harness, external (package := "iban_validate", name := "iban_validate")]),
     binary (name := "csv_core", deps := [core, dice, harness, external (package := "csv_core", name := "csv_core")]),
     binary (name := "content_inspector", deps := [core, dice, harness, external (package := "content_inspector", name := "content_inspector")]),
-    binary (name := "sat", deps := [core, dice, harness, external (package := "sat", name := "sat")]),
+    binary (name := "sat", deps := [core, dice, harness, external (package := "sat", name := "sat"), external (package := "sat", name := "refutation"), external (package := "sat", name := "proof")]),
     binary (name := "smt", deps := [core, dice, harness, external (package := "smt", name := "smt")]),
     binary (name := "smt_cases", deps := [core, dice, harness]),
   ],

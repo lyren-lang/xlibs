@@ -202,11 +202,14 @@ The dependent types of Lyren let a program state what a term means and prove it.
 - [smt_clauses_law](proofs/smt_clauses_law.lyr): the clauses that Tseitin's method makes for a formula can hold together with its literal if and only if the formula can.
 - [used_say and used_hold](proofs/smt_used_clauses.lyr): the same with only the clauses for the ways in which a formula is used, as Plaisted and Greenbaum make them. An atom that is used in one way does not bind the numbers if it has the other value.
 - [cycle_law](proofs/smt_cycles.lyr): no whole numbers keep to constraints on differences that form a cycle below zero. This is why the solver may answer that they cannot hold together.
+- [refuted_law](proofs/sat_refutation_law.lyr): if a [checker](proofs/sat_refutation.lyr) takes the reasons that a SAT solver gives, no values make all clauses hold.
 - [gathered_law](proofs/smt_sums.lyr): gathering a linear sum into one factor for each variable keeps its value.
 
-They are about small models of these steps and not about the code of the port. Only `cycle_law` has numbers below zero, and none has the 64-bit limit of the solver. `smt_used_clauses` has gates with two parts, and those of the solver can have more. Nothing here says that the solver finds each cycle.
+But for `refuted_law`, they are about small models of these steps and not about the code of the port. Only `cycle_law` has numbers below zero, and none has the 64-bit limit of the solver. `smt_used_clauses` has gates with two parts, and those of the solver can have more. Nothing here says that the solver finds each cycle.
 
-`just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about such terms and about what `negate` and `fold` make of them, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
+`refuted_law` is about single answers of the [solver](pkgs/sat). `just refute proofs/pigeons.cnf` has it solve a file and turns its reasons into a proof in Lyren that no values fit. A fault in the solver can then only lead to no proof.
+
+`just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about such terms and about what `negate` and `fold` make of them, about clauses, chains of differences and refutations by the solver, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
 
 ## Add a port
 

@@ -1,0 +1,501 @@
+// Whether the clauses that a solver has learnt show that the given ones cannot all hold,
+// and from which clauses each of them follows.
+//
+// If none of the literals of a clause holds, what follows has to end in a conflict. That
+// needs no trust in the solver, which only says which clauses to look at.
+//
+// The memory, for n variables and all clauses:
+//
+//   from          for each   words
+//   0             literal    1 its value: 0 open, 1 true, 2 false
+//   2 n           literal    1 the first clause that watches it
+//   4 n           place      1 the trail
+//   5 n           variable   1 its reason, a clause plus 1, or 0
+//   6 n           variable   1 its mark
+//   7 n           clause     8 place, size, the next clause of either watch, place and
+//                              number of its reasons, whether it is needed, its number
+//   7 n + 8 all              literals
+//
+// A watch is 2 * clause + side + 1, and side says which of the first two literals it is.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.vec
+
+// Both lists have the clauses one after the other, each with its size in front. The answer
+// has the clauses that are needed, and for each of them its size, its literals, how many
+// clauses it follows from, and these: the number of a clause and the one literal that it
+// leaves if none of the new clause holds. The last of them leaves none and has all ones
+// there. They are numbered from the newest one on, so 0 is the one before, and the given
+// ones come last. The last clause has no literal. None if the clauses do not show it.
+let {pub} certificate :
+  u32 -> slice u32 -> slice u32 -> option (vec u32) / alloc, fail oom, state, diverge :=
+  | n given learnt -> (
+    let givens := counted 0 0 given;
+    let all    := givens + counted 0 0 learnt;
+    let start  := n * 7 + all * 8;
+    let mem    := mut (vec.empty ());
+    zeros (start + slice.len given + slice.len learnt) mem;
+    let hints := mut (vec.empty ());
+    let place := laid 0 given 0 start n (mut mem[0..vec.len mem]);
+    let place := match place with
+      | 0xffffffff -> place
+      | _          -> laid 0 learnt givens place n (mut mem[0..vec.len mem]);
+    match place with
+      | 0xffffffff -> none
+      | _ -> (
+        let (done, from) := checked 0 givens all n 0 (mut mem[0..vec.len mem]) hints;
+        match done with
+          | 0 -> none
+          | _ -> (
+            need from (vec.len hints) (n * 7) (vec.view hints) (
+              mut mem[0..vec.len mem]
+            );
+            need_all done givens (n * 7) (vec.view hints) (mut mem[0..vec.len mem]);
+            let out  := mut (vec.empty ());
+            let made := listed givens done 0 givens (n * 7) (vec.view hints) (
+              mut mem[0..vec.len mem]
+            ) out;
+            push 0 out;
+            push (vec.len hints - from >> 1) out;
+            named from (vec.len hints) made givens (n * 7) (vec.view hints) (
+              mut mem[0..vec.len mem]
+            ) out;
+            some out
+          )
+      )
+  )
+
+// Memory
+
+let get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | i m when i < slice.len m -> m[i]
+  | _ _ -> 0
+
+let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i x m when i < slice.len m -> (
+    m[i] := x;
+  )
+  | _ _ _ -> ()
+
+let word : u32 -> slice u32 -> u32 :=
+  | i m when i < slice.len m -> m[i]
+  | _ _ -> 0
+
+let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _   -> ()
+  | n out -> (
+    push 0 out;
+    zeros (n - 1) out
+  )
+
+// Reading
+
+// The end of the clause at a place, or 0 if the list ends before it.
+let end_of : u32 -> slice u32 -> u32 :=
+  | at words -> (
+    let size := word at words;
+    match size < slice.len words ∧ at + 1 + size ≤ slice.len words with
+      | true  -> at + 1 + size
+      | false -> 0
+  )
+
+let counted : u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | at count words when at < slice.len words -> (
+    match end_of at words with
+      | 0   -> count
+      | end -> counted end (count + 1) words
+  )
+  | _ count _ -> count
+
+// Copies the clauses and gives the end of the copy. All ones if something is wrong.
+let laid :
+  u32 -> slice u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | at words i place n m when at < slice.len words -> (
+    match end_of at words with
+      | 0   -> 0xffffffff
+      | end -> (
+        match once (at + 1) end words place 0 n m with
+          | 0xffffffff -> 0xffffffff
+          | size -> (
+            let entry := n * 7 + i * 8;
+            put entry place m;
+            put (entry + 1) size m;
+            let next  := i + 1;
+            let place := place + size;
+            laid end words next place n m
+          )
+      )
+  )
+  | _ _ _ place _ _ -> place
+
+// Copies the literals of a clause, each once, and gives their number.
+let once :
+  u32 -> u32 -> slice u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | at end words place count n m when at < end -> (
+    let lit := word at words;
+    match (lit < n * 2, found lit place (place + count) m) with
+      | (false, _)    -> 0xffffffff
+      | (true, true)  -> once (at + 1) end words place count n m
+      | (true, false) -> (
+        put (place + count) lit m;
+        once (at + 1) end words place (count + 1) n m
+      )
+  )
+  | _ _ _ _ count _ _ -> count
+
+let found : u32 -> u32 -> u32 -> mut {r} (slice u32) -> bool / state r, diverge :=
+  | lit at end m when at < end -> (
+    match get at m ^ lit with
+      | 0 -> true
+      | _ -> found lit (at + 1) end m
+  )
+  | _ _ _ _ -> false
+
+// Checking
+
+// Adds the clauses one by one and looks at the learnt ones first. Gives how many there
+// were at the conflict and the place of its reasons, or 0.
+let checked :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
+    (u32, u32) / alloc, fail oom, state r, state t, diverge :=
+  | i givens all n tail m hints when i < all -> (
+    let fine := match i < givens with
+      | true  -> true
+      | false -> follows i n tail m hints;
+    match fine with
+      | false -> (0, 0)
+      | true  -> (
+        let (bad, tail) := joined i n tail m;
+        match bad with
+          | 0 -> checked (i + 1) givens all n tail m hints
+          | _ -> (
+            let from := vec.len hints;
+            explained bad 0xffffffff n tail m hints;
+            (i + 1, from)
+          )
+      )
+  )
+  | _ _ _ _ _ _ _ -> (0, 0)
+
+let follows :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
+    bool / alloc, fail oom, state r, state t, diverge :=
+  | i n base m hints -> (
+    let entry := n * 7 + i * 8;
+    let start := get entry m;
+    let (bad, own, tail) := assumed start (start + get (entry + 1) m) n base m;
+    let (bad, tail) := match bad with
+      | 0 -> propagated base tail n m
+      | _ -> (bad, tail);
+    let fine := match bad with
+      | 0          -> false
+      | 0xffffffff -> false
+      | _ -> (
+        let from := vec.len hints;
+        explained bad own n tail m hints;
+        put (entry + 4) from m;
+        put (entry + 5) (vec.len hints - from) m;
+        true
+      );
+    undone tail base n m;
+    fine
+  )
+
+// Says that none of the literals holds. If one does, gives its reason and the place of its
+// mark. The reason is all ones if the clause has its opposite too.
+let assumed :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32, u32) / state r, diverge :=
+  | at end n tail m when at < end -> (
+    let lit := get at m;
+    match get lit m with
+      | 0 -> (
+        settle (lit ^ 1) 0 n tail m;
+        assumed (at + 1) end n (tail + 1) m
+      )
+      | 2 -> assumed (at + 1) end n tail m
+      | _ -> (
+        match get (n * 5 + (lit >> 1)) m with
+          | 0      -> (0xffffffff, 0, tail)
+          | reason -> (reason, n * 6 + (lit >> 1), tail)
+      )
+  )
+  | _ _ _ tail _ -> (0, 0xffffffff, tail)
+
+let settle : u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | lit reason n tail m -> (
+    put lit 1 m;
+    put (lit ^ 1) 2 m;
+    put (n * 4 + tail) lit m;
+    put (n * 5 + (lit >> 1)) reason m
+  )
+
+let undone : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | tail base n m when base < tail -> (
+    let lit := get (n * 4 + tail - 1) m;
+    put lit 0 m;
+    put (lit ^ 1) 0 m;
+    undone (tail - 1) base n m
+  )
+  | _ _ _ _ -> ()
+
+// Adds a clause and what follows from it for good. Gives a conflict or 0, and the trail.
+let joined :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> (u32, u32) / state r, diverge :=
+  | i n tail m -> (
+    let entry := n * 7 + i * 8;
+    let start := get entry m;
+    let end   := start + get (entry + 1) m;
+    let one   := in_front start end start m;
+    let two   := one ∧ in_front (start + 1) end (start + 1) m;
+    let first := get start m;
+    match (one, two) with
+      | (false, _)    -> (i + 1, tail)
+      | (true, true)  -> (
+        watch first 0 i entry n m;
+        watch (get (start + 1) m) 1 i entry n m;
+        (0, tail)
+      )
+      | (true, false) -> (
+        match get first m with
+          | 0 -> (
+            settle first (i + 1) n tail m;
+            propagated tail (tail + 1) n m
+          )
+          | _ -> (0, tail)
+      )
+  )
+
+let watch : u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | lit side i entry n m -> (
+    put (entry + 2 + side) (get (n * 2 + lit) m) m;
+    put (n * 2 + lit) (i * 2 + side + 1) m
+  )
+
+// Moves a literal that is not false to a place. False if there is none.
+let in_front : u32 -> u32 -> u32 -> mut {r} (slice u32) -> bool / state r, diverge :=
+  | at end to m when at < end -> (
+    let lit := get at m;
+    match get lit m with
+      | 2 -> in_front (at + 1) end to m
+      | _ -> (
+        put at (get to m) m;
+        put to lit m;
+        true
+      )
+  )
+  | _ _ _ _ -> false
+
+let propagated :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> (u32, u32) / state r, diverge :=
+  | head tail n m when head < tail -> (
+    let lit   := get (n * 4 + head) m ^ 1;
+    let watch := get (n * 2 + lit) m;
+    put (n * 2 + lit) 0 m;
+    let (bad, tail) := visited watch lit n tail m;
+    match bad with
+      | 0 -> propagated (head + 1) tail n m
+      | _ -> (bad, tail)
+  )
+  | _ tail _ _ -> (0, tail)
+
+let visited :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> (u32, u32) / state r, diverge :=
+  | 0 _ _ tail _ -> (0, tail)
+  | watch lit n tail m -> (
+    let i     := watch - 1 >> 1;
+    let side  := watch - 1 & 1;
+    let entry := n * 7 + i * 8;
+    let start := get entry m;
+    let after := get (entry + 2 + side) m;
+    let other := get (start + (side ^ 1)) m;
+    match get other m with
+      | 1     -> (
+        again watch side entry lit n m;
+        visited after lit n tail m
+      )
+      | value -> (
+        match in_front (start + 2) (start + get (entry + 1) m) (start + side) m with
+          | true  -> (
+            watch_moved start side i entry n m;
+            visited after lit n tail m
+          )
+          | false -> (
+            again watch side entry lit n m;
+            forced value i after other lit n tail m
+          )
+      )
+  )
+
+// The other literal has to hold. If it does not, the clause is the conflict.
+let forced :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32) / state r, diverge :=
+  | 0 i after other lit n tail m -> (
+    settle other (i + 1) n tail m;
+    visited after lit n (tail + 1) m
+  )
+  | _ i after _ lit n tail m     -> (
+    put_back after lit n m;
+    (i + 1, tail)
+  )
+
+let watch_moved :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | start side i entry n m -> watch (get (start + side) m) side i entry n m
+
+let again : u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | watch side entry lit n m -> (
+    put (entry + 2 + side) (get (n * 2 + lit) m) m;
+    put (n * 2 + lit) watch m
+  )
+
+let put_back : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | 0 _ _ _ -> ()
+  | watch lit n m -> (
+    let entry := n * 7 + (watch - 1 >> 1) * 8;
+    let side  := watch - 1 & 1;
+    let after := get (entry + 2 + side) m;
+    again watch side entry lit n m;
+    put_back after lit n m
+  )
+
+// Reasons
+
+// Adds the clauses that lead to a conflict, in the order in which they follow.
+let explained :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
+    () / alloc, fail oom, state r, state t, diverge :=
+  | bad own n tail m hints -> (
+    let from := vec.len hints;
+    push 0xffffffff hints;
+    push (bad - 1) hints;
+    marked (bad - 1) n m;
+    put own 0 m;
+    traced tail n m hints;
+    turned from (vec.len hints) (mut hints[0..vec.len hints])
+  )
+
+let marked : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i n m -> (
+    let start := get (n * 7 + i * 8) m;
+    marked_in start (start + get (n * 7 + i * 8 + 1) m) n m
+  )
+
+let marked_in : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end n m when at < end -> (
+    put (n * 6 + (get at m >> 1)) 1 m;
+    marked_in (at + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+let traced :
+  u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
+    () / alloc, fail oom, state r, state t, diverge :=
+  | 0 _ _ _ -> ()
+  | tail n m hints -> (
+    let lit := get (n * 4 + tail - 1) m;
+    let v   := lit >> 1;
+    match (get (n * 6 + v) m, get (n * 5 + v) m) with
+      | (0, _) -> ()
+      | (_, 0) -> put (n * 6 + v) 0 m
+      | (_, reason) -> (
+        push lit hints;
+        push (reason - 1) hints;
+        marked (reason - 1) n m;
+        put (n * 6 + v) 0 m
+      );
+    traced (tail - 1) n m hints
+  )
+
+let turned : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | from to m when from + 1 < to -> (
+    let x := get from m;
+    put from (get (to - 1) m) m;
+    put (to - 1) x m;
+    turned (from + 1) (to - 1) m
+  )
+  | _ _ _ -> ()
+
+// Listing
+
+let need :
+  u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end table hints m when at < end -> (
+    put (table + word at hints * 8 + 6) 1 m;
+    need (at + 2) end table hints m
+  )
+  | _ _ _ _ _ -> ()
+
+let need_all :
+  u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i givens table hints m when givens < i -> (
+    let entry := table + (i - 1) * 8;
+    match get (entry + 6) m with
+      | 0 -> ()
+      | _ -> (
+        let from := get (entry + 4) m;
+        need from (from + get (entry + 5) m) table hints m
+      );
+    need_all (i - 1) givens table hints m
+  )
+  | _ _ _ _ _ -> ()
+
+let listed :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+    mut {t} (vec u32) -> u32 / alloc, fail oom, state r, state t, diverge :=
+  | i done made givens table hints m out when i < done -> (
+    let entry := table + i * 8;
+    match get (entry + 6) m with
+      | 0 -> listed (i + 1) done made givens table hints m out
+      | _ -> (
+        let start := get entry m;
+        let size  := get (entry + 1) m;
+        push size out;
+        shown start (start + size) m out;
+        let from  := get (entry + 4) m;
+        let count := get (entry + 5) m;
+        push (count >> 1) out;
+        named from (from + count) made givens table hints m out;
+        put (entry + 7) made m;
+        listed (i + 1) done (made + 1) givens table hints m out
+      )
+  )
+  | _ _ made _ _ _ _ _ -> made
+
+let shown :
+  u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
+    () / alloc, fail oom, state r, state t, diverge :=
+  | at end m out when at < end -> (
+    push (get at m) out;
+    shown (at + 1) end m out
+  )
+  | _ _ _ _ -> ()
+
+let named :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state t, diverge :=
+  | at end made givens table hints m out when at < end -> (
+    let i := word at hints;
+    match i < givens with
+      | true  -> push (made + i) out
+      | false -> push (made - 1 - get (table + i * 8 + 7) m) out;
+    push (word (at + 1) hints) out;
+    named (at + 2) end made givens table hints m out
+  )
+  | _ _ _ _ _ _ _ _ -> ()

@@ -1,0 +1,107 @@
+// The solver, but it notes what it learns.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(f64, u32),
+  option.(none, option, some),
+)
+let env.std.vec
+let env.package.sat
+
+// As sat.solve for clauses that stand one after the other, each with its size in front. Adds
+// each clause that the solver learns to a list like that. If there is no answer, the last
+// one is empty, and proof.certificate can tell whether they show it.
+let {pub} refute :
+  u32 -> slice u32 -> mut (vec u32) ->
+    option (vec u32) / alloc, fail oom, state, diverge :=
+  | n given learnt -> (
+    let s := mut (sat.create n);
+    filled 0 given s;
+    let holds := match s.now.broken with
+      | true  -> false
+      | false -> (
+        sat.begin s;
+        sat.primed s.now s.mem s.act;
+        told s.now s.mem s.act learnt
+      );
+    match holds with
+      | true  -> (
+        let out := mut (vec.empty ());
+        sat.read 0 n s.mem out;
+        some out
+      )
+      | false -> (
+        sat.push 0 learnt;
+        none
+      )
+  )
+
+let filled :
+  u32 -> slice u32 -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
+  | at words s when at < slice.len words -> (
+    let from := at + 1;
+    let to   := from + words[at];
+    match from ≤ to ∧ to ≤ slice.len words with
+      | true  -> (
+        sat.add words[from..to] s;
+        filled to words s
+      )
+      | false -> ()
+  )
+  | _ _ _ -> ()
+
+let told :
+  mut sat.book -> mut (vec u32) -> mut (vec f64) -> mut (vec u32) ->
+    bool / alloc, fail oom, state, diverge :=
+  | s mem act learnt -> (
+    let (reason, lit, head, tail, top) :=
+      sat.propagated s.size s.level s.head s.tail s.top (
+        mut mem[0..vec.len mem]
+      );
+    s.head := head;
+    s.tail := tail;
+    s.top := top;
+    match (reason, s.level) with
+      | (0, _) -> (
+        match sat.guessed s mem act with
+          | true  -> told s mem act learnt
+          | false -> true
+      )
+      | (0xffffffff, _) -> (
+        sat.room (vec.len mem * 2) mem;
+        told s mem act learnt
+      )
+      | (_, 0) -> false
+      | _ -> (
+        sat.learn reason lit s mem act;
+        last_learnt s mem learnt;
+        told s mem act learnt
+      )
+  )
+
+// Only a clause of one literal leaves no guess.
+let last_learnt :
+  mut sat.book -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | s mem learnt -> match s.level with
+    | 0 -> (
+      sat.push 1 learnt;
+      sat.push (sat.one (s.size * 14 + s.tail - 1) mem) learnt
+    )
+    | _ -> (
+      let size := sat.one s.learnt mem;
+      sat.push size learnt;
+      noted_down (s.learnt + 3) (s.learnt + 3 + size) mem learnt
+    )
+
+let noted_down :
+  u32 -> u32 -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | at end mem learnt when at < end -> (
+    sat.push (sat.one at mem) learnt;
+    noted_down (at + 1) end mem learnt
+  )
+  | _ _ _ _ -> ()

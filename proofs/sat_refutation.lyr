@@ -1,0 +1,155 @@
+// A checker for the reasons why clauses cannot all hold. Each step is a new clause and why
+// it follows: if none of its literals holds, clauses at hand give one more literal each,
+// until one of them has none left. sat_refutation_law.lyr proves that the checker is right.
+//
+// The checker of Lyren runs this one, and it computes what is not a constant again wherever
+// it stands. So the steps say which literals follow instead of leaving that to be found.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.smt_clauses.(and, inverse, or)
+
+// A variable. Its number would take longer to compare.
+let {pub} name : type 0 := (
+  | last
+  | even (name)
+  | odd  (name)
+)
+
+// A variable, and whether it has to be true.
+let {pub} literal : type 0 := (name, bool)
+
+let {pub} clause : type 0 := (
+  | empty
+  | with_ (literal, clause)
+)
+
+// The newest clause comes first.
+let {pub} clauses : type 0 := (
+  | none
+  | also (clause, clauses)
+)
+
+// The place of a clause among those at hand and the literal that it leaves, or the place of
+// one that leaves none.
+let {pub} reasons : type 0 := (
+  | conflict (nat)
+  | next     ((nat, literal), reasons)
+)
+
+let {pub} steps : type 0 := (
+  | done
+  | step ((clause, reasons), steps)
+)
+
+// What they mean for the values of the variables
+
+let {pub} holds : (name -> bool) -> literal -> bool :=
+  | v l -> when_true l.1 (v l.0) (inverse (v l.0))
+
+let {pub} one_holds : (name -> bool) -> clause -> bool :=
+  | v c ->
+    elim (| (c : clause) -> bool) false (
+      | (p : (literal, clause)) (r : bool) -> or (holds v p.0) r
+    ) c
+
+let {pub} all_hold : (name -> bool) -> clauses -> bool :=
+  | v d ->
+    elim (| (d : clauses) -> bool) true (
+      | (p : (clause, clauses)) (r : bool) -> and (one_holds v p.0) r
+    ) d
+
+// The checker
+
+let {pub} is_last : name -> bool :=
+  | n ->
+    elim (| (n : name) -> bool) true (| (n : name) (r : bool) -> false) (
+      | (n : name) (r : bool) -> false
+    ) n
+
+let {pub} is_even : name -> bool :=
+  | n ->
+    elim (| (n : name) -> bool) false (| (n : name) (r : bool) -> true) (
+      | (n : name) (r : bool) -> false
+    ) n
+
+let {pub} is_odd : name -> bool :=
+  | n ->
+    elim (| (n : name) -> bool) false (
+      | (n : name) (r : bool) -> false
+    ) (| (n : name) (r : bool) -> true) n
+
+let {pub} rest : name -> name :=
+  | n -> elim (| (n : name) -> name) last (| (n r : name) -> n) (| (n r : name) -> n) n
+
+let {pub} same_name : name -> name -> bool :=
+  | m ->
+    elim (| (m : name) -> name -> bool) is_last (
+      | (m : name) (r : name -> bool) (n : name) -> and (is_even n) (r (rest n))
+    ) (| (m : name) (r : name -> bool) (n : name) -> and (is_odd n) (r (rest n))) m
+
+let {pub} same_value : bool -> bool -> bool :=
+  | a b -> when_true a b (inverse b)
+
+let {pub} same : literal -> literal -> bool :=
+  | k l -> and (same_name k.0 l.0) (same_value k.1 l.1)
+
+let {pub} among : literal -> clause -> bool :=
+  | l c ->
+    elim (| (c : clause) -> bool) false (
+      | (p : (literal, clause)) (r : bool) -> or (same l p.0) r
+    ) c
+
+// Whether all literals of the second clause are in the first one.
+let {pub} covers : clause -> clause -> bool :=
+  | f c ->
+    elim (| (c : clause) -> bool) true (
+      | (p : (literal, clause)) (r : bool) -> and (among p.0 f) r
+    ) c
+
+// If there is no clause left, one that always holds and so says nothing.
+let {pub} nothing : clause := with_ ((last, true), with_ ((last, false), empty))
+
+let {pub} newest : clauses -> clause :=
+  | d ->
+    elim (| (d : clauses) -> clause) nothing (
+      | (p : (clause, clauses)) (r : clause) -> p.0
+    ) d
+
+let {pub} older : clauses -> clauses :=
+  | d ->
+    elim (| (d : clauses) -> clauses) none (
+      | (p : (clause, clauses)) (r : clauses) -> p.1
+    ) d
+
+let {pub} at : clauses -> nat -> clause :=
+  | d n ->
+    newest (elim (| (n : nat) -> clauses) d (| (n : nat) (r : clauses) -> older r) n)
+
+let {pub} opposite : literal -> literal :=
+  | l -> (l.0, inverse l.1)
+
+// Whether the reasons lead to a conflict if no literal of a clause holds.
+let {pub} follows : clauses -> reasons -> clause -> bool :=
+  | d h ->
+    elim (| (h : reasons) -> clause -> bool) (
+      | (n : nat) (f : clause) -> covers f (at d n)
+    ) (
+      | (p : ((nat, literal), reasons)) (more : clause -> bool) (f : clause) ->
+        and (covers (with_ (p.0.1, f)) (at d p.0.0)) (more (with_ (opposite p.0.1, f)))
+    ) h
+
+let {pub} is_empty : clause -> bool :=
+  | c ->
+    elim (| (c : clause) -> bool) true (| (p : (literal, clause)) (r : bool) -> false) c
+
+let {pub} refuted : clauses -> steps -> bool :=
+  | d s ->
+    elim (| (s : steps) -> clauses -> bool) (| (d : clauses) -> is_empty (newest d)) (
+      | (p : ((clause, reasons), steps)) (more : clauses -> bool) (d : clauses) ->
+        and (follows d p.0.1 p.0.0) (more (also (p.0.0, d)))
+    ) s d

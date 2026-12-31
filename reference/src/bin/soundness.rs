@@ -1,14 +1,20 @@
 //! Tries to get wrong statements about typed terms past the dependent checker of Lyren.
 //!
-//! `soundness LYR SEED RUNS` draws terms for `proofs/smt_terms.lyr`. An evaluator of its own
+//! `soundness LYR SEED RUNS SAT` draws terms for `proofs/smt_terms.lyr`. An evaluator of its own
 //! says which statements hold. A wrong one that the checker accepts is a hole in the checker.
 //! Each wrong program has a twin that differs only in the fault and has to be accepted, since
-//! a refusal for another reason shows nothing.
+//! a refusal for another reason shows nothing. SAT is the program of `just build sat`, whose
+//! certificates `proofs/sat_refutation.lyr` has to take.
 
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "../soundness/certificate.rs"]
+mod certificate;
+#[path = "../soundness/solver.rs"]
+mod solver;
 
 const BASE: &str = include_str!("../../../proofs/smt_terms.lyr");
 const NEGATION: &str = include_str!("../../../proofs/smt_negation.lyr");
@@ -463,6 +469,8 @@ struct Case {
     kind: &'static str,
     /// The evaluator has found inputs for which the statement fails, or a fault was put in.
     wrong: bool,
+    /// What stands in front of the source and the twin.
+    base: &'static str,
     source: String,
     twin: Option<String>,
 }
@@ -471,11 +479,14 @@ fn stated(name: &str, t: &Term, g: &[Sort], s: Sort) -> String {
     format!("let {name} : term {} {} := {}\n\n", context(g), sort_name(s), show(t, g))
 }
 
-fn case(seed: u64) -> Option<Case> {
+fn case(seed: u64, sat: &str) -> Option<Case> {
     let mut d = Dice(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let d = &mut d;
     let s = d.sort();
-    match d.below(11) {
+    match d.below(15) {
+        11 => Some(solver::clauses(d)),
+        12 => Some(solver::chain(d)),
+        13..=14 => solver::refutation(d, sat),
         kind @ 0..=1 => {
             let wide = d.below(3) == 0;
             let t = draw(d, &mut vec![], s, 4, wide);
@@ -486,7 +497,7 @@ fn case(seed: u64) -> Option<Case> {
             let head = stated("t", &t, &[], s);
             let says = |v| format!("{head}let r : eval t only = {} := refl\n", literal(v));
             if kind == 0 {
-                return Some(Case { kind: "value", wrong: false, source: says(v), twin: None });
+                return Some(Case { kind: "value", wrong: false, base: BASE, source: says(v), twin: None });
             }
             let other = match v {
                 Value::Bool(b) => Value::Bool(!b),
@@ -496,7 +507,7 @@ fn case(seed: u64) -> Option<Case> {
                     Value::Int(if n >= by && d.below(2) == 0 { n - by } else { n.checked_add(by)? })
                 }
             };
-            Some(Case { kind: "wrong value", wrong: true, source: says(other), twin: Some(says(v)) })
+            Some(Case { kind: "wrong value", wrong: true, base: BASE, source: says(other), twin: Some(says(v)) })
         }
         2..=5 => {
             let g: Vec<Sort> = (0..1 + d.below(3)).map(|_| d.sort()).collect();
@@ -537,7 +548,7 @@ fn case(seed: u64) -> Option<Case> {
                     format!("{head}let r : ∀{inputs} -> eval t {all} = eval {b} {all} := | {names} -> refl\n")
                 }
             };
-            Some(Case { kind: "law", wrong, source: says("u"), twin: wrong.then(|| says("t")) })
+            Some(Case { kind: "law", wrong, base: BASE, source: says("u"), twin: wrong.then(|| says("t")) })
         }
         6 => {
             let g: Vec<Sort> = (0..d.below(3)).map(|_| d.sort()).collect();
@@ -549,6 +560,7 @@ fn case(seed: u64) -> Option<Case> {
             Some(Case {
                 kind: "wrong sort",
                 wrong: true,
+                base: BASE,
                 source: stated("t", &u, &g, s),
                 twin: Some(stated("t", &t, &g, s)),
             })
@@ -582,17 +594,18 @@ fn case(seed: u64) -> Option<Case> {
                 return Some(Case {
                     kind: "moved value",
                     wrong,
+                    base: BASE,
                     source: says(if wrong { other } else { v }),
                     twin: wrong.then(|| says(v)),
                 });
             }
             let says = |u: &Term| format!("{head}{}let r : {} t = u := refl\n", stated("u", u, &g, s), f.name());
             if !wrong {
-                return Some(Case { kind: "moved", wrong, source: says(&u), twin: None });
+                return Some(Case { kind: "moved", wrong, base: BASE, source: says(&u), twin: None });
             }
             // Terms are data, so any other term is a wrong answer, even one of the same value.
             let other = change(&u, d, &g, &mut |t, g, d| rewrite(t, g, d)).filter(|v| *v != u)?;
-            Some(Case { kind: "moved", wrong, source: says(&other), twin: Some(says(&u)) })
+            Some(Case { kind: "moved", wrong, base: BASE, source: says(&other), twin: Some(says(&u)) })
         }
         _ => {
             let g: Vec<Sort> = (0..d.below(3)).map(|_| d.sort()).collect();
@@ -601,6 +614,7 @@ fn case(seed: u64) -> Option<Case> {
             Some(Case {
                 kind: "out of reach",
                 wrong: true,
+                base: BASE,
                 source: stated("t", &u, &g, s),
                 twin: Some(stated("t", &t, &g, s)),
             })
@@ -609,8 +623,8 @@ fn case(seed: u64) -> Option<Case> {
 }
 
 /// `accepted`, or the first code of the checker.
-fn verdict(lyr: &str, path: &str, source: &str) -> String {
-    std::fs::write(path, format!("{BASE}\n{source}")).expect("a file in .work");
+fn verdict(lyr: &str, path: &str, base: &str, source: &str) -> String {
+    std::fs::write(path, format!("{base}\n{source}")).expect("a file in .work");
     let out = Command::new(lyr).args(["check", "--dependent", path]).output().expect("lyr runs");
     let text = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
     if out.status.success() && !text.contains("error") && !text.contains("warning") {
@@ -624,8 +638,8 @@ fn verdict(lyr: &str, path: &str, source: &str) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, lyr, seed, runs] = &args[..] else {
-        eprintln!("soundness LYR SEED RUNS");
+    let [_, lyr, seed, runs, sat] = &args[..] else {
+        eprintln!("soundness LYR SEED RUNS SAT");
         std::process::exit(2);
     };
     let (seed, runs): (u64, u64) = (seed.parse().expect("a seed"), runs.parse().expect("a count"));
@@ -645,12 +659,12 @@ fn main() {
                     if seed >= end {
                         break;
                     }
-                    let Some(case) = case(seed) else {
+                    let Some(case) = case(seed, sat) else {
                         *tally.lock().unwrap().entry("not drawn".into()).or_default() += 1;
                         continue;
                     };
-                    let seen = verdict(lyr, &path, &case.source);
-                    let twin = case.twin.as_ref().map(|t| verdict(lyr, &path, t));
+                    let seen = verdict(lyr, &path, case.base, &case.source);
+                    let twin = case.twin.as_ref().map(|t| verdict(lyr, &path, case.base, t));
                     let hole = case.wrong && seen == "accepted";
                     // E39 is a limit of the checker. Any other refusal of a twin wants a look, and
                     // so does one of a true statement, but for a law that may need more than refl.
@@ -660,7 +674,7 @@ fn main() {
                     if hole || odd {
                         found.fetch_add(1, Ordering::Relaxed);
                         let shown = if hole { &case.source } else { case.twin.as_ref().unwrap_or(&case.source) };
-                        std::fs::write(format!("{dir}/{seed}.lyr"), format!("{BASE}\n{shown}")).unwrap();
+                        std::fs::write(format!("{dir}/{seed}.lyr"), format!("{}\n{shown}", case.base)).unwrap();
                         println!("{} seed {seed}: {}: {seen}, twin {twin:?}", if hole { "HOLE" } else { "ODD" }, case.kind);
                     }
                     let key = format!(

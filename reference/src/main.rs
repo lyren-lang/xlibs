@@ -2080,7 +2080,7 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, all, hex)
         }
-        "sat.solve" => {
+        "sat.solve" | "sat.refute" => {
             use batsat::SolverInterface;
             let (n, clauses) = formula(&unhex(input)?);
             timed(
