@@ -1,0 +1,102 @@
+// Answers that follow from the clauses alone.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.sat
+
+let main :=
+  | () -> with suite
+    with it "sat without clauses"
+      expect (after 0 "") "sat"
+      expect (after 3 "") "sat 000"
+    with it "sat follows clauses with one literal"
+      expect (after 3 "101314") "sat 101"
+      expect (after 1 "1011")   "unsat"
+    with it "sat takes an empty clause for a contradiction"
+      expect (after 2 "0") "unsat"
+    with it "sat passes over clauses that always hold"
+      expect (after 1 "20110") "sat 1"
+    with it "sat takes a literal once"
+      expect (after 1 "3111") "sat 0"
+    with it "sat goes through a chain"
+      expect (after 4 "21223425610")   "sat 1111"
+      expect (after 4 "2122342561017") "unsat"
+    with it "sat needs a guess to refute"
+      expect (after 2 "202203212213") "unsat"
+    with it "sat goes on after an answer"
+      expect (twice ()) "sat, sat, unsat"
+
+// Each clause has the number of its literals in front, all as single digits.
+let after : u32 -> str -> string / alloc, fail oom, state, diverge :=
+  | n words -> (
+    let s := mut (sat.create n);
+    digits words s;
+    shown s
+  )
+
+let digits : str -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
+  | text s -> (
+    let words := mut (vec.empty ());
+    values_of 0 (str.bytes text) words;
+    filled 0 (vec.view words) s
+  )
+
+let values_of : u32 -> bytes -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | at data out when at < slice.len data -> (
+    match vec.push (u32 data[at] - 48) out with
+      | ok _  -> values_of (at + 1) data out
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ -> ()
+
+let filled :
+  u32 -> slice u32 -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
+  | at words s when at < slice.len words -> (
+    let from := at + 1;
+    let to   := from + words[at];
+    match from ≤ to ∧ to ≤ slice.len words with
+      | true  -> sat.add words[from..to] s
+      | false -> ();
+    filled to words s
+  )
+  | _ _ _ -> ()
+
+let shown : mut sat.solver -> string / alloc, fail oom, state, diverge :=
+  | s -> match sat.solve s with
+    | none -> "unsat"
+    | some model -> (
+      match vec.len model with
+        | 0 -> "sat"
+        | _ -> values 0 (vec.view model) "sat "
+    )
+
+let values : u32 -> slice u32 -> string -> string / alloc, fail oom, diverge :=
+  | i model text when i < slice.len model -> values (i + 1) model "${text}${model[i]}"
+  | _ _ text -> text
+
+// The first two answers for a or b are forbidden one after the other, with a and b not both.
+let twice : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let s := mut (sat.create 2);
+    digits "202213" s;
+    let first := kind s;
+    digits "11" s;
+    let second := kind s;
+    digits "13" s;
+    let third := kind s;
+    "${first}, ${second}, ${third}"
+  )
+
+let kind : mut sat.solver -> string / alloc, fail oom, state, diverge :=
+  | s -> match sat.solve s with
+    | none   -> "unsat"
+    | some _ -> "sat"

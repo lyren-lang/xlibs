@@ -1,0 +1,102 @@
+// Terms of SMT-LIB that cannot be written with a wrong sort or an unbound variable.
+// `lyr check --dependent` checks this file, and reference/src/bin/soundness.rs draws terms for it.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+let sort : type 0 := (
+  | boolean
+  | integer
+)
+
+// The sorts of the variables in reach, the last bound one first.
+let context : type 0 := (
+  | empty
+  | bind (sort, context)
+)
+
+let variable : context -> sort -> type 0 := (
+  | here  {g : context} {s : sort} : variable (bind (s, g)) s
+  | there {g : context} {s t : sort} (variable g s) : variable (bind (t, g)) s
+)
+
+let term : context -> sort -> type 0 := (
+  | truth  {g : context} (bool) : term g boolean
+  | number {g : context} (nat)  : term g integer
+  | var    {g : context} {s : sort} (variable g s) : term g s
+  | add    {g : context} (term g integer, term g integer) : term g integer
+  | mul    {g : context} (term g integer, term g integer) : term g integer
+  | less   {g : context} (term g integer, term g integer) : term g boolean
+  | not    {g : context} (term g boolean) : term g boolean
+  | both   {g : context} (term g boolean, term g boolean) : term g boolean
+  | ite    {g : context} {s : sort} (term g boolean, term g s, term g s) : term g s
+  | bound  {g : context} {s t : sort} (term g s, term (bind (s, g)) t) : term g t
+)
+
+let value : sort -> type 0 :=
+  | s -> elim (| (s : sort) -> type 0) bool nat s
+
+let one : type 0 := (
+  | only
+)
+
+let values : context -> type 0 :=
+  | g ->
+    elim (| (g : context) -> type 0) one (
+      | (p : (sort, context)) (r : type 0) -> (value p.0, r)
+    ) g
+
+let when_true :=
+  | {a : type 0} (c : bool) (x y : a) : a -> elim (| (c : bool) -> a) y x c
+
+let below : nat -> nat -> bool :=
+  | x y ->
+    elim (| (y : nat) -> nat -> bool) (| (x : nat) -> false) (
+      | (y : nat) (r : nat -> bool) (x : nat) ->
+        elim (| (x : nat) -> bool) true (| (x : nat) (q : bool) -> r x) x
+    ) y x
+
+let look : ∀ {g : context} {s : sort} -> variable g s -> values g -> value s :=
+  | v ->
+    elim (
+      | (g : context) (s : sort) (v : variable g s) -> values g -> value s
+    ) (| {g : context} {s : sort} (e : (value s, values g)) -> e.0) (
+      | {g : context} {s t : sort} (v : variable g s) (r : values g -> value s)
+        (e : (value t, values g)) -> r e.1
+    ) v
+
+let eval : ∀ {g : context} {s : sort} -> term g s -> values g -> value s :=
+  | t ->
+    elim (
+      | (g : context) (s : sort) (t : term g s) -> values g -> value s
+    ) (
+      | {g : context} (b : bool) (e : values g) -> b
+    ) (| {g : context} (n : nat) (e : values g) -> n) (
+      | {g : context} {s : sort} (v : variable g s) (e : values g) -> look v e
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : values g -> nat)
+        (e : values g) -> x e + y e
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : values g -> nat)
+        (e : values g) -> x e * y e
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : values g -> nat)
+        (e : values g) -> below (x e) (y e)
+    ) (
+      | {g : context} (p : term g boolean) (x : values g -> bool) (e : values g) ->
+        when_true (x e) false true
+    ) (
+      | {g : context} (p : (term g boolean, term g boolean)) (x y : values g -> bool)
+        (e : values g) -> when_true (x e) (y e) false
+    ) (
+      | {g : context} {s : sort} (p : (term g boolean, term g s, term g s))
+        (c : values g -> bool) (x y : values g -> value s) (e : values g) ->
+          when_true (c e) (x e) (y e)
+    ) (
+      | {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t))
+        (x : values g -> value s) (y : (value s, values g) -> value t) (e : values g) ->
+          y (x e, e)
+    ) t

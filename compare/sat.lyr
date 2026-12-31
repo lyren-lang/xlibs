@@ -1,0 +1,249 @@
+// The operations and cases of sat.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, text.builder, text.builder.(builder), vec)
+let env.deps.(
+  oracle.dice, oracle.harness, sat,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// Two bytes for each number: how many variables there are, and then the clauses, each with
+// its size in front.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "solve" runs data -> (
+    let words := all_words (vec.view data);
+    harness.texts runs (| (_ : u32) -> solved (vec.view words))
+  )
+  | "count" runs data -> (
+    let words := all_words (vec.view data);
+    harness.numbers runs (| (_ : u32) -> u64 (counted (vec.view words)))
+  )
+  | name runs _ -> harness.wrong runs "unknown operation sat.${name}"
+
+let all_words : bytes -> vec u32 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    more_words 0 data out;
+    out
+  )
+
+let more_words :
+  u32 -> bytes -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | at data out when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+    push (u32 data[at] | (u32 data[at + 1] << 8)) out;
+    more_words (at + 2) data out
+  )
+  | _ _ _ -> ()
+
+let push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Hides a model that does not fit behind another answer.
+let solved : slice u32 -> string / alloc, fail oom, state, diverge :=
+  | words when 0 < slice.len words -> (
+    let s := mut (sat.create words[0]);
+    filled 1 words s;
+    match sat.solve s with
+      | none -> "unsat"
+      | some model -> (
+        match holds 1 words (vec.view model) with
+          | true  -> "sat"
+          | false -> "a model that does not fit"
+      )
+  )
+  | _                              -> "nothing"
+
+let filled :
+  u32 -> slice u32 -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
+  | at words s when at < slice.len words -> (
+    let from := at + 1;
+    let to   := from + words[at];
+    match from ≤ to ∧ to ≤ slice.len words with
+      | true  -> sat.add words[from..to] s
+      | false -> ();
+    filled to words s
+  )
+  | _ _ _ -> ()
+
+let holds : u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | at words model when at < slice.len words -> (
+    let end := at + 1 + words[at];
+    match one_holds (at + 1) end words model with
+      | true  -> holds end words model
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let one_holds : u32 -> u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | at end words model when at < end ∧ at < slice.len words -> (
+    let lit := words[at];
+    let v   := lit >> 1;
+    match v < slice.len model with
+      | true  -> (
+        match model[v] ^ (lit & 1) with
+          | 1 -> true
+          | _ -> one_holds (at + 1) end words model
+      )
+      | false -> false
+  )
+  | _ _ _ _ -> false
+
+// How many models there are, by forbidding each one that was found.
+let counted : slice u32 -> u32 / alloc, fail oom, state, diverge :=
+  | words when 0 < slice.len words -> (
+    let s := mut (sat.create words[0]);
+    filled 1 words s;
+    one_more 0 s
+  )
+  | _                              -> 0
+
+let one_more : u32 -> mut sat.solver -> u32 / alloc, fail oom, state, diverge :=
+  | count s -> match sat.solve s with
+    | none -> count
+    | some model -> (
+      let other := mut (vec.empty ());
+      against 0 (vec.view model) other;
+      sat.add (vec.view other) s;
+      one_more (count + 1) s
+    )
+
+let against :
+  u32 -> slice u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | v model out when v < slice.len model -> (
+    push (v * 2 + (model[v] & 1)) out;
+    against (v + 1) model out
+  )
+  | _ _ _ -> ()
+
+let word : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | x out -> (
+    let two := [u8 (x & 255), u8 (x >> 8 & 255)];
+    match vec.append two[0..2] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+// Clauses of up to so many literals, or of exactly as many.
+let clauses :
+  u32 -> u32 -> u32 -> bool -> mut dice -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _ _ _ -> ()
+  | left variables size exact d out -> (
+    let size := match exact with
+      | true  -> size
+      | false -> 1 + dice.below size d;
+    word size out;
+    literals size variables d out;
+    clauses (left - 1) variables size exact d out
+  )
+
+let literals :
+  u32 -> u32 -> mut dice -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _ -> ()
+  | left variables d out -> (
+    word (dice.below (variables * 2) d) out;
+    literals (left - 1) variables d out
+  )
+
+let formula :
+  u32 -> u32 -> u32 -> bool -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | variables count size exact d -> (
+    let out := mut (vec.empty ());
+    word variables out;
+    clauses count variables size exact d out;
+    harness.digits_of (vec.view out)
+  )
+
+// One more pigeon than there are holes.
+let pigeons : u32 -> string / alloc, fail oom, state, diverge :=
+  | holes -> (
+    let out := mut (vec.empty ());
+    word (holes * (holes + 1)) out;
+    somewhere 0 holes out;
+    alone 0 0 1 holes out;
+    harness.digits_of (vec.view out)
+  )
+
+let somewhere : u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | p holes out when p ≤ holes -> (
+    word holes out;
+    each_hole 0 p holes out;
+    somewhere (p + 1) holes out
+  )
+  | _ _ _ -> ()
+
+let each_hole :
+  u32 -> u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | h p holes out when h < holes -> (
+    word ((p * holes + h) * 2) out;
+    each_hole (h + 1) p holes out
+  )
+  | _ _ _ _ -> ()
+
+let alone :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | h p q holes out when h < holes -> (
+    match (p < holes, q ≤ holes) with
+      | (true, true)  -> (
+        word 2 out;
+        let p_there := p * holes + h;
+        word (p_there * 2 + 1) out;
+        let q_there := q * holes + h;
+        word (q_there * 2 + 1) out;
+        alone h p (q + 1) holes out
+      )
+      | (true, false) -> alone h (p + 1) (p + 2) holes out
+      | _             -> alone (h + 1) 0 1 holes out
+  )
+  | _ _ _ _ _ -> ()
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let few   := 1 + dice.below 9 d;
+    let some_ := 20 + dice.below 40 d;
+    let small := formula few (dice.below (few * 5) d) 4 false d;
+    let three := formula some_ (some_ * 4 + dice.below 30 d) 3 true d;
+    harness.add "sat.count"       i "${small}" out;
+    harness.add "sat.solve"       i "${small}" out;
+    harness.add "sat.solve/three" i "${three}" out;
+    match mod i 10 with
+      | 0 -> (
+        let hard := formula 110 (440 + dice.below 60 d) 3 true d;
+        harness.add "sat.solve/hard" i "${hard}" out
+      )
+      | 1 when i < 60 -> (
+        let birds := pigeons (div i 10 + 1);
+        harness.add "sat.solve/pigeons" i "${birds}" out
+      )
+      | _             -> ()
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let dense := formula 150  720  3 true d;
+    let loose := formula 2000 6600 3 true d;
+    let birds := pigeons 7;
+    harness.add "sat.solve/dense"   150  "${dense}" out;
+    harness.add "sat.solve/loose"   2000 "${loose}" out;
+    harness.add "sat.solve/pigeons" 7    "${birds}" out
+  )

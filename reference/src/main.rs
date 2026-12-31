@@ -48,6 +48,39 @@ impl std::hash::Hash for Plain<'_> {
     }
 }
 
+/// Reads the clauses that `compare/sat.lyr` writes.
+fn formula(data: &[u8]) -> (usize, Vec<Vec<batsat::Lit>>) {
+    let words: Vec<usize> = data.chunks_exact(2).map(|w| w[0] as usize | (w[1] as usize) << 8).collect();
+    let mut clauses = vec![];
+    let mut at = 1;
+    while at < words.len() {
+        let end = at + 1 + words[at];
+        clauses.push(
+            words[at + 1..end]
+                .iter()
+                .map(|&l| batsat::Lit::new(batsat::Var::unsafe_from_idx((l >> 1) as u32), l & 1 == 0))
+                .collect(),
+        );
+        at = end;
+    }
+    (words[0], clauses)
+}
+
+fn solver(variables: usize, clauses: &[Vec<batsat::Lit>]) -> batsat::BasicSolver {
+    use batsat::SolverInterface;
+    let mut s = batsat::BasicSolver::default();
+    for _ in 0..variables {
+        s.new_var_default();
+    }
+    let mut room = vec![];
+    for clause in clauses {
+        room.clear();
+        room.extend_from_slice(clause);
+        s.add_clause_reuse(&mut room);
+    }
+    s
+}
+
 /// Times only the calls. The answer of the last one is what gets compared.
 fn timed<T>(runs: u32, call: impl Fn() -> T, shown: impl Fn(T) -> String) -> Reading {
     let start = Instant::now();
@@ -2046,6 +2079,40 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 out
             };
             timed(runs, all, hex)
+        }
+        "sat.solve" => {
+            use batsat::SolverInterface;
+            let (n, clauses) = formula(&unhex(input)?);
+            timed(
+                runs,
+                || solver(black_box(n), black_box(&clauses)).solve_limited(&[]) == batsat::lbool::TRUE,
+                |yes| if yes { "sat" } else { "unsat" }.to_string(),
+            )
+        }
+        "sat.count" => {
+            use batsat::SolverInterface;
+            let (n, clauses) = formula(&unhex(input)?);
+            timed(
+                runs,
+                || {
+                    let mut s = solver(n, &clauses);
+                    let mut count = 0;
+                    while s.solve_limited(&[]) == batsat::lbool::TRUE {
+                        count += 1;
+                        let mut other: Vec<_> = (0..n)
+                            .map(|v| {
+                                let v = batsat::Var::unsafe_from_idx(v as u32);
+                                batsat::Lit::new(v, s.value_var(v) != batsat::lbool::TRUE)
+                            })
+                            .collect();
+                        if !s.add_clause_reuse(&mut other) {
+                            break;
+                        }
+                    }
+                    count
+                },
+                |count: u32| count.to_string(),
+            )
         }
         "content_inspector.inspect" => {
             let data = unhex(input)?;

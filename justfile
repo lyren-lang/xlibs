@@ -27,7 +27,7 @@ speeds *packages=ports: (build packages)
 
 # Everything but the speed
 [parallel]
-ci: lint test check
+ci: lint test check soundness
 
 # Check layout, style and types
 lint:
@@ -36,6 +36,11 @@ lint:
 # Run the tests that need no crate
 test:
     . tools/env.sh && for file in tests/*.lyr; do lyr test "$file"; done
+
+# Try to get wrong statements past the dependent checker, and see that it takes the right ones
+soundness seed="1" runs="2000": build-reference
+    . tools/env.sh && lyr check --dependent proofs/smt_terms.lyr
+    reference/target/release/soundness "$(cat vendor/lyren/.work/boot-path)" {{ seed }} {{ runs }}
 
 # Build the programs that compare all ports, or the named ones
 build *packages=ports: build-reference

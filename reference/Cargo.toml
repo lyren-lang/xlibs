@@ -13,6 +13,7 @@ base16ct = { version = "=1.0.0", features = ["alloc"] }
 base32 = "=1.0.0"
 base45 = "=3.2.0"
 base62 = "=2.3.0"
+batsat = "=0.6.0"
 bech32 = "=0.12.0"
 blowfish = "=0.10.0"
 bs58 = "=0.5.1"

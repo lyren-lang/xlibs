@@ -83,6 +83,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
+| [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 0.64 to 0.78 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
 | [sha1_smol](pkgs/sha1_smol) | [sha1_smol](https://crates.io/crates/sha1_smol) 1.0.1 | the digest SHA-1, for data that has it already | 0.83 to 0.83 |
@@ -134,6 +135,7 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [tiny_keccak.keccak_256/64](pkgs/tiny_keccak) | 0.62 |
 | [base16ct.encode_lower/32](pkgs/base16ct) | 0.63 |
 | [integer_encoding.read_signed_var/128](pkgs/integer_encoding) | 0.64 |
+| [sat.solve/pigeons/7](pkgs/sat) | 0.64 |
 | [tiny_keccak.shake128/64](pkgs/tiny_keccak) | 0.65 |
 | [unit_prefix.parse/6](pkgs/unit_prefix) | 0.65 |
 | [xxhash.xxh32/64](pkgs/xxhash) | 0.65 |
@@ -154,7 +156,9 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [tiny_keccak.sha3_256/4096](pkgs/tiny_keccak) | 0.74 |
 | [rustc_hash.hash/8](pkgs/rustc_hash) | 0.75 |
 | [fastrand.reshuffle/256](pkgs/fastrand) | 0.76 |
+| [sat.solve/loose/2000](pkgs/sat) | 0.76 |
 | [fast_glob.glob_match/braces/1](pkgs/fast_glob) | 0.77 |
+| [sat.solve/dense/150](pkgs/sat) | 0.78 |
 <!-- /slow -->
 
 [oracle](pkgs/oracle/oracle.lyr) is the library that compares. It follows roracle of [idealis](https://github.com/mizchi/idealis).
@@ -168,7 +172,7 @@ just boot    # once: fetch the pinned Lyren and build its compiler
 just check   # equal answers
 just bench   # equal answers, then times
 just speeds  # bench, and write the times into the READMEs
-just ci      # layout, types, tests and check, as on GitHub
+just ci      # layout, types, tests, check and soundness, as on GitHub
 ```
 
 To compare some packages only, name them: `just bench cobs heck`.
@@ -192,6 +196,12 @@ To compare some packages only, name them: `just bench cobs heck`.
 - Times are taken only after all cases matched. Every timed round is compared again, and one difference withdraws all times.
 - The side that goes first changes with each sample. The speed is the median time of the crate over that of the port, so above 1 the port is faster.
 
+## Is the checker right?
+
+The dependent types of Lyren let a program state what a term means and prove it. [proofs](proofs) does so for the terms of an SMT solver: a term carries its sort and its variables in its type, and `eval` gives its value.
+
+`just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about such terms, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
+
 ## Add a port
 
 1. Write `pkgs/<name>/<name>.lyr`, its `.config.lyr` and its `README.md`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
@@ -204,4 +214,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `roman`, `sat`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
