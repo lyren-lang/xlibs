@@ -1,0 +1,219 @@
+// Numbers in groups of 7 bits, the lowest first, with a sign or without, as DWARF and
+// WebAssembly have them. A port of the crate leb128 0.2.7.
+let env.core.(
+  arith.(div),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(num.i64, num.u64, vec)
+
+let {pub} problem := (
+  | overflow
+  | too_short
+)
+
+// Put a number behind the bytes of a vec.
+let {pub} write_unsigned : u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out when n < 128 -> push (u8 n) out
+  | n out              -> written (unsigned_size n) n (u8 (n >> 63 & 1)) out
+
+let {pub} write_signed : i64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    let word := word_of n;
+    match word + 64 with
+      | small when small < 128 -> push (u8 (word & 127)) out
+      | _ -> (
+        let sign := 0 - (word >> 63);
+        written (signed_size n) word (u8 (sign & 127)) out
+      )
+  )
+
+// How many bytes a number takes.
+let {pub} unsigned_size : u64 -> u32 :=
+  | n -> div (70 - u64.leading_zeros (n | 1)) 7
+
+let {pub} signed_size : i64 -> u32 :=
+  | n -> (
+    let word := word_of n;
+    // The groups need a place for the sign as well.
+    let sign := 0 - (word >> 63);
+    let bits := word ^ sign;
+    div (71 - u64.leading_zeros (bits | 1)) 7
+  )
+
+let written : u32 -> u64 -> u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | size n last out when 0 < size ∧ size ≤ 10 -> (
+    let row := mut (stack.array u8 16);
+    row[0] := u8 (n & 127 | 128);
+    row[1] := u8 (n >> 7 & 127 | 128);
+    row[2] := u8 (n >> 14 & 127 | 128);
+    row[3] := u8 (n >> 21 & 127 | 128);
+    row[4] := u8 (n >> 28 & 127 | 128);
+    row[5] := u8 (n >> 35 & 127 | 128);
+    row[6] := u8 (n >> 42 & 127 | 128);
+    row[7] := u8 (n >> 49 & 127 | 128);
+    row[8] := u8 (n >> 56 & 127 | 128);
+    row[9] := last;
+    row[size - 1] := row[size - 1] & 127;
+    append row[0..size] out
+  )
+  | _ _ _ _ -> ()
+
+let word_of : i64 -> u64 :=
+  | n -> (u64 (n & 0x7fffffffffffffff) | (u64 (n >> 63 & 1) << 63))
+
+let number_of : u64 -> i64 :=
+  | word when word < 0x8000000000000000 -> i64 word
+  | word -> -1 - i64 (~word & 0x7fffffffffffffff)
+
+// The number that starts at a place, and the place behind it. Groups that add nothing are
+// fine up to the tenth.
+let {pub} read_unsigned : u32 -> bytes -> (u64, u32) / fail problem :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let word := u64 low | (u64 high << 32);
+    // A branch for each size lets the processor go on to the next number before it has
+    // this one, which a count of the zeros in front would not.
+    match 0 with
+      | _ when word & 0x80 = 0             -> (word & 127, at + 1)
+      | _ when word & 0x8000 = 0           -> (joined (word & 0x7fff),         at + 2)
+      | _ when word & 0x800000 = 0         -> (joined (word & 0x7fffff),       at + 3)
+      | _ when word & 0x80000000 = 0       -> (joined (word & 0x7fffffff),     at + 4)
+      | _ when word & 0x8000000000 = 0     -> (joined (word & 0x7fffffffff),   at + 5)
+      | _ when word & 0x800000000000 = 0   -> (joined (word & 0x7fffffffffff), at + 6)
+      | _ when word & 0x80000000000000 = 0 -> (joined (word & 0x7fffffffffffff), at + 7)
+      | _ when word & 0x8000000000000000 = 0 -> (
+        joined (word & 0x7fffffffffffffff),
+        at + 8
+      )
+      | _                                    -> rest 3 56 (joined word) 1 (at + 8) data
+  )
+  | at data -> rest 10 0 0 1 at data
+
+let {pub} read_signed : u32 -> bytes -> (i64, u32) / fail problem :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let word := u64 low | (u64 high << 32);
+    match word & 0x80808080 with
+      | 0x80808080 -> middle_signed word at data
+      | _          -> short_signed word at
+  )
+  | at data -> signed_rest 0 0 at data
+
+// Up to four groups. To tell these from the longer ones first saves half of the tests.
+let short_signed : u64 -> u32 -> (i64, u32) :=
+  | word at when word & 0x8080 = 0x8080 -> (
+    let a := word & 127;
+    let b := word >> 1 & 0x3f80;
+    let c := word >> 2 & 0x1fc000;
+    let d := word >> 3 & 0xfe00000;
+    match word & 0x800000 with
+      | 0 -> (below 20 (a | b | c), at + 3)
+      | _ -> (below 27 (a | b | c | d), at + 4)
+  )
+  | word at -> (
+    let a := word & 127;
+    let b := word >> 1 & 0x3f80;
+    match word & 0x80 with
+      | 0 -> (below 6 a, at + 1)
+      | _ -> (below 13 (a | b), at + 2)
+  )
+
+let middle_signed : u64 -> u32 -> bytes -> (i64, u32) / fail problem :=
+  | word at data when word & 0x808000000000 = 0x808000000000 -> (
+    match 0 with
+      | _ when word & 0x80000000000000 = 0   -> (cut 48 0x7fffffffffffff word, at + 7)
+      | _ when word & 0x8000000000000000 = 0 -> (below 55 (joined word), at + 8)
+      | _                                    -> long_signed (joined word) (at + 8) data
+  )
+  | word at _ -> (
+    match word & 0x8000000000 with
+      | 0 -> (cut 34 0x7fffffffff   word, at + 5)
+      | _ -> (cut 41 0x7fffffffffff word, at + 6)
+  )
+
+let cut : u32 -> u64 -> u64 -> i64 :=
+  | top mask word -> below top (joined (word & mask))
+
+// The number of a group whose highest bit is the sign, for less than 63 bits.
+let below : u32 -> u64 -> i64 :=
+  | top n -> i64 (n & 0xffffffffffffff) - (i64 (n >> (top & 63) & 1) << (top + 1 & 63))
+
+// The ninth and the tenth group, here since a call for them took half of the time.
+let long_signed : u64 -> u32 -> bytes -> (i64, u32) / fail problem :=
+  | n at data when at < slice.len data ∧ data[at] < 128 -> (
+    let all := n | (u64 data[at] << 56);
+    (number_of (extended 62 all), at + 1)
+  )
+  | n at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+    let more := n | ((u64 data[at] & 127) << 56);
+    match u32 data[at + 1] with
+      | 0   -> (number_of more, at + 2)
+      | 127 -> (number_of (more | 0x8000000000000000), at + 2)
+      | _   -> signed_rest 56 n at data
+  )
+  | n at data -> signed_rest 56 n at data
+
+let signed_rest : u32 -> u64 -> u32 -> bytes -> (i64, u32) / fail problem :=
+  | shift n from data -> (
+    let (n, next) := rest 10 shift n 127 from data;
+    let top := 7 * (next - from) + shift - 1;
+    match top < 63 with
+      | true  -> (number_of (extended top n), next)
+      | false -> (number_of n, next)
+  )
+
+// Fill the bits above one with it.
+let extended : u32 -> u64 -> u64 :=
+  | top n -> (
+    let ones := 0 - (n >> (top & 63) & 1);
+    n | (ones << (top & 63))
+  )
+
+// The tenth group has room for one bit. last is what it may be besides 0.
+let rest : u32 -> u32 -> u64 -> u64 -> u32 -> bytes -> (u64, u32) / fail problem :=
+  | left shift n last at data when 0 < left ∧ at < slice.len data -> (
+    let group := u64 data[at];
+    let more  := n | ((group & 127) << (shift & 63));
+    match 0 with
+      | _ when shift < 63 ∧ 127 < group ->
+        rest (left - 1) (shift + 7) more last (at + 1) data
+      | _ when shift < 63 ∨ (group = 0) ∨ (group = last) -> (more, at + 1)
+      | _                                                -> passed at data
+  )
+  | _ _ _ _ _ _ -> fail too_short
+
+// The number does not fit, which only counts once it ends.
+let passed : u32 -> bytes -> (u64, u32) / fail problem :=
+  | at data when at < slice.len data ∧ 127 < data[at] -> passed (at + 1) data
+  | at data when at < slice.len data -> fail overflow
+  | _ _ -> fail too_short
+
+// Bring the groups of 7 bits together, first two by two.
+let joined : u64 -> u64 :=
+  | x -> (
+    let x := (x & 0x007f007f007f007f) | ((x & 0x7f007f007f007f00) >> 1);
+    let x := (x & 0x00003fff00003fff) | ((x & 0x3fff00003fff0000) >> 2);
+    (x & 0x0fffffff) | ((x >> 4) & 0x00fffffff0000000)
+  )
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

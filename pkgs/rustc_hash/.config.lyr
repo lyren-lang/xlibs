@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} rustc_hash := package (targets := [lib (name := "rustc_hash")],)

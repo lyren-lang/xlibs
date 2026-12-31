@@ -55,6 +55,8 @@ let {pub} root := workspace (
     member (name := "data_url",            path := "pkgs/data_url"),
     member (name := "base32",              path := "pkgs/base32"),
     member (name := "wyhash",              path := "pkgs/wyhash"),
+    member (name := "leb128",              path := "pkgs/leb128"),
+    member (name := "rustc_hash",          path := "pkgs/rustc_hash"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

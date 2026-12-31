@@ -1,0 +1,89 @@
+// The operations and cases of rustc_hash.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  oracle.dice, oracle.harness, rustc_hash,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a seed and then the data.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "hash" runs data    -> (
+    let seed := harness.key_at 0 (vec.view data);
+    let rest := behind (vec.view data);
+    harness.numbers runs (| (_ : u32) -> rustc_hash.hash seed rest)
+  )
+  | "numbers" runs data -> (
+    let ns := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    harness.numbers runs (| (_ : u32) -> rustc_hash.finish (numbers 0 0 ns))
+  )
+  | "keys" runs data    ->
+    harness.numbers runs (| (_ : u32) -> rustc_hash.finish (keys 0 0 (vec.view data)))
+  | name runs _ -> harness.wrong runs "unknown operation rustc_hash.${name}"
+
+let gathered :
+  u32 -> u32 -> bytes -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | left at data ns when 0 < left ∧ at < slice.len data -> (
+    match vec.push (harness.key_at at data) ns with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gathered (left - 1) (at + 8) data ns
+  )
+  | _ _ _ _ -> ()
+
+// Rows of 8 bytes, one after the other.
+let keys : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at state data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 ->
+    keys (at + 8) (rustc_hash.add data[at..at + 8] state) data
+  | _ state _ -> state
+
+let numbers : u32 -> u64 -> ref (vec u64) -> u64 / diverge :=
+  | i state ns when i < vec.len ns ->
+    numbers (i + 1) (rustc_hash.add_number ns[i] state) ns
+  | _ state _ -> state
+
+let behind : bytes -> bytes :=
+  | data when 8 ≤ slice.len data -> data[8..slice.len data]
+  | data -> data[0..0]
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let seed := dice.octets 8 3 d;
+    let most := match i & 3 with
+      | 0 -> 18
+      | 1 -> 50
+      | 2 -> 100
+      | _ -> 400;
+    let data := dice.octets (dice.below most d) 9 d;
+    harness.add "rustc_hash.hash" i "${seed}${data}" out;
+    let count := dice.below 6 d;
+    let data  := dice.octets (8 * count) 9 d;
+    harness.add "rustc_hash.keys" i "${data}" out;
+    harness.add "rustc_hash.numbers" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "rustc_hash.hash"    8    (dice.octets 16   256 d) out;
+    harness.add "rustc_hash.hash"    32   (dice.octets 40   256 d) out;
+    harness.add "rustc_hash.hash"    4096 (dice.octets 4104 256 d) out;
+    harness.add "rustc_hash.keys"    100  (dice.octets 800  256 d) out;
+    harness.add "rustc_hash.numbers" 100  (dice.octets 800  256 d) out
+  )

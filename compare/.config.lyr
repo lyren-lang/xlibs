@@ -61,5 +61,7 @@ let {pub} compare := package (
     binary (name := "data_url", deps := [core, dice, harness, external (package := "data_url", name := "data_url")]),
     binary (name := "base32", deps := [core, dice, harness, external (package := "base32", name := "base32")]),
     binary (name := "wyhash", deps := [core, dice, harness, external (package := "wyhash", name := "wyhash")]),
+    binary (name := "leb128", deps := [core, dice, harness, external (package := "leb128", name := "leb128")]),
+    binary (name := "rustc_hash", deps := [core, dice, harness, external (package := "rustc_hash", name := "rustc_hash")]),
   ],
 )

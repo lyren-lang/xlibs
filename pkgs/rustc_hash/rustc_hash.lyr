@@ -1,0 +1,120 @@
+// The hash of the tables of the Rust compiler, a port of the crate rustc-hash 2.1.5 as it
+// is where a usize has 64 bits.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64, u128),
+  text.(bytes),
+)
+let env.std.num.u64
+
+// The state is a number, and any number can be the first one. The crate starts with 0.
+let {pub} add_number : u64 -> u64 -> u64 :=
+  | n state -> (state + n) * 0xf1357aea2e62a9c5
+
+let {pub} add : bytes -> u64 -> u64 :=
+  | data state -> add_number (packed data) state
+
+let {pub} finish : u64 -> u64 :=
+  | state -> u64.rotate_left 26 state
+
+// All of it for one row of bytes.
+let {pub} hash : u64 -> bytes -> u64 :=
+  | seed data -> finish (add data seed)
+
+let packed : bytes -> u64 :=
+  | data when 8 ≤ slice.len data ∧ slice.len data ≤ 16  -> (
+    let from := slice.len data - 8;
+    let a0   := four data[0] data[1] data[2] data[3];
+    let a1   := four data[4] data[5] data[6] data[7];
+    let b0   := four data[from] data[from + 1] data[from + 2] data[from + 3];
+    let b1   := four data[from + 4] data[from + 5] data[from + 6] data[from + 7];
+    ended (joined a0 a1) (joined b0 b1) data
+  )
+  | data when 16 < slice.len data ∧ slice.len data ≤ 32 -> (
+    let from := slice.len data - 16;
+    let a0   := four data[0]  data[1]  data[2]  data[3];
+    let a1   := four data[4]  data[5]  data[6]  data[7];
+    let a2   := four data[8]  data[9]  data[10] data[11];
+    let a3   := four data[12] data[13] data[14] data[15];
+    let b0   := four data[from] data[from + 1] data[from + 2] data[from + 3];
+    let b1   := four data[from + 4]  data[from + 5]  data[from + 6]  data[from + 7];
+    let b2   := four data[from + 8]  data[from + 9]  data[from + 10] data[from + 11];
+    let b3   := four data[from + 12] data[from + 13] data[from + 14] data[from + 15];
+    let one  := joined a0 a1 ^ 0x243f6a8885a308d3;
+    let next := mixed one (joined a2 a3 ^ 0xa4093822299f31d0);
+    let two  := joined b0 b1 ^ 0x13198a2e03707344;
+    mixed two (joined b2 b3 ^ next) ^ u64 (slice.len data)
+  )
+  | data when 32 < slice.len data ->
+    long (slice.len data) 0 0x243f6a8885a308d3 0x13198a2e03707344 data
+  | data when 4 ≤ slice.len data  ->
+    ended (half 0 data) (half (slice.len data - 4) data) data
+  | data when 0 < slice.len data  -> (
+    let size := slice.len data;
+    let high := (u32 data[size - 1] << 8) | u32 data[size >> 1];
+    ended (u64 data[0]) (u64 high) data
+  )
+  | data -> ended 0 0 data
+
+let ended : u64 -> u64 -> bytes -> u64 :=
+  | a b data -> (
+    let one := a ^ 0x243f6a8885a308d3;
+    let two := b ^ 0x13198a2e03707344;
+    mixed one two ^ u64 (slice.len data)
+  )
+
+// Two steps at a time, so that no state moves to the place of the other. left only
+// shrinks to show that this ends.
+let long : u32 -> u32 -> u64 -> u64 -> bytes -> u64 :=
+  | left at one two data
+    when 0 < left ∧ 32 < slice.len data ∧ at < slice.len data - 32 -> (
+      let d0  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let d1  := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+      let d2  := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let d3  := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let d4  := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let d5  := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let d6  := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let d7  := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let one := mixed (joined d0 d1 ^ one) (joined d2 d3 ^ 0xa4093822299f31d0);
+      let two := mixed (joined d4 d5 ^ two) (joined d6 d7 ^ 0xa4093822299f31d0);
+      long (left - 1) (at + 32) one two data
+    )
+  | _ at one two data when 16 < slice.len data ∧ at < slice.len data - 16 -> (
+    let next := mixed (word at data ^ one) (word (at + 8) data ^ 0xa4093822299f31d0);
+    last two next data
+  )
+  | _ _ one two data -> last one two data
+
+let last : u64 -> u64 -> bytes -> u64 :=
+  | one two data -> (
+    let size := slice.len data;
+    let one  := one ^ word (size - 16) data;
+    let two  := two ^ word (size - 8) data;
+    mixed one two ^ u64 size
+  )
+
+let mixed : u64 -> u64 -> u64 :=
+  | a b -> (
+    let whole := u128 a * u128 b;
+    u64 (whole >> 64) ^ u64 (whole & 0xffffffffffffffff)
+  )
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    joined low high
+  )
+  | _ _ -> 0
+
+let half : u32 -> bytes -> u64 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    u64 (four data[at] data[at + 1] data[at + 2] data[at + 3])
+  | _ _ -> 0
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

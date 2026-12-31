@@ -330,6 +330,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "leb128"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c83bff1d572d6b9aeef67ddfc8448e4a3737909cb28e81f97c791b9018703e52"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -510,6 +516,12 @@ dependencies = [
  "bytes",
  "rustc-hex",
 ]
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustc-hex"
@@ -773,6 +785,7 @@ dependencies = [
  "http-range-header",
  "humantime",
  "json-strip-comments",
+ "leb128",
  "md-5",
  "murmur3",
  "natord",
@@ -785,6 +798,7 @@ dependencies = [
  "rand_xoshiro",
  "ripemd",
  "rlp",
+ "rustc-hash",
  "salsa20",
  "seahash",
  "semver",

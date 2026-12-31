@@ -1,0 +1,77 @@
+// Values from the documents of DWARF, and each way to fail, of leb128.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), testing.(expect, it, suite), vec)
+let env.deps.(leb128, leb128.(problem))
+
+let main :=
+  | () -> with suite
+    with it "leb128"
+      expect (unsigned 2)     "02"
+      expect (unsigned 128)   "8001"
+      expect (unsigned 12857) "b964"
+      expect (unsigned 18446744073709551615) "ffffffffffffffffff01"
+      expect (signed 2) "02"
+      expect (signed (-2)) "7e"
+      expect (signed 127) "ff00"
+      expect (signed (-127)) "817f"
+      expect (signed 128) "8001"
+      expect (signed (-129)) "ff7e"
+      expect (signed (-9223372036854775808)) "8080808080808080807f"
+      expect (read 0 "a") "97 -31 1"
+      expect (read 0 "")  "too short"
+      // Ten groups, of which the last has more than the one bit that fits.
+      expect (read 10 "a") "overflow"
+
+let unsigned : u64 -> string / alloc, fail oom, state, diverge :=
+  | n -> (
+    let out := mut (vec.empty ());
+    leb128.write_unsigned n out;
+    hex.encode lower (vec.view out)
+  )
+
+let signed : i64 -> string / alloc, fail oom, state, diverge :=
+  | n -> (
+    let out := mut (vec.empty ());
+    leb128.write_signed n out;
+    hex.encode lower (vec.view out)
+  )
+
+// Reads some bytes that go on, 0x80, and then a text.
+let read : u32 -> str -> string / alloc, fail oom, state, diverge :=
+  | count text -> (
+    let out := mut (vec.empty ());
+    going_on count out;
+    match vec.append (str.bytes text) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let done := with attempt problem
+      both (vec.view out);
+    match done with
+      | ok shown             -> shown
+      | err leb128.overflow  -> "overflow"
+      | err leb128.too_short -> "too short"
+  )
+
+let going_on : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out when 0 < n -> (
+    match vec.push 128 out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    going_on (n - 1) out
+  )
+  | _ _ -> ()
+
+let both : bytes -> string / alloc, fail oom, fail problem, state, diverge :=
+  | data -> (
+    let (n, _) := leb128.read_unsigned 0 data;
+    let (m, next) := leb128.read_signed 0 data;
+    "${n} ${m} ${next}"
+  )

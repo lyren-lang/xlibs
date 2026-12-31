@@ -1,0 +1,227 @@
+// The operations and cases of leb128.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(i64, u8, u32, u64),
+  option.(some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  leb128, oracle.dice, oracle.harness,
+  leb128.(problem),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "write_unsigned" runs data -> (
+    let ns := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    harness.maybe_bytes runs (| (_ : u32) -> some (written ns))
+  )
+  | "write_signed" runs data   -> (
+    let ns := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    let signed := mut (vec.empty ());
+    signs 0 ns signed;
+    harness.maybe_bytes runs (| (_ : u32) -> some (written_signed signed))
+  )
+  | "sizes" runs data -> (
+    let ns := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    harness.numbers runs (| (_ : u32) -> sizes 0 0 ns)
+  )
+  | "read_unsigned" runs data ->
+    harness.numbers runs (| (_ : u32) -> all (vec.view data))
+  | "read_signed" runs data   ->
+    harness.numbers runs (| (_ : u32) -> all_signed (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+let signed_of : u64 -> i64 :=
+  | word when word < 0x8000000000000000 -> i64 word
+  | word -> -1 - low_half (~word)
+
+let low_half : u64 -> i64 :=
+  | n when n < 0x8000000000000000 -> i64 n
+  | _                             -> 0
+
+let signs :
+  u32 -> ref (vec u64) -> mut {r} (vec i64) -> () / alloc, fail oom, state r, diverge :=
+  | i ns out when i < vec.len ns -> (
+    match vec.push (signed_of ns[i]) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    signs (i + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let written_signed : ref (vec i64) -> vec u8 / alloc, fail oom, state, diverge :=
+  | ns -> (
+    let out := mut (vec.empty ());
+    signed_from 0 ns out;
+    out
+  )
+
+let signed_from :
+  u32 -> ref (vec i64) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | i ns out when i < vec.len ns -> (
+    leb128.write_signed ns[i] out;
+    signed_from (i + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let sizes : u32 -> u64 -> ref (vec u64) -> u64 / diverge :=
+  | i sum ns when i < vec.len ns -> (
+    let one := u64 (leb128.unsigned_size ns[i]);
+    let two := u64 (leb128.signed_size (signed_of ns[i]));
+    sizes (i + 1) (sum * 121 + one * 11 + two) ns
+  )
+  | _ sum _ -> sum
+
+let gathered :
+  u32 -> u32 -> bytes -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | left at data ns when 0 < left ∧ at < slice.len data -> (
+    match vec.push (harness.key_at at data) ns with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gathered (left - 1) (at + 8) data ns
+  )
+  | _ _ _ _ -> ()
+
+let written : ref (vec u64) -> vec u8 / alloc, fail oom, state, diverge :=
+  | ns -> (
+    let out := mut (vec.empty ());
+    written_from 0 ns out;
+    out
+  )
+
+let written_from :
+  u32 -> ref (vec u64) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | i ns out when i < vec.len ns -> (
+    leb128.write_unsigned ns[i] out;
+    written_from (i + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let all : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt problem
+      all_from 0 0 data;
+    match done with
+      | ok sum               -> sum
+      | err leb128.overflow  -> 1
+      | err leb128.too_short -> 2
+  )
+
+let all_from : u32 -> u64 -> bytes -> u64 / fail problem, diverge :=
+  | at sum data when at < slice.len data -> (
+    let (n, next) := leb128.read_unsigned at data;
+    all_from next (u64.rotate_left 5 sum ^ n) data
+  )
+  | _ sum _ -> sum
+
+let all_signed : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt problem
+      all_signed_from 0 0 data;
+    match done with
+      | ok sum               -> sum
+      | err leb128.overflow  -> 1
+      | err leb128.too_short -> 2
+  )
+
+let all_signed_from : u32 -> u64 -> bytes -> u64 / fail problem, diverge :=
+  | at sum data when at < slice.len data -> (
+    let (n, next) := leb128.read_signed at data;
+    all_signed_from next (u64.rotate_left 5 sum ^ word_of n) data
+  )
+  | _ sum _ -> sum
+
+let word_of : i64 -> u64 :=
+  | n -> (u64 (n & 0x7fffffffffffffff) | (u64 (n >> 63 & 1) << 63))
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let ns := numbers_of (dice.below 6 d) d;
+    harness.add "leb128.write_unsigned" i "${ns}" out;
+    harness.add "leb128.write_signed"   i "${ns}" out;
+    harness.add "leb128.sizes" i "${ns}" out;
+    let made := match i & 1 with
+      | 0 -> written_of (string.view ns)
+      | _ -> written_with_signs (string.view ns);
+    let made := match dice.below 4 d with
+      | 0 -> dice.octets 12 4 d
+      | 1 -> harness.damaged (string.view made) d
+      | 2 -> (
+        let long := dice.exactly "8f" (2 * dice.below 11 d) d;
+        let last := dice.octets 2 3 d;
+        "${long}${last}7f0100"
+      )
+      | _ -> made;
+    harness.add "leb128.read_unsigned" i "${made}" out;
+    harness.add "leb128.read_signed" i made out
+  )
+
+// Numbers of 8 bytes each, of all sizes.
+let numbers_of : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | n d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    numbers_from n d out;
+    builder.text out
+  )
+
+let numbers_from :
+  u32 -> mut dice -> mut {r} builder -> () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _   -> ()
+  | n d out -> (
+    let size       := dice.below 9 d;
+    let some_bytes := dice.octets  size 256 d;
+    let fill       := dice.exactly "0f" 1   d;
+    let zeros      := dice.exactly (string.view fill) (16 - 2 * size) d;
+    builder.add (string.view some_bytes) out;
+    builder.add (string.view zeros) out;
+    numbers_from (n - 1) d out
+  )
+
+let written_of : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    let ns   := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    let made := written ns;
+    harness.digits_of (vec.view made)
+  )
+
+let written_with_signs : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    let ns   := mut (vec.empty ());
+    gathered (vec.len data) 0 (vec.view data) ns;
+    let signed := mut (vec.empty ());
+    signs 0 ns signed;
+    let made := written_signed signed;
+    harness.digits_of (vec.view made)
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let ns   := numbers_of 200 d;
+    let made := written_of (string.view ns);
+    harness.add "leb128.write_unsigned" 200 "${ns}" out;
+    harness.add "leb128.write_signed"   200 "${ns}" out;
+    harness.add "leb128.sizes" 200 "${ns}" out;
+    harness.add "leb128.read_unsigned" 200 "${made}" out;
+    harness.add "leb128.read_signed" 200 (written_with_signs (string.view ns)) out
+  )

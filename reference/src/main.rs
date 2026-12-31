@@ -755,6 +755,90 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 })
             }
         }
+        "leb128.write_unsigned" | "leb128.write_signed" => {
+            let numbers = u64s(&unhex(input)?);
+            let signed = op == "leb128.write_signed";
+            let written = || {
+                let mut out = Vec::new();
+                for &n in black_box(&numbers) {
+                    if signed {
+                        leb128::write::signed(&mut out, n as i64).unwrap();
+                    } else {
+                        leb128::write::unsigned(&mut out, n).unwrap();
+                    }
+                }
+                out
+            };
+            timed(runs, written, hex)
+        }
+        "leb128.sizes" => {
+            let numbers = u64s(&unhex(input)?);
+            let sizes = || {
+                black_box(&numbers).iter().fold(0u64, |sum, &n| {
+                    let unsigned = leb128::write::unsigned_len(n) as u64;
+                    sum * 121 + unsigned * 11 + leb128::write::signed_len(n as i64) as u64
+                })
+            };
+            timed(runs, sizes, |sum| sum.to_string())
+        }
+        "leb128.read_unsigned" | "leb128.read_signed" => {
+            let data = unhex(input)?;
+            let signed = op == "leb128.read_signed";
+            let summed = || {
+                let mut rest = black_box(&data[..]);
+                let mut sum = 0u64;
+                while !rest.is_empty() {
+                    let read = if signed {
+                        leb128::read::signed(&mut rest).map(|n| n as u64)
+                    } else {
+                        leb128::read::unsigned(&mut rest)
+                    };
+                    match read {
+                        Ok(n) => sum = sum.rotate_left(5) ^ n,
+                        Err(leb128::read::Error::Overflow) => return 1,
+                        Err(leb128::read::Error::IoError(_)) => return 2,
+                    }
+                }
+                sum
+            };
+            timed(runs, summed, |sum| sum.to_string())
+        }
+        "rustc_hash.hash" => {
+            use std::hash::Hasher;
+            let data = unhex(input)?;
+            let (seed, data) = data.split_first_chunk().ok_or("expected a seed")?;
+            let seed = u64::from_le_bytes(*seed) as usize;
+            let hash = || {
+                let mut state = rustc_hash::FxHasher::with_seed(seed);
+                state.write(black_box(data));
+                state.finish()
+            };
+            timed(runs, hash, |n| n.to_string())
+        }
+        "rustc_hash.keys" => {
+            use std::hash::Hasher;
+            let data = unhex(input)?;
+            let hash = || {
+                let mut state = rustc_hash::FxHasher::default();
+                for key in black_box(&data[..]).chunks_exact(8) {
+                    state.write(key);
+                }
+                state.finish()
+            };
+            timed(runs, hash, |n| n.to_string())
+        }
+        "rustc_hash.numbers" => {
+            use std::hash::Hasher;
+            let numbers = u64s(&unhex(input)?);
+            let hash = || {
+                let mut state = rustc_hash::FxHasher::default();
+                for &n in black_box(&numbers) {
+                    state.write_u64(n);
+                }
+                state.finish()
+            };
+            timed(runs, hash, |n| n.to_string())
+        }
         "data_url.mime_type" => timed(
             runs,
             || match data_url::DataUrl::process(black_box(input)) {

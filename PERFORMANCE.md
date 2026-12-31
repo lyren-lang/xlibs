@@ -41,6 +41,9 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - Sums of bytes fit four to a word: mask every second byte and add the words. See [adler2](pkgs/adler2/adler2.lyr).
 - Divide by the square of a base first and split the two halves then, so that no quotient waits for all others.
 
+- Where a loop takes several sizes, tell the short ones from the long ones first. Together with cheaper formulas for up to four bytes and no call for the ninth, this took `read_signed` in [leb128](pkgs/leb128/leb128.lyr) from 0.65 to 0.76 times the speed of the crate. The rest, up to 0.97, came from the comparison, which had turned each number into a `u64` with a branch.
+- Work out how a loop moves its state and jump over steps that do not count. A candidate for `make_secret` in [wyhash](pkgs/wyhash/wyhash.lyr) is thrown away after one byte instead of eight.
+
 - An index into a table takes two instructions more than in Rust, so look for a way without the table. For `crc` a multiple of the polynomial with few terms turns most of the work into `xor` of 64 bytes at once, which took 0.39 µs instead of 1.09. See `folded` in [crc](pkgs/crc/crc.lyr).
 - The range of a `simd.load` is tested again, even behind a guard. One load of 64 bytes costs as many tests as one of 16.
 
@@ -53,6 +56,7 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind. This is the case for `sha2`.
 - A vector of bytes cannot turn into one of words. `simd.shuffle` of `simd.splat` puts single words into a vector, but each word costs two instructions or more. For `xxh32` with 64 bytes this took 5.2 ns instead of 6.1, and 4.6 with two lanes as numbers and two in a vector, which keeps the units for both kinds of products busy. The crate loads whole vectors and needs 3.0.
 - `trailing_zeros` does not become an instruction. The length of a match in `snap` depends on it, and all steps after that wait for the answer. `low_zeros` in [snap](pkgs/snap/snap.lyr) needs seven steps with a product, and the version of the standard library is slower: 6.7 µs instead of 5.9.
+- A single call of `rustc_hash` with 8 bytes takes 1.1 ns, and the crate 0.8. The loop that times the port loads the inputs again for each call and tests which operation it has, which is a good part of so short a time. With 100 such keys in a row the port has 0.95 times the speed of the crate.
 - The crate `half` uses the instructions of the processor for floating point numbers with 16 bits. Lyren does not have them, so there is no port.
 
 ## Limits

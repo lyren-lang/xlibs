@@ -1,0 +1,14 @@
+// Properties of rustc_hash besides the comparison with the crate.
+let env.core.text.(str)
+let env.std.testing.(expect, it, suite)
+let env.deps.rustc_hash
+
+let main :=
+  | () -> with suite
+    with it "rustc_hash"
+      let nothing := rustc_hash.finish 0
+      expect "${nothing}" "0"
+      let state := rustc_hash.add (str.bytes "hello") 7
+      let steps := rustc_hash.finish state
+      let once  := rustc_hash.hash 7 (str.bytes "hello")
+      expect "${steps}" "${once}"
