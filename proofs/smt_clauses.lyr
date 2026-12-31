@@ -1,0 +1,122 @@
+// Clauses for a formula, as Tseitin makes them: each "both" gets a variable of its own and
+// three clauses that tie it to its parts. If the clauses hold, the variable has the value of
+// the formula, and for all atoms there are values of the new variables with which they hold.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(one, only, when_true)
+
+let {pub} formula : type 0 := (
+  | atom (nat)
+  | deny (formula)
+  | join (formula, formula)
+)
+
+let {pub} inverse : bool -> bool :=
+  | a -> when_true a false true
+
+let {pub} and : bool -> bool -> bool :=
+  | a b -> when_true a b false
+
+let {pub} or : bool -> bool -> bool :=
+  | a b -> when_true a true b
+
+let {pub} meaning : formula -> (nat -> bool) -> bool :=
+  | f a ->
+    elim (| (f : formula) -> bool) (| (n : nat) -> a n) (
+      | (p : formula) (x : bool) -> inverse x
+    ) (| (p : (formula, formula)) (x y : bool) -> and x y) f
+
+// The values of the new variables, in the shape of the formula.
+let {pub} fresh : formula -> type 0 :=
+  | f ->
+    elim (| (f : formula) -> type 0) (| (n : nat) -> one) (
+      | (p : formula) (x : type 0) -> x
+    ) (| (p : (formula, formula)) (x y : type 0) -> (bool, (x, y))) f
+
+// The literal that stands for a formula.
+let {pub} literal : ∀ (f : formula) -> (nat -> bool) -> fresh f -> bool :=
+  | f a ->
+    elim (| (f : formula) -> fresh f -> bool) (| (n : nat) (m : one) -> a n) (
+      | (p : formula) (x : fresh p -> bool) (m : fresh p) -> inverse (x m)
+    ) (
+      | (p : (formula, formula)) (x : fresh p.0 -> bool) (y : fresh p.1 -> bool)
+        (m : (bool, (fresh p.0, fresh p.1))) -> m.0
+    ) f
+
+// not v or x, not v or y, and v or not x or not y
+let {pub} gate : bool -> bool -> bool -> bool :=
+  | v x y ->
+    and (or (inverse v) x) (and (or (inverse v) y) (or v (or (inverse x) (inverse y))))
+
+// Whether all clauses of a formula hold.
+let {pub} hold : ∀ (f : formula) -> (nat -> bool) -> fresh f -> bool :=
+  | f a ->
+    elim (| (f : formula) -> fresh f -> bool) (| (n : nat) (m : one) -> true) (
+      | (p : formula) (x : fresh p -> bool) (m : fresh p) -> x m
+    ) (
+      | (p : (formula, formula)) (x : fresh p.0 -> bool) (y : fresh p.1 -> bool)
+        (m : (bool, (fresh p.0, fresh p.1))) ->
+          and (
+            gate m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+          ) (and (x m.1.0) (y m.1.1))
+    ) f
+
+// Truth values
+
+let {pub} absurd : ∀ (claim : type 0) -> false = true -> claim := opaque
+  | claim h ->
+    elim (
+      | (b : bool) (h : false = b) -> elim (| (b : bool) -> type 0) one claim b
+    ) only h
+
+let {pub} first : ∀ (a b : bool) -> and a b = true -> a = true := opaque
+  | a b ->
+    elim (
+      | (a : bool) -> and a b = true -> a = true
+    ) (| (h : false = true) -> h) (| (h : b = true) -> refl) a
+
+let {pub} second : ∀ (a b : bool) -> and a b = true -> b = true := opaque
+  | a b ->
+    elim (| (a : bool) -> and a b = true -> b = true) (
+      | (h : false = true) -> absurd (b = true) h
+    ) (| (h : b = true) -> h) a
+
+let {pub} together : ∀ (a b : bool) -> a = true -> b = true -> and a b = true := opaque
+  | a b ->
+    elim (
+      | (a : bool) -> a = true -> b = true -> and a b = true
+    ) (
+      | (p : false = true) (q : b = true) -> p
+    ) (| (p : true = true) (q : b = true) -> q) a
+
+let {pub} gate_says : ∀ (v x y : bool) -> gate v x y = true -> v = and x y := opaque
+  | v x y ->
+    elim (| (v : bool) -> gate v x y = true -> v = and x y) (
+      elim (
+        | (x : bool) -> gate false x y = true -> false = and x y
+      ) (| (h : gate false false y = true) -> refl) (
+        elim (
+          | (y : bool) -> gate false true y = true -> false = and true y
+        ) (| (h : gate false true false = true) -> refl) (| (h : false = true) -> h) y
+      ) x
+    ) (
+      elim (
+        | (x : bool) -> gate true x y = true -> true = and x y
+      ) (| (h : false = true) -> absurd (true = false) h) (
+        elim (
+          | (y : bool) -> gate true true y = true -> true = and true y
+        ) (
+          | (h : false = true) -> absurd (true = false) h
+        ) (| (h : gate true true true = true) -> refl) y
+      ) x
+    ) v
+
+let {pub} gate_fits : ∀ (x y : bool) -> gate (and x y) x y = true := opaque
+  | x y ->
+    elim (| (x : bool) -> gate (and x y) x y = true) refl (
+      elim (| (y : bool) -> gate (and true y) true y = true) refl refl y
+    ) x

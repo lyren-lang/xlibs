@@ -1,0 +1,46 @@
+// What folding does to a term, given what it does to the parts. smt_folding_truth_cases.lyr
+// has the other kinds of terms.
+let env.core.(proof.(elim, refl), universe.(type))
+let env.smt_terms.(add, boolean, context, integer, less, mul, sort, term, values)
+let env.smt_folding.(fold)
+let env.smt_folding_same.(add_up_same, by, compare_same, multiply_same, same)
+
+// A sum once more, so that the checker does not unfold fold.
+let {pub} folded : ∀ (g : context) (s : sort) -> term g s -> type 0 := (
+  | keeps {g : context} {s : sort} {t : term g s} (same g s (fold t) t) : folded g s t
+)
+
+let {pub} kept :
+  ∀ {g : context} {s : sort} {t : term g s} -> folded g s t -> same g s (fold t) t :=
+  opaque
+    | h ->
+      elim (
+        | (g : context) (s : sort) (t : term g s) (h : folded g s t) ->
+          same g s (fold t) t
+      ) (| {g : context} {s : sort} {t : term g s} (h : same g s (fold t) t) -> h) h
+
+let {pub} same_term : ∀ {g : context} {s : sort} (t : term g s) -> same g s t t :=
+  opaque
+    | {g : context} {s : sort} (t : term g s) ->
+      by {g := g} {s := s} {t := t} {u := t} (| (e : values g) -> refl)
+
+let {pub} fold_add :
+  ∀ {g : context} (p : (term g integer, term g integer)) ->
+    folded g integer p.0 -> folded g integer p.1 -> folded g integer (add p) := opaque
+      | {g : context} (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) ->
+          keeps {g := g} {s := integer} {t := add p} (add_up_same p (kept x) (kept y))
+
+let {pub} fold_mul :
+  ∀ {g : context} (p : (term g integer, term g integer)) ->
+    folded g integer p.0 -> folded g integer p.1 -> folded g integer (mul p) := opaque
+      | {g : context} (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) ->
+          keeps {g := g} {s := integer} {t := mul p} (multiply_same p (kept x) (kept y))
+
+let {pub} fold_less :
+  ∀ {g : context} (p : (term g integer, term g integer)) ->
+    folded g integer p.0 -> folded g integer p.1 -> folded g boolean (less p) := opaque
+      | {g : context} (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) ->
+          keeps {g := g} {s := boolean} {t := less p} (compare_same p (kept x) (kept y))

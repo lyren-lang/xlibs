@@ -1,0 +1,188 @@
+// Sums of variables with factors, gathered into one factor for each variable and a constant,
+// as the solver keeps them, but for natural numbers. Gathering does not change the value, so two sums with the same
+// factors are equal for all values of the variables.
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_folding.(both_same, trans)
+
+// The variables are the numbers below n.
+let {pub} unknown : nat -> type 0 := (
+  | newest {n : nat} : unknown (n + 1)
+  | older  {n : nat} (unknown n) : unknown (n + 1)
+)
+
+let {pub} sum : nat -> type 0 := (
+  | constant {n : nat} (nat) : sum n
+  | single   {n : nat} (unknown n) : sum n
+  | plus     {n : nat} (sum n, sum n) : sum n
+  | times    {n : nat} (nat, sum n) : sum n
+)
+
+// n numbers with one more at the end: the values of the variables and 1, or the factors
+// and the constant.
+let {pub} row : nat -> type 0 :=
+  | n -> elim (| (n : nat) -> type 0) nat (| (n : nat) (r : type 0) -> (nat, r)) n
+
+let {pub} worth : ∀ {n : nat} -> unknown n -> row n -> nat :=
+  | v ->
+    elim (
+      | (n : nat) (v : unknown n) -> row n -> nat
+    ) (| {n : nat} (e : (nat, row n)) -> e.0) (
+      | {n : nat} (v : unknown n) (r : row n -> nat) (e : (nat, row n)) -> r e.1
+    ) v
+
+let {pub} amount : ∀ {n : nat} -> sum n -> row n -> nat :=
+  | t ->
+    elim (
+      | (n : nat) (t : sum n) -> row n -> nat
+    ) (| {n : nat} (c : nat) (e : row n) -> c) (
+      | {n : nat} (v : unknown n) (e : row n) -> worth v e
+    ) (
+      | {n : nat} (p : (sum n, sum n)) (x y : row n -> nat) (e : row n) -> x e + y e
+    ) (| {n : nat} (p : (nat, sum n)) (y : row n -> nat) (e : row n) -> p.0 * y e) t
+
+// Rows as factors
+
+let {pub} total : ∀ (n : nat) -> row n -> row n -> nat :=
+  | n ->
+    elim (| (n : nat) -> row n -> row n -> nat) (| (f e : nat) -> f) (
+      | (n : nat) (r : row n -> row n -> nat) (f e : (nat, row n)) ->
+        f.0 * e.0 + r f.1 e.1
+    ) n
+
+let {pub} fixed : ∀ (n : nat) -> nat -> row n :=
+  | n c -> elim (| (n : nat) -> row n) c (| (n : nat) (r : row n) -> (0, r)) n
+
+let {pub} alone : ∀ {n : nat} -> unknown n -> row n :=
+  | v ->
+    elim (| (n : nat) (v : unknown n) -> row n) (| {n : nat} -> (1, fixed n 0)) (
+      | {n : nat} (v : unknown n) (r : row n) -> (0, r)
+    ) v
+
+let {pub} merged : ∀ (n : nat) -> row n -> row n -> row n :=
+  | n ->
+    elim (| (n : nat) -> row n -> row n -> row n) (| (a b : nat) -> a + b) (
+      | (n : nat) (r : row n -> row n -> row n) (a b : (nat, row n)) -> (
+        a.0 + b.0,
+        r a.1 b.1
+      )
+    ) n
+
+let {pub} scaled : ∀ (n : nat) -> nat -> row n -> row n :=
+  | n k ->
+    elim (| (n : nat) -> row n -> row n) (| (a : nat) -> k * a) (
+      | (n : nat) (r : row n -> row n) (a : (nat, row n)) -> (k * a.0, r a.1)
+    ) n
+
+let {pub} gathered : ∀ {n : nat} -> sum n -> row n :=
+  | t ->
+    elim (| (n : nat) (t : sum n) -> row n) (| {n : nat} (c : nat) -> fixed n c) (
+      | {n : nat} (v : unknown n) -> alone v
+    ) (
+      | {n : nat} (p : (sum n, sum n)) (x y : row n) -> merged n x y
+    ) (| {n : nat} (p : (nat, sum n)) (y : row n) -> scaled n p.0 y) t
+
+// Laws
+
+let fixed_law : ∀ (n c : nat) (e : row n) -> total n (fixed n c) e = c := opaque
+  | n c ->
+    elim (
+      | (n : nat) -> ∀ (e : row n) -> total n (fixed n c) e = c
+    ) (| (e : nat) -> refl) (
+      | (n : nat) (h : ∀ (e : row n) -> total n (fixed n c) e = c) (e : (nat, row n)) ->
+        h e.1
+    ) n
+
+let alone_law :
+  ∀ {n : nat} (v : unknown n) (e : row n) -> total n (alone v) e = worth v e := opaque
+    | v ->
+      elim (
+        | (n : nat) (v : unknown n) -> ∀ (e : row n) -> total n (alone v) e = worth v e
+      ) (
+        | {n : nat} (e : (nat, row n)) ->
+          both_same (| (a b : nat) -> a + b) e.0 e.0 (
+            total n (fixed n 0) e.1
+          ) 0 refl (fixed_law n 0 e.1)
+      ) (
+        | {n : nat} (v : unknown n)
+          (h : ∀ (e : row n) -> total n (alone v) e = worth v e) (e : (nat, row n)) ->
+            h e.1
+      ) v
+
+let merged_law :
+  ∀ (n : nat) (a b e : row n) -> total n (merged n a b) e = total n a e + total n b e :=
+  opaque
+    | n ->
+      elim (
+        | (n : nat) ->
+          ∀ (a b e : row n) -> total n (merged n a b) e = total n a e + total n b e
+      ) (| (a b e : nat) -> refl) (
+        | (n : nat) (
+          h : ∀ (a b e : row n) -> total n (merged n a b) e = total n a e + total n b e
+        ) (a b e : (nat, row n)) ->
+          both_same (| (x y : nat) -> x + y) ((a.0 + b.0) * e.0) ((a.0 + b.0) * e.0) (
+            total n (merged n a.1 b.1) e.1
+          ) (total n a.1 e.1 + total n b.1 e.1) refl (h a.1 b.1 e.1)
+      ) n
+
+let scaled_law :
+  ∀ (n k : nat) (a e : row n) -> total n (scaled n k a) e = k * total n a e := opaque
+    | n k ->
+      elim (
+        | (n : nat) -> ∀ (a e : row n) -> total n (scaled n k a) e = k * total n a e
+      ) (| (a e : nat) -> refl) (
+        | (n : nat) (h : ∀ (a e : row n) -> total n (scaled n k a) e = k * total n a e)
+          (a e : (nat, row n)) ->
+            both_same (| (x y : nat) -> x + y) (k * a.0 * e.0) (k * a.0 * e.0) (
+              total n (scaled n k a.1) e.1
+            ) (k * total n a.1 e.1) refl (h a.1 e.1)
+      ) n
+
+let {pub} gathered_law :
+  ∀ {n : nat} (t : sum n) (e : row n) -> total n (gathered t) e = amount t e := opaque
+    | t ->
+      elim (
+        | (n : nat) (t : sum n) -> ∀ (e : row n) -> total n (gathered t) e = amount t e
+      ) (| {n : nat} (c : nat) (e : row n) -> fixed_law n c e) (
+        | {n : nat} (v : unknown n) (e : row n) -> alone_law v e
+      ) (
+        | {n : nat} (p : (sum n, sum n))
+          (x : ∀ (e : row n) -> total n (gathered p.0) e = amount p.0 e)
+          (y : ∀ (e : row n) -> total n (gathered p.1) e = amount p.1 e) (e : row n) ->
+            trans (total n (merged n (gathered p.0) (gathered p.1)) e) (
+              total n (gathered p.0) e + total n (gathered p.1) e
+            ) (amount p.0 e + amount p.1 e) (
+              merged_law n (gathered p.0) (gathered p.1) e
+            ) (
+              both_same (| (a b : nat) -> a + b) (
+                total n (gathered p.0) e
+              ) (amount p.0 e) (total n (gathered p.1) e) (amount p.1 e) (x e) (y e)
+            )
+      ) (
+        | {n : nat} (p : (nat, sum n))
+          (y : ∀ (e : row n) -> total n (gathered p.1) e = amount p.1 e) (e : row n) ->
+            trans (
+              total n (scaled n p.0 (gathered p.1)) e
+            ) (p.0 * total n (gathered p.1) e) (p.0 * amount p.1 e) (
+              scaled_law n p.0 (gathered p.1) e
+            ) (
+              both_same (| (a b : nat) -> a * b) p.0 p.0 (
+                total n (gathered p.1) e
+              ) (amount p.1 e) refl (y e)
+            )
+      ) t
+
+let {pub} same_factors :
+  ∀ {n : nat} (t u : sum n) ->
+    gathered t = gathered u -> ∀ (e : row n) -> amount t e = amount u e := opaque
+      | {n : nat} (t u : sum n) (h : gathered t = gathered u) (e : row n) ->
+        elim (| (x : nat) (p : total n (gathered t) e = x) -> x = amount u e) (
+          trans (total n (gathered t) e) (total n (gathered u) e) (amount u e) (
+            elim (
+              | (r : row n) (h : gathered t = r) -> total n (gathered t) e = total n r e
+            ) refl h
+          ) (gathered_law u e)
+        ) (gathered_law t e)

@@ -38,27 +38,31 @@ let negated_all : ∀ (g : context) (s : sort) (t : term g s) -> negated g s t :
       | (g : context) (s : sort) (v : variable g s) ->
         by {g := g} {s := s} {t := var v} (turned_law s (var v))
     ) (
-      | (g : context) (p : (term g integer, term g integer)) ->
-        by {g := g} {s := integer} {t := add p} (negate_add p)
+      | (g : context) (p : (term g integer, term g integer)) (x : negated g integer p.0)
+        (y : negated g integer p.1) ->
+          by {g := g} {s := integer} {t := add p} (negate_add p)
     ) (
-      | (g : context) (p : (term g integer, term g integer)) ->
-        by {g := g} {s := integer} {t := mul p} (negate_mul p)
+      | (g : context) (p : (term g integer, term g integer)) (x : negated g integer p.0)
+        (y : negated g integer p.1) ->
+          by {g := g} {s := integer} {t := mul p} (negate_mul p)
     ) (
-      | (g : context) (p : (term g integer, term g integer)) ->
-        by {g := g} {s := boolean} {t := less p} (negate_less p)
+      | (g : context) (p : (term g integer, term g integer)) (x : negated g integer p.0)
+        (y : negated g integer p.1) ->
+          by {g := g} {s := boolean} {t := less p} (negate_less p)
     ) (
       | (g : context) (p : term g boolean) (x : negated g boolean p) ->
         by {g := g} {s := boolean} {t := not p} (negate_not p)
     ) (
-      | (g : context) (p : (term g boolean, term g boolean)) ->
-        by {g := g} {s := boolean} {t := both p} (negate_both p)
+      | (g : context) (p : (term g boolean, term g boolean)) (x : negated g boolean p.0)
+        (y : negated g boolean p.1) ->
+          by {g := g} {s := boolean} {t := both p} (negate_both p)
     ) (
       | (g : context) (s : sort) (p : (term g boolean, term g s, term g s))
-        (x : negated g s p.1.0) (y : negated g s p.1.1) ->
+        (c : negated g boolean p.0) (x : negated g s p.1.0) (y : negated g s p.1.1) ->
           by {g := g} {s := s} {t := ite p} (negate_ite p (opened x) (opened y))
     ) (
       | (g : context) (s t : sort) (p : (term g s, term (bind (s, g)) t))
-        (y : negated (bind (s, g)) t p.1) ->
+        (x : negated g s p.0) (y : negated (bind (s, g)) t p.1) ->
           by {g := g} {s := t} {t := bound p} (negate_bound p (opened y))
     ) g s t
 

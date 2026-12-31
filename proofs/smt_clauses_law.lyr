@@ -1,0 +1,121 @@
+// The clauses of a formula hold for some new variables, and whenever they do, the literal of
+// the formula has its value. So the clauses and the literal together can hold if and only if
+// the formula can.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(one, only)
+let env.smt_folding.(both_same, trans)
+let env.smt_clauses.(
+  and, atom, deny, first, formula, fresh, gate, gate_fits, gate_says, hold, inverse,
+  join, literal, meaning, second, together
+)
+
+let same_inverse : ∀ (x y : bool) -> x = y -> inverse x = inverse y := opaque
+  | (x y : bool) (p : x = y) ->
+    elim (| (y : bool) (p : x = y) -> inverse x = inverse y) refl p
+
+let {pub} clauses_say :
+  ∀ (f : formula) (a : nat -> bool) (m : fresh f) ->
+    hold f a m = true -> literal f a m = meaning f a := opaque
+      | f a ->
+        elim (
+          | (f : formula) ->
+            ∀ (m : fresh f) -> hold f a m = true -> literal f a m = meaning f a
+        ) (| (n : nat) (m : one) (h : true = true) -> refl) (
+          | (p : formula)
+            (x : ∀ (m : fresh p) -> hold p a m = true -> literal p a m = meaning p a)
+            (m : fresh p) (h : hold p a m = true) ->
+              same_inverse (literal p a m) (meaning p a) (x m h)
+        ) (
+          | (p : (formula, formula)) (
+            x :
+              ∀ (m : fresh p.0) ->
+                hold p.0 a m = true -> literal p.0 a m = meaning p.0 a
+          ) (
+            y :
+              ∀ (m : fresh p.1) ->
+                hold p.1 a m = true -> literal p.1 a m = meaning p.1 a
+          ) (m : (bool, (fresh p.0, fresh p.1))) (
+            h : and (
+              gate m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+            ) (and (hold p.0 a m.1.0) (hold p.1 a m.1.1)) = true
+          ) ->
+            trans m.0 (
+              and (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+            ) (and (meaning p.0 a) (meaning p.1 a)) (
+              gate_says m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1) (
+                first (
+                  gate m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                ) (and (hold p.0 a m.1.0) (hold p.1 a m.1.1)) h
+              )
+            ) (
+              both_same and (literal p.0 a m.1.0) (meaning p.0 a) (
+                literal p.1 a m.1.1
+              ) (meaning p.1 a) (
+                x m.1.0 (
+                  first (hold p.0 a m.1.0) (hold p.1 a m.1.1) (
+                    second (
+                      gate m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                    ) (and (hold p.0 a m.1.0) (hold p.1 a m.1.1)) h
+                  )
+                )
+              ) (
+                y m.1.1 (
+                  second (hold p.0 a m.1.0) (hold p.1 a m.1.1) (
+                    second (
+                      gate m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                    ) (and (hold p.0 a m.1.0) (hold p.1 a m.1.1)) h
+                  )
+                )
+              )
+            )
+        ) f
+
+// The values that make the clauses hold.
+let {pub} fill : ∀ (f : formula) -> (nat -> bool) -> fresh f :=
+  | f a ->
+    elim (| (f : formula) -> fresh f) (| (n : nat) -> only) (
+      | (p : formula) (x : fresh p) -> x
+    ) (
+      | (p : (formula, formula)) (x : fresh p.0) (y : fresh p.1) -> (
+        and (literal p.0 a x) (literal p.1 a y),
+        (x, y)
+      )
+    ) f
+
+let {pub} clauses_hold :
+  ∀ (f : formula) (a : nat -> bool) -> hold f a (fill f a) = true := opaque
+    | f a ->
+      elim (| (f : formula) -> hold f a (fill f a) = true) (| (n : nat) -> refl) (
+        | (p : formula) (x : hold p a (fill p a) = true) -> x
+      ) (
+        | (p : (formula, formula)) (x : hold p.0 a (fill p.0 a) = true)
+          (y : hold p.1 a (fill p.1 a) = true) ->
+            together (
+              gate (
+                and (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+              ) (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+            ) (and (hold p.0 a (fill p.0 a)) (hold p.1 a (fill p.1 a))) (
+              gate_fits (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+            ) (together (hold p.0 a (fill p.0 a)) (hold p.1 a (fill p.1 a)) x y)
+      ) f
+
+// If the formula holds, so do its literal and its clauses.
+let {pub} literal_holds :
+  ∀ (f : formula) (a : nat -> bool) ->
+    meaning f a = true -> literal f a (fill f a) = true := opaque
+      | f a h ->
+        trans (literal f a (fill f a)) (meaning f a) true (
+          clauses_say f a (fill f a) (clauses_hold f a)
+        ) h
+
+// If the literal and the clauses hold, so does the formula.
+let {pub} formula_holds :
+  ∀ (f : formula) (a : nat -> bool) (m : fresh f) ->
+    hold f a m = true -> literal f a m = true -> meaning f a = true := opaque
+      | f a m h l ->
+        elim (| (b : bool) (q : literal f a m = b) -> b = true) l (clauses_say f a m h)

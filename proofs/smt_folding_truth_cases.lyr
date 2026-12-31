@@ -1,0 +1,34 @@
+// What folding does to a term with a truth value in it or a binding.
+let env.smt_terms.(bind, boolean, both, bound, context, ite, not, sort, term)
+let env.smt_folding_same.(bound_same, choose_same, deny_same, join_same)
+let env.smt_folding_number_cases.(folded, keeps, kept)
+
+let {pub} fold_not :
+  ∀ {g : context} (p : term g boolean) ->
+    folded g boolean p -> folded g boolean (not p) := opaque
+      | {g : context} (p : term g boolean) (x : folded g boolean p) ->
+        keeps {g := g} {s := boolean} {t := not p} (deny_same p (kept x))
+
+let {pub} fold_both :
+  ∀ {g : context} (p : (term g boolean, term g boolean)) ->
+    folded g boolean p.0 -> folded g boolean p.1 -> folded g boolean (both p) := opaque
+      | {g : context} (p : (term g boolean, term g boolean)) (x : folded g boolean p.0)
+        (y : folded g boolean p.1) ->
+          keeps {g := g} {s := boolean} {t := both p} (join_same p (kept x) (kept y))
+
+let {pub} fold_ite :
+  ∀ {g : context} {s : sort} (p : (term g boolean, term g s, term g s)) ->
+    folded g boolean p.0 -> folded g s p.1.0 -> folded g s p.1.1 ->
+    folded g s (ite p) := opaque
+      | {g : context} {s : sort} (p : (term g boolean, term g s, term g s))
+        (c : folded g boolean p.0) (x : folded g s p.1.0) (y : folded g s p.1.1) ->
+          keeps {g := g} {s := s} {t := ite p} (
+            choose_same p (kept c) (kept x) (kept y)
+          )
+
+let {pub} fold_bound :
+  ∀ {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t)) ->
+    folded g s p.0 -> folded (bind (s, g)) t p.1 -> folded g t (bound p) := opaque
+      | {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t))
+        (x : folded g s p.0) (y : folded (bind (s, g)) t p.1) ->
+          keeps {g := g} {s := t} {t := bound p} (bound_same p (kept x) (kept y))

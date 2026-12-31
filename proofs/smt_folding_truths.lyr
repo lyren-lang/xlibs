@@ -1,0 +1,66 @@
+// The laws of folding for what depends on a truth value.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(
+  below, boolean, both, context, eval, integer, ite, less, not, number, sort, term,
+  truth, values, when_true
+)
+let env.smt_folding.(choose, compare, decided_law, deny, join, joined_law, seen)
+
+let {pub} compare_law :
+  ∀ {g : context} (x y : term g integer) (e : values g) ->
+    eval (compare x y) e = below (eval x e) (eval y e) := opaque
+      | {g : context} (x y : term g integer) (e : values g) ->
+        joined_law (
+          | (x y : term g integer) (t : term g boolean) ->
+            eval t e = below (eval x e) (eval y e)
+        ) (| (n m : nat) -> truth (below n m)) (
+          | (x y : term g integer) -> less (x, y)
+        ) (| (n m : nat) -> refl) (| (x y : term g integer) -> refl) (seen x) (seen y)
+
+let {pub} deny_law :
+  ∀ {g : context} (x : term g boolean) (e : values g) ->
+    eval (deny x) e = when_true (eval x e) false true := opaque
+      | {g : context} (x : term g boolean) (e : values g) ->
+        decided_law (
+          | (c t : term g boolean) -> eval t e = when_true (eval c e) false true
+        ) (
+          | (b : bool) -> truth (when_true b false true)
+        ) (
+          | (c : term g boolean) -> not c
+        ) (| (b : bool) -> refl) (| (c : term g boolean) -> refl) (seen x)
+
+let {pub} chosen :
+  ∀ {g : context} {s : sort} (b : bool) (x y : term g s) (e : values g) ->
+    eval (when_true b x y) e = when_true b (eval x e) (eval y e) := opaque
+      | {g : context} {s : sort} (b : bool) (x y : term g s) (e : values g) ->
+        elim (
+          | (b : bool) -> eval (when_true b x y) e = when_true b (eval x e) (eval y e)
+        ) refl refl b
+
+let {pub} join_law :
+  ∀ {g : context} (x y : term g boolean) (e : values g) ->
+    eval (join x y) e = when_true (eval x e) (eval y e) false := opaque
+      | {g : context} (x y : term g boolean) (e : values g) ->
+        decided_law (
+          | (c t : term g boolean) -> eval t e = when_true (eval c e) (eval y e) false
+        ) (
+          | (b : bool) -> when_true b y (truth false)
+        ) (| (c : term g boolean) -> both (c, y)) (
+          | (b : bool) -> chosen b y (truth false) e
+        ) (| (c : term g boolean) -> refl) (seen x)
+
+let {pub} choose_law :
+  ∀ {g : context} {s : sort} (c : term g boolean) (x y : term g s) (e : values g) ->
+    eval (choose c x y) e = when_true (eval c e) (eval x e) (eval y e) := opaque
+      | {g : context} {s : sort} (c : term g boolean) (x y : term g s) (e : values g) ->
+        decided_law (
+          | (c : term g boolean) (t : term g s) ->
+            eval t e = when_true (eval c e) (eval x e) (eval y e)
+        ) (| (b : bool) -> when_true b x y) (
+          | (c : term g boolean) -> ite (c, x, y)
+        ) (| (b : bool) -> chosen b x y e) (| (c : term g boolean) -> refl) (seen c)

@@ -1,0 +1,40 @@
+// Folding a term whose parts have been folded. The parts are variables here. With fold in
+// their place the checker unfolds it and runs out of room.
+let env.core.(
+  bool.(bool, false, true),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(boolean, both, context, eval, not, term, values, when_true)
+let env.smt_folding.(both_same, deny, join, trans)
+let env.smt_folding_truths.(deny_law, join_law)
+
+let {pub} when_same :
+  ∀ {a : type 0} (c d : bool) (x y z w : a) ->
+    c = d -> x = z -> y = w -> when_true c x y = when_true d z w := opaque
+      | {a : type 0} (c d : bool) (x y z w : a) (p : c = d) (q : x = z) (r : y = w) ->
+        elim (
+          | (d : bool) (p : c = d) -> when_true c x y = when_true d z w
+        ) (both_same (| (x y : a) -> when_true c x y) x z y w q r) p
+
+let {pub} join_step :
+  ∀ {g : context} (x z y w : term g boolean) (e : values g) ->
+    eval x e = eval z e -> eval y e = eval w e ->
+    eval (join x y) e = eval (both (z, w)) e := opaque
+      | {g : context} (x z y w : term g boolean) (e : values g)
+        (p : eval x e = eval z e) (q : eval y e = eval w e) ->
+          trans (eval (join x y) e) (
+            when_true (eval x e) (eval y e) false
+          ) (eval (both (z, w)) e) (join_law x y e) (
+            when_same (eval x e) (eval z e) (eval y e) false (eval w e) false p q refl
+          )
+
+let {pub} deny_step :
+  ∀ {g : context} (x z : term g boolean) (e : values g) ->
+    eval x e = eval z e -> eval (deny x) e = eval (not z) e := opaque
+      | {g : context} (x z : term g boolean) (e : values g) (p : eval x e = eval z e) ->
+        trans (eval (deny x) e) (
+          when_true (eval x e) false true
+        ) (eval (not z) e) (deny_law x e) (
+          when_same (eval x e) (eval z e) false true false true p refl refl
+        )

@@ -1,0 +1,103 @@
+// The steps of folding for terms that have the same value everywhere. This is a sum, so that
+// the checker compares the terms and does not unfold what they mean.
+let env.core.(proof.(elim), universe.(type))
+let env.smt_terms.(
+  add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, sort,
+  term, values
+)
+let env.smt_folding.(add_up, choose, compare, deny, join, multiply)
+let env.smt_folding_number_steps.(add_up_step, compare_step, multiply_step)
+let env.smt_folding_truth_steps.(deny_step, join_step)
+let env.smt_folding_branch_steps.(bound_step, choose_step)
+
+let {pub} same : ∀ (g : context) (s : sort) -> term g s -> term g s -> type 0 := (
+  | by {
+    g : context
+  } {s : sort} {t u : term g s} (∀ (e : values g) -> eval t e = eval u e) : same g s t u
+)
+
+let {pub} opened :
+  ∀ {g : context} {s : sort} {t u : term g s} ->
+    same g s t u -> ∀ (e : values g) -> eval t e = eval u e := opaque
+      | h ->
+        elim (
+          | (g : context) (s : sort) (t u : term g s) (h : same g s t u) ->
+            ∀ (e : values g) -> eval t e = eval u e
+        ) (
+          | {g : context} {s : sort} {t u : term g s}
+            (h : ∀ (e : values g) -> eval t e = eval u e) -> h
+        ) h
+
+let {pub} add_up_same :
+  ∀ {g : context} {x y : term g integer} (p : (term g integer, term g integer)) ->
+    same g integer x p.0 -> same g integer y p.1 ->
+    same g integer (add_up x y) (add p) := opaque
+      | {g : context} {x y : term g integer} (p : (term g integer, term g integer))
+        (a : same g integer x p.0) (b : same g integer y p.1) ->
+          by {g := g} {s := integer} {t := add_up x y} {u := add p} (
+            | (e : values g) -> add_up_step x p.0 y p.1 e (opened a e) (opened b e)
+          )
+
+let {pub} multiply_same :
+  ∀ {g : context} {x y : term g integer} (p : (term g integer, term g integer)) ->
+    same g integer x p.0 -> same g integer y p.1 ->
+    same g integer (multiply x y) (mul p) := opaque
+      | {g : context} {x y : term g integer} (p : (term g integer, term g integer))
+        (a : same g integer x p.0) (b : same g integer y p.1) ->
+          by {g := g} {s := integer} {t := multiply x y} {u := mul p} (
+            | (e : values g) -> multiply_step x p.0 y p.1 e (opened a e) (opened b e)
+          )
+
+let {pub} compare_same :
+  ∀ {g : context} {x y : term g integer} (p : (term g integer, term g integer)) ->
+    same g integer x p.0 -> same g integer y p.1 ->
+    same g boolean (compare x y) (less p) := opaque
+      | {g : context} {x y : term g integer} (p : (term g integer, term g integer))
+        (a : same g integer x p.0) (b : same g integer y p.1) ->
+          by {g := g} {s := boolean} {t := compare x y} {u := less p} (
+            | (e : values g) -> compare_step x p.0 y p.1 e (opened a e) (opened b e)
+          )
+
+let {pub} join_same :
+  ∀ {g : context} {x y : term g boolean} (p : (term g boolean, term g boolean)) ->
+    same g boolean x p.0 -> same g boolean y p.1 ->
+    same g boolean (join x y) (both p) := opaque
+      | {g : context} {x y : term g boolean} (p : (term g boolean, term g boolean))
+        (a : same g boolean x p.0) (b : same g boolean y p.1) ->
+          by {g := g} {s := boolean} {t := join x y} {u := both p} (
+            | (e : values g) -> join_step x p.0 y p.1 e (opened a e) (opened b e)
+          )
+
+let {pub} deny_same :
+  ∀ {g : context} {x : term g boolean} (p : term g boolean) ->
+    same g boolean x p -> same g boolean (deny x) (not p) := opaque
+      | {g : context} {x : term g boolean} (p : term g boolean)
+        (a : same g boolean x p) ->
+          by {g := g} {s := boolean} {t := deny x} {u := not p} (
+            | (e : values g) -> deny_step x p e (opened a e)
+          )
+
+let {pub} choose_same :
+  ∀ {g : context} {s : sort} {c : term g boolean} {x y : term g s}
+      (p : (term g boolean, term g s, term g s)) ->
+    same g boolean c p.0 -> same g s x p.1.0 -> same g s y p.1.1 ->
+    same g s (choose c x y) (ite p) := opaque
+      | {g : context} {s : sort} {c : term g boolean} {x y : term g s}
+        (p : (term g boolean, term g s, term g s)) (o : same g boolean c p.0)
+        (a : same g s x p.1.0) (b : same g s y p.1.1) ->
+          by {g := g} {s := s} {t := choose c x y} {u := ite p} (
+            | (e : values g) ->
+              choose_step c p.0 x p.1.0 y p.1.1 e (opened o e) (opened a e) (opened b e)
+          )
+
+let {pub} bound_same :
+  ∀ {g : context} {s t : sort} {x : term g s} {y : term (bind (s, g)) t}
+      (p : (term g s, term (bind (s, g)) t)) ->
+    same g s x p.0 -> same (bind (s, g)) t y p.1 -> same g t (bound (x, y)) (bound p) :=
+  opaque
+    | {g : context} {s t : sort} {x : term g s} {y : term (bind (s, g)) t}
+      (p : (term g s, term (bind (s, g)) t)) (a : same g s x p.0)
+      (b : same (bind (s, g)) t y p.1) ->
+        by {g := g} {s := t} {t := bound (x, y)} {u := bound p} (
+          | (e : values g) -> bound_step x p.0 y p.1 e (opened a e) (opened b)
+        )

@@ -1,0 +1,40 @@
+// The same for terms with a choice or a binding.
+let env.core.(proof.(elim, refl), universe.(type))
+let env.smt_terms.(
+  bind, boolean, bound, context, eval, ite, sort, term, value, values, when_true
+)
+let env.smt_folding.(choose, trans)
+let env.smt_folding_truths.(choose_law)
+let env.smt_folding_truth_steps.(when_same)
+
+let {pub} choose_step :
+  ∀ {g : context} {s : sort} (c d : term g boolean) (x z y w : term g s)
+      (e : values g) ->
+    eval c e = eval d e -> eval x e = eval z e -> eval y e = eval w e ->
+    eval (choose c x y) e = eval (ite (d, z, w)) e := opaque
+      | {g : context} {s : sort} (c d : term g boolean) (x z y w : term g s)
+        (e : values g) (o : eval c e = eval d e) (p : eval x e = eval z e)
+        (q : eval y e = eval w e) ->
+          trans (eval (choose c x y) e) (
+            when_true (eval c e) (eval x e) (eval y e)
+          ) (eval (ite (d, z, w)) e) (choose_law c x y e) (
+            when_same (eval c e) (eval d e) (eval x e) (eval y e) (eval z e) (
+              eval w e
+            ) o p q
+          )
+
+let {pub} bound_step :
+  ∀ {g : context} {s t : sort} (x z : term g s) (y w : term (bind (s, g)) t)
+      (e : values g) ->
+    eval x e = eval z e -> (∀ (f : values (bind (s, g))) -> eval y f = eval w f) ->
+    eval (bound (x, y)) e = eval (bound (z, w)) e := opaque
+      | {g : context} {s t : sort} (x z : term g s) (y w : term (bind (s, g)) t)
+        (e : values g) (p : eval x e = eval z e)
+        (q : ∀ (f : values (bind (s, g))) -> eval y f = eval w f) ->
+          trans (eval y (eval x e, e)) (eval w (eval x e, e)) (
+            eval w (eval z e, e)
+          ) (q (eval x e, e)) (
+            elim (
+              | (v : value s) (p : eval x e = v) -> eval w (eval x e, e) = eval w (v, e)
+            ) refl p
+          )

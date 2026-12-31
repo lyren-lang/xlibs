@@ -1,0 +1,50 @@
+// Computing what is known does not change the value of a term.
+let env.core.(bool.(bool), num.(nat))
+let env.smt_terms.(
+  bind, boolean, context, eval, integer, number, sort, term, truth, values, var,
+  variable
+)
+let env.smt_folding.(fold)
+let env.smt_folding_same.(opened)
+let env.smt_folding_number_cases.(
+  fold_add, fold_less, fold_mul, folded, keeps, kept, same_term
+)
+let env.smt_folding_truth_cases.(fold_both, fold_bound, fold_ite, fold_not)
+let env.smt_induction.(induction)
+
+let folded_all : ∀ (g : context) (s : sort) (t : term g s) -> folded g s t := opaque
+  | g s t ->
+    induction folded (
+      | (g : context) (b : bool) ->
+        keeps {g := g} {s := boolean} {t := truth b} (same_term (truth {g := g} b))
+    ) (
+      | (g : context) (n : nat) ->
+        keeps {g := g} {s := integer} {t := number n} (same_term (number {g := g} n))
+    ) (
+      | (g : context) (s : sort) (v : variable g s) ->
+        keeps {g := g} {s := s} {t := var v} (same_term (var v))
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) -> fold_add p x y
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) -> fold_mul p x y
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) (x : folded g integer p.0)
+        (y : folded g integer p.1) -> fold_less p x y
+    ) (| (g : context) (p : term g boolean) (x : folded g boolean p) -> fold_not p x) (
+      | (g : context) (p : (term g boolean, term g boolean)) (x : folded g boolean p.0)
+        (y : folded g boolean p.1) -> fold_both p x y
+    ) (
+      | (g : context) (s : sort) (p : (term g boolean, term g s, term g s))
+        (c : folded g boolean p.0) (x : folded g s p.1.0) (y : folded g s p.1.1) ->
+          fold_ite p c x y
+    ) (
+      | (g : context) (s t : sort) (p : (term g s, term (bind (s, g)) t))
+        (x : folded g s p.0) (y : folded (bind (s, g)) t p.1) -> fold_bound p x y
+    ) g s t
+
+let {pub} fold_law :
+  ∀ {g : context} {s : sort} (t : term g s) (e : values g) ->
+    eval (fold t) e = eval t e := opaque
+      | {g : context} {s : sort} (t : term g s) -> opened (kept (folded_all g s t))

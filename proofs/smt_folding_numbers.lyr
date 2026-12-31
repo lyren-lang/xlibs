@@ -1,0 +1,30 @@
+// The laws of folding for sums and products.
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
+let env.smt_terms.(add, context, eval, integer, mul, number, term, values)
+let env.smt_folding.(add_up, joined_law, multiply, seen)
+
+let {pub} add_up_law :
+  ∀ {g : context} (x y : term g integer) (e : values g) ->
+    eval (add_up x y) e = eval x e + eval y e := opaque
+      | {g : context} (x y : term g integer) (e : values g) ->
+        joined_law (
+          | (x y : term g integer) (t : term g integer) ->
+            eval t e = eval x e + eval y e
+        ) (| (n m : nat) -> number (n + m)) (
+          | (x y : term g integer) -> add (x, y)
+        ) (| (n m : nat) -> refl) (| (x y : term g integer) -> refl) (seen x) (seen y)
+
+let {pub} multiply_law :
+  ∀ {g : context} (x y : term g integer) (e : values g) ->
+    eval (multiply x y) e = eval x e * eval y e := opaque
+      | {g : context} (x y : term g integer) (e : values g) ->
+        joined_law (
+          | (x y : term g integer) (t : term g integer) ->
+            eval t e = eval x e * eval y e
+        ) (| (n m : nat) -> number (n * m)) (
+          | (x y : term g integer) -> mul (x, y)
+        ) (| (n m : nat) -> refl) (| (x y : term g integer) -> refl) (seen x) (seen y)

@@ -11,6 +11,108 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BASE: &str = include_str!("../../../proofs/smt_terms.lyr");
+const NEGATION: &str = include_str!("../../../proofs/smt_negation.lyr");
+const FOLDING: &str = include_str!("../../../proofs/smt_folding.lyr");
+
+/// The declarations that a function on terms needs. All in one file, without the laws, leaves
+/// the checker room for the statement.
+fn definitions(file: &str, names: &[&str]) -> String {
+    let mut out = String::new();
+    for name in names {
+        let start = [format!("\nlet {{pub}} {name} :"), format!("\nlet {name} :")]
+            .iter()
+            .find_map(|head| file.find(head))
+            .unwrap_or_else(|| panic!("{name} is in proofs"));
+        let rest = &file[start + 1..];
+        out += rest.split("\n\n").next().unwrap_or(rest).trim_end();
+        out += "\n\n";
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Move {
+    Negate,
+    Fold,
+}
+
+impl Move {
+    fn name(self) -> &'static str {
+        if self == Move::Negate { "negate" } else { "fold" }
+    }
+
+    fn source(self) -> String {
+        match self {
+            Move::Negate => definitions(NEGATION, &["turned", "negate"]),
+            Move::Fold => definitions(
+                FOLDING,
+                &[
+                    "integer_view", "boolean_view", "view", "plain", "seen", "joined", "decided",
+                    "add_up", "multiply", "compare", "deny", "join", "choose", "fold",
+                ],
+            ),
+        }
+    }
+
+    fn apply(self, t: &Term, g: &[Sort]) -> Option<Term> {
+        if self == Move::Negate { Some(negate(t, g)) } else { fold(t) }
+    }
+}
+
+/// What `negate` in proofs does, written from its description and not from its code.
+fn negate(t: &Term, g: &[Sort]) -> Term {
+    match t {
+        Truth(b) => Truth(!b),
+        Not(a) => (**a).clone(),
+        Ite(c, a, b) => Ite(c.clone(), Box::new(negate(a, g)), Box::new(negate(b, g))),
+        Let(s, a, b) => {
+            let mut inner = g.to_vec();
+            inner.push(*s);
+            Let(*s, a.clone(), Box::new(negate(b, &inner)))
+        }
+        _ if sort_of(t, g) == Boolean => Not(Box::new(t.clone())),
+        _ => t.clone(),
+    }
+}
+
+/// What `fold` in proofs does. None if a number leaves 128 bits.
+fn fold(t: &Term) -> Option<Term> {
+    let two = |a: &Term, b: &Term| Some((fold(a)?, fold(b)?));
+    Some(match t {
+        Add(a, b) => match two(a, b)? {
+            (Number(x), Number(y)) => Number(x.checked_add(y)?),
+            (a, b) => Add(Box::new(a), Box::new(b)),
+        },
+        Mul(a, b) => match two(a, b)? {
+            (Number(x), Number(y)) => Number(x.checked_mul(y)?),
+            (a, b) => Mul(Box::new(a), Box::new(b)),
+        },
+        Less(a, b) => match two(a, b)? {
+            (Number(x), Number(y)) => Truth(x < y),
+            (a, b) => Less(Box::new(a), Box::new(b)),
+        },
+        Not(a) => match fold(a)? {
+            Truth(b) => Truth(!b),
+            a => Not(Box::new(a)),
+        },
+        Both(a, b) => match two(a, b)? {
+            (Truth(x), b) => if x { b } else { Truth(false) },
+            (a, b) => Both(Box::new(a), Box::new(b)),
+        },
+        Ite(c, a, b) => {
+            let (a, b) = two(a, b)?;
+            match fold(c)? {
+                Truth(c) => if c { a } else { b },
+                c => Ite(Box::new(c), Box::new(a), Box::new(b)),
+            }
+        }
+        Let(s, a, b) => {
+            let (a, b) = two(a, b)?;
+            Let(*s, Box::new(a), Box::new(b))
+        }
+        other => other.clone(),
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sort {
@@ -25,7 +127,7 @@ enum Value {
     Int(u128),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 enum Term {
     Truth(bool),
     Number(u128),
@@ -373,7 +475,7 @@ fn case(seed: u64) -> Option<Case> {
     let mut d = Dice(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let d = &mut d;
     let s = d.sort();
-    match d.below(8) {
+    match d.below(11) {
         kind @ 0..=1 => {
             let wide = d.below(3) == 0;
             let t = draw(d, &mut vec![], s, 4, wide);
@@ -451,6 +553,47 @@ fn case(seed: u64) -> Option<Case> {
                 twin: Some(stated("t", &t, &g, s)),
             })
         }
+        kind @ 7..=9 => {
+            let f = if d.below(2) == 0 { Move::Negate } else { Move::Fold };
+            let g: Vec<Sort> = (0..d.below(3)).map(|_| d.sort()).collect();
+            let t = draw(d, &mut g.clone(), s, 3, false);
+            let u = f.apply(&t, &g)?;
+            let head = format!("{}{}", f.source(), stated("t", &t, &g, s));
+            let wrong = d.below(2) == 0;
+            if kind == 7 {
+                // The value for inputs that are given.
+                let mut e: Vec<Value> = g
+                    .iter()
+                    .map(|s| match s {
+                        Boolean => Value::Bool(d.below(2) == 0),
+                        Integer => Value::Int(u128::from(d.below(9))),
+                    })
+                    .collect();
+                let all = e.iter().fold("only".to_string(), |all, v| format!("({}, {all})", literal(*v)));
+                let v = eval(&u, &mut e)?;
+                if matches!(v, Value::Int(n) if n > 1 << 20) {
+                    return None;
+                }
+                let says = |v| format!("{head}let r : eval ({} t) {all} = {} := refl\n", f.name(), literal(v));
+                let other = match v {
+                    Value::Bool(b) => Value::Bool(!b),
+                    Value::Int(n) => Value::Int(if n > 0 && d.below(2) == 0 { n - 1 } else { n + 1 }),
+                };
+                return Some(Case {
+                    kind: "moved value",
+                    wrong,
+                    source: says(if wrong { other } else { v }),
+                    twin: wrong.then(|| says(v)),
+                });
+            }
+            let says = |u: &Term| format!("{head}{}let r : {} t = u := refl\n", stated("u", u, &g, s), f.name());
+            if !wrong {
+                return Some(Case { kind: "moved", wrong, source: says(&u), twin: None });
+            }
+            // Terms are data, so any other term is a wrong answer, even one of the same value.
+            let other = change(&u, d, &g, &mut |t, g, d| rewrite(t, g, d)).filter(|v| *v != u)?;
+            Some(Case { kind: "moved", wrong, source: says(&other), twin: Some(says(&u)) })
+        }
         _ => {
             let g: Vec<Sort> = (0..d.below(3)).map(|_| d.sort()).collect();
             let t = draw(d, &mut g.clone(), s, 3, false);
@@ -491,12 +634,12 @@ fn main() {
     let end = seed + runs;
     let next = AtomicU64::new(seed);
     let tally: Mutex<BTreeMap<String, u64>> = Mutex::default();
-    let holes = AtomicU64::new(0);
+    let found = AtomicU64::new(0);
     std::thread::scope(|scope| {
         for worker in 0..6 {
-            let (next, tally, holes) = (&next, &tally, &holes);
+            let (next, tally, found) = (&next, &tally, &found);
             scope.spawn(move || {
-                let path = format!("{dir}/worker{worker}.lyr");
+                let path = format!("{dir}/worker{}-{worker}.lyr", std::process::id());
                 loop {
                     let seed = next.fetch_add(1, Ordering::Relaxed);
                     if seed >= end {
@@ -509,11 +652,13 @@ fn main() {
                     let seen = verdict(lyr, &path, &case.source);
                     let twin = case.twin.as_ref().map(|t| verdict(lyr, &path, t));
                     let hole = case.wrong && seen == "accepted";
-                    // E39 is a limit of the checker. Any other refusal of a twin wants a look.
+                    // E39 is a limit of the checker. Any other refusal of a twin wants a look, and
+                    // so does one of a true statement, but for a law that may need more than refl.
                     let odd = seen.starts_with("status")
+                        || (!case.wrong && case.kind != "law" && seen != "accepted" && seen != "E39")
                         || twin.as_ref().is_some_and(|t| t != "accepted" && t != "E39");
                     if hole || odd {
-                        holes.fetch_add(u64::from(hole), Ordering::Relaxed);
+                        found.fetch_add(1, Ordering::Relaxed);
                         let shown = if hole { &case.source } else { case.twin.as_ref().unwrap_or(&case.source) };
                         std::fs::write(format!("{dir}/{seed}.lyr"), format!("{BASE}\n{shown}")).unwrap();
                         println!("{} seed {seed}: {}: {seen}, twin {twin:?}", if hole { "HOLE" } else { "ODD" }, case.kind);
@@ -526,13 +671,14 @@ fn main() {
                     );
                     *tally.lock().unwrap().entry(key).or_default() += 1;
                 }
+                let _ = std::fs::remove_file(&path);
             });
         }
     });
     for (key, count) in tally.lock().unwrap().iter() {
         println!("{count:7}  {key}");
     }
-    if holes.load(Ordering::Relaxed) > 0 {
+    if found.load(Ordering::Relaxed) > 0 {
         std::process::exit(1);
     }
 }

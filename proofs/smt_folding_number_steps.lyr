@@ -1,0 +1,51 @@
+// Folding a term whose parts have been folded. The parts are variables here. With fold in
+// their place the checker unfolds it and runs out of room.
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
+let env.smt_terms.(add, below, context, eval, integer, less, mul, term, values)
+let env.smt_folding.(add_up, both_same, compare, multiply, trans)
+let env.smt_folding_numbers.(add_up_law, multiply_law)
+let env.smt_folding_truths.(compare_law)
+
+let {pub} add_up_step :
+  ∀ {g : context} (x z y w : term g integer) (e : values g) ->
+    eval x e = eval z e -> eval y e = eval w e ->
+    eval (add_up x y) e = eval (add (z, w)) e := opaque
+      | {g : context} (x z y w : term g integer) (e : values g)
+        (p : eval x e = eval z e) (q : eval y e = eval w e) ->
+          trans (eval (add_up x y) e) (eval x e + eval y e) (
+            eval (add (z, w)) e
+          ) (add_up_law x y e) (
+            both_same (
+              | (n m : nat) -> n + m
+            ) (eval x e) (eval z e) (eval y e) (eval w e) p q
+          )
+
+let {pub} multiply_step :
+  ∀ {g : context} (x z y w : term g integer) (e : values g) ->
+    eval x e = eval z e -> eval y e = eval w e ->
+    eval (multiply x y) e = eval (mul (z, w)) e := opaque
+      | {g : context} (x z y w : term g integer) (e : values g)
+        (p : eval x e = eval z e) (q : eval y e = eval w e) ->
+          trans (
+            eval (multiply x y) e
+          ) (eval x e * eval y e) (eval (mul (z, w)) e) (multiply_law x y e) (
+            both_same (
+              | (n m : nat) -> n * m
+            ) (eval x e) (eval z e) (eval y e) (eval w e) p q
+          )
+
+let {pub} compare_step :
+  ∀ {g : context} (x z y w : term g integer) (e : values g) ->
+    eval x e = eval z e -> eval y e = eval w e ->
+    eval (compare x y) e = eval (less (z, w)) e := opaque
+      | {g : context} (x z y w : term g integer) (e : values g)
+        (p : eval x e = eval z e) (q : eval y e = eval w e) ->
+          trans (eval (compare x y) e) (
+            below (eval x e) (eval y e)
+          ) (eval (less (z, w)) e) (compare_law x y e) (
+            both_same below (eval x e) (eval z e) (eval y e) (eval w e) p q
+          )
