@@ -1,0 +1,123 @@
+// The operations and cases of bech32.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text)
+let env.deps.(
+  bech32, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+// The input of encode has the prefix, a line end and the digits of the data.
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode" runs input      -> harness.maybe_text runs (| (_ : u32) -> unspelled input)
+  | "decode_only" runs input -> harness.numbers    runs (| (_ : u32) -> weight    input)
+  | name runs input -> match text.cut_ascii 10 input with
+    | none -> harness.wrong runs "expected two lines"
+    | some (prefix, digits) -> (
+      let data := harness.octets digits;
+      spelled name runs prefix data
+    )
+
+let spelled :
+  str -> u32 -> str -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "encode" runs prefix data   ->
+    harness.maybe_text runs (| (_ : u32) -> made bech32.bech32 prefix (vec.view data))
+  | "encode_m" runs prefix data ->
+    harness.maybe_text runs (| (_ : u32) -> made bech32.bech32m prefix (vec.view data))
+  | name runs _ _ -> harness.wrong runs "unknown operation bech32.${name}"
+
+let made : bech32.variant -> str -> bytes -> option string / alloc, fail oom :=
+  | kind prefix data -> (
+    let done := with attempt bech32.malformed
+      bech32.encode kind prefix data;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let unspelled : str -> option string / alloc, fail oom :=
+  | input -> (
+    let done := with attempt bech32.malformed
+      bech32.decode input;
+    match done with
+      | ok all -> (
+        let digits := harness.digits_of (vec.view all.data);
+        some "${all.prefix} ${digits}"
+      )
+      | err _  -> none
+  )
+
+// How many bytes there are, so that no digits are part of the time.
+let weight : str -> u64 / alloc, fail oom :=
+  | input -> (
+    let done := with attempt bech32.malformed
+      bech32.decode input;
+    match done with
+      | ok all -> u64 (vec.len all.data)
+      | err _  -> 1000000
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let prefix := match dice.below 8 d with
+      | 0 -> dice.text    "aB1 é" 3  d
+      | 1 -> dice.text    "abc1"  90 d
+      | 2 -> dice.exactly "ABC1"  4  d
+      | _ -> dice.exactly "abcxyz1!~" (1 + dice.below 5 d) d;
+    let most := match dice.below 10 d with
+      | 0 -> 700
+      | _ -> 50;
+    let data := dice.octets (dice.below most d) 6 d;
+    harness.add "bech32.encode"   i "${prefix}\n${data}" out;
+    harness.add "bech32.encode_m" i "${prefix}\n${data}" out;
+    let whole := encoded i (string.view prefix) (string.view data);
+    let input := match dice.below 6 d with
+      | 0 -> changed (string.view whole) d
+      | 1 -> dice.text "qpzry1AQ" 12 d
+      | 2 -> "A${whole}"
+      | 3 -> "${whole}q"
+      | _ -> whole;
+    harness.add "bech32.decode" i input out
+  )
+
+let encoded : u32 -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | i prefix digits -> (
+    let data := harness.octets digits;
+    let kind := match i & 1 with
+      | 0 -> bech32.bech32
+      | _ -> bech32.bech32m;
+    match made kind prefix (vec.view data) with
+      | some text -> text
+      | none      -> "a1"
+  )
+
+let changed : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | whole d -> (
+    let at  := dice.below (str.len whole) d;
+    let new := dice.exactly "qpzry1AQbé" 1 d;
+    match (str.slice 0 at whole, str.slice (at + 1) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${new}${after}"
+      | _                     -> "${whole}"
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 32  256 d;
+    let long := dice.octets 600 256 d;
+    harness.add "bech32.encode_m" 32  "bc\n${data}" out;
+    harness.add "bech32.encode_m" 600 "bc\n${long}" out;
+    harness.add "bech32.decode_only" 32  (encoded 1 "bc" (string.view data)) out;
+    harness.add "bech32.decode_only" 600 (encoded 1 "bc" (string.view long)) out
+  )

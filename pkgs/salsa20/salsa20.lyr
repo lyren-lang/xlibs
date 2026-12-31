@@ -1,0 +1,352 @@
+// The stream cipher Salsa20 with 20 rounds, a port of the crate salsa20 0.11.0. It hides
+// data but does not show whether someone changed it.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes),
+)
+let env.std.(num.u32, vec)
+
+// Put the data, combined with the stream of a key and a nonce, behind the bytes of a
+// vec. The same call turns it back. Never use a nonce twice with one key.
+let {pub} apply_into :
+  mut {r} (vec u8) -> slice u8 32 -> slice u8 8 -> bytes ->
+    () / alloc, fail oom, state r :=
+  | out key nonce data -> (
+    match vec.reserve (slice.len data) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let state := [
+      u32 0x61707865,
+      four key[0]  key[1]  key[2]  key[3],
+      four key[4]  key[5]  key[6]  key[7],
+      four key[8]  key[9]  key[10] key[11],
+      four key[12] key[13] key[14] key[15],
+      u32 0x3320646e,
+      four nonce[0] nonce[1] nonce[2] nonce[3],
+      four nonce[4] nonce[5] nonce[6] nonce[7],
+      u32 0,
+      u32 0,
+      u32 0x79622d32,
+      four key[16] key[17] key[18] key[19],
+      four key[20] key[21] key[22] key[23],
+      four key[24] key[25] key[26] key[27],
+      four key[28] key[29] key[30] key[31],
+      u32 0x6b206574,
+    ];
+    match slice.len data ≤ 64 with
+      | true  -> (
+        let stream := mut (stack.array u32 64);
+        let block  := mut (stack.array u8  64);
+        one_block 0 state stream[0..64];
+        match slice.len data with
+          | 64 -> whole stream[0..64] data block[0..64]
+          | _  -> bytes_of 0 0 stream[0..64] data block[0..64];
+        match slice.len data ≤ 64 with
+          | true  -> append block[0..slice.len data] out
+          | false -> ()
+      )
+      | false -> (
+        let stream := mut (stack.array u32 64);
+        let block  := mut (stack.array u8  256);
+        chunks (slice.len data) 0 state data stream[0..64] block[0..256] out
+      )
+  )
+
+// Four blocks of 64 bytes at a time, but the last two one by one.
+let chunks :
+  u32 -> u32 -> ref (array u32 16) -> bytes -> mut {s} (slice u32 64) ->
+    mut {t} (slice u8 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state s, state t :=
+  | left at state data stream block out when 0 < left ∧ at < slice.len data -> (
+    let left_over := slice.len data - at;
+    let size      := match 128 < left_over with
+      | true  -> (
+        four_blocks (at >> 6) state stream;
+        u32.least 256 left_over
+      )
+      | false -> (
+        one_block (at >> 6) state stream;
+        u32.least 64 left_over
+      );
+    match size & 63 with
+      | 0 -> words 0 (size >> 2) at stream data block
+      | _ -> bytes_of 0 at stream data block;
+    match size ≤ 256 with
+      | true  -> append block[0..size] out
+      | false -> ();
+    chunks (left - 1) (at + size) state data stream block out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// One block without a loop.
+let whole : ref (slice u32 64) -> bytes -> mut {r} (slice u8 64) -> () / state r :=
+  | stream data out when 64 ≤ slice.len data -> (
+    put 0  (stream[0]  ^ four data[0]  data[1]  data[2]  data[3])  out;
+    put 4  (stream[4]  ^ four data[4]  data[5]  data[6]  data[7])  out;
+    put 8  (stream[8]  ^ four data[8]  data[9]  data[10] data[11]) out;
+    put 12 (stream[12] ^ four data[12] data[13] data[14] data[15]) out;
+    put 16 (stream[16] ^ four data[16] data[17] data[18] data[19]) out;
+    put 20 (stream[20] ^ four data[20] data[21] data[22] data[23]) out;
+    put 24 (stream[24] ^ four data[24] data[25] data[26] data[27]) out;
+    put 28 (stream[28] ^ four data[28] data[29] data[30] data[31]) out;
+    put 32 (stream[32] ^ four data[32] data[33] data[34] data[35]) out;
+    put 36 (stream[36] ^ four data[36] data[37] data[38] data[39]) out;
+    put 40 (stream[40] ^ four data[40] data[41] data[42] data[43]) out;
+    put 44 (stream[44] ^ four data[44] data[45] data[46] data[47]) out;
+    put 48 (stream[48] ^ four data[48] data[49] data[50] data[51]) out;
+    put 52 (stream[52] ^ four data[52] data[53] data[54] data[55]) out;
+    put 56 (stream[56] ^ four data[56] data[57] data[58] data[59]) out;
+    put 60 (stream[60] ^ four data[60] data[61] data[62] data[63]) out;
+  )
+  | _ _ _ -> ()
+
+let put : u32 -> u32 -> mut {r} (slice u8 64) -> () / state r :=
+  | to word out when to ≤ 60 -> (
+    out[to] := u8 (word & 255);
+    out[to + 1] := u8 ((word >> 8) & 255);
+    out[to + 2] := u8 ((word >> 16) & 255);
+    out[to + 3] := u8 (word >> 24);
+  )
+  | _ _ _ -> ()
+
+let words :
+  u32 -> u32 -> u32 -> ref (slice u32 64) -> bytes -> mut {r} (slice u8 256) ->
+    () / state r :=
+  | i end at stream data out
+    when i < end ∧ i < 64 ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+      let word := stream[(i & 15) * 4 + (i >> 4)]
+        ^ four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let to := i * 4;
+      out[to] := u8 (word & 255);
+      out[to + 1] := u8 ((word >> 8) & 255);
+      out[to + 2] := u8 ((word >> 16) & 255);
+      out[to + 3] := u8 (word >> 24);
+      words (i + 1) end (at + 4) stream data out
+    )
+  | _ _ _ _ _ _ -> ()
+
+let bytes_of :
+  u32 -> u32 -> ref (slice u32 64) -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at stream data out when i < slice.len out ∧ i < 256 ∧ at < slice.len data -> (
+    let word := stream[((i >> 2) & 15) * 4 + (i >> 6)] >> ((i & 3) * 8);
+    out[i] := data[at] ^ u8 (word & 255);
+    bytes_of (i + 1) (at + 1) stream data out
+  )
+  | _ _ _ _ _ -> ()
+
+let one_block : u32 -> ref (array u32 16) -> mut {r} (slice u32 64) -> () / state r :=
+  | count state out -> (
+    let (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) :=
+      single
+        10 state[0] state[1] state[2] state[3] state[4] state[5] state[6] state[7] count
+        state[9] state[10] state[11] state[12] state[13] state[14] state[15];
+    out[0] := x0 + state[0];
+    out[4] := x1 + state[1];
+    out[8] := x2 + state[2];
+    out[12] := x3 + state[3];
+    out[16] := x4 + state[4];
+    out[20] := x5 + state[5];
+    out[24] := x6 + state[6];
+    out[28] := x7 + state[7];
+    out[32] := x8 + count;
+    out[36] := x9 + state[9];
+    out[40] := x10 + state[10];
+    out[44] := x11 + state[11];
+    out[48] := x12 + state[12];
+    out[52] := x13 + state[13];
+    out[56] := x14 + state[14];
+    out[60] := x15 + state[15];
+  )
+
+let single :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | left x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 when 0 < left -> (
+    let x4  := x4 ^ u32.rotate_left 7 (x0 + x12);
+    let x9  := x9 ^ u32.rotate_left 7 (x5 + x1);
+    let x14 := x14 ^ u32.rotate_left 7 (x10 + x6);
+    let x3  := x3 ^ u32.rotate_left 7 (x15 + x11);
+    let x8  := x8 ^ u32.rotate_left 9 (x4 + x0);
+    let x13 := x13 ^ u32.rotate_left 9 (x9 + x5);
+    let x2  := x2 ^ u32.rotate_left 9 (x14 + x10);
+    let x7  := x7 ^ u32.rotate_left 9 (x3 + x15);
+    let x12 := x12 ^ u32.rotate_left 13 (x8 + x4);
+    let x1  := x1 ^ u32.rotate_left 13 (x13 + x9);
+    let x6  := x6 ^ u32.rotate_left 13 (x2 + x14);
+    let x11 := x11 ^ u32.rotate_left 13 (x7 + x3);
+    let x0  := x0 ^ u32.rotate_left 18 (x12 + x8);
+    let x5  := x5 ^ u32.rotate_left 18 (x1 + x13);
+    let x10 := x10 ^ u32.rotate_left 18 (x6 + x2);
+    let x15 := x15 ^ u32.rotate_left 18 (x11 + x7);
+    let x1  := x1 ^ u32.rotate_left 7 (x0 + x3);
+    let x6  := x6 ^ u32.rotate_left 7 (x5 + x4);
+    let x11 := x11 ^ u32.rotate_left 7 (x10 + x9);
+    let x12 := x12 ^ u32.rotate_left 7 (x15 + x14);
+    let x2  := x2 ^ u32.rotate_left 9 (x1 + x0);
+    let x7  := x7 ^ u32.rotate_left 9 (x6 + x5);
+    let x8  := x8 ^ u32.rotate_left 9 (x11 + x10);
+    let x13 := x13 ^ u32.rotate_left 9 (x12 + x15);
+    let x3  := x3 ^ u32.rotate_left 13 (x2 + x1);
+    let x4  := x4 ^ u32.rotate_left 13 (x7 + x6);
+    let x9  := x9 ^ u32.rotate_left 13 (x8 + x11);
+    let x14 := x14 ^ u32.rotate_left 13 (x13 + x12);
+    let x0  := x0 ^ u32.rotate_left 18 (x3 + x2);
+    let x5  := x5 ^ u32.rotate_left 18 (x4 + x7);
+    let x10 := x10 ^ u32.rotate_left 18 (x9 + x8);
+    let x15 := x15 ^ u32.rotate_left 18 (x14 + x13);
+    single (left - 1) x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+  )
+  | _ x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 -> (
+    x0,
+    x1,
+    x2,
+    x3,
+    x4,
+    x5,
+    x6,
+    x7,
+    x8,
+    x9,
+    x10,
+    x11,
+    x12,
+    x13,
+    x14,
+    x15
+  )
+
+// The stream of the blocks from one on. Lane k of vector i has word i of the k-th.
+let four_blocks : u32 -> ref (array u32 16) -> mut {r} (slice u32 64) -> () / state r :=
+  | first state out -> (
+    let count := [first, first + 1, first + 2, first + 3];
+    let s0    := simd.splat 4 state[0];
+    let s1    := simd.splat 4 state[1];
+    let s2    := simd.splat 4 state[2];
+    let s3    := simd.splat 4 state[3];
+    let s4    := simd.splat 4 state[4];
+    let s5    := simd.splat 4 state[5];
+    let s6    := simd.splat 4 state[6];
+    let s7    := simd.splat 4 state[7];
+    let s9    := simd.splat 4 state[9];
+    let s10   := simd.splat 4 state[10];
+    let s11   := simd.splat 4 state[11];
+    let s12   := simd.splat 4 state[12];
+    let s13   := simd.splat 4 state[13];
+    let s14   := simd.splat 4 state[14];
+    let s15   := simd.splat 4 state[15];
+    let s8    := simd.load count[0..4];
+    let (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) :=
+      rounds 10 s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15;
+    simd.store (x0  + s0)  out[0..4];
+    simd.store (x1  + s1)  out[4..8];
+    simd.store (x2  + s2)  out[8..12];
+    simd.store (x3  + s3)  out[12..16];
+    simd.store (x4  + s4)  out[16..20];
+    simd.store (x5  + s5)  out[20..24];
+    simd.store (x6  + s6)  out[24..28];
+    simd.store (x7  + s7)  out[28..32];
+    simd.store (x8  + s8)  out[32..36];
+    simd.store (x9  + s9)  out[36..40];
+    simd.store (x10 + s10) out[40..44];
+    simd.store (x11 + s11) out[44..48];
+    simd.store (x12 + s12) out[48..52];
+    simd.store (x13 + s13) out[52..56];
+    simd.store (x14 + s14) out[56..60];
+    simd.store (x15 + s15) out[60..64];
+  )
+
+let rounds :
+  u32 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+    simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+    simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+    (
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4,
+      simd u32 4
+    ) :=
+  | left x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 when 0 < left -> (
+    let x4  := turned 7  x4  (x0  + x12);
+    let x9  := turned 7  x9  (x5  + x1);
+    let x14 := turned 7  x14 (x10 + x6);
+    let x3  := turned 7  x3  (x15 + x11);
+    let x8  := turned 9  x8  (x4  + x0);
+    let x13 := turned 9  x13 (x9  + x5);
+    let x2  := turned 9  x2  (x14 + x10);
+    let x7  := turned 9  x7  (x3  + x15);
+    let x12 := turned 13 x12 (x8  + x4);
+    let x1  := turned 13 x1  (x13 + x9);
+    let x6  := turned 13 x6  (x2  + x14);
+    let x11 := turned 13 x11 (x7  + x3);
+    let x0  := turned 18 x0  (x12 + x8);
+    let x5  := turned 18 x5  (x1  + x13);
+    let x10 := turned 18 x10 (x6  + x2);
+    let x15 := turned 18 x15 (x11 + x7);
+    let x1  := turned 7  x1  (x0  + x3);
+    let x6  := turned 7  x6  (x5  + x4);
+    let x11 := turned 7  x11 (x10 + x9);
+    let x12 := turned 7  x12 (x15 + x14);
+    let x2  := turned 9  x2  (x1  + x0);
+    let x7  := turned 9  x7  (x6  + x5);
+    let x8  := turned 9  x8  (x11 + x10);
+    let x13 := turned 9  x13 (x12 + x15);
+    let x3  := turned 13 x3  (x2  + x1);
+    let x4  := turned 13 x4  (x7  + x6);
+    let x9  := turned 13 x9  (x8  + x11);
+    let x14 := turned 13 x14 (x13 + x12);
+    let x0  := turned 18 x0  (x3  + x2);
+    let x5  := turned 18 x5  (x4  + x7);
+    let x10 := turned 18 x10 (x9  + x8);
+    let x15 := turned 18 x15 (x14 + x13);
+    rounds (left - 1) x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+  )
+  | _ x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 -> (
+    x0,
+    x1,
+    x2,
+    x3,
+    x4,
+    x5,
+    x6,
+    x7,
+    x8,
+    x9,
+    x10,
+    x11,
+    x12,
+    x13,
+    x14,
+    x15
+  )
+
+let turned : u32 -> simd u32 4 -> simd u32 4 -> simd u32 4 :=
+  | n old sum when 0 < n ∧ n < 32 -> old ^ ((sum << n) | (sum >> (32 - n)))
+  | _ old _ -> old
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

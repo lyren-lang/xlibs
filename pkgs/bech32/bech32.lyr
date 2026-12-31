@@ -1,0 +1,240 @@
+// Bech32 and Bech32m, a port of the crate bech32 0.12.0.
+
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+let {pub} variant := (
+  | bech32
+  | bech32m
+)
+
+// A prefix for people and the data.
+let {pub} decoded := (
+  prefix : string,
+  data   : vec u8
+)
+
+// The text is no Bech32 of either kind, or a prefix or the length is not allowed.
+let {pub} malformed := new ()
+
+let digits : str := "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+// The value of each character as the one 48 behind it. ~ is none.
+let values :
+  str :=
+  "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~?~:AEDJN75~~~~~~~M~H=I98G~BFOKC~103@;L<>642~~~~~~M~H=I98G~BFOKC~103@;L<>642~~~~~"
+
+// The prefix has 1 to 83 visible ASCII characters without a mix of large and small
+// letters, and comes out small. The whole text has at most 1023.
+let {pub} encode :
+  variant -> str -> bytes -> string / alloc, fail oom, fail malformed :=
+  | kind prefix data -> (
+    let head    := str.bytes prefix;
+    let size    := slice.len head;
+    let _       := checked head;
+    let symbols := match slice.len data ≤ 1000 with
+      | true  -> div (slice.len data * 8 + 4) 5
+      | false -> fail (malformed ());
+    let end := size + 1 + symbols;
+    match end + 6 ≤ 1023 with
+      | true  -> ()
+      | false -> fail (malformed ());
+    let out := mut (stack.array u8 1024);
+    copy_small 0 head out[0..1024];
+    set size 49 out[0..1024];
+    let sum := prefix_sum head;
+    let sum := fives (slice.len data) 0 (size + 1) sum data out[0..1024];
+    let sum := zeros 6 sum ^ (
+      match kind with
+        | bech32  -> 1
+        | bech32m -> 0x2bc830a3
+    );
+    seal 0 sum end out[0..1024];
+    match end + 6 ≤ 1024 with
+      | false -> ""
+      | true  -> match str.from_utf8 out[0..end + 6] with
+        | ok text -> "${text}"
+        | err _   -> ""
+  )
+
+// Whether the prefix has large letters.
+let checked : bytes -> bool / fail malformed :=
+  | head -> match (0 < slice.len head ∧ slice.len head < 84, cases 0 0 head) with
+    | (true, kinds) when kinds < 3 -> decide_bool (kinds = 2)
+    | _                            -> fail (malformed ())
+
+// 1 for small letters, 2 for large ones, 3 for both and 4 or more for other characters.
+let cases : u32 -> u32 -> bytes -> u32 :=
+  | at seen data when at < slice.len data -> (
+    let c    := u32 data[at];
+    let seen := match 0 with
+      | _ when c - 97 < 26 -> (seen | 1)
+      | _ when c - 65 < 26 -> (seen | 2)
+      | _ when c - 33 < 94 -> seen
+      | _                  -> (seen | 4);
+    cases (at + 1) seen data
+  )
+  | _ seen _ -> seen
+
+let small : u8 -> u8 :=
+  | c when c - 65 < 26 -> c + 32
+  | c -> c
+
+let copy_small : u32 -> bytes -> mut {r} (slice u8 1024) -> () / state r :=
+  | at head out when at < slice.len head ∧ at < 1024 -> (
+    out[at] := small head[at];
+    copy_small (at + 1) head out
+  )
+  | _ _ _ -> ()
+
+let set : u32 -> u8 -> mut {r} (slice u8 1024) -> () / state r :=
+  | at byte out when at < 1024 -> (
+    out[at] := byte;
+  )
+  | _ _ _ -> ()
+
+// The high bits of the prefix, a zero and its low bits go into the sum in front.
+let prefix_sum : bytes -> u32 :=
+  | head -> lows 0 (step 0 (highs 0 1 head)) head
+
+let highs : u32 -> u32 -> bytes -> u32 :=
+  | at sum head when at < slice.len head ->
+    highs (at + 1) (step (u32 (small head[at]) >> 5) sum) head
+  | _ sum _ -> sum
+
+let lows : u32 -> u32 -> bytes -> u32 :=
+  | at sum head when at < slice.len head ->
+    lows (at + 1) (step (u32 head[at] & 31) sum) head
+  | _ sum _ -> sum
+
+let zeros : u32 -> u32 -> u32 :=
+  | left sum when 0 < left -> zeros (left - 1) (step 0 sum)
+  | _ sum -> sum
+
+// Take a symbol of five bits into the sum of 30 bits.
+let step : u32 -> u32 -> u32 :=
+  | symbol sum -> (
+    let high := sum >> 25;
+    let next := ((sum & 0x1ffffff) << 5) ^ symbol;
+    let a    := (0 - (high & 1)) & 0x3b6a57b2;
+    let b    := (0 - ((high >> 1) & 1)) & 0x26508e6d;
+    let c    := (0 - ((high >> 2) & 1)) & 0x1ea119fa;
+    let d    := (0 - ((high >> 3) & 1)) & 0x3d4233dd;
+    let e    := (0 - (high >> 4)) & 0x2a1462b3;
+    next ^ ((a ^ b) ^ (c ^ (d ^ e)))
+  )
+
+// Five bytes become eight symbols.
+let fives :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8 1024) -> u32 / state r :=
+  | left at to sum data out when 0 < left ∧ at < slice.len data -> (
+    let high := (u64 (byte at data) << 32) | (u64 (byte (at + 1) data) << 24);
+    let low  := (byte (at + 2) data << 16) | (byte (at + 3) data << 8);
+    let word := high | u64 (low | byte (at + 4) data);
+    let rest := slice.len data - at;
+    let n    := match rest < 5 with
+      | true  -> div (rest * 8 + 4) 5
+      | false -> 8;
+    let sum := symbols_of 0 n word to sum out;
+    fives (left - 1) (at + 5) (to + 8) sum data out
+  )
+  | _ _ _ sum _ _ -> sum
+
+let symbols_of :
+  u32 -> u32 -> u64 -> u32 -> u32 -> mut {r} (slice u8 1024) -> u32 / state r :=
+  | i n word to sum out when i < n ∧ i < 8 -> (
+    let symbol := u32 ((word >> (35 - 5 * i)) & 31);
+    set (to + i) (digit symbol) out;
+    symbols_of (i + 1) n word to (step symbol sum) out
+  )
+  | _ _ _ _ sum _ -> sum
+
+let digit : u32 -> u8 :=
+  | symbol -> u8 (byte symbol (str.bytes digits) & 255)
+
+let seal : u32 -> u32 -> u32 -> mut {r} (slice u8 1024) -> () / state r :=
+  | i sum to out when i < 6 -> (
+    let symbol := (sum >> (25 - 5 * i)) & 31;
+    set (to + i) (digit symbol) out;
+    seal (i + 1) sum to out
+  )
+  | _ _ _ _ -> ()
+
+// The byte at an offset, and 0 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+// Take either kind. The prefix stays as it is written.
+let {pub} decode : str -> decoded / alloc, fail oom, fail malformed :=
+  | text -> (
+    let data  := str.bytes text;
+    let size  := slice.len data;
+    let mark  := last_mark size data;
+    let kinds := cases 0 0 data;
+    match mark + 7 ≤ size ∧ size ≤ 1023 ∧ mark < 84 ∧ 0 < mark ∧ kinds < 3 with
+      | true  -> ()
+      | false -> fail (malformed ());
+    match (str.slice 0 mark text, mark ≤ size) with
+      | (ok prefix, true) -> (
+        let sum := prefix_sum data[0..mark];
+        let out := mut (stack.array u8 1024);
+        let (sum, bad) := symbols (
+          size - mark
+        ) (mark + 1) 0 0 0 sum 0 data out[0..1024];
+        let made := div ((size - mark - 7) * 5) 8;
+        match sum with
+          | 1          -> ()
+          | 0x2bc830a3 -> ()
+          | _          -> fail (malformed ());
+        match bad < 32 ∧ made ≤ 1024 with
+          | false -> fail (malformed ())
+          | true  -> (
+            let room := mut (vec.empty ());
+            match vec.append out[0..made] room with
+              | ok _  -> ()
+              | err _ -> fail (oom ());
+            decoded (prefix := "${prefix}", data := room)
+          )
+      )
+      | _                 -> fail (malformed ())
+  )
+
+// The offset of the last 1, or the size without one.
+let last_mark : u32 -> bytes -> u32 :=
+  | at data when 0 < at ∧ at ≤ slice.len data -> (
+    match data[at - 1] with
+      | 49 -> at - 1
+      | _  -> last_mark (at - 1) data
+  )
+  | _ data -> slice.len data
+
+// Gather the symbols to bytes, those of the checksum too, which the caller leaves off.
+let symbols :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8 1024) ->
+    (u32, u32) / state r :=
+  | left at to held bits sum bad data out when 0 < left ∧ at < slice.len data -> (
+    let symbol := byte (u32 data[at]) (str.bytes values) - 48;
+    let held   := ((held & 0xff) << 5) | (symbol & 31);
+    let bits   := bits + 5;
+    let sum    := step (symbol & 31) sum;
+    let bad    := bad | symbol;
+    match bits < 8 with
+      | true  -> symbols (left - 1) (at + 1) to held bits sum bad data out
+      | false -> (
+        let extra := (bits - 8) & 7;
+        set to (u8 ((held >> extra) & 255)) out;
+        symbols (left - 1) (at + 1) (to + 1) held (bits - 8) sum bad data out
+      )
+  )
+  | _ _ _ _ _ sum bad _ _ -> (sum, bad)

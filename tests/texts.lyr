@@ -1,0 +1,88 @@
+// Published values and edges of bech32, cesu8, natord and salsa20.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  cmp.(equal, greater, less),
+  encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, suite),
+  vec,
+)
+let env.deps.(bech32, cesu8, natord, salsa20)
+
+let main :=
+  | () -> with suite
+    with it "bech32"
+      expect (parts "A12UEL5L") "A "
+      expect (parts "a1lqfn3a") "a "
+      expect (
+        parts "abcdef1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw"
+      ) "abcdef 00443214c74254b635cf84653a56d7c675be77df"
+      expect (parts "A1LQFN3a") "malformed"
+      expect (parts "a12uel5x") "malformed"
+    with it "natord"
+      expect (compared "rfc822.txt" "rfc2086.txt") "less"
+      expect (compared "1.05" "1.5") "less"
+      expect (compared "a  1" "a1") "equal"
+      expect (compared "b"    "a9") "greater"
+    with it "cesu8"
+      expect (hidden "M\u{10401}\u{0}")    "4deda081edb081c080"
+      expect (shown  "4deda081edb081c080") "M\u{10401}\u{0}"
+      expect (shown "eda081") "malformed"
+      expect (shown "00eda081edb081") "malformed"
+    with it "salsa20"
+      // The first vector of the eSTREAM set: a key with 80 in front, and zeros.
+      expect (stream ()) "e3be8fdd8beca2e3ea8ef9475b29a6e7"
+
+let parts : str -> string / alloc, fail oom :=
+  | text -> (
+    let done := with attempt bech32.malformed
+      bech32.decode text;
+    match done with
+      | err _  -> "malformed"
+      | ok all -> (
+        let digits := hex.encode lower (vec.view all.data);
+        "${all.prefix} ${digits}"
+      )
+  )
+
+let compared : str -> str -> string / alloc, fail oom :=
+  | a b -> match natord.order a b with
+    | less    -> "less"
+    | equal   -> "equal"
+    | greater -> "greater"
+
+let hidden : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let data := cesu8.encode_java text;
+    hex.encode lower (vec.view data)
+  )
+
+let shown : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let _    := with attempt hex.problem
+      hex.into data digits;
+    let done := with attempt cesu8.malformed
+      cesu8.decode_java (vec.view data);
+    match done with
+      | ok text -> text
+      | err _   -> "malformed"
+  )
+
+let stream : () -> string / alloc, fail oom, state :=
+  | () -> (
+    let key := mut (stack.array u8 32);
+    key[0] := 128;
+    let nonce := stack.array u8 8;
+    let data  := stack.array u8 16;
+    let out   := mut (vec.empty ());
+    salsa20.apply_into out key[0..32] nonce[0..8] data[0..16];
+    hex.encode lower (vec.view out)
+  )

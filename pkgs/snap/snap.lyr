@@ -227,10 +227,13 @@ let same : u32 -> u32 -> bytes -> u32 / diverge :=
       let d1   := four src[old + 12] src[old + 13] src[old + 14] src[old + 15];
       let bits := joined a0 a1 ^ joined b0 b1;
       let more := joined c0 c1 ^ joined d0 d1;
-      match (bits, more) with
-        | (0, 0) -> same (at + 16) (old + 16) src
-        | (0, _) -> at + 8 + low_zeros more
-        | _      -> at + low_zeros bits
+      match bits with
+        | 0 -> (
+          match more with
+            | 0 -> same (at + 16) (old + 16) src
+            | _ -> at + 8 + low_zeros more
+        )
+        | _ -> at + low_zeros bits
     )
   | at old src when at < slice.len src ∧ old < slice.len src ∧ (src[at] = src[old]) ->
     same (at + 1) (old + 1) src

@@ -1,0 +1,47 @@
+// The operations and cases of salsa20.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(some),
+  text.(bytes, str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  salsa20, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes combined name runs input
+
+// The input has the key, the nonce and then the data.
+let combined :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "apply" runs all when 40 ≤ vec.len all ->
+    harness.maybe_bytes runs (| (_ : u32) -> some (applied (vec.view all)))
+  | name runs _ -> harness.wrong runs "unknown operation salsa20.${name}"
+
+let applied : bytes -> vec u8 / alloc, fail oom, state :=
+  | all when 40 ≤ slice.len all -> (
+    let out := mut (vec.empty ());
+    salsa20.apply_into out all[0..32] all[32..40] (harness.behind 40 all);
+    out
+  )
+  | _                           -> vec.empty ()
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out ->
+    harness.add "salsa20.apply" i (dice.octets (40 + dice.below 700 d) 6 d) out
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "salsa20.apply" 64   (dice.octets 104  256 d) out;
+    harness.add "salsa20.apply" 4096 (dice.octets 4136 256 d) out
+  )

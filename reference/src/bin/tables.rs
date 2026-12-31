@@ -1,4 +1,4 @@
-//! Writes the tables of the ports that come from Rust's own Unicode data. Run `just tables`.
+//! Writes the large tables of the ports, some from Rust's own Unicode data. Run `just tables`.
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -49,4 +49,21 @@ fn main() {
     let halves = rows.iter().flat_map(|four| [four & 15, four >> 4]);
     text(&mut out, "Two bits for each scalar, two scalars to a digit.", "kinds", halves);
     std::fs::write("pkgs/heck/kinds.lyr", out).unwrap();
+    write_pairs();
+}
+
+/// All pairs of z85 letters, so that one look finds two of them.
+fn write_pairs() {
+    let letters =
+        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+    let pairs: String =
+        letters.chars().flat_map(|a| letters.chars().map(move |b| format!("{a}{b}"))).collect();
+    // Lyren reads the two characters ${ as the start of a hole.
+    let pairs = pairs.replace("${", "\\u{24}{");
+    let out = format!(
+        "// All pairs of two letters in the order of the numbers from 0 to 7224, written by\n\
+         // reference/src/bin/tables.rs.\n\
+         let env.core.text.(str)\n\nlet {{pub}} pairs : str :=\n  \"{pairs}\"\n"
+    );
+    std::fs::write("pkgs/z85/pairs.lyr", out).unwrap();
 }

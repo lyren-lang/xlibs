@@ -18,10 +18,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| z85.encode/32 | 30.1 ns | 33.3 ns | 0.90 |
-| z85.encode/4096 | 2.29 µs | 3.09 µs | 0.74 |
-| z85.decode/40 | 36.8 ns | 27.4 ns | 1.34 |
-| z85.decode/5120 | 2.49 µs | 2.58 µs | 0.97 |
+| z85.encode/32 | 28.5 ns | 30.4 ns | 0.94 |
+| z85.encode/4096 | 2.18 µs | 2.61 µs | 0.84 |
+| z85.decode/40 | 35.5 ns | 27.3 ns | 1.30 |
+| z85.decode/5120 | 2.48 µs | 2.56 µs | 0.97 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

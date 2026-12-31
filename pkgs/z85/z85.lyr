@@ -11,6 +11,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.vec
+let env.package.pairs
 
 // The offset of the fault.
 let {pub} malformed := new u32
@@ -119,35 +120,31 @@ let spell : u32 -> u32 -> mut {r} (slice u8 40) -> () / state r :=
 // Two groups in one call, as a call costs a good part of a group.
 let spell_two : u32 -> u32 -> u32 -> mut {r} (slice u8 40) -> () / state r :=
   | at n m out when at ≤ 30 -> (
-    let table := str.bytes letters;
+    let table := str.bytes pairs.pairs;
     let abc   := div n 7225;
     let de    := n - abc * 7225;
-    let d     := over_85 de;
-    let e     := de - d * 85;
     let a     := div abc 7225;
     let bc    := abc - a * 7225;
-    let b     := over_85 bc;
-    let c     := bc - b * 85;
     let abc2  := div m 7225;
     let de2   := m - abc2 * 7225;
-    let d2    := over_85 de2;
-    let e2    := de2 - d2 * 85;
     let a2    := div abc2 7225;
     let bc2   := abc2 - a2 * 7225;
-    let b2    := over_85 bc2;
-    let c2    := bc2 - b2 * 85;
-    out[at] := letter a table;
-    out[at + 1] := letter b table;
-    out[at + 2] := letter c table;
-    out[at + 3] := letter d table;
-    out[at + 4] := letter e table;
-    out[at + 5] := letter a2 table;
-    out[at + 6] := letter b2 table;
-    out[at + 7] := letter c2 table;
-    out[at + 8] := letter d2 table;
-    out[at + 9] := letter e2 table;
+    out[at] := letter a (str.bytes letters);
+    out[at + 1] := half (bc * 2) table;
+    out[at + 2] := half (bc * 2 + 1) table;
+    out[at + 3] := half (de * 2) table;
+    out[at + 4] := half (de * 2 + 1) table;
+    out[at + 5] := letter a2 (str.bytes letters);
+    out[at + 6] := half (bc2 * 2) table;
+    out[at + 7] := half (bc2 * 2 + 1) table;
+    out[at + 8] := half (de2 * 2) table;
+    out[at + 9] := half (de2 * 2 + 1) table;
   )
   | _ _ _ _ -> ()
+
+let half : u32 -> bytes -> u8 :=
+  | i table when i < slice.len table -> table[i]
+  | _ _ -> 126
 
 // n / 85 for n below 7225, with a constant that fits in one instruction.
 let over_85 : u32 -> u32 :=

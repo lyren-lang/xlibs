@@ -1,0 +1,53 @@
+// The operations and cases of natord.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str),
+)
+let env.std.(cmp.(equal, greater, less, ordering), host.(exit), text)
+let env.deps.(
+  natord, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "order" runs input -> (
+    match text.cut_ascii 10 input with
+      | some (a, b) -> harness.numbers runs (| (_ : u32) -> number (natord.order a b))
+      | none        -> harness.wrong runs "expected two lines"
+  )
+  | name runs _ -> harness.wrong runs "unknown operation natord.${name}"
+
+let number : ordering -> u64 :=
+  | less    -> 1
+  | equal   -> 2
+  | greater -> 3
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let letters := match dice.below 3 d with
+      | 0 -> "a0012 "
+      | 1 -> "0123　  é"
+      | _ -> "ab12\t     ‐、日";
+    let a := dice.text letters 7 d;
+    let b := dice.text letters 7 d;
+    let c := dice.text letters 4 d;
+    harness.add "natord.order" i "${a}\n${b}" out;
+    harness.add "natord.order/near" i "${c}${a}\n${c}${b}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add
+      "natord.order/names" 22 "chapter 12 part 9.txt\nchapter 12 part 10.txt" out;
+    harness.add
+      "natord.order/numbers" 24 "2026123100001234567890a\n2026123100001234567890b" out
+  )

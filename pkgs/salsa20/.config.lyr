@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} salsa20 := package (targets := [lib (name := "salsa20")],)

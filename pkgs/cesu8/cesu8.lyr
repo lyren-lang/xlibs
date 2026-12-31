@@ -1,0 +1,168 @@
+// CESU-8, a port of the crate cesu8 1.1.0. It is UTF-8, except that a character above
+// U+FFFF takes the two halves of UTF-16 with three bytes each. The form of Java also
+// has two bytes for U+0000.
+
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The bytes are neither CESU-8 nor UTF-8.
+let {pub} malformed := new ()
+
+let {pub} encode : str -> vec u8 / alloc, fail oom, state, diverge :=
+  | text -> encoded 255 (str.bytes text)
+
+let {pub} encode_java : str -> vec u8 / alloc, fail oom, state, diverge :=
+  | text -> encoded 0 (str.bytes text)
+
+let {pub} decode : bytes -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | data -> decoded 237 237 data
+
+let {pub} decode_java :
+  bytes -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | data -> decoded 192 0 data
+
+let encoded : u8 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | zero data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data + (slice.len data >> 1)) out;
+    encode_from 0 zero data out;
+    out
+  )
+
+let encode_from :
+  u32 -> u8 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from zero data out -> (
+    let at := special from zero zero zero data;
+    append (part from at data) out;
+    match (at < slice.len data, byte at data) with
+      | (false, _) -> ()
+      | (_, 0)     -> (
+        let two := [u8 192, u8 128];
+        append two[0..2] out;
+        encode_from (at + 1) zero data out
+      )
+      | (_, first) -> (
+        let high := ((first & 7) << 18) | (low (at + 1) data << 12);
+        let code := high | (low (at + 2) data << 6) | low (at + 3) data;
+        let more := code - 65536;
+        let six  := [
+          u8 237,
+          u8 (160 | (more >> 16 & 15)),
+          u8 (128 | (more >> 10 & 63)),
+          u8 237,
+          u8 (176 | (more >> 6 & 15)),
+          u8 (128 | (more & 63)),
+        ];
+        append six[0..6] out;
+        encode_from (at + 4) zero data out
+      )
+  )
+
+let decoded :
+  u8 -> u8 -> bytes -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | pair zero data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> (
+      let out := mut (vec.empty ());
+      room (slice.len data) out;
+      decode_from 0 pair zero data out;
+      match str.from_utf8 (vec.view out) with
+        | ok text -> "${text}"
+        | err _   -> fail (malformed ())
+    )
+
+// Only what differs from UTF-8 is looked at here. The check of the output finds all else.
+let decode_from :
+  u32 -> u8 -> u8 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | from pair zero data out -> (
+    let at := special from 237 pair zero data;
+    append (part from at data) out;
+    match (at < slice.len data, byte at data, byte (at + 1) data) with
+      | (false, _, _) -> ()
+      | (_, 192, 128) -> (
+        push 0 out;
+        decode_from (at + 2) pair zero data out
+      )
+      | (_, 237, next) when next < 160 -> (
+        push 237 out;
+        decode_from (at + 1) pair zero data out
+      )
+      | (_, 237, next) when next < 176 -> (
+        let (third, fourth) := (byte (at + 2) data, byte (at + 3) data);
+        let (fifth, sixth) := (byte (at + 4) data, byte (at + 5) data);
+        match (third >> 6, fourth, fifth >> 4, sixth >> 6) with
+          | (2, 237, 11, 2) -> (
+            let code := ((next & 15) << 16) | ((third & 63) << 10);
+            let code := (code | ((fifth & 15) << 6) | (sixth & 63)) + 65536;
+            let four := [
+              u8 (240 | (code >> 18 & 7)),
+              u8 (128 | (code >> 12 & 63)),
+              u8 (128 | (code >> 6  & 63)),
+              u8 (128 | (code & 63)),
+            ];
+            append four[0..4] out;
+            decode_from (at + 6) pair zero data out
+          )
+          | _               -> fail (malformed ())
+      )
+      | _                              -> fail (malformed ())
+  )
+
+// The first byte from at on that is one of three or above 239, or else the end.
+let special : u32 -> u8 -> u8 -> u8 -> bytes -> u32 / diverge :=
+  | at x y z data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let row  := simd.load data[at..at + 16];
+    let high := simd.lt_u (simd.splat 16 (u8 239)) row;
+    let one  := simd.or (simd.eq row (simd.splat 16 x)) (simd.eq row (simd.splat 16 y));
+    let any  := simd.or (simd.or high one) (simd.eq row (simd.splat 16 z));
+    match simd.any any with
+      | false -> special (at + 16) x y z data
+      | true  -> near 16 at x y z data
+  )
+  | at x y z data -> near 16 at x y z data
+
+let near : u32 -> u32 -> u8 -> u8 -> u8 -> bytes -> u32 :=
+  | left at x y z data when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | c when (c = x) ∨ (c = y) ∨ (c = z) ∨ 239 < c -> at
+      | _ -> near (left - 1) (at + 1) x y z data
+  )
+  | _ at _ _ _ _ -> at
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let low : u32 -> bytes -> u32 :=
+  | at data -> byte at data & 63
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

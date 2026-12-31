@@ -1,0 +1,110 @@
+// The order of names that hold numbers, a port of the crate natord 1.0.9.
+
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  num.(u32),
+  text.(bytes, str),
+)
+let env.std.cmp.(equal, greater, less, ordering)
+
+// Digits compare as numbers, so that a2 stands before a10, but behind a zero they compare
+// as behind a point: 1.05 stands before 1.5. White space does not count.
+let {pub} order : str -> str -> ordering :=
+  | a b -> (
+    let left := str.len a + str.len b + 1;
+    step left 0 0 (str.bytes a) (str.bytes b)
+  )
+
+// Each step passes a byte of a text at least, and left only shows that this ends. Bytes
+// of UTF-8 stand in the order of the characters.
+let step : u32 -> u32 -> u32 -> bytes -> bytes -> ordering :=
+  | left i j a b when 0 < left ∧ i < slice.len a ∧ j < slice.len b -> (
+    let (x, y) := (u32 a[i], u32 b[j]);
+    match (space x i a, space y j b) with
+      | (0, 0) -> (
+        match 0 with
+          | _ when x - 48 < 10 ∧ y - 48 < 10 -> (
+            match (x, y) with
+              | (48, _) -> places left i j a b
+              | (_, 48) -> places left i j a b
+              | _       -> number left i j equal a b
+          )
+          | _ when x < y -> less
+          | _ when y < x -> greater
+          | _            -> step (left - 1) (i + 1) (j + 1) a b
+      )
+      | (m, n) -> step (left - 1) (i + m) (j + n) a b
+  )
+  | left i j a b when 0 < left ∧ i < slice.len a -> (
+    match space (u32 a[i]) i a with
+      | 0 -> greater
+      | n -> step (left - 1) (i + n) j a b
+  )
+  | left i j a b when 0 < left ∧ j < slice.len b -> (
+    match space (u32 b[j]) j b with
+      | 0 -> less
+      | n -> step (left - 1) i (j + n) a b
+  )
+  | _ _ _ _ _ -> equal
+
+// The first difference decides.
+let places : u32 -> u32 -> u32 -> bytes -> bytes -> ordering :=
+  | left i j a b when 0 < left -> (
+    match (digit i a, digit j b) with
+      | (x, y) when x < 10 ∧ y < 10 -> (
+        match 0 with
+          | _ when x < y -> less
+          | _ when y < x -> greater
+          | _            -> places (left - 1) (i + 1) (j + 1) a b
+      )
+      | (x, _) when x < 10 -> greater
+      | (_, y) when y < 10 -> less
+      | _                  -> step (left - 1) i j a b
+  )
+  | _ _ _ _ _ -> equal
+
+// The longer number is greater, and of two with one length the first difference decides.
+let number : u32 -> u32 -> u32 -> ordering -> bytes -> bytes -> ordering :=
+  | left i j first a b when 0 < left -> (
+    match (digit i a, digit j b) with
+      | (x, y) when x < 10 ∧ y < 10 -> (
+        let first := match first with
+          | equal when x < y -> less
+          | equal when y < x -> greater
+          | _                -> first;
+        number (left - 1) (i + 1) (j + 1) first a b
+      )
+      | (x, _) when x < 10 -> greater
+      | (_, y) when y < 10 -> less
+      | _ -> match first with
+        | equal -> step (left - 1) i j a b
+        | _     -> first
+  )
+  | _ _ _ _ _ _ -> equal
+
+// 10 or more for what is no digit.
+let digit : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at] - 48
+  | _ _ -> 10
+
+// How many bytes the white space takes that begins with x at an offset, and 0 for none.
+let space : u32 -> u32 -> bytes -> u32 :=
+  | x _ _ when 32 < x ∧ x < 194 -> 0
+  | 32 _ _               -> 1
+  | x _ _ when x - 9 < 5 -> 1
+  | x _ _ when x < 194   -> 0
+  | x at data when x < 228 ∧ at + 1 < slice.len data ∧ at + 2 < slice.len data ->
+    wide x (u32 data[at + 1]) (u32 data[at + 2])
+  | x at data when (x = 194) ∧ at + 1 < slice.len data -> wide x (u32 data[at + 1]) 0
+  | _ _ _ -> 0
+
+let wide : u32 -> u32 -> u32 -> u32 :=
+  | 194 133 _              -> 2
+  | 194 160 _              -> 2
+  | 225 154 128            -> 3
+  | 226 128 c when c < 139 -> 3
+  | 226 128 c when (c = 168) ∨ (c = 169) ∨ (c = 175) -> 3
+  | 226 129 159 -> 3
+  | 227 128 128 -> 3
+  | _ _ _       -> 0

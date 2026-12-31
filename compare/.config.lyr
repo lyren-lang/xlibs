@@ -34,5 +34,9 @@ let {pub} compare := package (
     binary (name := "ripemd", deps := [core, dice, harness, external (package := "ripemd", name := "ripemd")]),
     binary (name := "wildmatch", deps := [core, dice, harness, external (package := "wildmatch", name := "wildmatch")]),
     binary (name := "z85", deps := [core, dice, harness, external (package := "z85", name := "z85")]),
+    binary (name := "bech32", deps := [core, dice, harness, external (package := "bech32", name := "bech32")]),
+    binary (name := "natord", deps := [core, dice, harness, external (package := "natord", name := "natord")]),
+    binary (name := "cesu8", deps := [core, dice, harness, external (package := "cesu8", name := "cesu8")]),
+    binary (name := "salsa20", deps := [core, dice, harness, external (package := "salsa20", name := "salsa20")]),
   ],
 )

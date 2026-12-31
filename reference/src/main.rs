@@ -8,8 +8,11 @@ use std::hint::black_box;
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
+use bech32::{Bech32, Bech32m, Hrp};
 use heck::*;
 use md5::Md5;
+use salsa20::Salsa20;
+use salsa20::cipher::{KeyIvInit, StreamCipher};
 use semver::{Version, VersionReq};
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha256};
@@ -53,6 +56,11 @@ fn unhex(text: &str) -> Result<Vec<u8>, String> {
 
 fn bits(x: f64) -> String {
     format!("{:016x}", x.to_bits())
+}
+
+fn bech32_text<C: bech32::Checksum>(prefix: &str, data: &[u8]) -> Option<String> {
+    let prefix = Hrp::parse(black_box(prefix)).ok()?;
+    bech32::encode::<C>(prefix, black_box(data)).ok()
 }
 
 fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
@@ -222,6 +230,58 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "z85.decode" => {
             timed(runs, || z85::decode(black_box(input)), |out| out.map_or("malformed".into(), hex))
         }
+        "natord.order" => {
+            let (a, b) = pair()?;
+            timed(runs, || natord::compare(black_box(a), black_box(b)), |o| {
+                (o as i8 + 2).to_string()
+            })
+        }
+        "cesu8.encode" => {
+            timed(runs, || cesu8::to_cesu8(black_box(input)).into_owned(), hex)
+        }
+        "cesu8.encode_java" => {
+            timed(runs, || cesu8::to_java_cesu8(black_box(input)).into_owned(), hex)
+        }
+        "cesu8.decode" | "cesu8.decode_java" => {
+            let data = unhex(input)?;
+            let shown = |text: Option<String>| text.map_or("malformed".into(), |t| format!(":{t}"));
+            if op == "cesu8.decode" {
+                let decoded = || cesu8::from_cesu8(black_box(&data)).ok().map(|t| t.into_owned());
+                timed(runs, decoded, shown)
+            } else {
+                let decoded =
+                    || cesu8::from_java_cesu8(black_box(&data)).ok().map(|t| t.into_owned());
+                timed(runs, decoded, shown)
+            }
+        }
+        "salsa20.apply" => {
+            let all = unhex(input)?;
+            let (key, rest) = all.split_first_chunk::<32>().ok_or("expected a key")?;
+            let (nonce, data) = rest.split_first_chunk::<8>().ok_or("expected a nonce")?;
+            let applied = || {
+                let mut out = black_box(data).to_vec();
+                Salsa20::new(black_box(key).into(), black_box(nonce).into())
+                    .apply_keystream(&mut out);
+                out
+            };
+            timed(runs, applied, hex)
+        }
+        "bech32.encode" | "bech32.encode_m" => {
+            let (prefix, digits) = pair()?;
+            let data = unhex(digits)?;
+            let shown = |text: Option<String>| text.map_or("malformed".into(), |t| format!(":{t}"));
+            if op == "bech32.encode" {
+                timed(runs, || bech32_text::<Bech32>(prefix, &data), shown)
+            } else {
+                timed(runs, || bech32_text::<Bech32m>(prefix, &data), shown)
+            }
+        }
+        "bech32.decode" => timed(runs, || bech32::decode(black_box(input)), |all| {
+            all.map_or("malformed".into(), |(prefix, data)| format!(":{prefix} {}", hex(data)))
+        }),
+        "bech32.decode_only" => timed(runs, || bech32::decode(black_box(input)), |all| {
+            all.map_or(1000000, |(_, data)| data.len()).to_string()
+        }),
         "md5.md5" => {
             let data = unhex(input)?;
             timed(runs, || Md5::digest(black_box(&data)), hex)

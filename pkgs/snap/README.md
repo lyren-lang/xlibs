@@ -19,10 +19,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| snap.compress/echoes/16384 | 4.28 µs | 6.38 µs | 0.67 |
-| snap.compress/noise/16384 | 1.80 µs | 1.21 µs | 1.48 |
-| snap.decompress/echoes/16384 | 2.29 µs | 2.29 µs | 1.00 |
-| snap.decompress/noise/16384 | 373 ns | 225 ns | 1.65 |
+| snap.compress/echoes/16384 | 4.27 µs | 6.08 µs | 0.70 |
+| snap.compress/noise/16384 | 1.82 µs | 1.22 µs | 1.49 |
+| snap.decompress/echoes/16384 | 2.27 µs | 2.21 µs | 1.03 |
+| snap.decompress/noise/16384 | 358 ns | 222 ns | 1.62 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

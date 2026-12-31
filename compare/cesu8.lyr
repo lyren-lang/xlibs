@@ -1,0 +1,106 @@
+// The operations and cases of cesu8.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder))
+let env.deps.(
+  cesu8, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs input ->
+    harness.maybe_bytes runs (| (_ : u32) -> some (cesu8.encode input))
+  | "encode_java" runs input ->
+    harness.maybe_bytes runs (| (_ : u32) -> some (cesu8.encode_java input))
+  | name runs input -> harness.on_bytes opened name runs input
+
+let opened :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode" runs data -> harness.maybe_text runs (| (_ : u32) -> plain (vec.view data))
+  | "decode_java" runs data ->
+    harness.maybe_text runs (| (_ : u32) -> java (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation cesu8.${name}"
+
+let plain : bytes -> option string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let done := with attempt cesu8.malformed
+      cesu8.decode data;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let java : bytes -> option string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let done := with attempt cesu8.malformed
+      cesu8.decode_java data;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let line := dice.text "ab\u{0}é日😀𐐁\u{10ffff}" 30 d;
+    harness.add "cesu8.encode" i "${line}" out;
+    harness.add "cesu8.encode_java" i "${line}" out;
+    let made := match i & 1 with
+      | 0 -> cesu8.encode (string.view line)
+      | _ -> cesu8.encode_java (string.view line);
+    let digits := harness.digits_of (vec.view made);
+    let digits := match dice.below 3 d with
+      | 0 -> harness.damaged (string.view digits) d
+      | 1 -> broken_pieces d
+      | _ -> digits;
+    harness.add "cesu8.decode" i "${digits}" out;
+    harness.add "cesu8.decode_java" i digits out
+  )
+
+// Pieces that are close to right ones.
+let broken_pieces : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let picks := dice.text "0123456789" 5 d;
+    let room  := arena 4294967295;
+    let out   := mut (builder.empty_in room);
+    pieces 0 (str.bytes (string.view picks)) out;
+    builder.text out
+  )
+
+let pieces : u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i picks out when i < slice.len picks -> (
+    builder.add (
+      match picks[i] with
+        | 48 -> "eda080edb080"
+        | 49 -> "edafbfedbfbf"
+        | 50 -> "eda080"
+        | 51 -> "edb080"
+        | 52 -> "ed9fbf"
+        | 53 -> "c080"
+        | 54 -> "f0908080"
+        | 55 -> "e697"
+        | 56 -> "edc0"
+        | _  -> "61"
+    ) out;
+    pieces (i + 1) picks out
+  )
+  | _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let line := dice.exactly "abcdefghijklmnopqrstuvwxyz 0123456789 é日😀" 1000 d;
+    harness.add "cesu8.encode" 1000 "${line}" out;
+    let made := cesu8.encode (string.view line);
+    harness.add "cesu8.decode" 1000 (harness.digits_of (vec.view made)) out
+  )

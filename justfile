@@ -44,10 +44,10 @@ build *packages=ports: build-reference
 build-reference:
     . tools/env.sh && cargo build --release --locked --manifest-path reference/Cargo.toml
 
-# Write the tables that come from Rust's own Unicode data
+# Write the large tables of the ports
 tables:
     . tools/env.sh && cargo run --release --locked --manifest-path reference/Cargo.toml --bin tables
-    . tools/env.sh && lyr fmt --write pkgs/heck/kinds.lyr
+    . tools/env.sh && lyr fmt --write pkgs/heck/kinds.lyr pkgs/z85/pairs.lyr
 
 # Look for secrets in what is about to be pushed
 secrets:
