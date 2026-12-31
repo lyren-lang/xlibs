@@ -1,0 +1,68 @@
+// What holds for all kinds of terms holds for all terms. The claim is a variable here, so
+// that the checker does not unfold it.
+let env.core.(
+  bool.(bool),
+  num.(nat),
+  proof.(elim),
+  universe.(type),
+)
+let env.smt_terms.(
+  add, bind, boolean, both, bound, context, integer, ite, less, mul, not, number, sort,
+  term, truth, var, variable
+)
+
+let {pub} induction :
+  ∀ (claim : ∀ (g : context) (s : sort) -> term g s -> type 0) ->
+    (∀ (g : context) (b : bool) -> claim g boolean (truth b)) ->
+    (∀ (g : context) (n : nat) -> claim g integer (number n)) ->
+    (∀ (g : context) (s : sort) (v : variable g s) -> claim g s (var v)) ->
+    (
+      ∀ (g : context) (p : (term g integer, term g integer)) -> claim g integer (add p)
+    ) ->
+    (
+      ∀ (g : context) (p : (term g integer, term g integer)) -> claim g integer (mul p)
+    ) ->
+    (
+      ∀ (g : context) (p : (term g integer, term g integer)) -> claim g boolean (less p)
+    ) ->
+    (
+      ∀ (g : context) (p : term g boolean) ->
+        claim g boolean p -> claim g boolean (not p)
+    ) ->
+    (
+      ∀ (g : context) (p : (term g boolean, term g boolean)) -> claim g boolean (both p)
+    ) ->
+    (
+      ∀ (g : context) (s : sort) (p : (term g boolean, term g s, term g s)) ->
+        claim g s p.1.0 -> claim g s p.1.1 -> claim g s (ite p)
+    ) ->
+    (
+      ∀ (g : context) (s t : sort) (p : (term g s, term (bind (s, g)) t)) ->
+        claim (bind (s, g)) t p.1 -> claim g t (bound p)
+    ) ->
+    (∀ (g : context) (s : sort) (t : term g s) -> claim g s t) := opaque
+      | claim a b c d e f h i j k g s t ->
+        elim (
+          | (g : context) (s : sort) (t : term g s) -> claim g s t
+        ) (| {g : context} (x : bool) -> a g x) (| {g : context} (n : nat) -> b g n) (
+          | {g : context} {s : sort} (v : variable g s) -> c g s v
+        ) (
+          | {g : context} (p : (term g integer, term g integer))
+            (x : claim g integer p.0) (y : claim g integer p.1) -> d g p
+        ) (
+          | {g : context} (p : (term g integer, term g integer))
+            (x : claim g integer p.0) (y : claim g integer p.1) -> e g p
+        ) (
+          | {g : context} (p : (term g integer, term g integer))
+            (x : claim g integer p.0) (y : claim g integer p.1) -> f g p
+        ) (| {g : context} (p : term g boolean) (x : claim g boolean p) -> h g p x) (
+          | {g : context} (p : (term g boolean, term g boolean))
+            (x : claim g boolean p.0) (y : claim g boolean p.1) -> i g p
+        ) (
+          | {g : context} {s : sort} (p : (term g boolean, term g s, term g s))
+            (c : claim g boolean p.0) (x : claim g s p.1.0) (y : claim g s p.1.1) ->
+              j g s p x y
+        ) (
+          | {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t))
+            (x : claim g s p.0) (y : claim (bind (s, g)) t p.1) -> k g s t p y
+        ) t

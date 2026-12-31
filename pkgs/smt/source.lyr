@@ -1,0 +1,477 @@
+// The text of a problem: its words, its names, and what is wrong with it.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.package.cells.(at, tally, hit, mixed, noted, push, set, zeros)
+
+// Terms and literals
+//
+// A literal is twice the number of a gate, and one more if it is negated. Gate 0 holds. A
+// term is twice a literal, or twice the number of an integer and 1. An integer is a list of
+// cases, each a literal and a sum. Exactly one of the literals holds, and the integer is the
+// sum beside it.
+let {pub} problem := (
+  letters : vec u8,
+  // The start and length of each name, its flags and its hash. The flags are 1 for digits
+  // alone, 2 for a digit in front and 4 for no letter.
+  names : vec u32,
+  named : vec u32,
+  // For each name twice the number of its variable and 2 more, with 1 for truth values, its
+  // place among the declarations, its term in a let and 1, the place of its constant and 1,
+  // and the last let that had it.
+  info  : vec u32,
+  fixed : vec i64,
+  // The kind of each node, its name or how many children it has, and the node behind it.
+  // The kinds are 0 for a word, 1 for a quoted word and 2 for a list.
+  nodes : vec u32,
+  // Sums: their constants, and where their factors start and how many there are.
+  consts  : vec i64,
+  sums    : vec u32,
+  slots   : vec u32,
+  factors : vec i64,
+  cases   : vec u32,
+  ints    : vec u32,
+  // The kind of each gate, two numbers and a place for the solver. The kinds are 0 for
+  // truth, 1 for a variable, 2 for an atom, 3 for a list of literals that all hold and 4 for
+  // two equal literals.
+  gates : vec u32,
+  kids  : vec u32,
+  // The start and length of each form, its hash and a place for the solver.
+  forms        : vec u32,
+  formed       : vec u32,
+  form_slots   : vec u32,
+  form_factors : vec i64,
+  // The form of each atom, its hash and its gate.
+  atoms   : vec u32,
+  bounds  : vec i64,
+  bounded : vec u32,
+  stack   : vec u32,
+  // The names of the variables and the assertions with how many variables they see.
+  declared : vec u32,
+  asserted : vec u32,
+  roots    : vec u32,
+  integers : u32,
+  booleans : u32,
+  tokens   : u32,
+  scopes   : u32,
+  visible  : u32,
+  // The first thing that is wrong and the name in it, and the first one in the brackets,
+  // which counts only if all words are right.
+  wrong : u32,
+  about : u32,
+  late  : u32,
+  flag  : tally
+)
+
+let {pub} words := [
+  "true",
+  "false",
+  "let",
+  "and",
+  "or",
+  "not",
+  "xor",
+  "ite",
+  "=>",
+  "=",
+  "distinct",
+  "+",
+  "-",
+  "*",
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "set-logic",
+  "set-option",
+  "declare-const",
+  "declare-fun",
+  "assert",
+  "check-sat",
+  "QF_IDL",
+  "QF_LIA",
+  ":produce-models",
+  "Int",
+  "Bool"
+]
+
+// What is wrong
+
+let messages := [
+  "",
+  "resource: source exceeds 1 MiB",
+  "unsupported: strings and Unicode symbols",
+  "unsupported: quoted identifier character",
+  "syntax: unclosed quoted identifier",
+  "syntax: invalid simple symbol",
+  "resource: token exceeds 4096 bytes",
+  "resource: too many tokens",
+  "resource: nesting exceeds 64",
+  "syntax: unexpected end",
+  "syntax: unexpected closing parenthesis",
+  "unsupported: commands after check-sat",
+  "syntax: expected list",
+  "syntax: expected command",
+  "syntax: set-logic position/arity",
+  "syntax: expected symbol",
+  "unsupported: logic",
+  "unsupported: option",
+  "syntax: declaration arity",
+  "unsupported: only zero-argument functions",
+  "unsupported: reserved declaration/binding name",
+  "unsupported: sort",
+  "type: duplicate declaration",
+  "resource: more than 4096 declarations",
+  "syntax: assert arity",
+  "syntax: check-sat arity",
+  "unsupported: command ",
+  "resource: term nesting exceeds 32",
+  "syntax: invalid numeral",
+  "type: undeclared symbol ",
+  "type: symbol ",
+  "syntax: expected built-in operator",
+  "resource: operator arity exceeds 64",
+  "syntax: let arity",
+  "syntax: let binding arity",
+  "syntax: duplicate let binding",
+  "type: arithmetic arity",
+  "type: expected Int",
+  "resource: integer alternatives exceed 256",
+  "unsupported: nonlinear multiplication",
+  "type: Boolean application needs arguments",
+  "type: expected Bool",
+  "type: not arity",
+  "unsupported: implication/xor arity requires 2..16",
+  "type: ite arity",
+  "type: ite branches have different sorts",
+  "type: equality arity",
+  "type: equality operands have different sorts",
+  "type: comparison arity",
+  "unsupported: operator "
+]
+
+// What is wrong with the source, if anything is.
+let {pub} trouble : mut problem -> option string / alloc, fail oom, state, diverge :=
+  | w -> match w.wrong with
+    | 0 -> none
+    | i when i < 50 -> (
+      let name := name_of w.about w;
+      match i with
+        | 30 -> some "${messages[i]}${name} declared after assertion"
+        | 26 -> some "${messages[i]}${name}"
+        | 29 -> some "${messages[i]}${name}"
+        | 49 -> some "${messages[i]}${name}"
+        | _  -> some "${messages[i]}"
+    )
+    | _             -> none
+
+let {pub} name_of : u32 -> mut problem -> string / alloc, fail oom, state, diverge :=
+  | name w -> (
+    let start := at (name * 4) w.names;
+    let end   := start + at (name * 4 + 1) w.names;
+    let out   := mut (vec.empty ());
+    spelled start end w.letters out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let spelled :
+  u32 -> u32 -> mut (vec u8) -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | i end letters out when i < end ∧ i < vec.len letters -> (
+    letter letters[i] out;
+    spelled (i + 1) end letters out
+  )
+  | _ _ _ _ -> ()
+
+let letter : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} fault : u32 -> mut problem -> () / state :=
+  | code w -> fault_in code 0 w
+
+let {pub} fault_in : u32 -> u32 -> mut problem -> () / state :=
+  | code name w -> match w.wrong with
+    | 0 -> (
+      w.wrong := code;
+      w.about := name;
+    )
+    | _ -> ()
+
+let later : u32 -> mut problem -> () / state :=
+  | code w -> match w.late with
+    | 0 -> (
+      w.late := code;
+    )
+    | _ -> ()
+
+// Words
+
+// The number of a name, the same for the same letters.
+let {pub} intern : bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | word w -> (
+    let hash := hash_of 0 word 0x811c9dc5;
+    sought hash hash word w
+  )
+
+let hash_of : u32 -> bytes -> u32 -> u32 / diverge :=
+  | i word hash when i < slice.len word ->
+    hash_of (i + 1) word (mixed hash (u32 word[i]))
+  | _ _ hash -> hash
+
+let sought :
+  u32 -> u32 -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | hash i word w -> (
+    let (id, i) := hit hash i 3 w.named w.names;
+    match id with
+      | 0 -> (
+        let name  := vec.len w.names >> 2;
+        let start := vec.len w.letters;
+        copied 0 word w.letters;
+        push start w.names;
+        push (slice.len word) w.names;
+        push (flags_of word) w.names;
+        push hash w.names;
+        noted i 3 w.named w.names;
+        zeros 8 w.info;
+        name
+      )
+      | _ -> (
+        let start := at (id * 4 - 4) w.names;
+        let count := at (id * 4 - 3) w.names;
+        match (count ^ slice.len word, is_same 0 word start w.letters) with
+          | (0, true) -> id - 1
+          | _         -> sought hash (i + 1) word w
+      )
+  )
+
+let copied : u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | i word out when i < slice.len word -> (
+    letter word[i] out;
+    copied (i + 1) word out
+  )
+  | _ _ _ -> ()
+
+let is_same : u32 -> bytes -> u32 -> mut (vec u8) -> bool / state, diverge :=
+  | i word start letters when i < slice.len word -> (
+    match letter_at (start + i) letters ^ word[i] with
+      | 0 -> is_same (i + 1) word start letters
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+let {pub} letter_at : u32 -> mut (vec u8) -> u8 / state :=
+  | i letters when i < vec.len letters -> letters[i]
+  | _ _ -> 0
+
+let flags_of : bytes -> u32 / diverge :=
+  | word when 0 < slice.len word -> (
+    match (is_digit word[0], digits_from 1 word) with
+      | (true, true)  -> 3
+      | (true, false) -> 2
+      | _             -> 0
+  )
+  | _                            -> 4
+
+let is_digit : u8 -> bool :=
+  | c -> 48 ≤ c ∧ c < 58
+
+let digits_from : u32 -> bytes -> bool / diverge :=
+  | i word when i < slice.len word -> (
+    match is_digit word[i] with
+      | true  -> digits_from (i + 1) word
+      | false -> false
+  )
+  | _ _ -> true
+
+let {pub} scan : u32 -> bytes -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i src w when i < slice.len src ∧ w.wrong < 1 -> (
+    let next := token i src[i] src w;
+    scan next src w
+  )
+  | _ _ _ -> ()
+
+let token :
+  u32 -> u8 -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i c src w -> match c with
+    | _ when is_space c -> i + 1
+    | 59                -> line_end i src
+    | 40  -> (
+      counted w;
+      opened w;
+      i + 1
+    )
+    | 41  -> (
+      counted w;
+      shut w;
+      i + 1
+    )
+    | 124 -> quoted (i + 1) (i + 1) src w
+    | _ when (c = 34) ∨ 127 < c -> (
+      fault 2 w;
+      i
+    )
+    | _                         -> plain i i true src w
+
+let is_space : u8 -> bool :=
+  | c -> decide_bool (c = 32) ∨ (8 < c ∧ c < 14)
+
+let line_end : u32 -> bytes -> u32 / diverge :=
+  | i src when i < slice.len src -> (
+    match src[i] with
+      | 10 -> i + 1
+      | _  -> line_end (i + 1) src
+  )
+  | i _ -> i
+
+let quoted :
+  u32 -> u32 -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | start i src w when i < slice.len src -> (
+    match src[i] with
+      | 124 -> (
+        worded 1 start i src w;
+        i + 1
+      )
+      | c when (c = 92) ∨ 127 < c -> (
+        fault 3 w;
+        i
+      )
+      | _                         -> quoted start (i + 1) src w
+  )
+  | _ i _ w -> (
+    fault 4 w;
+    i
+  )
+
+let plain :
+  u32 -> u32 -> bool -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | start i good src w when i < slice.len src -> (
+    let c := src[i];
+    match (ends_word c, good) with
+      | (true, true)  -> (
+        plain_word start i src w;
+        i
+      )
+      | (true, false) -> (
+        fault 5 w;
+        i
+      )
+      | _             -> plain start (i + 1) (good ∧ is_simple c) src w
+  )
+  | start i good src w -> (
+    match good with
+      | true  -> plain_word start i src w
+      | false -> fault 5 w;
+    i
+  )
+
+let plain_word :
+  u32 -> u32 -> bytes -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | start end src w -> match start + 4096 < end with
+    | true  -> fault 6 w
+    | false -> worded 0 start end src w
+
+let ends_word : u8 -> bool :=
+  | c -> is_space c ∨ (39 < c ∧ c < 42) ∨ decide_bool (c = 59)
+
+// Letters, digits and ~!@$%^&*_-+=<>.?/:
+let is_simple : u8 -> bool :=
+  | c when 47 < c ∧ c < 91  -> c < 59 ∨ 59 < c
+  | c when 96 < c ∧ c < 123 -> true
+  | c when 35 < c ∧ c < 39  -> true
+  | c when 41 < c ∧ c < 48  -> c < 44 ∨ 44 < c
+  | c -> decide_bool (c = 33) ∨ (93 < c ∧ c < 96) ∨ decide_bool (c = 126)
+
+let worded :
+  u32 -> u32 -> u32 -> bytes -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | kind start end src w when start ≤ end ∧ end ≤ slice.len src -> (
+    counted w;
+    let name := intern src[start..end] w;
+    node kind name w
+  )
+  | _ _ _ _ _ -> ()
+
+let counted : mut problem -> () / state :=
+  | w -> (
+    w.tokens := w.tokens + 1;
+    match 200000 < w.tokens with
+      | true  -> fault 7 w
+      | false -> ()
+  )
+
+// Lists. The stack has the lists that are open.
+
+let node : u32 -> u32 -> mut problem -> () / alloc, fail oom, state :=
+  | kind name w -> (
+    let deep := vec.len w.stack;
+    match 64 < deep with
+      | true  -> later 8 w
+      | false -> ();
+    match w.late with
+      | 0 -> (
+        let parent := at (deep - 1) w.stack * 4 + 1;
+        match deep with
+          | 0 -> ()
+          | _ -> set parent (at parent w.nodes + 1) w.nodes;
+        let behind := (vec.len w.nodes >> 2) + 1;
+        push kind   w.nodes;
+        push name   w.nodes;
+        push behind w.nodes;
+        push 0      w.nodes
+      )
+      | _ -> ()
+  )
+
+let opened : mut problem -> () / alloc, fail oom, state :=
+  | w -> (
+    node 2 0 w;
+    let last := (vec.len w.nodes >> 2) - 1;
+    push last w.stack
+  )
+
+let shut : mut problem -> () / state :=
+  | w -> match vec.len w.stack with
+    | 0    -> later 10 w
+    | deep -> (
+      let list := at (deep - 1) w.stack;
+      vec.truncate (deep - 1) w.stack;
+      match w.late with
+        | 0 -> set (list * 4 + 2) (vec.len w.nodes >> 2) w.nodes
+        | _ -> ()
+    )
+
+let {pub} closed : mut problem -> () / state :=
+  | w -> (
+    let deep := vec.len w.stack;
+    match deep with
+      | 0 -> ()
+      | _ -> late_end deep w;
+    vec.truncate 0 w.stack;
+    match w.late with
+      | 0    -> ()
+      | code -> fault code w
+  )
+
+let late_end : u32 -> mut problem -> () / state :=
+  | deep w when 64 < deep -> later 8 w
+  | _ w -> later 9 w
+
+let {pub} kind : u32 -> mut problem -> u32 / state :=
+  | i w -> at (i * 4) w.nodes
+
+let {pub} name : u32 -> mut problem -> u32 / state :=
+  | i w -> at (i * 4 + 1) w.nodes
+
+let {pub} behind : u32 -> mut problem -> u32 / state :=
+  | i w -> at (i * 4 + 2) w.nodes

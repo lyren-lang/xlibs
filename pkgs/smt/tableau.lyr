@@ -1,0 +1,527 @@
+// Sums of whole numbers between bounds: the simplex algorithm of Dutertre and de Moura with
+// the rule of Bland, and branch and bound for whole numbers.
+//
+// A variable is either free, which means that it is a whole number that can be chosen, or it
+// has a row, which gives it as a sum of the free ones. All numbers of a row are whole and
+// have one divisor for all of them.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+)
+let env.std.vec
+let env.package.cells.(
+  at, big_at, big_push, big_set, big_zeros, gcd, over, plus, push, set, size, tally,
+  times, zeros
+)
+
+let {pub} tableau := (
+  width    : u32,
+  factors  : vec i64,
+  divisors : vec i64,
+  // The value of the variable of each row, times the divisor.
+  sums   : vec i64,
+  owners : vec u32,
+  // The values of the free variables, and the row of the others and 1.
+  values : vec i64,
+  rows   : vec u32,
+  // The bounds, first the upper and then the lower one of each variable. A reason is 0 if
+  // there is no bound, 1 if it was a guess, and otherwise 2 more than the one that was given.
+  bounds  : vec i64,
+  reasons : vec u32,
+  // What the bounds were before.
+  old     : vec i64,
+  changed : vec u32
+)
+
+let {pub} create : u32 -> tableau / alloc, fail oom, state, diverge :=
+  | width -> (
+    let values  := mut (vec.empty ());
+    let rows    := mut (vec.empty ());
+    let bounds  := mut (vec.empty ());
+    let reasons := mut (vec.empty ());
+    big_zeros width values;
+    zeros width rows;
+    big_zeros (width * 2) bounds;
+    zeros (width * 2) reasons;
+    tableau (
+      width    := width,
+      factors  := vec.empty (),
+      divisors := vec.empty (),
+      sums     := vec.empty (),
+      owners   := vec.empty (),
+      values   := values,
+      rows     := rows,
+      bounds   := bounds,
+      reasons  := reasons,
+      old      := vec.empty (),
+      changed  := vec.empty (),
+    )
+  )
+
+// Adds a row without factors for a variable and gives its number. This is only right before
+// there is a bound.
+let {pub} row : u32 -> mut tableau -> u32 / alloc, fail oom, state, diverge :=
+  | v t -> (
+    let r := vec.len t.owners;
+    big_zeros t.width t.factors;
+    big_push 1 t.divisors;
+    big_push 0 t.sums;
+    push v t.owners;
+    set v (r + 1) t.rows;
+    r
+  )
+
+let {pub} factor : u32 -> u32 -> i64 -> mut tableau -> () / state :=
+  | r v x t -> big_set (r * t.width + v) x t.factors
+
+let {pub} mark : mut tableau -> u32 / state :=
+  | t -> vec.len t.old
+
+// Brings back the bounds from the time when mark gave this number.
+let {pub} back : u32 -> mut tableau -> () / state, diverge :=
+  | mark t when mark < vec.len t.old -> (
+    let last := vec.len t.old - 1;
+    let i    := at (last * 2) t.changed;
+    big_set i (big_at last t.old) t.bounds;
+    set i (at (last * 2 + 1) t.changed) t.reasons;
+    vec.truncate last t.old;
+    vec.truncate (last * 2) t.changed;
+    back mark t
+  )
+  | _ _ -> ()
+
+let blame : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | reason why when 1 < reason -> push (reason - 2) why
+  | _ _ -> ()
+
+// Bounds a variable from above for the side 0 and from below for the side 1. If the other
+// bound forbids that, gives false and adds both reasons to why.
+let {pub} bound :
+  u32 -> u32 -> i64 -> u32 -> mut tableau -> mut (vec u32) -> mut tally ->
+    bool / alloc, fail oom, state, diverge :=
+  | v side x reason t why f -> (
+    let i     := v * 2 + side;
+    let mine  := at i t.reasons;
+    let other := at (i ^ 1) t.reasons;
+    let known := 0 < mine ∧ -1 < beyond side x (big_at i t.bounds);
+    let bad   := 0 < other ∧ 0 < beyond (side ^ 1) x (big_at (i ^ 1) t.bounds);
+    match (known, bad) with
+      | (true, _) -> true
+      | (_, true) -> (
+        blame reason why;
+        blame other  why;
+        false
+      )
+      | _ -> (
+        big_push (big_at i t.bounds) t.old;
+        push i    t.changed;
+        push mine t.changed;
+        big_set i x t.bounds;
+        set i reason t.reasons;
+        match (at v t.rows, 0 < beyond side (big_at v t.values) x) with
+          | (0, true) -> moved v x t f
+          | _         -> ();
+        true
+      )
+  )
+
+// 1 if x is outside of the bound, 0 if it is the bound, and otherwise less.
+let beyond : u32 -> i64 -> i64 -> i64 :=
+  | 0 x bound when bound < x     -> 1
+  | 0 x bound when x     < bound -> -1
+  | 0 _ _ -> 0
+  | _ x bound when x < bound -> 1
+  | _ x bound when bound < x -> -1
+  | _ _ _ -> 0
+
+// Gives a free variable another value.
+let moved : u32 -> i64 -> mut tableau -> mut tally -> () / state, diverge :=
+  | v x t f -> (
+    let by := x - big_at v t.values;
+    big_set v x t.values;
+    moved_rows 0 v by t f
+  )
+
+let moved_rows : u32 -> u32 -> i64 -> mut tableau -> mut tally -> () / state, diverge :=
+  | r v by t f when r < vec.len t.owners -> (
+    let a := big_at (r * t.width + v) t.factors;
+    match a with
+      | 0 -> ()
+      | _ -> (
+        let more := times a by f;
+        big_set r (plus (big_at r t.sums) more f) t.sums
+      );
+    moved_rows (r + 1) v by t f
+  )
+  | _ _ _ _ _ -> ()
+
+// Looks for values within all bounds, which need not be whole. If there are none, gives
+// false and adds the reasons to why.
+let {pub} check :
+  mut tableau -> mut (vec u32) -> mut tally -> bool / alloc, fail oom, state, diverge :=
+  | t why f -> (
+    let (r, side) := outside 0 0xffffffff 0 0 t f;
+    f.steps := f.steps + 1;
+    match (r, f.over) with
+      | (0xffffffff, _) -> true
+      | (_, true)       -> true
+      | _ -> (
+        let v := entering 0 r side t;
+        match v < t.width with
+          | true  -> (
+            let owner := at r t.owners;
+            pivot r v (big_at (owner * 2 + side) t.bounds) t f;
+            check t why f
+          )
+          | false -> (
+            let owner := at r t.owners;
+            blame (at (owner * 2 + side) t.reasons) why;
+            blamed 0 r side t why;
+            false
+          )
+      )
+  )
+
+// The row outside of its bounds whose variable has the lowest number, and the side.
+let outside :
+  u32 -> u32 -> u32 -> u32 -> mut tableau -> mut tally -> (u32, u32) / state, diverge :=
+  | r best owner side t f when r < vec.len t.owners -> (
+    let v := at r t.owners;
+    match best < 0xffffffff ∧ owner < v with
+      | true  -> outside (r + 1) best owner side t f
+      | false -> (
+        let sum := big_at r t.sums;
+        let by  := big_at r t.divisors;
+        match (is_out v 0 sum by t f, is_out v 1 sum by t f) with
+          | (true, _) -> outside (r + 1) r    v     0    t f
+          | (_, true) -> outside (r + 1) r    v     1    t f
+          | _         -> outside (r + 1) best owner side t f
+      )
+  )
+  | _ best _ side _ _ -> (best, side)
+
+let is_out : u32 -> u32 -> i64 -> i64 -> mut tableau -> mut tally -> bool / state :=
+  | v side sum by t f -> match at (v * 2 + side) t.reasons with
+    | 0 -> false
+    | _ -> 0 < beyond side sum (times (big_at (v * 2 + side) t.bounds) by f)
+
+// The first free variable that can bring the row back, or the width.
+let entering : u32 -> u32 -> u32 -> mut tableau -> u32 / state, diverge :=
+  | v r side t when v < t.width -> (
+    let a := big_at (r * t.width + v) t.factors;
+    match a with
+      | 0 -> entering (v + 1) r side t
+      | _ -> (
+        // A sum above its bound has to fall, so a variable with a factor above 0 has to fall.
+        let i    := v * 2 + toward a side;
+        let free := at i t.reasons < 1
+          ∨ beyond (i & 1) (big_at v t.values) (big_at i t.bounds) < 0;
+        match free with
+          | true  -> v
+          | false -> entering (v + 1) r side t
+      )
+  )
+  | v _ _ _ -> v
+
+// The side on which a free variable moves if its row is outside on a side.
+let toward : i64 -> u32 -> u32 :=
+  | a side when 0 < a -> side ^ 1
+  | _ side            -> side
+
+let blamed :
+  u32 -> u32 -> u32 -> mut tableau -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | v r side t why when v < t.width -> (
+    let a := big_at (r * t.width + v) t.factors;
+    match a with
+      | 0 -> ()
+      | _ -> blame (at (v * 2 + toward a side) t.reasons) why;
+    blamed (v + 1) r side t why
+  )
+  | _ _ _ _ _ -> ()
+
+// Gives the row to a free variable. The one that had it is free then and gets the value.
+let pivot : u32 -> u32 -> i64 -> mut tableau -> mut tally -> () / state, diverge :=
+  | r v x t f -> (
+    let start := r * t.width;
+    let owner := at r t.owners;
+    let a     := big_at (start + v) t.factors;
+    let by    := big_at r t.divisors;
+    turned start (start + t.width) (a < 0) t;
+    big_set (start + v) 0 t.factors;
+    big_set (start + owner) (signed (a < 0) by) t.factors;
+    big_set r (size a) t.divisors;
+    shortened r t;
+    set r v t.owners;
+    set v (r + 1) t.rows;
+    set owner 0 t.rows;
+    big_set owner x t.values;
+    summed r t f;
+    replaced 0 r v t f
+  )
+
+let signed : bool -> i64 -> i64 :=
+  | true x  -> 0 - x
+  | false x -> x
+
+// Turns the signs unless the factor of the variable is below 0 already.
+let turned : u32 -> u32 -> bool -> mut tableau -> () / state, diverge :=
+  | i end false t when i < end -> (
+    big_set i (0 - big_at i t.factors) t.factors;
+    turned (i + 1) end false t
+  )
+  | _ _ _ _ -> ()
+
+// Divides a row by what all of its numbers share.
+let shortened : u32 -> mut tableau -> () / state, diverge :=
+  | r t -> (
+    let start := r * t.width;
+    let by    := shared start (start + t.width) (big_at r t.divisors) t;
+    match by < 2 with
+      | true  -> ()
+      | false -> (
+        big_set r (over (big_at r t.divisors) by) t.divisors;
+        divided start (start + t.width) by t
+      )
+  )
+
+let shared : u32 -> u32 -> i64 -> mut tableau -> i64 / state, diverge :=
+  | _ _ 1 _ -> 1
+  | i end x t when i < end -> (
+    match big_at i t.factors with
+      | 0 -> shared (i + 1) end x t
+      | a -> shared (i + 1) end (gcd x a) t
+  )
+  | _ _ x _ -> x
+
+let divided : u32 -> u32 -> i64 -> mut tableau -> () / state, diverge :=
+  | i end by t when i < end -> (
+    match big_at i t.factors with
+      | 0 -> ()
+      | a -> big_set i (over a by) t.factors;
+    divided (i + 1) end by t
+  )
+  | _ _ _ _ -> ()
+
+let summed : u32 -> mut tableau -> mut tally -> () / state, diverge :=
+  | r t f -> (
+    let sum := sum_of 0 (r * t.width) 0 t f;
+    big_set r sum t.sums
+  )
+
+let sum_of : u32 -> u32 -> i64 -> mut tableau -> mut tally -> i64 / state, diverge :=
+  | v start so t f when v < t.width -> (
+    match big_at (start + v) t.factors with
+      | 0 -> sum_of (v + 1) start so t f
+      | a -> (
+        let more := times a (big_at v t.values) f;
+        sum_of (v + 1) start (plus so more f) t f
+      )
+  )
+  | _ _ so _ _ -> so
+
+// Puts the row of the variable into all others.
+let replaced : u32 -> u32 -> u32 -> mut tableau -> mut tally -> () / state, diverge :=
+  | k r v t f when k < vec.len t.owners -> (
+    let start := k * t.width;
+    let a     := big_at (start + v) t.factors;
+    match (a, k ^ r) with
+      | (0, _) -> ()
+      | (_, 0) -> ()
+      | _ -> (
+        let by     := big_at r t.divisors;
+        let common := gcd a by;
+        let mine   := over by common;
+        let more   := over a  common;
+        big_set (start + v) 0 t.factors;
+        blended start (start + t.width) (r * t.width) mine more t f;
+        big_set k (times (big_at k t.divisors) mine f) t.divisors;
+        shortened k t;
+        summed k t f
+      );
+    replaced (k + 1) r v t f
+  )
+  | _ _ _ _ _ -> ()
+
+let blended :
+  u32 -> u32 -> u32 -> i64 -> i64 -> mut tableau -> mut tally -> () / state, diverge :=
+  | i end j mine more t f when i < end -> (
+    match (big_at i t.factors, big_at j t.factors) with
+      | (0, 0) -> ()
+      | (a, b) -> big_set i (plus (times a mine f) (times b more f) f) t.factors;
+    blended (i + 1) end (j + 1) mine more t f
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Whole numbers
+
+// Looks for whole numbers within all bounds: 1 if there are some, which the tableau then
+// has, 0 if there are none, with the reasons in why, and 2 if that is not known. The bounds
+// that were guessed stay, so the caller has to go back to its mark.
+let {pub} whole :
+  mut tableau -> mut (vec u32) -> mut tally -> u32 / alloc, fail oom, state, diverge :=
+  | t why f -> (
+    let start  := mark t;
+    let blamed := vec.len why;
+    f.most := f.steps + 5000;
+    match search true 16 t why f with
+      | 2     -> (
+        back start t;
+        vec.truncate blamed why;
+        f.most := f.steps + 5000;
+        search false 512 t why f
+      )
+      | found -> found
+  )
+
+// Goes on so many branches deep. A search that is wide looks at the other branch even if
+// one was too deep. One that is not gives up then.
+let search :
+  bool -> u32 -> mut tableau -> mut (vec u32) -> mut tally ->
+    u32 / alloc, fail oom, state, diverge :=
+  | wide depth t why f -> (
+    let holds := check t why f;
+    match (holds, f.over ∨ depth < 1 ∨ f.most < f.steps) with
+      | (_, true)  -> 2
+      | (false, _) -> 0
+      | _ -> (
+        evened 0 t f;
+        match uneven 0 t with
+          | 0xffffffff -> 1
+          | r          -> split wide r (depth - 1) t why f
+      )
+  )
+
+// Moves free variables a little where that makes a row whole and does no harm. Branching
+// alone can go from corner to corner without end although whole numbers are near.
+let evened : u32 -> mut tableau -> mut tally -> () / state, diverge :=
+  | r t f when r < vec.len t.owners -> (
+    match rest r 0 t with
+      | 0 -> ()
+      | _ -> evened_by 0 r t f;
+    evened (r + 1) t f
+  )
+  | _ _ _ -> ()
+
+// What the sum of a row leaves behind the divisor if more is added to it.
+let rest : u32 -> i64 -> mut tableau -> i64 / state :=
+  | r more t -> (
+    let sum := big_at r t.sums + more;
+    let by  := big_at r t.divisors;
+    sum - over sum by * by
+  )
+
+let evened_by : u32 -> u32 -> mut tableau -> mut tally -> () / state, diverge :=
+  | v r t f when v < t.width -> (
+    let a  := big_at (r * t.width + v) t.factors;
+    let by := match a with
+      | 0 -> 0
+      | _ -> step 1 v r a t f;
+    match by with
+      | 0 -> evened_by (v + 1) r t f
+      | _ -> moved v (big_at v t.values + by) t f
+  )
+  | _ _ _ _ -> ()
+
+// The smallest way to go that makes the row whole and is allowed, or 0.
+let step :
+  i64 -> u32 -> u32 -> i64 -> mut tableau -> mut tally -> i64 / state, diverge :=
+  | by v r a t f when by < 9 ∧ size a < 1000000000 -> (
+    match (is_better v r a by t f, is_better v r a (0 - by) t f) with
+      | (true, _) -> by
+      | (_, true) -> 0 - by
+      | _         -> step (by + 1) v r a t f
+  )
+  | _ _ _ _ _ _ -> 0
+
+let is_better :
+  u32 -> u32 -> i64 -> i64 -> mut tableau -> mut tally -> bool / state, diverge :=
+  | v r a by t f -> match rest r (a * by) t with
+    | 0 -> (
+      let x := plus (big_at v t.values) by f;
+      match is_free v 0 x t ∧ is_free v 1 x t with
+        | true  -> rows_allow 0 v by t f
+        | false -> false
+    )
+    | _ -> false
+
+let is_free : u32 -> u32 -> i64 -> mut tableau -> bool / state :=
+  | v side x t -> match at (v * 2 + side) t.reasons with
+    | 0 -> true
+    | _ -> beyond side x (big_at (v * 2 + side) t.bounds) < 1
+
+let rows_allow :
+  u32 -> u32 -> i64 -> mut tableau -> mut tally -> bool / state, diverge :=
+  | r v by t f when r < vec.len t.owners -> (
+    let a := big_at (r * t.width + v) t.factors;
+    match a with
+      | 0 -> rows_allow (r + 1) v by t f
+      | _ -> (
+        let more    := times a by f;
+        let sum     := plus (big_at r t.sums) more f;
+        let owner   := at r t.owners;
+        let divisor := big_at r t.divisors;
+        let out     := is_out owner 0 sum divisor t f ∨ is_out owner 1 sum divisor t f;
+        let before  := rest r 0    t;
+        let after   := rest r more t;
+        match (out, before, after) with
+          | (true, _, _) -> false
+          | (_, _, 0)    -> rows_allow (r + 1) v by t f
+          | (_, 0, _)    -> false
+          | _            -> rows_allow (r + 1) v by t f
+      )
+  )
+  | _ _ _ _ _ -> true
+
+let split :
+  bool -> u32 -> u32 -> mut tableau -> mut (vec u32) -> mut tally ->
+    u32 / alloc, fail oom, state, diverge :=
+  | wide r depth t why f -> (
+    let v     := at r t.owners;
+    let sum   := big_at r t.sums;
+    let by    := big_at r t.divisors;
+    let below := over sum by;
+    let start := mark t;
+    // The closer whole number is the better guess.
+    let side := match by < (sum - below * by) * 2 with
+      | true  -> 1
+      | false -> 0;
+    let first := halved wide v side (below + i64 side) depth t why f;
+    match (first, wide) with
+      | (1, _)     -> 1
+      | (2, false) -> 2
+      | _ -> (
+        back start t;
+        match halved wide v (side ^ 1) (below + i64 (side ^ 1)) depth t why f with
+          | 0     -> first
+          | found -> found
+      )
+  )
+
+let halved :
+  bool -> u32 -> u32 -> i64 -> u32 -> mut tableau -> mut (vec u32) -> mut tally ->
+    u32 / alloc, fail oom, state, diverge :=
+  | wide v side x depth t why f -> match bound v side x 1 t why f with
+    | true  -> search wide depth t why f
+    | false -> 0
+
+// The first row whose value is not whole.
+let uneven : u32 -> mut tableau -> u32 / state, diverge :=
+  | r t when r < vec.len t.owners -> (
+    let sum := big_at r t.sums;
+    let by  := big_at r t.divisors;
+    match sum - over sum by * by with
+      | 0 -> uneven (r + 1) t
+      | _ -> r
+  )
+  | _ _ -> 0xffffffff
+
+let {pub} value : u32 -> mut tableau -> i64 / state :=
+  | v t -> match at v t.rows with
+    | 0 -> big_at v t.values
+    | r -> over (big_at (r - 1) t.sums) (big_at (r - 1) t.divisors)

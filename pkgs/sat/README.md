@@ -26,9 +26,9 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| sat.solve/dense/150 | 1.44 ms | 1.84 ms | 0.78 |
-| sat.solve/loose/2000 | 19.0 ms | 24.9 ms | 0.76 |
-| sat.solve/pigeons/7 | 21.7 ms | 34.0 ms | 0.64 |
+| sat.solve/dense/150 | 1.47 ms | 1.95 ms | 0.76 |
+| sat.solve/loose/2000 | 19.3 ms | 25.4 ms | 0.76 |
+| sat.solve/pigeons/7 | 22.1 ms | 34.5 ms | 0.64 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2027-01-01.
 <!-- /speed -->

@@ -2114,6 +2114,17 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |count: u32| count.to_string(),
             )
         }
+        "smt.solve" | "smt.model" => {
+            let limits = rusmt::Limits { linear: true, ..rusmt::Limits::default() };
+            timed(
+                runs,
+                || {
+                    rusmt::Problem::parse_with_limits(black_box(input), &limits)
+                        .map(|problem| problem.solve_cdcl(u32::MAX).status)
+                },
+                |answer| answer.unwrap_or_else(|error| error.to_string()),
+            )
+        }
         "content_inspector.inspect" => {
             let data = unhex(input)?;
             timed(runs, || content_inspector::inspect(black_box(&data)).to_string(), |name| name)

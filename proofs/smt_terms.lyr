@@ -7,23 +7,23 @@ let env.core.(
   universe.(type),
 )
 
-let sort : type 0 := (
+let {pub} sort : type 0 := (
   | boolean
   | integer
 )
 
 // The sorts of the variables in reach, the last bound one first.
-let context : type 0 := (
+let {pub} context : type 0 := (
   | empty
   | bind (sort, context)
 )
 
-let variable : context -> sort -> type 0 := (
+let {pub} variable : context -> sort -> type 0 := (
   | here  {g : context} {s : sort} : variable (bind (s, g)) s
   | there {g : context} {s t : sort} (variable g s) : variable (bind (t, g)) s
 )
 
-let term : context -> sort -> type 0 := (
+let {pub} term : context -> sort -> type 0 := (
   | truth  {g : context} (bool) : term g boolean
   | number {g : context} (nat)  : term g integer
   | var    {g : context} {s : sort} (variable g s) : term g s
@@ -36,30 +36,30 @@ let term : context -> sort -> type 0 := (
   | bound  {g : context} {s t : sort} (term g s, term (bind (s, g)) t) : term g t
 )
 
-let value : sort -> type 0 :=
+let {pub} value : sort -> type 0 :=
   | s -> elim (| (s : sort) -> type 0) bool nat s
 
-let one : type 0 := (
+let {pub} one : type 0 := (
   | only
 )
 
-let values : context -> type 0 :=
+let {pub} values : context -> type 0 :=
   | g ->
     elim (| (g : context) -> type 0) one (
       | (p : (sort, context)) (r : type 0) -> (value p.0, r)
     ) g
 
-let when_true :=
+let {pub} when_true :=
   | {a : type 0} (c : bool) (x y : a) : a -> elim (| (c : bool) -> a) y x c
 
-let below : nat -> nat -> bool :=
+let {pub} below : nat -> nat -> bool :=
   | x y ->
     elim (| (y : nat) -> nat -> bool) (| (x : nat) -> false) (
       | (y : nat) (r : nat -> bool) (x : nat) ->
         elim (| (x : nat) -> bool) true (| (x : nat) (q : bool) -> r x) x
     ) y x
 
-let look : ∀ {g : context} {s : sort} -> variable g s -> values g -> value s :=
+let {pub} look : ∀ {g : context} {s : sort} -> variable g s -> values g -> value s :=
   | v ->
     elim (
       | (g : context) (s : sort) (v : variable g s) -> values g -> value s
@@ -68,7 +68,7 @@ let look : ∀ {g : context} {s : sort} -> variable g s -> values g -> value s :
         (e : (value t, values g)) -> r e.1
     ) v
 
-let eval : ∀ {g : context} {s : sort} -> term g s -> values g -> value s :=
+let {pub} eval : ∀ {g : context} {s : sort} -> term g s -> values g -> value s :=
   | t ->
     elim (
       | (g : context) (s : sort) (t : term g s) -> values g -> value s

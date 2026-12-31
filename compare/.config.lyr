@@ -121,5 +121,7 @@ let {pub} compare := package (
     binary (name := "csv_core", deps := [core, dice, harness, external (package := "csv_core", name := "csv_core")]),
     binary (name := "content_inspector", deps := [core, dice, harness, external (package := "content_inspector", name := "content_inspector")]),
     binary (name := "sat", deps := [core, dice, harness, external (package := "sat", name := "sat")]),
+    binary (name := "smt", deps := [core, dice, harness, external (package := "smt", name := "smt")]),
+    binary (name := "smt_cases", deps := [core, dice, harness]),
   ],
 )

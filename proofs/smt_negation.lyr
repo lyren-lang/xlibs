@@ -1,0 +1,121 @@
+// Moves a not into a term, as the solver does before it makes clauses. The laws for single
+// terms are here, and smt_negation_law.lyr puts them together. One file for all runs out of
+// the steps of the checker.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(
+  add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, number,
+  sort, term, truth, value, values, var, variable, when_true
+)
+
+// A term with the opposite answer. The not goes inward where that is free, and terms of
+// integers stay as they are.
+let {pub} flip : ∀ (s : sort) -> value s -> value s :=
+  | s ->
+    elim (| (s : sort) -> value s -> value s) (
+      | (b : bool) -> when_true b false true
+    ) (| (n : nat) -> n) s
+
+let {pub} turned : ∀ {g : context} (s : sort) -> term g s -> term g s :=
+  | {g : context} (s : sort) ->
+    elim (
+      | (s : sort) -> term g s -> term g s
+    ) (| (t : term g boolean) -> not t) (| (t : term g integer) -> t) s
+
+let {pub} negate : ∀ {g : context} {s : sort} -> term g s -> term g s :=
+  | t ->
+    elim (| (g : context) (s : sort) (t : term g s) -> term g s) (
+      | {g : context} (b : bool) -> truth (when_true b false true)
+    ) (| {g : context} (n : nat) -> number n) (
+      | {g : context} {s : sort} (v : variable g s) -> turned s (var v)
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : term g integer) ->
+        add p
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : term g integer) ->
+        mul p
+    ) (
+      | {g : context} (p : (term g integer, term g integer)) (x y : term g integer) ->
+        not (less p)
+    ) (| {g : context} (p x : term g boolean) -> p) (
+      | {g : context} (p : (term g boolean, term g boolean)) (x y : term g boolean) ->
+        not (both p)
+    ) (
+      | {g : context} {s : sort} (p : (term g boolean, term g s, term g s))
+        (c : term g boolean) (x y : term g s) -> ite (p.0, x, y)
+    ) (
+      | {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t)) (x : term g s)
+        (y : term (bind (s, g)) t) -> bound (p.0, y)
+    ) t
+
+let {pub} twice : ∀ (b : bool) -> b = flip boolean (flip boolean b) := opaque
+  | b -> elim (| (b : bool) -> b = flip boolean (flip boolean b)) refl refl b
+
+let {pub} turned_law :
+  ∀ {g : context} (s : sort) (t : term g s) (e : values g) ->
+    eval (turned s t) e = flip s (eval t e) := opaque
+      | {g : context} (s : sort) ->
+        elim (
+          | (s : sort) ->
+            ∀ (t : term g s) (e : values g) -> eval (turned s t) e = flip s (eval t e)
+        ) (| (t : term g boolean) (e : values g) -> refl) (
+          | (t : term g integer) (e : values g) -> refl
+        ) s
+
+let {pub} flip_inside :
+  ∀ (s : sort) (c : bool) (x y a b : value s) ->
+    x = flip s a -> y = flip s b -> when_true c x y = flip s (when_true c a b) := opaque
+      | (s : sort) (c : bool) (x y a b : value s) (p : x = flip s a)
+        (q : y = flip s b) ->
+          elim (| (c : bool) -> when_true c x y = flip s (when_true c a b)) q p c
+
+// What negate has to do for one term.
+let {pub} negates : ∀ {g : context} {s : sort} -> term g s -> type 0 :=
+  | {g : context} {s : sort} (t : term g s) ->
+    ∀ (e : values g) -> eval (negate t) e = flip s (eval t e)
+
+let {pub} negate_not : ∀ {g : context} (p : term g boolean) -> negates (not p) := opaque
+  | {g : context} (p : term g boolean) (e : values g) -> twice (eval p e)
+
+let {pub} negate_ite :
+  ∀ {g : context} {s : sort} (p : (term g boolean, term g s, term g s)) ->
+    negates p.1.0 -> negates p.1.1 -> negates (ite p) := opaque
+      | {g : context} {s : sort} (p : (term g boolean, term g s, term g s))
+        (x : negates p.1.0) (y : negates p.1.1) (e : values g) ->
+          flip_inside s (eval p.0 e) (eval (negate p.1.0) e) (
+            eval (negate p.1.1) e
+          ) (eval p.1.0 e) (eval p.1.1 e) (x e) (y e)
+
+let {pub} negate_bound :
+  ∀ {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t)) ->
+    negates p.1 -> negates (bound p) := opaque
+      | {g : context} {s t : sort} (p : (term g s, term (bind (s, g)) t))
+        (y : negates p.1) (e : values g) -> y (eval p.0 e, e)
+
+let {pub} negate_truth : ∀ {g : context} (b : bool) -> negates (truth {g := g} b) :=
+  opaque
+    | {g : context} (b : bool) (e : values g) -> refl
+
+let {pub} negate_number : ∀ {g : context} (n : nat) -> negates (number {g := g} n) :=
+  opaque
+    | {g : context} (n : nat) (e : values g) -> refl
+
+let {pub} negate_add :
+  ∀ {g : context} (p : (term g integer, term g integer)) -> negates (add p) := opaque
+    | {g : context} (p : (term g integer, term g integer)) (e : values g) -> refl
+
+let {pub} negate_mul :
+  ∀ {g : context} (p : (term g integer, term g integer)) -> negates (mul p) := opaque
+    | {g : context} (p : (term g integer, term g integer)) (e : values g) -> refl
+
+let {pub} negate_less :
+  ∀ {g : context} (p : (term g integer, term g integer)) -> negates (less p) := opaque
+    | {g : context} (p : (term g integer, term g integer)) (e : values g) -> refl
+
+let {pub} negate_both :
+  ∀ {g : context} (p : (term g boolean, term g boolean)) -> negates (both p) := opaque
+    | {g : context} (p : (term g boolean, term g boolean)) (e : values g) -> refl

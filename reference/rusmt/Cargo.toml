@@ -1,0 +1,16 @@
+# rusmt as it is in https://github.com/mizchi/idealis at the commit d8690fe2e, since the
+# published version has no solve_cdcl and the repository is over a gigabyte. Only this file
+# is new.
+[package]
+name = "rusmt"
+version = "0.0.2"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+num-bigint = "=0.4.8"
+num-traits = "=0.2.19"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.154"
+sha2 = "=0.10.9"

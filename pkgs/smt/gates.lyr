@@ -1,0 +1,303 @@
+// Truth values and sums. Each is kept once, however often it is written.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+)
+let env.std.vec
+let env.package.(
+  cells.(
+    at, big_at, big_push, big_set, gcd, hit, less, low, mixed, noted, over, plus, push,
+    set, times
+  ),
+  source.(kind, problem),
+)
+
+// Gates
+
+let {pub} gate : u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state :=
+  | kind a b w -> (
+    push kind w.gates;
+    push a    w.gates;
+    push b    w.gates;
+    push 0    w.gates
+  )
+
+// The literal of the last gate.
+let last_gate : mut problem -> u32 / state :=
+  | w -> (vec.len w.gates >> 1) - 2
+
+let {pub} both : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state :=
+  | 0 b _ -> b
+  | a 0 _ -> a
+  | 1 _ _ -> 1
+  | _ 1 _ -> 1
+  | a b w -> match a ^ b with
+    | 0 -> a
+    | 1 -> 1
+    | _ -> (
+      let start := vec.len w.kids;
+      push a w.kids;
+      push b w.kids;
+      gate 3 start 2 w;
+      last_gate w
+    )
+
+// Whether all literals on the stack from a place on hold. Takes them away.
+let {pub} all_of : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | from w -> (
+    let start := vec.len w.kids;
+    let holds := gathered from w;
+    vec.truncate from w.stack;
+    match (holds, vec.len w.kids - start) with
+      | (false, _) -> (
+        vec.truncate start w.kids;
+        1
+      )
+      | (_, 0)     -> 0
+      | (_, 1)     -> (
+        let one := at start w.kids;
+        vec.truncate start w.kids;
+        one
+      )
+      | (_, count) -> (
+        gate 3 start count w;
+        last_gate w
+      )
+  )
+
+let gathered : u32 -> mut problem -> bool / alloc, fail oom, state, diverge :=
+  | i w when i < vec.len w.stack -> (
+    match at i w.stack with
+      | 0 -> gathered (i + 1) w
+      | 1 -> false
+      | a -> (
+        push a w.kids;
+        gathered (i + 1) w
+      )
+  )
+  | _ _ -> true
+
+// Whether one of the literals on the stack from a place on holds.
+let {pub} one_of : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | from w -> (
+    negated from w;
+    all_of from w ^ 1
+  )
+
+let negated : u32 -> mut problem -> () / state, diverge :=
+  | i w when i < vec.len w.stack -> (
+    set i (at i w.stack ^ 1) w.stack;
+    negated (i + 1) w
+  )
+  | _ _ -> ()
+
+let {pub} alike : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state :=
+  | a b w -> match (a >> 1, b >> 1) with
+    | (0, _) -> a ^ b
+    | (_, 0) -> a ^ b
+    | (x, y) -> (
+      match x ^ y with
+        | 0 -> (a ^ b) & 1
+        | _ -> (
+          gate 4 (x * 2) (y * 2) w;
+          last_gate w ^ (a & 1) ^ (b & 1)
+        )
+    )
+
+// Sums
+
+let {pub} sum : i64 -> u32 -> mut problem -> u32 / alloc, fail oom, state :=
+  | constant start w -> (
+    big_push constant w.consts;
+    push start w.sums;
+    push (vec.len w.slots - start) w.sums;
+    vec.len w.consts - 1
+  )
+
+let {pub} term_of : u32 -> i64 -> mut problem -> () / alloc, fail oom, state :=
+  | _ 0 _ -> ()
+  | slot factor w -> (
+    push slot w.slots;
+    big_push factor w.factors
+  )
+
+// Adds the second sum so many times to the first and leaves the factors at the end.
+let {pub} merged :
+  u32 -> u32 -> i64 -> mut problem -> i64 / alloc, fail oom, state, diverge :=
+  | a b by w -> (
+    let from_a := at (a * 2) w.sums;
+    let from_b := at (b * 2) w.sums;
+    let end_a  := from_a + at (a * 2 + 1) w.sums;
+    let end_b  := from_b + at (b * 2 + 1) w.sums;
+    merge from_a end_a from_b end_b by w;
+    let more := times (big_at b w.consts) by w.flag;
+    plus (big_at a w.consts) more w.flag
+  )
+
+let merge :
+  u32 -> u32 -> u32 -> u32 -> i64 -> mut problem ->
+    () / alloc, fail oom, state, diverge :=
+  | i end j last by w when i < end ∨ j < last -> (
+    let x := slot_or_end i end  w;
+    let y := slot_or_end j last w;
+    match (x < y, y < x) with
+      | (true, _) -> (
+        term_of x (big_at i w.factors) w;
+        merge (i + 1) end j last by w
+      )
+      | (_, true) -> (
+        term_of y (times (big_at j w.factors) by w.flag) w;
+        merge i end (j + 1) last by w
+      )
+      | _ -> (
+        let more := times (big_at j w.factors) by w.flag;
+        let all  := plus (big_at i w.factors) more w.flag;
+        term_of x all w;
+        merge (i + 1) end (j + 1) last by w
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+let slot_or_end : u32 -> u32 -> mut problem -> u32 / state :=
+  | i end w when i < end -> at i w.slots
+  | _ _ _                -> 0xffffffff
+
+let {pub} scaled : u32 -> i64 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | a by w -> (
+    let from  := at (a * 2) w.sums;
+    let start := vec.len w.slots;
+    merge 0 0 from (from + at (a * 2 + 1) w.sums) by w;
+    sum (times (big_at a w.consts) by w.flag) start w
+  )
+
+// Atoms
+
+// The literal for a sum that is at most another one, or below it.
+let {pub} at_most :
+  u32 -> u32 -> i64 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | a b strict w -> (
+    let start := vec.len w.slots;
+    let rest  := merged a b (0 - 1) w;
+    let bound := less (less 0 rest w.flag) strict w.flag;
+    match vec.len w.slots - start with
+      | 0     -> (
+        match 0 ≤ bound with
+          | true  -> 0
+          | false -> 1
+      )
+      | count -> (
+        let by    := common start (start + count) 0 w;
+        let bound := over bound by;
+        let turn  := big_at start w.factors < 0;
+        let by    := match turn with
+          | true  -> 0 - by
+          | false -> by;
+        divided start (start + count) by w;
+        let form := form_of start count w;
+        vec.truncate start w.slots;
+        vec.truncate start w.factors;
+        match turn with
+          | true  -> atom form (less (0 - 1) bound w.flag) w ^ 1
+          | false -> atom form bound w
+      )
+  )
+
+let common : u32 -> u32 -> i64 -> mut problem -> i64 / state, diverge :=
+  | _ _ 1 _                -> 1
+  | i end x w when i < end -> common (i + 1) end (gcd x (big_at i w.factors)) w
+  | _ _ x _                -> x
+
+let divided : u32 -> u32 -> i64 -> mut problem -> () / state, diverge :=
+  | _ _ 1 _ -> ()
+  | i end by w when i < end -> (
+    big_set i (over (big_at i w.factors) by) w.factors;
+    divided (i + 1) end by w
+  )
+  | _ _ _ _ -> ()
+
+let form_of : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | start count w -> (
+    let hash := form_hash start (start + count) 17 w;
+    form_sought hash hash start count w
+  )
+
+let form_hash : u32 -> u32 -> u32 -> mut problem -> u32 / state, diverge :=
+  | i end hash w when i < end -> (
+    let hash := mixed hash (at i w.slots);
+    form_hash (i + 1) end (mixed hash (low (big_at i w.factors))) w
+  )
+  | _ _ hash _ -> hash
+
+let form_sought :
+  u32 -> u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | hash i start count w -> (
+    let (id, i) := hit hash i 2 w.formed w.forms;
+    match id with
+      | 0 -> (
+        push (vec.len w.form_slots) w.forms;
+        push count w.forms;
+        push hash  w.forms;
+        push 0     w.forms;
+        form_kept start (start + count) w;
+        noted i 2 w.formed w.forms;
+        (vec.len w.forms >> 2) - 1
+      )
+      | _ -> (
+        let other := at (id * 4 - 4) w.forms;
+        let size  := at (id * 4 - 3) w.forms;
+        match (size ^ count, form_same start other count w) with
+          | (0, true) -> id - 1
+          | _         -> form_sought hash (i + 1) start count w
+      )
+  )
+
+let form_kept : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i end w when i < end -> (
+    push (at i w.slots) w.form_slots;
+    big_push (big_at i w.factors) w.form_factors;
+    form_kept (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+let form_same : u32 -> u32 -> u32 -> mut problem -> bool / state, diverge :=
+  | _ _ 0 _     -> true
+  | i j count w -> (
+    let slots   := at i w.slots ^ at j w.form_slots;
+    let factors := big_at i w.factors - big_at j w.form_factors;
+    match (slots, factors) with
+      | (0, 0) -> form_same (i + 1) (j + 1) (count - 1) w
+      | _      -> false
+  )
+
+let atom : u32 -> i64 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | form bound w -> (
+    let hash := mixed (mixed form (low bound)) (low (bound >> 32));
+    atom_sought hash hash form bound w
+  )
+
+let atom_sought :
+  u32 -> u32 -> u32 -> i64 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | hash i form bound w -> (
+    let (id, i) := hit hash i 1 w.bounded w.atoms;
+    match id with
+      | 0 -> (
+        gate 2 (vec.len w.atoms >> 2) 0 w;
+        push form w.atoms;
+        push hash w.atoms;
+        push (last_gate w) w.atoms;
+        push 0 w.atoms;
+        big_push bound w.bounds;
+        noted i 1 w.bounded w.atoms;
+        last_gate w
+      )
+      | _ -> (
+        let same := big_at (id - 1) w.bounds - bound;
+        match (at (id * 4 - 4) w.atoms ^ form, same) with
+          | (0, 0) -> at (id * 4 - 2) w.atoms
+          | _      -> atom_sought hash (i + 1) form bound w
+      )
+  )

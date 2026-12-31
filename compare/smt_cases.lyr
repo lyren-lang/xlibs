@@ -1,0 +1,358 @@
+// The cases of smt. They have a program of their own, since the checker would run out of
+// steps with the solver and the formulas in one.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, vec, text.builder.(builder))
+let env.deps.(oracle.dice, oracle.harness, oracle.dice.(dice), oracle.(case, reading))
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs _ -> harness.wrong runs "smt.${name} is in another program"
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | text out -> builder.add (string.view text) out
+
+let names  := ["x", "y", "z", "u", "v", "w"]
+
+let truths := ["p", "q", "r", "s"]
+
+let one : u32 -> slice str -> str :=
+  | i words when i < slice.len words -> words[i]
+  | _ _ -> ""
+
+let one_name : mut dice -> string / alloc, fail oom, state :=
+  | d -> "${one (dice.below 6 d) names[0..6]}"
+
+let around : u32 -> mut dice -> string / alloc, fail oom, state :=
+  | far d -> (
+    let x := dice.below (far * 2 + 1) d;
+    match x < far with
+      | true  -> "(- ${far - x})"
+      | false -> "${x - far}"
+  )
+
+let relations := ["<", "<=", "=", ">", ">=", "distinct"]
+
+let joints    := ["and", "or", "=", "xor", "=>", "distinct"]
+
+// how is 0 for differences alone, 1 for longer sums too, and 2 for terms of any kind.
+let formula : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | how 0     d -> atom how 0 d
+  | how depth d -> (
+    let shape := dice.below 9 d;
+    match shape < 3 with
+      | true  -> atom how depth d
+      | false -> (
+        let a     := formula how (depth - 1) d;
+        let b     := formula how (depth - 1) d;
+        let c     := formula how (depth - 1) d;
+        let joint := one (dice.below 6 d) joints[0..6];
+        match shape with
+          | 3 -> "(not ${a})"
+          | 4 -> "(ite ${a} ${b} ${c})"
+          | 5 -> "(${joint} ${a} ${b} ${c})"
+          | 6 -> "(let ((a ${a}) (x ${integer how (depth - 1) d})) (or a ${b}))"
+          | _ -> "(${joint} ${a} ${b})"
+      )
+  )
+
+let atom : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | how depth d -> (
+    let relation := one (dice.below 6 d) relations[0..6];
+    match (dice.below 4 d, how) with
+      | (0, _) -> "${one (dice.below 4 d) truths[0..4]}"
+      | (1, _) -> "(${relation} ${one_name d} ${around 4 d})"
+      | (_, 0) -> (
+        let a := one_name d;
+        "(${relation} (- ${a} ${one_name d}) ${around 3 d})"
+      )
+      | (2, _) -> (
+        let a := integer how depth d;
+        let b := integer how depth d;
+        "(${relation} ${a} ${b} ${around 5 d})"
+      )
+      | _ -> (
+        let a := integer how depth d;
+        "(${relation} ${a} ${integer how depth d})"
+      )
+  )
+
+let integer : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | how 0 d     -> (
+    let name := one_name d;
+    match dice.below 5 d with
+      | 0 -> around 5 d
+      | 1 -> "(* ${around (how * 3) d} ${name})"
+      | _ -> name
+  )
+  | 0 depth d   -> (
+    let name := one_name d;
+    match dice.below 4 d with
+      | 0 -> "(ite ${formula 0 (depth - 1) d} ${name} ${around 3 d})"
+      | _ -> name
+  )
+  | how depth d -> (
+    let a := integer how (depth - 1) d;
+    let b := integer how (depth - 1) d;
+    match dice.below 6 d with
+      | 0 -> "(ite ${formula how (depth - 1) d} ${a} ${b})"
+      | 1 -> "(- ${a})"
+      | 2 -> "(- ${a} ${b})"
+      | 3 -> "(* ${around 3 d} ${a})"
+      | _ -> "(+ ${a} ${b} (* ${around 3 d} ${one_name d}))"
+  )
+
+let header :
+  str :=
+  "(declare-const p Bool)(declare-const q Bool)(declare-const r Bool)(declare-fun s () Bool)(declare-const x Int)(declare-const y Int)(declare-const z Int)(declare-fun u () Int)(declare-const v Int)(declare-const w Int)"
+
+let source :
+  u32 -> u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | how depth count d -> (
+    let out := mut (empty ());
+    builder.add header out;
+    match how with
+      | 0 -> ()
+      | _ -> near 0 out;
+    asserted how depth count d out;
+    builder.text out
+  )
+
+// Multiples of two variables against numbers that they seldom reach, where the rounding of
+// a bound decides.
+let steps : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let out := mut (empty ());
+    builder.add header out;
+    near 0 out;
+    stepped count d out;
+    builder.text out
+  )
+
+let stepped : u32 -> mut dice -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | count d out -> (
+    let relation := one (dice.below 5 d) relations[0..5];
+    let name     := one (dice.below 2 d) names[0..6];
+    let by       := around 5 d;
+    match dice.below 3 d with
+      | 0 -> add "(assert (not (${relation} (* ${by} ${name}) ${around 12 d})))" out
+      | 1 -> add "(assert (${relation} (* ${by} ${name}) ${around 12 d}))"       out
+      | _ -> add "(assert (${relation} (* ${by} (+ x y)) ${around 12 d}))"       out;
+    stepped (count - 1) d out
+  )
+
+let near : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | i out when i < 6 -> (
+    add "(assert (<= (- 4) ${one i names[0..6]} 4))" out;
+    near (i + 1) out
+  )
+  | _ _ -> ()
+
+let asserted :
+  u32 -> u32 -> u32 -> mut dice -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | _ _ 0 _ _ -> ()
+  | how depth count d out -> (
+    add "(assert ${formula how depth d})\n" out;
+    asserted how depth (count - 1) d out
+  )
+
+// Terms and commands that are often wrong
+
+let heads := [
+  "and",
+  "or",
+  "not",
+  "=>",
+  "xor",
+  "ite",
+  "=",
+  "distinct",
+  "+",
+  "-",
+  "*",
+  "<",
+  ">=",
+  "let",
+  "abs",
+  "x"
+]
+
+let wild : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | 0 d     -> (
+    match dice.below 7 d with
+      | 0 -> "${one (dice.below 4 d) truths[0..4]}"
+      | 1 -> "true"
+      | 2 -> "|x|"
+      | 3 -> "007"
+      | 4 -> "nobody"
+      | 5 -> "${dice.below 20 d}"
+      | _ -> "${one_name d}"
+  )
+  | depth d -> (
+    let a    := wild (depth - 1) d;
+    let b    := wild (depth - 1) d;
+    let head := one (dice.below 16 d) heads[0..16];
+    match dice.below 9 d with
+      | 0 -> a
+      | 1 -> "(let ((x ${a}) (${one_name d} 3)) ${b})"
+      | 2 -> atom 1 (depth - 1) d
+      | 3 -> formula 1 (depth - 1) d
+      | 4 -> "(${head} ${a})"
+      | 5 -> "(${head} ${a} ${b} ${wild (depth - 1) d})"
+      | _ -> "(${head} ${a} ${b})"
+  )
+
+let odd := [
+  "(check-sat)",
+  "(set-logic QF_LIA)",
+  "(declare-const x Int)",
+  "(declare-const n Real)",
+  "(declare-const let Int)",
+  "(declare-fun f (Int) Int)",
+  "(declare-fun g () Bool)",
+  "()",
+  "(assert)",
+  "(pop 1)",
+  "x",
+  "(set-option :produce-models true)",
+  "(set-option :x true)",
+  "((assert) true)",
+  "(declare-const (x) Int)",
+  "(assert (= x 3))",
+  "(assert (= 4 y))",
+  "; a line\n",
+  "(assert (and (= u (* 2 (- 3))) (= w 1)))",
+  "(declare-const |a b| Int)",
+  "(assert (< |a b| x))",
+  "(assert (= p q true))",
+  "(set-logic QF_UF)",
+  ")"
+]
+
+let letters := "()|;\"x0 +=\\é-1"
+
+let oddities : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | i d -> (
+    let a := one (dice.below 24 d) odd[0..24];
+    let b := one (dice.below 24 d) odd[0..24];
+    match mod i 3 with
+      | 0 -> "(set-logic QF_LIA)${header}(assert ${wild 3 d})"
+      | 1 ->
+        "${a}${header}${b}(assert ${formula 1 1 d})${one (dice.below 24 d) odd[0..24]}"
+      | _ -> (
+        let whole := source 1 1 1 d;
+        let at    := dice.below (str.len (string.view whole)) d;
+        let new_  := dice.text letters 2 d;
+        cut_in at (string.view new_) (string.view whole)
+      )
+  )
+
+let cut_in : u32 -> str -> str -> string / alloc, fail oom :=
+  | at new_ whole ->
+    match (str.slice 0 at whole, str.slice (at + 1) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${new_}${after}"
+      | _                     -> "${whole}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let near_ := source 0 3 (1 + dice.below 8 d) d;
+    let long  := source 1 2 (1 + dice.below 4 d) d;
+    let bad   := oddities i d;
+    let some_ := steps (2 + dice.below 5 d) d;
+    harness.add "smt.model/differences" i near_ out;
+    harness.add "smt.model/sums"        i long  out;
+    harness.add "smt.model/steps"       i some_ out;
+    harness.add "smt.solve/odd"         i bad   out
+  )
+
+// Jobs for one machine, each with a length, that all have to end in time.
+let jobs : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count spare d -> (
+    let out   := mut (empty ());
+    let total := job_lines 0 count 0 d out;
+    pairs 0 1 count out;
+    latest 0 count (total + spare) out;
+    builder.text out
+  )
+
+let job_lines :
+  u32 -> u32 -> u32 -> mut dice -> mut builder ->
+    u32 / alloc, fail oom, state, diverge :=
+  | i count total d out when i < count -> (
+    let size := 1 + dice.below 9 d;
+    add
+      "(declare-const s${i} Int)(declare-const l${i} Int)(assert (= l${i} ${size}))(assert (>= s${i} 0))"
+      out;
+    job_lines (i + 1) count (total + size) d out
+  )
+  | _ _ total _ _ -> total
+
+let pairs : u32 -> u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | i j count out when j < count     -> (
+    add "(assert (or (<= (+ s${i} l${i}) s${j}) (<= (+ s${j} l${j}) s${i})))\n" out;
+    pairs i (j + 1) count out
+  )
+  | i _ count out when i + 2 < count -> pairs (i + 1) (i + 2) count out
+  | _ _ _ _ -> ()
+
+let latest : u32 -> u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | i count end out when i < count -> (
+    add "(assert (<= (+ s${i} l${i}) ${end}))" out;
+    latest (i + 1) count end out
+  )
+  | _ _ _ _ -> ()
+
+// Things with a weight and a worth, of which some fit into a bag and are worth enough.
+let bag : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let out    := mut (empty ());
+    let weight := mut (empty ());
+    let worth  := mut (empty ());
+    things 0 count d out weight worth;
+    let weight := builder.text weight;
+    let worth  := builder.text worth;
+    add
+      "(assert (<= (+${weight}) ${count * 13}))(assert (>= (+${worth}) ${count * 13 + 5}))"
+      out;
+    builder.text out
+  )
+
+let things :
+  u32 -> u32 -> mut dice -> mut builder -> mut builder -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | i count d out weight worth when i < count -> (
+    add "(declare-const n${i} Int)(assert (<= 0 n${i} 3))" out;
+    let w := 5 + dice.below 20 d;
+    add " (* ${w} n${i})" weight;
+    add " (* ${w + dice.below 3 d - 1} n${i})" worth;
+    things (i + 1) count d out weight worth
+  )
+  | _ _ _ _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let fits  := jobs 12 0 d;
+    let late  := jobs 6 (0 - 1) d;
+    let sums  := bag 6 d;
+    let small := source 1 2 3 d;
+    harness.add "smt.solve/jobs/fit"  12 fits  out;
+    harness.add "smt.solve/jobs/late" 6  late  out;
+    harness.add "smt.solve/bag"       6  sums  out;
+    harness.add "smt.solve/small"     3  small out
+  )

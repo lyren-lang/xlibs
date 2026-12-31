@@ -1,0 +1,257 @@
+// Differences of whole numbers. An edge from a to b with the weight w says that b is at
+// most w above a. The constraints hold together unless there is a cycle below 0.
+//
+// Each node has a height, and no edge is broken by them. A new edge that is broken lowers
+// the heights behind it, the lowest first, as Cotton and Maler do. If that comes back to the
+// start of the edge, there is a cycle.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+)
+let env.std.vec
+let env.package.cells.(
+  at, big_at, big_push, big_set, big_zeros, plus, push, set, tally, zeros
+)
+
+let {pub} graph := (
+  heights : vec i64,
+  // How far a node has to fall, the edge that says so and 1, and 1 for a node that has
+  // fallen.
+  falls   : vec i64,
+  through : vec u32,
+  settled : vec u32,
+  touched : vec u32,
+  // The last edge out of each node and 1, and for each edge the one before it, its ends and
+  // its reason.
+  first   : vec u32,
+  edges   : vec u32,
+  weights : vec i64,
+  // A heap with the largest fall first.
+  queue : vec u32,
+  keys  : vec i64
+)
+
+let {pub} create : u32 -> graph / alloc, fail oom, state, diverge :=
+  | nodes -> (
+    let heights := mut (vec.empty ());
+    let falls   := mut (vec.empty ());
+    let through := mut (vec.empty ());
+    let settled := mut (vec.empty ());
+    let first   := mut (vec.empty ());
+    big_zeros nodes heights;
+    big_zeros nodes falls;
+    zeros nodes through;
+    zeros nodes settled;
+    zeros nodes first;
+    graph (
+      heights := heights,
+      falls   := falls,
+      through := through,
+      settled := settled,
+      touched := vec.empty (),
+      first   := first,
+      edges   := vec.empty (),
+      weights := vec.empty (),
+      queue   := vec.empty (),
+      keys    := vec.empty (),
+    )
+  )
+
+let {pub} count : mut graph -> u32 / state :=
+  | g -> vec.len g.weights
+
+// Takes the last edges away until so many are left.
+let {pub} cut : u32 -> mut graph -> () / state, diverge :=
+  | left g when left < vec.len g.weights -> (
+    let e := vec.len g.weights - 1;
+    set (at (e * 4 + 1) g.edges) (at (e * 4) g.edges) g.first;
+    vec.truncate (e * 4) g.edges;
+    vec.truncate e g.weights;
+    cut left g
+  )
+  | _ _ -> ()
+
+// Adds an edge. If that closes a cycle below 0, gives false and adds the reasons on the
+// cycle to why. The heights are then the old ones, so the edge has to be cut again.
+let {pub} join :
+  u32 -> u32 -> i64 -> u32 -> mut graph -> mut (vec u32) -> mut tally ->
+    bool / alloc, fail oom, state, diverge :=
+  | from to weight reason g why f -> (
+    let e := vec.len g.weights;
+    push (at from g.first) g.edges;
+    push from   g.edges;
+    push to     g.edges;
+    push reason g.edges;
+    big_push weight g.weights;
+    set from (e + 1) g.first;
+    let fall := broken from to weight g f;
+    match fall < 0 with
+      | false -> true
+      | true  -> (
+        fallen to fall (e + 1) g;
+        let holds := settle from g f;
+        match holds with
+          | true  -> ()
+          | false -> (
+            blame from e g why;
+            raised 0 g
+          );
+        forget 0 g;
+        holds
+      )
+  )
+
+// How far the end of an edge is too high, below 0 if it is.
+let broken : u32 -> u32 -> i64 -> mut graph -> mut tally -> i64 / state :=
+  | from to weight g f -> (
+    let height := plus (big_at from g.heights) weight f;
+    height - big_at to g.heights
+  )
+
+let fallen : u32 -> i64 -> u32 -> mut graph -> () / alloc, fail oom, state, diverge :=
+  | node fall through g -> (
+    match at node g.through with
+      | 0 -> push node g.touched
+      | _ -> ();
+    big_set node fall g.falls;
+    set node through g.through;
+    push node g.queue;
+    big_push fall g.keys;
+    up (vec.len g.queue - 1) node fall g
+  )
+
+let settle : u32 -> mut graph -> mut tally -> bool / alloc, fail oom, state, diverge :=
+  | start g f -> match vec.len g.queue with
+    | 0 -> true
+    | _ -> (
+      let node := at 0 g.queue;
+      taken g;
+      match (node ^ start, at node g.settled) with
+        | (0, _) -> false
+        | (_, 1) -> settle start g f
+        | _ -> (
+          set node 1 g.settled;
+          let height := plus (big_at node g.heights) (big_at node g.falls) f;
+          big_set node height g.heights;
+          bounded height f;
+          follow (at node g.first) node g f;
+          settle start g f
+        )
+    )
+
+// Sums of two numbers above this one always fit.
+let bounded : i64 -> mut tally -> () / state :=
+  | height f when height < -2305843009213693952 -> (
+    f.over := true;
+  )
+  | _ _ -> ()
+
+let follow :
+  u32 -> u32 -> mut graph -> mut tally -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _    -> ()
+  | e from g f -> (
+    let edge := e * 4 - 4;
+    let to   := at (edge + 2) g.edges;
+    let fall := broken from to (big_at (e - 1) g.weights) g f;
+    match (fall < big_at to g.falls, at to g.settled) with
+      | (true, 0) -> fallen to fall e g
+      | _         -> ();
+    follow (at edge g.edges) from g f
+  )
+
+// Goes back along the cycle to the edge that closed it.
+let blame :
+  u32 -> u32 -> mut graph -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | node last g why -> (
+    let e := at node g.through - 1;
+    push (at (e * 4 + 3) g.edges) why;
+    match e ^ last with
+      | 0 -> ()
+      | _ -> blame (at (e * 4 + 1) g.edges) last g why
+  )
+
+let raised : u32 -> mut graph -> () / state, diverge :=
+  | i g when i < vec.len g.touched -> (
+    let node := at i g.touched;
+    match at node g.settled with
+      | 0 -> ()
+      | _ -> (
+        let height := big_at node g.heights - big_at node g.falls;
+        big_set node height g.heights
+      );
+    raised (i + 1) g
+  )
+  | _ _ -> ()
+
+let forget : u32 -> mut graph -> () / state, diverge :=
+  | i g when i < vec.len g.touched -> (
+    let node := at i g.touched;
+    big_set node 0 g.falls;
+    set node 0 g.through;
+    set node 0 g.settled;
+    forget (i + 1) g
+  )
+  | _ g -> (
+    vec.truncate 0 g.touched;
+    vec.truncate 0 g.queue;
+    vec.truncate 0 g.keys
+  )
+
+// The heap
+
+let up : u32 -> u32 -> i64 -> mut graph -> () / state, diverge :=
+  | 0 node key g -> placed 0 node key g
+  | i node key g -> (
+    let parent := (i - 1) >> 1;
+    let above  := big_at parent g.keys;
+    match key < above with
+      | true  -> (
+        placed i (at parent g.queue) above g;
+        up parent node key g
+      )
+      | false -> placed i node key g
+  )
+
+let placed : u32 -> u32 -> i64 -> mut graph -> () / state :=
+  | i node key g -> (
+    set i node g.queue;
+    big_set i key g.keys
+  )
+
+// Takes the first one away.
+let taken : mut graph -> () / state, diverge :=
+  | g -> (
+    let last := vec.len g.queue - 1;
+    let node := at last g.queue;
+    let key  := big_at last g.keys;
+    vec.truncate last g.queue;
+    vec.truncate last g.keys;
+    match last with
+      | 0 -> ()
+      | _ -> down 0 node key g
+  )
+
+let down : u32 -> u32 -> i64 -> mut graph -> () / state, diverge :=
+  | i node key g -> (
+    let left  := i * 2 + 1;
+    let right := left + 1;
+    let child :=
+      match right < vec.len g.queue ∧ big_at right g.keys < big_at left g.keys with
+        | true  -> right
+        | false -> left;
+    let below := big_at child g.keys;
+    match child < vec.len g.queue ∧ below < key with
+      | true  -> (
+        placed i (at child g.queue) below g;
+        down child node key g
+      )
+      | false -> placed i node key g
+  )
+
+// Nobody has to fall any more, so a node may be at its height.
+let {pub} height : u32 -> mut graph -> i64 / state :=
+  | node g -> big_at node g.heights

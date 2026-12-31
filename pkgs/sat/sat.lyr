@@ -49,8 +49,10 @@ let {pub} book := (
   given  : u32,
   learnt : u32,
   // The ends of the memory, the trail and the part of the trail that was looked at.
-  top       : u32,
-  tail      : u32,
+  top  : u32,
+  tail : u32,
+  // The shortest that the trail has been since ends told.
+  low       : u32,
   head      : u32,
   level     : u32,
   heap      : u32,
@@ -121,6 +123,7 @@ let {pub} create : u32 -> solver / alloc, fail oom, state, diverge :=
       learnt    := 0,
       top       := top,
       tail      := 0,
+      low       := 0,
       head      := 0,
       level     := 0,
       heap      := n,
@@ -324,6 +327,11 @@ let undo : u32 -> mut book -> mut (vec u32) -> mut (vec f64) -> () / state, dive
     s.tail := end;
     s.head := end;
     s.level := level;
+    match end < s.low with
+      | true  -> (
+        s.low := end;
+      )
+      | false -> ();
   )
   | _ _ _ _ -> ()
 
@@ -837,6 +845,141 @@ let scaled : u32 -> mut {r} (slice f64) -> () / state r, diverge :=
   )
   | _ _ -> ()
 
+// Steps, for a solver that knows more than the clauses. It calls begin, and then takes
+// turns between follow, a look at the trail, and either refuse or guess.
+
+let {pub} begin : mut solver -> () / state :=
+  | s -> (
+    s.now.full := s.now.top * 4 + 1000000;
+    s.now.most := larger (f64 s.now.givens * 0.6) 100.0;
+  )
+
+// Goes on until nothing more follows from the trail. False if the clauses cannot hold.
+let {pub} follow : mut solver -> bool / alloc, fail oom, state, diverge :=
+  | s -> match s.now.broken with
+    | true  -> false
+    | false -> (
+      let holds := followed s.now s.mem s.act;
+      noted holds s.now;
+      holds
+    )
+
+// Guesses the next variable. False if all have a value.
+let {pub} guess : mut solver -> bool / alloc, fail oom, state, diverge :=
+  | s -> guessed s.now s.mem s.act
+
+// How much of the trail is the same as at the last call, and how long it is now.
+let {pub} ends : mut solver -> (u32, u32) / state :=
+  | s -> (
+    let low := s.now.low;
+    s.now.low := s.now.tail;
+    (low, s.now.tail)
+  )
+
+// The literal at a place of the trail.
+let {pub} fixed : u32 -> mut solver -> u32 / state :=
+  | i s -> one (s.now.size * 14 + i) s.mem
+
+// 1 if the literal holds, 2 if it does not, and 0 if it is open.
+let {pub} value : u32 -> mut solver -> u32 / state :=
+  | lit s -> one lit s.mem
+
+let noted : bool -> mut book -> () / state :=
+  | true _  -> ()
+  | false s -> (
+    s.broken := true;
+  )
+
+let one : u32 -> mut {r} (vec u32) -> u32 / state r :=
+  | i mem when i < vec.len mem -> mem[i]
+  | _ _ -> 0
+
+// Learns a clause of which no literal holds now. False if the clauses cannot hold.
+let {pub} refuse : slice u32 -> mut solver -> bool / alloc, fail oom, state, diverge :=
+  | lits s -> (
+    let holds := refused lits s.now s.mem s.act;
+    noted holds s.now;
+    holds
+  )
+
+let refused :
+  slice u32 -> mut book -> mut (vec u32) -> mut (vec f64) ->
+    bool / alloc, fail oom, state, diverge :=
+  | lits s mem act -> (
+    let n     := s.size;
+    let start := s.top + 3;
+    room (start + slice.len lits) mem;
+    let count  := each_once 0 0 start lits (mut mem[0..vec.len mem]);
+    let end    := start + count;
+    let level  := lifted start end n (mut mem[0..vec.len mem]);
+    let back   := lifted (start + 1) end n (mut mem[0..vec.len mem]);
+    let first  := get start (mut mem[0..vec.len mem]);
+    let second := get (start + 1) (mut mem[0..vec.len mem]);
+    match (level, count) with
+      | (0, _) -> false
+      | (_, 1) -> (
+        undo 0 s mem act;
+        follows_from 0 first s mem;
+        true
+      )
+      | _ -> (
+        undo level s mem act;
+        let at     := stored count (bits.u32 s.use_step) s mem act;
+        let reason := match count with
+          | 2 -> second * 2 + 1
+          | _ -> at * 2;
+        match back < level with
+          | true  -> (
+            undo back s mem act;
+            follows_from reason first s mem
+          )
+          | false -> learn reason first s mem act;
+        true
+      )
+  )
+
+let follows_from : u32 -> u32 -> mut book -> mut (vec u32) -> () / state :=
+  | reason lit s mem -> (
+    let n := s.size;
+    put (n * 14 + s.tail) lit (mut mem[0..vec.len mem]);
+    settle n s.level reason lit (mut mem[0..vec.len mem]);
+    s.tail := s.tail + 1;
+  )
+
+let each_once :
+  u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | i count to lits m when i < slice.len lits -> (
+    match found lits[i] to (to + count) m with
+      | 1 -> each_once (i + 1) count to lits m
+      | _ -> (
+        put (to + count) lits[i] m;
+        each_once (i + 1) (count + 1) to lits m
+      )
+  )
+  | _ count _ _ _ -> count
+
+// Puts the literal with the highest level in front and gives the level.
+let lifted : u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | start end n m when start < end -> (
+    let (at, level) := latest start end n start 0 m;
+    let lit := get at m;
+    put at (get start m) m;
+    put start lit m;
+    level
+  )
+  | _ _ _ _ -> 0
+
+let latest :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32) / state r, diverge :=
+  | at end n best level m when at < end -> (
+    let of := get (n * 10 + (get at m >> 1) * 4) m;
+    match level < of with
+      | true  -> latest (at + 1) end n at   of    m
+      | false -> latest (at + 1) end n best level m
+  )
+  | _ _ _ best level _ -> (best, level)
+
 // Search
 
 // The values of the variables, 1 for true. None if no values make all clauses hold.
@@ -844,8 +987,7 @@ let {pub} solve : mut solver -> option (vec u32) / alloc, fail oom, state, diver
   | s -> match s.now.broken with
     | true  -> none
     | false -> (
-      s.now.full := s.now.top * 4 + 1000000;
-      s.now.most := larger (f64 s.now.givens * 0.6) 100.0;
+      begin s;
       match searched s.now s.mem s.act with
         | true  -> (
           let out := mut (vec.empty ());
@@ -870,6 +1012,18 @@ let read :
 let searched :
   mut book -> mut (vec u32) -> mut (vec f64) ->
     bool / alloc, fail oom, state, diverge :=
+  | s mem act -> match followed s mem act with
+    | false -> false
+    | true  -> (
+      match guessed s mem act with
+        | true  -> searched s mem act
+        | false -> true
+    )
+
+// Goes on until nothing more follows from the trail. False if the clauses cannot hold.
+let followed :
+  mut book -> mut (vec u32) -> mut (vec f64) ->
+    bool / alloc, fail oom, state, diverge :=
   | s mem act -> (
     let (reason, lit, head, tail, top) :=
       propagated s.size s.level s.head s.tail s.top (
@@ -879,19 +1033,15 @@ let searched :
     s.tail := tail;
     s.top := top;
     match (reason, s.level) with
-      | (0, _) -> (
-        match guessed s mem act with
-          | true  -> searched s mem act
-          | false -> true
-      )
+      | (0, _) -> true
       | (0xffffffff, _) -> (
         room (vec.len mem * 2) mem;
-        searched s mem act
+        followed s mem act
       )
       | (_, 0) -> false
       | _ -> (
         learn reason lit s mem act;
-        searched s mem act
+        followed s mem act
       )
   )
 

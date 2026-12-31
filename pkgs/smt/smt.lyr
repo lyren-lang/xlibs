@@ -1,0 +1,677 @@
+// Decides formulas of SMT-LIB over truth values and linear whole numbers. The SAT solver
+// guesses which atoms hold, and two others say whether whole numbers can be so: graph for
+// differences of two variables, and tableau for all variables that a longer sum reaches.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(option),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(cmp.(equal, greater, less, ordering), vec)
+let env.deps.sat
+let env.package.cells.(at, big_at, big_push, plus, push, set)
+let env.package.graph
+let env.package.source
+let env.package.tableau
+let env.package.terms
+
+let {pub} problem := source.problem
+
+// Values belong to the variables in the order of their declarations, with 1 for true.
+let {pub} answer := (
+  | none_fit
+  | unknown str
+  | fit     (vec i64)
+)
+
+let {pub} parse : str -> problem / alloc, fail oom, state, diverge :=
+  | input -> terms.parse input
+
+// What is wrong with the source, if anything is.
+let {pub} trouble : mut problem -> option string / alloc, fail oom, state, diverge :=
+  | p -> source.trouble p
+
+// The variables and their names, from 0 on.
+let {pub} count : mut problem -> u32 / state :=
+  | p -> vec.len p.declared
+
+let {pub} name : u32 -> mut problem -> string / alloc, fail oom, state, diverge :=
+  | i p -> source.name_of (at i p.declared) p
+
+let {pub} is_integer : u32 -> mut problem -> bool / state :=
+  | i p -> match at (at i p.declared * 8) p.info & 1 with
+    | 0 -> true
+    | _ -> false
+
+let search := (
+  clauses : vec u32,
+  // For each variable of the SAT solver its atom and 1, if it has one.
+  atoms : vec u32,
+  // For each number its set, and then where the tableau has it and 1.
+  sets : vec u32,
+  why  : vec u32,
+  // For each atom that was told to a solver its place on the trail and the marks before it.
+  log     : vec u32,
+  graph   : graph.graph,
+  tableau : tableau.tableau
+)
+
+let {pub} solve : mut problem -> answer / alloc, fail oom, state, diverge :=
+  | p when 0 < p.wrong -> unknown "wrong"
+  | p -> (
+    let s := mut (
+      search (
+        clauses := vec.empty (),
+        atoms   := vec.empty (),
+        sets    := vec.empty (),
+        why     := vec.empty (),
+        log     := vec.empty (),
+        graph   := graph.create (p.integers + 1),
+        tableau := tableau.create 0,
+      )
+    );
+    vec.truncate 0 p.stack;
+    fresh_gates 0 p;
+    fresh_atoms 0 p;
+    asserted 0 p s;
+    ordered p s;
+    parted p s;
+    let solver := mut (sat.create (vec.len s.atoms));
+    filled 0 (vec.view s.clauses) solver;
+    sat.begin solver;
+    let found := searched p s solver;
+    match (found, p.flag.over) with
+      | (_, true) -> unknown "overflow"
+      | (0, _)    -> none_fit
+      | (2, _)    -> unknown "depth"
+      | _ -> (
+        let values := mut (vec.empty ());
+        read 0 p s solver values;
+        fit values
+      )
+  )
+
+let fresh_gates : u32 -> mut problem -> () / state, diverge :=
+  | i p when i < vec.len p.gates -> (
+    set (i + 3) 0 p.gates;
+    fresh_gates (i + 4) p
+  )
+  | _ _ -> ()
+
+let fresh_atoms : u32 -> mut problem -> () / state, diverge :=
+  | i p when i < vec.len p.atoms -> (
+    set (i + 3) 0 p.atoms;
+    fresh_atoms (i + 4) p
+  )
+  | _ _ -> ()
+
+// Clauses
+//
+// As Plaisted and Greenbaum do, a gate has clauses only for the ways in which it is used: 1
+// if what holds for it has to follow from it, and 2 for the other direction. An atom that
+// is used in one way only does not bind the numbers if it has the other value.
+
+let asserted :
+  u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i p s when i < vec.len p.roots -> (
+    hold (at i p.roots) p s;
+    asserted (i + 1) p s
+  )
+  | _ _ _ -> ()
+
+// Clauses for a literal that has to hold.
+let hold : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | lit p s -> (
+    let gate := (lit >> 1) * 4;
+    let a    := at (gate + 1) p.gates;
+    let b    := at (gate + 2) p.gates;
+    match (at gate p.gates, lit & 1) with
+      | (0, 0) -> ()
+      | (0, _) -> push 0 s.clauses
+      | (3, 0) -> hold_all a (a + b) p s
+      | (3, _) -> (
+        let from := vec.len p.stack;
+        one_denied a (a + b) p s;
+        clause from p s
+      )
+      | _ -> (
+        let x := coded lit 1 p s;
+        push 1 s.clauses;
+        push x s.clauses
+      )
+  )
+
+let hold_all :
+  u32 -> u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i end p s when i < end -> (
+    hold (at i p.kids) p s;
+    hold_all (i + 1) end p s
+  )
+  | _ _ _ _ -> ()
+
+// Leaves literals on the stack of which one has to hold, since not all kids do.
+let one_denied :
+  u32 -> u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i end p s when i < end -> (
+    let kid  := at i p.kids;
+    let gate := (kid >> 1) * 4;
+    match (at gate p.gates, kid & 1) with
+      | (3, 0) -> (
+        let a := at (gate + 1) p.gates;
+        one_denied a (a + at (gate + 2) p.gates) p s
+      )
+      | _      -> push (coded (kid ^ 1) 1 p s) p.stack;
+    one_denied (i + 1) end p s
+  )
+  | _ _ _ _ -> ()
+
+// Turns the literals on the stack from a place on into a clause.
+let clause : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | from p s -> (
+    push (vec.len p.stack - from) s.clauses;
+    poured from p s;
+    vec.truncate from p.stack
+  )
+
+let poured : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i p s when i < vec.len p.stack -> (
+    push (at i p.stack) s.clauses;
+    poured (i + 1) p s
+  )
+  | _ _ _ -> ()
+
+let two : u32 -> u32 -> mut search -> () / alloc, fail oom, state :=
+  | a b s -> (
+    push 2 s.clauses;
+    push a s.clauses;
+    push b s.clauses
+  )
+
+let three : u32 -> u32 -> u32 -> mut search -> () / alloc, fail oom, state :=
+  | a b c s -> (
+    push 3 s.clauses;
+    push a s.clauses;
+    push b s.clauses;
+    push c s.clauses
+  )
+
+let turned : u32 -> u32 :=
+  | way -> (way & 1) * 2 + (way >> 1)
+
+// The literal of the SAT solver, with clauses for the ways in which it is used.
+let coded :
+  u32 -> u32 -> mut problem -> mut search -> u32 / alloc, fail oom, state, diverge :=
+  | lit way p s -> (
+    let gate := (lit >> 1) * 4;
+    let way  := match lit & 1 with
+      | 0 -> way
+      | _ -> turned way;
+    let kind := at gate p.gates;
+    let code := match at (gate + 3) p.gates with
+      | 0    -> (
+        let atom := match kind with
+          | 2 -> at (gate + 1) p.gates + 1
+          | _ -> 0;
+        push atom s.atoms;
+        vec.len s.atoms * 4
+      )
+      | code -> code;
+    let more := way & (code & 3 ^ 3);
+    set (gate + 3) (code | way) p.gates;
+    let x := (code >> 2) * 2 - 2;
+    match (more, kind) with
+      | (0, _) -> ()
+      | (_, 2) -> (
+        let atom := at (gate + 1) p.gates * 4 + 3;
+        set atom (at atom p.atoms | more) p.atoms
+      )
+      | (_, 3) -> coded_all x more (at (gate + 1) p.gates) (at (gate + 2) p.gates) p s
+      | (_, 4) -> (
+        let a := coded (at (gate + 1) p.gates) 3 p s;
+        let b := coded (at (gate + 2) p.gates) 3 p s;
+        coded_alike x a b more s
+      )
+      | _      -> ();
+    x | (lit & 1)
+  )
+
+let coded_all :
+  u32 -> u32 -> u32 -> u32 -> mut problem -> mut search ->
+    () / alloc, fail oom, state, diverge :=
+  | x way start count p s -> (
+    let from := vec.len p.stack;
+    coded_kids way start (start + count) p s;
+    match way & 1 with
+      | 1 -> each_follows x from p s
+      | _ -> ();
+    match way >> 1 with
+      | 1 -> (
+        denied from p;
+        push x p.stack;
+        clause from p s
+      )
+      | _ -> vec.truncate from p.stack
+  )
+
+let coded_kids :
+  u32 -> u32 -> u32 -> mut problem -> mut search ->
+    () / alloc, fail oom, state, diverge :=
+  | way i end p s when i < end -> (
+    let x := coded (at i p.kids) way p s;
+    push x p.stack;
+    coded_kids way (i + 1) end p s
+  )
+  | _ _ _ _ _ -> ()
+
+let each_follows :
+  u32 -> u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | x i p s when i < vec.len p.stack -> (
+    two (x ^ 1) (at i p.stack) s;
+    each_follows x (i + 1) p s
+  )
+  | _ _ _ _ -> ()
+
+let denied : u32 -> mut problem -> () / state, diverge :=
+  | i p when i < vec.len p.stack -> (
+    set i (at i p.stack ^ 1) p.stack;
+    denied (i + 1) p
+  )
+  | _ _ -> ()
+
+let coded_alike :
+  u32 -> u32 -> u32 -> u32 -> mut search -> () / alloc, fail oom, state :=
+  | x a b way s -> (
+    match way & 1 with
+      | 1 -> (
+        three (x ^ 1) (a ^ 1) b s;
+        three (x ^ 1) a (b ^ 1) s
+      )
+      | _ -> ();
+    match way >> 1 with
+      | 1 -> (
+        three x a b s;
+        three x (a ^ 1) (b ^ 1) s
+      )
+      | _ -> ()
+  )
+
+let filled :
+  u32 -> slice u32 -> mut sat.solver -> () / alloc, fail oom, state, diverge :=
+  | i clauses solver when i < slice.len clauses -> (
+    let from := i + 1;
+    let to   := from + clauses[i];
+    match from ≤ to ∧ to ≤ slice.len clauses with
+      | true  -> sat.add clauses[from..to] solver
+      | false -> ();
+    filled to clauses solver
+  )
+  | _ _ _ -> ()
+
+// Clauses between atoms: a sum that is at most 3 is at most 5, too.
+
+let bounded := (
+  form  : u32,
+  bound : i64,
+  lit   : u32
+)
+
+let by_bound : ref bounded -> ref bounded -> ordering :=
+  | a b when a.form  < b.form  -> less
+  | a b when b.form  < a.form  -> greater
+  | a b when a.bound < b.bound -> less
+  | a b when b.bound < a.bound -> greater
+  | _ _ -> equal
+
+let ordered : mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | p s -> (
+    let all := mut (vec.empty ());
+    listed 0 p s all;
+    vec.sort_unstable by_bound all;
+    linked 1 all s
+  )
+
+let listed :
+  u32 -> mut problem -> mut search -> mut (vec bounded) ->
+    () / alloc, fail oom, state, diverge :=
+  | x p s all when x < vec.len s.atoms -> (
+    match at x s.atoms with
+      | 0 -> ()
+      | a -> (
+        let item := bounded (
+          form  := at (a * 4 - 4) p.atoms,
+          bound := big_at (a - 1) p.bounds,
+          lit   := x * 2,
+        );
+        match vec.push item all with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+      );
+    listed (x + 1) p s all
+  )
+  | _ _ _ _ -> ()
+
+let linked :
+  u32 -> mut (vec bounded) -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i all s when 0 < i ∧ i < vec.len all -> (
+    match all[i - 1].form ^ all[i].form with
+      | 0 -> two (all[i - 1].lit ^ 1) all[i].lit s
+      | _ -> ();
+    linked (i + 1) all s
+  )
+  | _ _ _ -> ()
+
+// Which solver has which numbers
+
+let parted : mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | p s -> (
+    numbered 0 (p.integers + 1) s;
+    joined 0 p s;
+    let width := placed 1 0 p s;
+    let total := widened 0 width p s;
+    s.tableau := tableau.create total;
+    rowed 0 p s
+  )
+
+let numbered : u32 -> u32 -> mut search -> () / alloc, fail oom, state, diverge :=
+  | i end s when i < end -> (
+    push i s.sets;
+    push 0 s.sets;
+    numbered (i + 1) end s
+  )
+  | _ _ _ -> ()
+
+// The number that stands for the set of a number. The second word says whether the set is
+// for the tableau.
+let leader : u32 -> mut search -> u32 / state, diverge :=
+  | i s -> (
+    let up := at (i * 2) s.sets;
+    match up ^ i with
+      | 0 -> i
+      | _ -> (
+        let up := at (up * 2) s.sets;
+        set (i * 2) up s.sets;
+        leader up s
+      )
+  )
+
+// The forms of the atoms that are in use join their numbers.
+let joined : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | x p s when x < vec.len s.atoms -> (
+    match at x s.atoms with
+      | 0 -> ()
+      | a -> (
+        let form  := at (a * 4 - 4) p.atoms * 4;
+        let start := at form p.forms;
+        let count := at (form + 1) p.forms;
+        joined_slots start (start + count) p s;
+        match is_difference start count p with
+          | true  -> set (form + 3) 1 p.forms
+          | false -> (
+            set (form + 3) 2 p.forms;
+            let first := leader (at start p.form_slots) s;
+            set (first * 2 + 1) 1 s.sets
+          )
+      );
+    joined (x + 1) p s
+  )
+  | _ _ _ -> ()
+
+let is_difference : u32 -> u32 -> mut problem -> bool / state :=
+  | start count p ->
+    match (count, big_at start p.form_factors, big_at (start + 1) p.form_factors) with
+      | (1, _, _)  -> true
+      | (2, 1, -1) -> true
+      | _          -> false
+
+let joined_slots : u32 -> u32 -> mut problem -> mut search -> () / state, diverge :=
+  | i end p s when i + 1 < end -> (
+    let a := leader (at i p.form_slots) s;
+    let b := leader (at (i + 1) p.form_slots) s;
+    match a ^ b with
+      | 0 -> ()
+      | _ -> (
+        set (a * 2) b s.sets;
+        set (b * 2 + 1) (at (a * 2 + 1) s.sets | at (b * 2 + 1) s.sets) s.sets
+      );
+    joined_slots (i + 1) end p s
+  )
+  | _ _ _ _ -> ()
+
+// Gives each number of the tableau its place there. The others keep 0.
+let placed :
+  u32 -> u32 -> mut problem -> mut search -> u32 / alloc, fail oom, state, diverge :=
+  | i width p s when i < p.integers + 1 -> (
+    let first := leader i s;
+    match at (first * 2 + 1) s.sets with
+      | 0 -> (
+        push 0 s.why;
+        placed (i + 1) width p s
+      )
+      | _ -> (
+        push (width + 1) s.why;
+        placed (i + 1) (width + 1) p s
+      )
+  )
+  | _ width _ s -> (
+    kept_places 0 s;
+    vec.truncate 0 s.why;
+    width
+  )
+
+let kept_places : u32 -> mut search -> () / state, diverge :=
+  | i s when i < vec.len s.why -> (
+    set (i * 2 + 3) (at i s.why) s.sets;
+    kept_places (i + 1) s
+  )
+  | _ _ -> ()
+
+let place : u32 -> mut search -> u32 / state :=
+  | slot s -> at (slot * 2 + 1) s.sets
+
+// The variables of the forms with more than one number come behind the others. The place of
+// a form is 0 if no atom has it, 1 for the graph, and otherwise 2 more than its variable.
+let widened : u32 -> u32 -> mut problem -> mut search -> u32 / state, diverge :=
+  | form width p s when form < vec.len p.forms -> (
+    let first := place (at (at form p.forms) p.form_slots) s;
+    match (at (form + 3) p.forms, first, at (form + 1) p.forms) with
+      | (0, _, _) -> widened (form + 4) width p s
+      | (_, 0, _) -> widened (form + 4) width p s
+      | (_, _, 1) -> (
+        set (form + 3) (first + 1) p.forms;
+        widened (form + 4) width p s
+      )
+      | _ -> (
+        set (form + 3) (width + 2) p.forms;
+        widened (form + 4) (width + 1) p s
+      )
+  )
+  | _ width _ _ -> width
+
+let rowed : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, diverge :=
+  | form p s when form < vec.len p.forms -> (
+    let v     := at (form + 3) p.forms;
+    let start := at form p.forms;
+    let count := at (form + 1) p.forms;
+    match 1 < v ∧ 1 < count with
+      | true  -> (
+        let r := tableau.row (v - 2) s.tableau;
+        row_filled r start (start + count) p s
+      )
+      | false -> ();
+    rowed (form + 4) p s
+  )
+  | _ _ _ -> ()
+
+let row_filled :
+  u32 -> u32 -> u32 -> mut problem -> mut search -> () / state, diverge :=
+  | r i end p s when i < end -> (
+    let v := place (at i p.form_slots) s - 1;
+    tableau.factor r v (big_at i p.form_factors) s.tableau;
+    row_filled r (i + 1) end p s
+  )
+  | _ _ _ _ _ -> ()
+
+// Search
+
+// 0 if nothing makes the formula hold, 1 if something does, and 2 if that is not known.
+let searched :
+  mut problem -> mut search -> mut sat.solver ->
+    u32 / alloc, fail oom, state, diverge :=
+  | p s solver -> match sat.follow solver with
+    | false -> 0
+    | true  -> (
+      let (low, tail) := sat.ends solver;
+      let from := forgotten low s;
+      vec.truncate 0 s.why;
+      let holds := match told low tail p s solver with
+        | true  -> tableau.check s.tableau s.why p.flag
+        | false -> false;
+      match (p.flag.over, holds) with
+        | (true, _)  -> 2
+        | (_, false) -> refused p s solver
+        | _ -> (
+          match sat.guess solver with
+            | true  -> searched p s solver
+            | false -> ended p s solver
+        )
+    )
+
+let ended :
+  mut problem -> mut search -> mut sat.solver ->
+    u32 / alloc, fail oom, state, diverge :=
+  | p s solver -> (
+    let mark := tableau.mark s.tableau;
+    match tableau.whole s.tableau s.why p.flag with
+      | 0     -> (
+        tableau.back mark s.tableau;
+        refused p s solver
+      )
+      | found -> found
+  )
+
+// The reasons in why cannot all hold.
+let refused :
+  mut problem -> mut search -> mut sat.solver ->
+    u32 / alloc, fail oom, state, diverge :=
+  | p s solver -> (
+    each_denied 0 s.why;
+    match sat.refuse (vec.view s.why) solver with
+      | true  -> searched p s solver
+      | false -> 0
+  )
+
+let each_denied : u32 -> mut (vec u32) -> () / state, diverge :=
+  | i xs when i < vec.len xs -> (
+    xs[i] := xs[i] ^ 1;
+    each_denied (i + 1) xs
+  )
+  | _ _ -> ()
+
+// Takes back what the solvers were told from a place of the trail on.
+let forgotten : u32 -> mut search -> () / state, diverge :=
+  | low s when 2 < vec.len s.log -> (
+    let last := vec.len s.log - 3;
+    match at last s.log < low with
+      | true  -> ()
+      | false -> (
+        graph.cut (at (last + 1) s.log) s.graph;
+        tableau.back (at (last + 2) s.log) s.tableau;
+        vec.truncate last s.log;
+        forgotten low s
+      )
+  )
+  | _ _ -> ()
+
+let told :
+  u32 -> u32 -> mut problem -> mut search -> mut sat.solver ->
+    bool / alloc, fail oom, state, diverge :=
+  | i tail p s solver when i < tail -> (
+    let lit   := sat.fixed i solver;
+    let holds := match at (lit >> 1) s.atoms with
+      | 0 -> true
+      | a -> told_atom i lit (a - 1) p s;
+    match holds with
+      | true  -> told (i + 1) tail p s solver
+      | false -> false
+  )
+  | _ _ _ _ _ -> true
+
+let told_atom :
+  u32 -> u32 -> u32 -> mut problem -> mut search ->
+    bool / alloc, fail oom, state, diverge :=
+  | i lit atom p s -> (
+    let ways := at (atom * 4 + 3) p.atoms;
+    match (ways >> (lit & 1)) & 1 with
+      | 0 -> true
+      | _ -> (
+        push i s.log;
+        push (graph.count  s.graph)   s.log;
+        push (tableau.mark s.tableau) s.log;
+        let form  := at (atom * 4) p.atoms * 4;
+        let bound := big_at atom p.bounds;
+        match (at (form + 3) p.forms, lit & 1) with
+          | (1, 0) -> edge form false bound lit p s
+          | (1, _) -> (
+            let bound := plus (0 - 1) (0 - bound) p.flag;
+            edge form true bound lit p s
+          )
+          | (v, 0) -> tableau.bound (v - 2) 0 bound (lit + 2) s.tableau s.why p.flag
+          | (v, _) -> (
+            let bound := plus bound 1 p.flag;
+            tableau.bound (v - 2) 1 bound (lit + 2) s.tableau s.why p.flag
+          )
+      )
+  )
+
+// The first number of the form is at most the bound above the second one, or 0 if there is
+// none. If the ends are turned, it is the other way around.
+let edge :
+  u32 -> bool -> i64 -> u32 -> mut problem -> mut search ->
+    bool / alloc, fail oom, state, diverge :=
+  | form turned bound lit p s -> (
+    let start := at form  p.forms;
+    let a     := at start p.form_slots;
+    let b     := match at (form + 1) p.forms with
+      | 1 -> 0
+      | _ -> at (start + 1) p.form_slots;
+    match turned with
+      | false -> graph.join b a bound lit s.graph s.why p.flag
+      | true  -> graph.join a b bound lit s.graph s.why p.flag
+  )
+
+// Values
+
+let read :
+  u32 -> mut problem -> mut search -> mut sat.solver -> mut (vec i64) ->
+    () / alloc, fail oom, state, diverge :=
+  | i p s solver out when i < vec.len p.declared -> (
+    let name   := at i p.declared * 8;
+    let made   := at name p.info;
+    let known  := at (name + 3) p.info;
+    let number := (made - 2) >> 1;
+    let value  := match (made & 1, known) with
+      | (1, _) -> truth number p solver
+      | (_, 0) -> (
+        match place number s with
+          | 0 -> graph.height number s.graph - graph.height 0 s.graph
+          | v -> tableau.value (v - 1) s.tableau
+      )
+      | _      -> big_at (known - 1) p.fixed;
+    big_push value out;
+    read (i + 1) p s solver out
+  )
+  | _ _ _ _ _ -> ()
+
+let truth : u32 -> mut problem -> mut sat.solver -> i64 / state :=
+  | gate p solver -> match at (gate * 4 + 3) p.gates with
+    | 0    -> 0
+    | code -> (
+      match sat.value ((code >> 2) * 2 - 2) solver with
+        | 1 -> 1
+        | _ -> 0
+    )

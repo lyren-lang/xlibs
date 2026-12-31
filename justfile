@@ -39,12 +39,12 @@ test:
 
 # Try to get wrong statements past the dependent checker, and see that it takes the right ones
 soundness seed="1" runs="2000": build-reference
-    . tools/env.sh && lyr check --dependent proofs/smt_terms.lyr
+    . tools/env.sh && for file in proofs/*.lyr; do lyr check --dependent "$file"; done
     reference/target/release/soundness "$(cat vendor/lyren/.work/boot-path)" {{ seed }} {{ runs }}
 
 # Build the programs that compare all ports, or the named ones
 build *packages=ports: build-reference
-    . tools/env.sh && for name in compare {{ packages }}; do lyr build "//compare:$name" --profile release; done
+    . tools/env.sh && for name in compare {{ packages }} {{ if packages =~ "\\bsmt\\b" { "smt_cases" } else { "" } }}; do lyr build "//compare:$name" --profile release; done
 
 [private]
 build-reference:

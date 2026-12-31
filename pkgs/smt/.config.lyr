@@ -1,0 +1,22 @@
+let env.std.build.(external, lib, package)
+
+let sat     := external (package := "sat", name := "sat")
+
+let cells   := lib (name := "cells")
+
+let source  := lib (name := "source",  deps := [cells])
+
+let gates   := lib (name := "gates",   deps := [cells, source])
+
+let terms   := lib (name := "terms",   deps := [cells, source, gates])
+
+let graph   := lib (name := "graph",   deps := [cells])
+
+let tableau := lib (name := "tableau", deps := [cells])
+
+let {pub} smt := package (
+  targets := [
+    cells, source, gates, terms, graph, tableau,
+    lib (name := "smt", deps := [sat, cells, source, terms, graph, tableau]),
+  ],
+)

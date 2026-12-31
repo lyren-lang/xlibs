@@ -1,0 +1,175 @@
+// Lists of numbers that are read and written by place. A place outside reads as 0, so that
+// nobody has to test one that is known to be right.
+let env.core.(
+  arith.(div, overflowing),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+  result.(err, ok),
+)
+let env.std.vec
+
+let {pub} at : u32 -> mut {r} (vec u32) -> u32 / state r :=
+  | i xs when i < vec.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} set : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | i x xs when i < vec.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} big_at : u32 -> mut {r} (vec i64) -> i64 / state r :=
+  | i xs when i < vec.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} big_set : u32 -> i64 -> mut {r} (vec i64) -> () / state r :=
+  | i x xs when i < vec.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} big_push : i64 -> mut {r} (vec i64) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _  -> ()
+  | n xs -> (
+    push 0 xs;
+    zeros (n - 1) xs
+  )
+
+let {pub} big_zeros :
+  u32 -> mut {r} (vec i64) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _  -> ()
+  | n xs -> (
+    big_push 0 xs;
+    big_zeros (n - 1) xs
+  )
+
+// Whether one of the sums or products so far did not fit, how many steps it took, and how
+// many it may take.
+let {pub} tally := (
+  over  : bool,
+  steps : u32,
+  most  : u32
+)
+
+let {pub} plus : i64 -> i64 -> mut tally -> i64 / state :=
+  | a b f -> (
+    match overflowing.add a b with
+      | true  -> (
+        f.over := true;
+      )
+      | false -> ();
+    a + b
+  )
+
+let {pub} less : i64 -> i64 -> mut tally -> i64 / state :=
+  | a b f -> (
+    match overflowing.sub a b with
+      | true  -> (
+        f.over := true;
+      )
+      | false -> ();
+    a - b
+  )
+
+let {pub} times : i64 -> i64 -> mut tally -> i64 / state :=
+  | a b f -> (
+    match overflowing.mul a b with
+      | true  -> (
+        f.over := true;
+      )
+      | false -> ();
+    a * b
+  )
+
+let {pub} size : i64 -> i64 :=
+  | a when a < 0 -> 0 - a
+  | a            -> a
+
+let {pub} gcd : i64 -> i64 -> i64 / diverge :=
+  | a b -> gcd_of (size a) (size b)
+
+let gcd_of : i64 -> i64 -> i64 / diverge :=
+  | a b when 0 < b -> gcd_of b (a - div a b * b)
+  | a _            -> a
+
+// The quotient that is rounded down, for a divisor that is not 0.
+let {pub} over : i64 -> i64 -> i64 :=
+  | a b when 0 < b -> div a b
+  | a b when b < 0 -> div a b
+  | a _            -> a
+
+// Tables from hashes to entries of four words. A place of the table is 0 or one more than
+// the number of the entry, and one of the four words is the hash.
+
+// The next entry with the hash, one more than its number or 0, and its place in the table.
+let {pub} hit :
+  u32 -> u32 -> u32 -> mut {r} (vec u32) -> mut {t} (vec u32) ->
+    (u32, u32) / state r, state t, diverge :=
+  | hash i word table entries -> (
+    let i := i & (vec.len table - 1);
+    match at i table with
+      | 0  -> (0, i)
+      | id -> (
+        match at (id * 4 - 4 + word) entries ^ hash with
+          | 0 -> (id, i)
+          | _ -> hit hash (i + 1) word table entries
+      )
+  )
+
+// Notes the last entry at the free place that hit gave.
+let {pub} noted :
+  u32 -> u32 -> mut {r} (vec u32) -> mut {t} (vec u32) ->
+    () / alloc, fail oom, state r, state t, diverge :=
+  | i word table entries -> (
+    let count := vec.len entries >> 2;
+    set i count table;
+    match vec.len table < count * 2 with
+      | true  -> (
+        let size := vec.len table * 2;
+        vec.truncate 0 table;
+        zeros size table;
+        again 0 count word table entries
+      )
+      | false -> ()
+  )
+
+let again :
+  u32 -> u32 -> u32 -> mut {r} (vec u32) -> mut {t} (vec u32) ->
+    () / state r, state t, diverge :=
+  | id count word table entries when id < count -> (
+    put (at (id * 4 + word) entries) (id + 1) table;
+    again (id + 1) count word table entries
+  )
+  | _ _ _ _ _ -> ()
+
+let put : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+  | i id table -> (
+    let i := i & (vec.len table - 1);
+    match at i table with
+      | 0 -> set i id table
+      | _ -> put (i + 1) id table
+  )
+
+// The lowest 32 bits.
+let {pub} low : i64 -> u32 :=
+  | x -> u32 (x & 0xffffffff)
+
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | hash x -> (
+    let hash := (hash ^ x) * 0x9e3779b1;
+    hash ^ (hash >> 15)
+  )

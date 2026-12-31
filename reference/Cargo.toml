@@ -81,6 +81,7 @@ rle-decode-fast = "=1.0.3"
 rlp = "=0.6.1"
 roff = "=1.1.1"
 roman = "=0.2.2"
+rusmt = { path = "rusmt" }
 rustc-hash = "=2.1.5"
 salsa20 = "=0.11.0"
 seahash = "=4.1.0"

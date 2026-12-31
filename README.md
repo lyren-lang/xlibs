@@ -83,7 +83,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
-| [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 0.64 to 0.78 |
+| [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 0.64 to 0.76 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
 | [sha1_smol](pkgs/sha1_smol) | [sha1_smol](https://crates.io/crates/sha1_smol) 1.0.1 | the digest SHA-1, for data that has it already | 0.83 to 0.83 |
@@ -93,6 +93,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.92 to 1.80 |
 | [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.85 to 1.30 |
 | [sm3](pkgs/sm3) | [sm3](https://crates.io/crates/sm3) 0.5.0 | the digest SM3 of GB/T 32905 | 0.94 to 0.97 |
+| [smt](pkgs/smt) | [rusmt](https://github.com/mizchi/idealis/tree/d8690fe2e47ef09913b6c0ef442cf2e0f7df1ff9/crates/rusmt) at `d8690fe` | whether a formula of SMT-LIB over truth values and linear integers can hold, and values for which it does | 3.75 to 4.30 |
 | [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.72 to 1.56 |
 | [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.91 to 7.84 |
 | [termtree](pkgs/termtree) | [termtree](https://crates.io/crates/termtree) 1.0.0 | trees drawn with lines | 1.01 to 1.45 |
@@ -156,9 +157,9 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [tiny_keccak.sha3_256/4096](pkgs/tiny_keccak) | 0.74 |
 | [rustc_hash.hash/8](pkgs/rustc_hash) | 0.75 |
 | [fastrand.reshuffle/256](pkgs/fastrand) | 0.76 |
+| [sat.solve/dense/150](pkgs/sat) | 0.76 |
 | [sat.solve/loose/2000](pkgs/sat) | 0.76 |
 | [fast_glob.glob_match/braces/1](pkgs/fast_glob) | 0.77 |
-| [sat.solve/dense/150](pkgs/sat) | 0.78 |
 <!-- /slow -->
 
 [oracle](pkgs/oracle/oracle.lyr) is the library that compares. It follows roracle of [idealis](https://github.com/mizchi/idealis).
@@ -198,7 +199,7 @@ To compare some packages only, name them: `just bench cobs heck`.
 
 ## Is the checker right?
 
-The dependent types of Lyren let a program state what a term means and prove it. [proofs](proofs) does so for the terms of an SMT solver: a term carries its sort and its variables in its type, and `eval` gives its value.
+The dependent types of Lyren let a program state what a term means and prove it. [proofs](proofs) does so for the terms of an SMT solver: a term carries its sort and its variables in its type, and `eval` gives its value. `negate` moves a "not" into a term, as the [solver](pkgs/smt) does, and [negate_law](proofs/smt_negation_law.lyr) proves for all terms that this turns the value around.
 
 `just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about such terms, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
 
@@ -206,7 +207,7 @@ The dependent types of Lyren let a program state what a term means and prove it.
 
 1. Write `pkgs/<name>/<name>.lyr`, its `.config.lyr` and its `README.md`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
 2. Pin the crate with `=` in `reference/Cargo.toml` and answer its operations in `reference/src/main.rs`.
-3. Write `compare/<name>.lyr`, which answers the same operations and makes the cases. [harness](pkgs/oracle/harness.lyr) has what these programs share.
+3. Write `compare/<name>.lyr`, which answers the same operations and makes the cases. [harness](pkgs/oracle/harness.lyr) has what these programs share. If the checker runs out of steps, the cases can have a program of their own, as those of `smt` do.
 4. Add published values to `tests`.
 5. Run `just ci`, then `just speeds <name>`.
 
@@ -214,4 +215,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `roman`, `sat`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `roman`, `sat`, `seahash`, `smt`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.

@@ -1,0 +1,68 @@
+// Moving a not into a term turns its value around, and leaves an integer as it is.
+let env.core.(
+  bool.(bool),
+  num.(nat),
+  proof.(elim),
+  universe.(type),
+)
+let env.smt_terms.(
+  add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, number,
+  sort, term, truth, values, var, variable
+)
+let env.smt_negation.(
+  flip, negate, negates, negate_add, negate_both, negate_bound, negate_ite, negate_less,
+  negate_mul, negate_not, negate_number, negate_truth, turned_law
+)
+let env.smt_induction.(induction)
+
+// A sum around the claim, so that the checker compares terms and does not unfold negate.
+let negated : ∀ (g : context) (s : sort) -> term g s -> type 0 := (
+  | by {g : context} {s : sort} {t : term g s} (negates t) : negated g s t
+)
+
+let opened : ∀ {g : context} {s : sort} {t : term g s} -> negated g s t -> negates t :=
+  | h ->
+    elim (
+      | (g : context) (s : sort) (t : term g s) (h : negated g s t) -> negates t
+    ) (| {g : context} {s : sort} {t : term g s} (h : negates t) -> h) h
+
+let negated_all : ∀ (g : context) (s : sort) (t : term g s) -> negated g s t := opaque
+  | g s t ->
+    induction negated (
+      | (g : context) (b : bool) ->
+        by {g := g} {s := boolean} {t := truth b} (negate_truth {g := g} b)
+    ) (
+      | (g : context) (n : nat) ->
+        by {g := g} {s := integer} {t := number n} (negate_number {g := g} n)
+    ) (
+      | (g : context) (s : sort) (v : variable g s) ->
+        by {g := g} {s := s} {t := var v} (turned_law s (var v))
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) ->
+        by {g := g} {s := integer} {t := add p} (negate_add p)
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) ->
+        by {g := g} {s := integer} {t := mul p} (negate_mul p)
+    ) (
+      | (g : context) (p : (term g integer, term g integer)) ->
+        by {g := g} {s := boolean} {t := less p} (negate_less p)
+    ) (
+      | (g : context) (p : term g boolean) (x : negated g boolean p) ->
+        by {g := g} {s := boolean} {t := not p} (negate_not p)
+    ) (
+      | (g : context) (p : (term g boolean, term g boolean)) ->
+        by {g := g} {s := boolean} {t := both p} (negate_both p)
+    ) (
+      | (g : context) (s : sort) (p : (term g boolean, term g s, term g s))
+        (x : negated g s p.1.0) (y : negated g s p.1.1) ->
+          by {g := g} {s := s} {t := ite p} (negate_ite p (opened x) (opened y))
+    ) (
+      | (g : context) (s t : sort) (p : (term g s, term (bind (s, g)) t))
+        (y : negated (bind (s, g)) t p.1) ->
+          by {g := g} {s := t} {t := bound p} (negate_bound p (opened y))
+    ) g s t
+
+let negate_law :
+  ∀ {g : context} {s : sort} (t : term g s) (e : values g) ->
+    eval (negate t) e = flip s (eval t e) := opaque
+      | {g : context} {s : sort} (t : term g s) -> opened (negated_all g s t)

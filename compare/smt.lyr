@@ -1,0 +1,100 @@
+// The operations of smt. Its cases are in smt_cases.lyr.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, vec, text.builder.(builder))
+let env.deps.(
+  smt,
+  smt.(fit, none_fit, unknown),
+  oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run (| _ _ _ -> ()) (| _ _ -> ())
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "solve" runs input -> harness.texts runs (| (_ : u32) -> solved input)
+  | "model" runs input -> harness.texts runs (| (_ : u32) -> tested input)
+  | name runs _        -> harness.wrong runs "unknown operation smt.${name}"
+
+let solved : str -> string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let p := mut (smt.parse input);
+    match smt.trouble p with
+      | some text -> text
+      | none -> (
+        match smt.solve p with
+          | none_fit       -> "unsat"
+          | fit _          -> "sat"
+          | unknown reason -> "unknown ${reason}"
+      )
+  )
+
+// Puts the values into the formula, which has to hold then.
+let tested : str -> string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let p := mut (smt.parse input);
+    match smt.trouble p with
+      | some text -> text
+      | none -> (
+        match smt.solve p with
+          | none_fit   -> "unsat"
+          | fit values -> (
+            let whole := with_values input (vec.view values) p;
+            match solved (string.view whole) with
+              | "sat" -> "sat"
+              | other -> "${other} with values: ${whole}"
+          )
+          | unknown reason -> "unknown ${reason}"
+      )
+  )
+
+let with_values :
+  str -> slice i64 -> mut smt.problem -> string / alloc, fail oom, state, diverge :=
+  | input values p -> (
+    let out := mut (empty ());
+    builder.add input out;
+    pinned 0 values p out;
+    builder.text out
+  )
+
+let pinned :
+  u32 -> slice i64 -> mut smt.problem -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | i values p out when i < slice.len values -> (
+    let name := smt.name i p;
+    let x    := values[i];
+    match smt.is_integer i p with
+      | true  -> (
+        let shown := number x;
+        add "(assert (= ${name} ${shown}))" out
+      )
+      | false -> (
+        match x with
+          | 1 -> add "(assert ${name})" out
+          | _ -> add "(assert (not ${name}))" out
+      );
+    pinned (i + 1) values p out
+  )
+  | _ _ _ _ -> ()
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | text out -> builder.add (string.view text) out
+
+let number : i64 -> string / alloc, fail oom :=
+  | x when x < 0 -> "(- ${0 - x})"
+  | x            -> "${x}"

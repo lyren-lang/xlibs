@@ -1,0 +1,923 @@
+// Reads the commands of SMT-LIB and turns the assertions into gates over atoms. An atom
+// says that a sum of whole numbers, each with a factor, is at most a bound.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+  text.(bytes, str),
+)
+let env.std.vec
+let env.package.(
+  cells.(at, big_at, big_push, tally, less, over, plus, push, set, times, zeros),
+  source.(
+    behind, closed, fault, fault_in, intern, kind, letter_at, name, problem, scan, words
+  ),
+  gates.(alike, all_of, at_most, both, gate, merged, one_of, scaled, sum, term_of),
+)
+
+let {pub} parse : str -> problem / alloc, fail oom, state, diverge :=
+  | source -> (
+    let w := mut (empty ());
+    zeros 256 w.named;
+    zeros 256 w.formed;
+    zeros 256 w.bounded;
+    known 0 w;
+    gate 0 0 0 w;
+    let src := str.bytes source;
+    match 1048576 < slice.len src with
+      | true  -> fault 1 w
+      | false -> scan 0 src w;
+    closed w;
+    match w.wrong with
+      | 0 -> commands 0 false false w
+      | _ -> ();
+    constants 0 w;
+    compiled 0 w;
+    w
+  )
+
+let empty : () -> problem / alloc :=
+  | () ->
+    problem (
+      letters      := vec.empty (),
+      names        := vec.empty (),
+      named        := vec.empty (),
+      info         := vec.empty (),
+      fixed        := vec.empty (),
+      nodes        := vec.empty (),
+      consts       := vec.empty (),
+      sums         := vec.empty (),
+      slots        := vec.empty (),
+      factors      := vec.empty (),
+      cases        := vec.empty (),
+      ints         := vec.empty (),
+      gates        := vec.empty (),
+      kids         := vec.empty (),
+      forms        := vec.empty (),
+      formed       := vec.empty (),
+      form_slots   := vec.empty (),
+      form_factors := vec.empty (),
+      atoms        := vec.empty (),
+      bounds       := vec.empty (),
+      bounded      := vec.empty (),
+      stack        := vec.empty (),
+      declared     := vec.empty (),
+      asserted     := vec.empty (),
+      roots        := vec.empty (),
+      integers     := 0,
+      booleans     := 0,
+      tokens       := 0,
+      scopes       := 0,
+      visible      := 0,
+      wrong        := 0,
+      about        := 0,
+      late         := 0,
+      flag         := tally (over := false, steps := 0, most := 0),
+    )
+
+let known : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w when i < 29 -> (
+    let word := str.bytes words[i];
+    let _    := intern word w;
+    known (i + 1) w
+  )
+  | _ _ -> ()
+
+// Commands
+
+let commands :
+  u32 -> bool -> bool -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i logic checked w when i * 4 < vec.len w.nodes ∧ w.wrong < 1 -> (
+    let count := name i w;
+    let word  := name (i + 1) w;
+    match (checked, kind i w, kind (i + 1) w) with
+      | (true, _, _)             -> fault 11 w
+      | (_, 2, 0) when 0 < count -> command word i count logic w
+      | (_, 2, _)                -> fault 13 w
+      | _                        -> fault 12 w;
+    commands (behind i w) (logic ∨ decide_bool (word = 18)) (decide_bool (word = 23)) w
+  )
+  | _ _ _ _ -> ()
+
+// The first child of the list is at i + 1.
+let command :
+  u32 -> u32 -> u32 -> bool -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | word i count logic w -> match word with
+    | 18 -> (
+      let none_yet := vec.len w.declared + vec.len w.asserted < 1;
+      match (logic, none_yet, count) with
+        | (false, true, 2) -> logic_named (i + 2) w
+        | _                -> fault 14 w
+    )
+    | 19 -> option_set (i + 2) count w
+    | 20 -> (
+      match count with
+        | 3 -> declared_as (i + 2) (behind (i + 2) w) w
+        | _ -> fault 18 w
+    )
+    | 21 -> function_declared i count w
+    | 22 -> (
+      match count with
+        | 2 -> (
+          push (i + 2) w.asserted;
+          push (vec.len w.declared) w.asserted
+        )
+        | _ -> fault 24 w
+    )
+    | 23 -> (
+      match count with
+        | 1 -> ()
+        | _ -> fault 25 w
+    )
+    | _  -> fault_in 26 word w
+
+let logic_named : u32 -> mut problem -> () / state :=
+  | i w -> match (kind i w, name i w) with
+    | (2, _)  -> fault 15 w
+    | (_, 24) -> ()
+    | (_, 25) -> ()
+    | _       -> fault 16 w
+
+let option_set : u32 -> u32 -> mut problem -> () / state :=
+  | i count w -> match (count, kind i w, name i w) with
+    | (3, 2, _)  -> fault 15 w
+    | (3, _, 26) -> (
+      match (kind (i + 1) w, name (i + 1) w) with
+        | (0, 0) -> ()
+        | _      -> fault 17 w
+    )
+    | _          -> fault 17 w
+
+let function_declared :
+  u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i count w -> (
+    let takes := behind (i + 2) w;
+    match (count, kind takes w, name takes w) with
+      | (4, 2, 0) -> declared_as (i + 2) (takes + 1) w
+      | (4, 0, _) -> fault 12 w
+      | (4, 1, _) -> fault 12 w
+      | _         -> fault 19 w
+  )
+
+let is_reserved : u32 -> mut problem -> bool / state :=
+  | i w -> (
+    let id    := name i w;
+    let flags := at (id * 4 + 2) w.names;
+    match kind i w with
+      | 0 -> id < 18 ∨ 0 < flags
+      | _ -> id < 18 ∨ decide_bool (flags = 4)
+  )
+
+let declared_as : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i sort w -> match (kind i w, is_reserved i w) with
+    | (2, _)    -> fault 15 w
+    | (_, true) -> fault 20 w
+    | _ -> (
+      let id    := name i w;
+      let place := vec.len w.declared;
+      let made  := match (kind sort w, name sort w) with
+        | (2, _)  -> (
+          fault 15 w;
+          0
+        )
+        | (_, 27) -> (
+          w.integers := w.integers + 1;
+          w.integers * 2 + 2
+        )
+        | (_, 28) -> (
+          w.booleans := w.booleans + 1;
+          gate 1 (w.booleans - 1) 0 w;
+          (vec.len w.gates >> 2) * 2 + 1
+        )
+        | _ -> (
+          fault 21 w;
+          0
+        );
+      match at (id * 8) w.info with
+        | 0 -> ()
+        | _ -> fault 22 w;
+      set (id * 8) made w.info;
+      set (id * 8 + 1) place w.info;
+      push id w.declared;
+      match 4095 < place with
+        | true  -> fault 23 w
+        | false -> ()
+    )
+
+// Constants. A variable that equals a number wherever the assertions hold is that number.
+
+let constants : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w when i < vec.len w.asserted -> (
+    let assertion := at i w.asserted;
+    w.visible := at (i + 1) w.asserted;
+    collect assertion w;
+    constants (i + 2) w
+  )
+  | _ _ -> ()
+
+let collect : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w -> match (kind i w, kind (i + 1) w, name (i + 1) w, name i w) with
+    | (2, 0, 3, count) -> collect_all (i + 2) (count - 1) w
+    | (2, 0, 9, 3)     -> (
+      let a := i + 2;
+      let b := behind a w;
+      equated a b w;
+      equated b a w
+    )
+    | _                -> ()
+
+let collect_all : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | _ 0 _     -> ()
+  | i count w -> (
+    collect i w;
+    collect_all (behind i w) (count - 1) w
+  )
+
+let equated : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i value w -> (
+    let id       := name i w;
+    let variable := at (id * 8) w.info;
+    let place    := at (id * 8 + 1) w.info;
+    let known    := at (id * 8 + 3) w.info;
+    match (variable & 1, known, kind i w >> 1) with
+      | (0, 0, 0) when 0 < variable ∧ place < w.visible -> (
+        let (is_one, x) := constant value w;
+        match is_one with
+          | true  -> (
+            big_push x w.fixed;
+            set (id * 8 + 3) (vec.len w.fixed) w.info
+          )
+          | false -> ()
+      )
+      | _                                               -> ()
+  )
+
+// The number that a node stands for without any variable.
+let constant : u32 -> mut problem -> (bool, i64) / state, diverge :=
+  | i w -> (
+    let id := name i w;
+    match (kind i w, id, kind (i + 1) w) with
+      | (0, _, _) -> number id w
+      | (2, count, 0) when 1 < count -> (
+        let op := name (i + 1) w;
+        let (is_one, x) := match 10 < op ∧ op < 14 with
+          | true  -> constant (i + 2) w
+          | false -> (false, 0);
+        match (is_one, op, count) with
+          | (false, _, _) -> (false, 0)
+          | (_, 12, 2)    -> (true, less 0 x w.flag)
+          | (_, _,  2)    -> (false, 0)
+          | _             -> constant_rest op (behind (i + 2) w) (count - 2) x w
+      )
+      | _                            -> (false, 0)
+  )
+
+let constant_rest :
+  u32 -> u32 -> u32 -> i64 -> mut problem -> (bool, i64) / state, diverge :=
+  | _ _ 0 x _ -> (true, x)
+  | op i count x w -> (
+    let (is_one, y) := constant i w;
+    match is_one with
+      | true  -> (
+        let x := match op with
+          | 11 -> plus x y w.flag
+          | 12 -> less x y w.flag
+          | _  -> times x y w.flag;
+        constant_rest op (behind i w) (count - 1) x w
+      )
+      | false -> (false, 0)
+  )
+
+let number : u32 -> mut problem -> (bool, i64) / state, diverge :=
+  | id w -> (
+    let start := at (id * 4) w.names;
+    let count := at (id * 4 + 1) w.names;
+    let flags := at (id * 4 + 2) w.names;
+    // A number has no 0 in front.
+    match (flags & 1, letter_at start w.letters, count) with
+      | (1, 48, 1) -> (true,  0)
+      | (1, 48, _) -> (false, 0)
+      | (1, _,  _) -> (true, digits start (start + count) 0 w)
+      | _          -> (false, 0)
+  )
+
+let digits : u32 -> u32 -> i64 -> mut problem -> i64 / state, diverge :=
+  | i end x w when i < end -> (
+    let digit := i64 (letter_at i w.letters) - 48;
+    let tens  := times x 10 w.flag;
+    let x     := plus tens digit w.flag;
+    digits (i + 1) end x w
+  )
+  | _ _ x _ -> x
+
+// Terms
+
+let compiled : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w when i < vec.len w.asserted ∧ w.wrong < 1 -> (
+    let assertion := at i w.asserted;
+    w.visible := at (i + 1) w.asserted;
+    vec.truncate 0 w.stack;
+    let t := term assertion 0 w;
+    push (truth t w) w.roots;
+    compiled (i + 2) w
+  )
+  | _ _ -> ()
+
+// The literal of a term that is a truth value.
+let truth : u32 -> mut problem -> u32 / state :=
+  | t w -> match (t & 1, w.wrong) with
+    | (0, _) -> t >> 1
+    | (_, 0) -> (
+      fault 41 w;
+      0
+    )
+    | _      -> 0
+
+let is_integer : u32 -> mut problem -> bool / state :=
+  | t w -> match t & 1 with
+    | 1 -> true
+    | _ -> (
+      fault 37 w;
+      false
+    )
+
+let term : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | _ depth w when 32 < depth -> (
+    fault 27 w;
+    0
+  )
+  | i depth w -> (
+    let id := name i w;
+    match (kind i w, id) with
+      | (2, 0)     -> (
+        fault 31 w;
+        0
+      )
+      | (2, count) -> applied (i + 1) (count - 1) depth w
+      | (0, 0)     -> 0
+      | (0, 1)     -> 2
+      | (0, _)     -> (
+        match at (id * 4 + 2) w.names & 1 with
+          | 1 -> numeral id w
+          | _ -> variable id w
+      )
+      | _          -> variable id w
+  )
+
+let numeral : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | id w -> (
+    let (is_one, x) := number id w;
+    match is_one with
+      | true  -> ()
+      | false -> fault 28 w;
+    integer_of (sum x (vec.len w.slots) w) w
+  )
+
+// The integer that is always this sum.
+let integer_of : u32 -> mut problem -> u32 / alloc, fail oom, state :=
+  | s w -> (
+    let start := vec.len w.cases >> 1;
+    push 0 w.cases;
+    push s w.cases;
+    integer start w
+  )
+
+// The integer with the cases from a place on.
+let integer : u32 -> mut problem -> u32 / alloc, fail oom, state :=
+  | start w -> (
+    push start w.ints;
+    push ((vec.len w.cases >> 1) - start) w.ints;
+    vec.len w.ints - 1
+  )
+
+let variable : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | id w -> (
+    let made  := at (id * 8) w.info;
+    let place := at (id * 8 + 1) w.info;
+    let local := at (id * 8 + 2) w.info;
+    let known := at (id * 8 + 3) w.info;
+    match (local, made, place < w.visible) with
+      | (0, 0, _)     -> (
+        fault_in 29 id w;
+        0
+      )
+      | (0, _, false) -> (
+        fault_in 30 id w;
+        0
+      )
+      | (0, _, _)     -> declared_term made known w
+      | _             -> local - 1
+  )
+
+let declared_term :
+  u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | made known w -> (
+    let number := (made - 2) >> 1;
+    let start  := vec.len w.slots;
+    match (made & 1, known) with
+      | (1, _) -> number * 4
+      | (_, 0) -> (
+        term_of number 1 w;
+        integer_of (sum 0 start w) w
+      )
+      | _      -> integer_of (sum (big_at (known - 1) w.fixed) start w) w
+  )
+
+// The operator is at i.
+let applied :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i count depth w -> (
+    let op := name i w;
+    match (kind i w, 64 < count, op) with
+      | (0, true, _) -> (
+        fault 32 w;
+        0
+      )
+      | (0, _, 2)    -> bound_in (i + 1) count depth w
+      | (0, _, _)    -> (
+        let from := vec.len w.stack;
+        arguments (i + 1) count (depth + 1) w;
+        let t := match w.wrong with
+          | 0 -> operated op count from w
+          | _ -> 0;
+        vec.truncate from w.stack;
+        t
+      )
+      | _ -> (
+        fault 31 w;
+        0
+      )
+  )
+
+let arguments :
+  u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i count depth w when 0 < count ∧ w.wrong < 1 -> (
+    let t := term i depth w;
+    push t w.stack;
+    arguments (behind i w) (count - 1) depth w
+  )
+  | _ _ _ _ -> ()
+
+// The arguments are on the stack from a place on.
+let operated :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op count from w -> match op with
+    | _ when 10 < op ∧ op < 14 -> arithmetic op count from w
+    | _ when 13 < op ∧ op < 18 -> compared op count from w
+    | 3  -> joined op count from w
+    | 4  -> joined op count from w
+    | 5  -> denied count from w
+    | 6  -> chained op count from w
+    | 8  -> chained op count from w
+    | 7  -> chosen count from w
+    | 9  -> equal_all op count from w
+    | 10 -> equal_all op count from w
+    | _  -> (
+      fault_in 49 op w;
+      0
+    )
+
+// Truth values
+
+let joined :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | _ 0 _ w     -> (
+    fault 40 w;
+    0
+  )
+  | op _ from w -> (
+    truths from w;
+    match (w.wrong, op) with
+      | (0, 3) -> all_of from w * 2
+      | (0, _) -> one_of from w * 2
+      | _      -> 0
+  )
+
+// Turns the terms on the stack into literals.
+let truths : u32 -> mut problem -> () / state, diverge :=
+  | i w when i < vec.len w.stack -> (
+    let t := at i w.stack;
+    set i (truth t w) w.stack;
+    truths (i + 1) w
+  )
+  | _ _ -> ()
+
+let denied : u32 -> u32 -> mut problem -> u32 / state :=
+  | 1 from w -> (truth (at from w.stack) w ^ 1) * 2
+  | _ _ w    -> (
+    fault 42 w;
+    0
+  )
+
+let chained :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op count from w when 1 < count ∧ count < 17 -> (
+    truths from w;
+    match op with
+      | 8 -> implied (from + count - 1) from (at (from + count - 1) w.stack) w * 2
+      | _ -> unlike_all (from + 1) (from + count) (at from w.stack) w * 2
+  )
+  | _ _ _ w -> (
+    fault 43 w;
+    0
+  )
+
+let implied :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i from so w when from < i -> (
+    let a := at (i - 1) w.stack;
+    implied (i - 1) from (both a (so ^ 1) w ^ 1) w
+  )
+  | _ _ so _ -> so
+
+let unlike_all :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i end so w when i < end -> (
+    let a := at i w.stack;
+    unlike_all (i + 1) end (alike so a w ^ 1) w
+  )
+  | _ _ so _ -> so
+
+let chosen : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | 3 from w -> (
+    let test := truth (at from w.stack) w;
+    let yes  := at (from + 1) w.stack;
+    let no   := at (from + 2) w.stack;
+    match (w.wrong, yes & 1, no & 1) with
+      | (0, 0, 0) -> (
+        let a := both test (yes >> 1) w;
+        let b := both (test ^ 1) (no >> 1) w;
+        (both (a ^ 1) (b ^ 1) w ^ 1) * 2
+      )
+      | (0, 1, 1) -> chosen_integer test yes no w
+      | (0, _, _) -> (
+        fault 45 w;
+        0
+      )
+      | _         -> 0
+  )
+  | _ _ w    -> (
+    fault 44 w;
+    0
+  )
+
+let chosen_integer :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | test yes no w -> (
+    let start  := vec.len w.cases >> 1;
+    let from_a := at (yes - 1) w.ints;
+    let from_b := at (no  - 1) w.ints;
+    let a      := at yes w.ints;
+    let b      := at no  w.ints;
+    match 256 < a + b with
+      | true  -> (
+        fault 38 w;
+        0
+      )
+      | false -> (
+        guarded test from_a (from_a + a) w;
+        guarded (test ^ 1) from_b (from_b + b) w;
+        integer start w
+      )
+  )
+
+let guarded :
+  u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | test i end w when i < end -> (
+    let holds := both test (at (i * 2) w.cases) w;
+    let s     := at (i * 2 + 1) w.cases;
+    push holds w.cases;
+    push s     w.cases;
+    guarded test (i + 1) end w
+  )
+  | _ _ _ _ -> ()
+
+// Integers
+
+let arithmetic :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op count from w -> (
+    let first := at from w.stack;
+    match (op, count) with
+      | (_, 0)  -> (
+        fault 36 w;
+        0
+      )
+      | (12, 1) -> (
+        match is_integer first w with
+          | true  -> times_minus_one first w
+          | false -> 0
+      )
+      | (_, 1)  -> (
+        fault 36 w;
+        0
+      )
+      | _ -> (
+        match is_integer first w with
+          | true  -> folded op (from + 1) first w
+          | false -> 0
+      )
+  )
+
+let times_minus_one : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | a w -> (
+    let from  := at (a - 1) w.ints;
+    let start := vec.len w.cases >> 1;
+    each_minus from (from + at a w.ints) w;
+    integer start w
+  )
+
+let each_minus : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i end w when i < end -> (
+    let holds := at (i * 2) w.cases;
+    let s     := scaled (at (i * 2 + 1) w.cases) (0 - 1) w;
+    push holds w.cases;
+    push s     w.cases;
+    each_minus (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+let folded :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op i so w when i < vec.len w.stack ∧ w.wrong < 1 -> (
+    let t := at i w.stack;
+    match is_integer t w with
+      | true  -> folded op (i + 1) (combined op so t w) w
+      | false -> 0
+  )
+  | _ _ so _ -> so
+
+let combined :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op x y w -> (
+    let from_a := at (x - 1) w.ints;
+    let from_b := at (y - 1) w.ints;
+    let a      := at x w.ints;
+    let b      := at y w.ints;
+    let start  := vec.len w.cases >> 1;
+    match 256 < a * b with
+      | true  -> (
+        fault 38 w;
+        0
+      )
+      | false -> (
+        pairs op from_a (from_a + a) from_b from_b (from_b + b) w;
+        integer start w
+      )
+  )
+
+// All pairs of a case from i on and one from the second integer.
+let pairs :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut problem ->
+    () / alloc, fail oom, state, diverge :=
+  | op i end j from last w when i < end -> (
+    match j < last with
+      | true  -> (
+        let holds := both (at (i * 2) w.cases) (at (j * 2) w.cases) w;
+        let s     := reckoned op (at (i * 2 + 1) w.cases) (at (j * 2 + 1) w.cases) w;
+        push holds w.cases;
+        push s     w.cases;
+        pairs op i end (j + 1) from last w
+      )
+      | false -> pairs op (i + 1) end from from last w
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let reckoned :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op a b w -> (
+    let start := vec.len w.slots;
+    match (op, at (a * 2 + 1) w.sums, at (b * 2 + 1) w.sums) with
+      | (11, _, _) -> sum (merged a b 1 w) start w
+      | (12, _, _) -> sum (merged a b (0 - 1) w) start w
+      | (_, 0, _)  -> scaled b (big_at a w.consts) w
+      | (_, _, 0)  -> scaled a (big_at b w.consts) w
+      | _ -> (
+        fault 39 w;
+        a
+      )
+  )
+
+// Comparisons
+
+let compared :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op count from w when 1 < count -> (
+    all_integers from w;
+    match w.wrong with
+      | 0 -> (
+        let end := from + count;
+        each_next op (from + 1) end w;
+        all_of end w * 2
+      )
+      | _ -> 0
+  )
+  | _ _ _ w -> (
+    fault 48 w;
+    0
+  )
+
+let all_integers : u32 -> mut problem -> () / state, diverge :=
+  | i w when i < vec.len w.stack -> (
+    match is_integer (at i w.stack) w with
+      | true  -> all_integers (i + 1) w
+      | false -> ()
+  )
+  | _ _ -> ()
+
+let each_next :
+  u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | op i end w when i < end ∧ w.wrong < 1 -> (
+    let a      := at (i - 1) w.stack;
+    let b      := at i w.stack;
+    let strict := 1 - (op >> 4);
+    // 14 to 17 are <, >, <= and >=.
+    let lit := match op & 1 with
+      | 0 -> related strict a b w
+      | _ -> related strict b a w;
+    push lit w.stack;
+    each_next op (i + 1) end w
+  )
+  | _ _ _ _ -> ()
+
+let equal_all :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | op count from w when 1 < count -> (
+    each_equal op from (from + 1) (from + count) w;
+    match w.wrong with
+      | 0 -> all_of (from + count) w * 2
+      | _ -> 0
+  )
+  | _ _ _ w -> (
+    fault 46 w;
+    0
+  )
+
+let each_equal :
+  u32 -> u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | op i j end w when j < end ∧ w.wrong < 1     -> (
+    let lit := same (at i w.stack) (at j w.stack) w;
+    match op with
+      | 9 -> (
+        push lit w.stack;
+        each_equal op j (j + 1) end w
+      )
+      | _ -> (
+        push (lit ^ 1) w.stack;
+        each_equal op i (j + 1) end w
+      )
+  )
+  | 10 i _ end w when i + 2 < end ∧ w.wrong < 1 -> each_equal 10 (i + 1) (i + 2) end w
+  | _ _ _ _ _ -> ()
+
+let same : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | a b w -> match (a & 1, b & 1) with
+    | (0, 0) -> alike (a >> 1) (b >> 1) w
+    | (1, 1) -> related 2 a b w
+    | _ -> (
+      fault 47 w;
+      0
+    )
+
+// Whether two integers are in order: 0 for at most, 1 for below and 2 for equal.
+let related :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | how x y w -> (
+    let from_a := at (x - 1) w.ints;
+    let from_b := at (y - 1) w.ints;
+    let a      := at x w.ints;
+    let b      := at y w.ints;
+    let top    := vec.len w.stack;
+    match 256 < a * b with
+      | true  -> (
+        fault 38 w;
+        0
+      )
+      | false -> (
+        related_pairs how from_a (from_a + a) from_b from_b (from_b + b) w;
+        one_of top w
+      )
+  )
+
+let related_pairs :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut problem ->
+    () / alloc, fail oom, state, diverge :=
+  | how i end j from last w when i < end -> (
+    match j < last with
+      | true  -> (
+        let holds := both (at (i * 2) w.cases) (at (j * 2) w.cases) w;
+        let lit := related_sums how (at (i * 2 + 1) w.cases) (at (j * 2 + 1) w.cases) w;
+        push (both holds lit w) w.stack;
+        related_pairs how i end (j + 1) from last w
+      )
+      | false -> related_pairs how (i + 1) end from from last w
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let related_sums :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | how a b w -> match how with
+    | 0 -> at_most a b 0 w
+    | 1 -> at_most a b 1 w
+    | _ -> (
+      let one := at_most a b 0 w;
+      both one (at_most b a 0 w) w
+    )
+
+// Names for terms
+
+// The bindings are at i. The operator before them is let.
+let bound_in :
+  u32 -> u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i 2 depth w -> (
+    match kind i w with
+      | 2 -> bound_list i depth w
+      | _ -> (
+        fault 12 w;
+        0
+      )
+  )
+  | _ _ _ w     -> (
+    fault 33 w;
+    0
+  )
+
+let bound_list : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+  | i depth w -> (
+    let from := vec.len w.stack;
+    w.scopes := w.scopes + 1;
+    let scope := w.scopes;
+    let count := name i w;
+    let good  := distinct_names (i + 1) count 0 scope w;
+    bindings (i + 1) 0 count good depth w;
+    let t := match w.wrong with
+      | 0 -> (
+        exchanged from w;
+        let t := term (behind i w) (depth + 1) w;
+        restored from (vec.len w.stack) w;
+        t
+      )
+      | _ -> 0;
+    vec.truncate from w.stack;
+    t
+  )
+
+// How many bindings come before the first one that has the name of another.
+let distinct_names : u32 -> u32 -> u32 -> u32 -> mut problem -> u32 / state, diverge :=
+  | i count so scope w when so < count -> (
+    let id := name (i + 1) w;
+    match (kind i w, kind (i + 1) w < 2) with
+      | (2, true) -> (
+        match at (id * 8 + 4) w.info ^ scope with
+          | 0 -> so
+          | _ -> (
+            set (id * 8 + 4) scope w.info;
+            distinct_names (behind i w) count (so + 1) scope w
+          )
+      )
+      | _         -> distinct_names (behind i w) count (so + 1) scope w
+  )
+  | _ _ so _ _ -> so
+
+// Leaves the names and the terms on the stack.
+let bindings :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut problem ->
+    () / alloc, fail oom, state, diverge :=
+  | i so count good depth w when so < count ∧ w.wrong < 1 -> (
+    match (kind i w, name i w, kind (i + 1) w, is_reserved (i + 1) w) with
+      | (2, 2, 2, _)    -> fault 15 w
+      | (2, 2, _, true) -> fault 20 w
+      | (2, 2, _, _)    -> (
+        match so < good with
+          | true  -> (
+            let t := term (i + 2) (depth + 1) w;
+            push (name (i + 1) w) w.stack;
+            push (t + 1) w.stack
+          )
+          | false -> fault 35 w
+      )
+      | (2, _, _, _)    -> fault 34 w
+      | _               -> fault 12 w;
+    bindings (behind i w) (so + 1) count good depth w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let exchanged : u32 -> mut problem -> () / state, diverge :=
+  | i w when i < vec.len w.stack -> (
+    let place := at i w.stack * 8 + 2;
+    let old   := at place w.info;
+    set place (at (i + 1) w.stack) w.info;
+    set (i + 1) old w.stack;
+    exchanged (i + 2) w
+  )
+  | _ _ -> ()
+
+let restored : u32 -> u32 -> mut problem -> () / state, diverge :=
+  | i end w when i < end -> (
+    set (at i w.stack * 8 + 2) (at (i + 1) w.stack) w.info;
+    restored (i + 2) end w
+  )
+  | _ _ _ -> ()
