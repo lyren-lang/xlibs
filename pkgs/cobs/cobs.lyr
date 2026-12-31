@@ -6,11 +6,11 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes),
 )
-let env.std.vec
+let env.std.(num.u32, num.u64, vec)
 
 // The offset at which a packet stops to be valid.
 let {pub} malformed := new u32
@@ -20,21 +20,82 @@ let {pub} encode_into :
   mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r, diverge :=
   | out data -> (
     room (slice.len data + (slice.len data >> 7) + 1) out;
-    encode_run 0 out data
+    let code := vec.len out;
+    push 0 out;
+    stuff 0 code out data
   )
 
-let encode_run :
-  u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r, diverge :=
-  | at out data when at ≤ slice.len data -> (
-    let end := run_end at 0 data;
-    push (u8 ((end - at + 1) & 255)) out;
-    match end ≤ slice.len data ∧ at ≤ end with
+// The packet is the input with a code in front, where each zero gives its place to the
+// next code. So copy as many bytes as the open run can take, at most 254 of them, and
+// then set the codes. code is where the one of the open run belongs.
+let stuff :
+  u32 -> u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r, diverge :=
+  | at code out data -> (
+    let to   := vec.len out;
+    let size := u32.least (255 - (to - code)) (slice.len data - at);
+    let end  := at + size;
+    match at ≤ end ∧ end ≤ slice.len data with
       | true  -> append data[at..end] out
       | false -> ();
-    match end < slice.len data with
-      | false -> ()
-      | true when end - at = 254 -> encode_run end out data
-      | true -> encode_run (end + 1) out data
+    let code := mark_zeros at end (to - at) code out data;
+    let open := vec.len out - code;
+    match (end < slice.len data, open) with
+      | (false, _) -> set code open out
+      | (_, 255)   -> (
+        set code 255 out;
+        let code := vec.len out;
+        push 0 out;
+        stuff end code out data
+      )
+      | _          -> stuff end code out data
+  )
+
+// Set a code for each zero from at to end. A byte at i stands at i + shift in the packet.
+let mark_zeros :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes -> u32 / state r, diverge :=
+  | at end shift code out data
+    when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 ∧ at + 8 ≤ end -> (
+      let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+      match zeros (u64 low | (u64 high << 32)) with
+        | 0    -> mark_zeros (at + 8) end shift code out data
+        | mask -> (
+          let code := codes 8 mask (at + shift) code out;
+          mark_zeros (at + 8) end shift code out data
+        )
+    )
+  | at end shift code out data when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 0 -> (
+        set code (at + shift - code) out;
+        mark_zeros (at + 1) end shift (at + shift) out data
+      )
+      | _ -> mark_zeros (at + 1) end shift code out data
+  )
+  | _ _ _ code _ _ -> code
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// The highest bit of each byte that is zero.
+let zeros : u64 -> u64 :=
+  | word -> (
+    let low := (word & 0x7f7f7f7f7f7f7f7f) + 0x7f7f7f7f7f7f7f7f;
+    (low | word | 0x7f7f7f7f7f7f7f7f) ^ 0xffffffffffffffff
+  )
+
+// Close a run at each zero of the word that stands at to, and answer the open one.
+let codes : u32 -> u64 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | left mask to code out when 0 < left ∧ 0 < mask -> (
+    let next := to + (u64.trailing_zeros mask >> 3);
+    set code (next - code) out;
+    codes (left - 1) (mask & (mask - 1)) to next out
+  )
+  | _ _ _ code _ -> code
+
+let set : u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | at x out when at < vec.len out -> (
+    out[at] := u8 (x & 255);
   )
   | _ _ _ -> ()
 

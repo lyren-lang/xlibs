@@ -58,49 +58,57 @@ let kind_of : u32 -> kind :=
   | c when 65 ≤ c ∧ c ≤ 90  -> upper
   | c when 48 ≤ c ∧ c ≤ 57  -> plain
   | c when c < 128          -> gap
-  | c -> match (unicode.lower c, unicode.upper c) with
-    | (true, _) -> lower
-    | (_, true) -> upper
-    | _ -> match (unicode.letter c, unicode.number c) with
-      | (false, false) -> gap
-      | _              -> plain
+  | c -> match unicode.category c with
+    | unicode.lowercase_letter            -> lower
+    | unicode.uppercase_letter            -> upper
+    | unicode.other_letter when 0x100 ≤ c -> plain
+    | _                                   -> rare_kind c
+
+// Some marks, numbers and symbols are lower or upper as well, and so are two of Latin-1's
+// other letters.
+let rare_kind : u32 -> kind :=
+  | c when unicode.lower  c -> lower
+  | c when unicode.upper  c -> upper
+  | c when unicode.letter c -> plain
+  | c when unicode.number c -> plain
+  | _                       -> gap
 
 let styled : str -> style -> style -> str -> string / alloc, fail oom :=
   | between first others text -> (
     let room := arena 4294967295;
     let out  := mut (builder.empty_in room);
-    walk (str.len text) 0 0 plain between first others text out;
+    let (code, next) := scalar 0 text;
+    walk (str.len text) 0 0 next (kind_of code) plain between first others text out;
     builder.text out
   )
 
-// from is where the word starts, at the scalar to look at, and mode the last kind
-// of letter in the word.
+// from is where the word starts, at the scalar to look at, next the one behind it, this
+// the kind of the scalar and mode the last kind of letter in the word.
 let walk :
-  u32 -> u32 -> u32 -> kind -> str -> style -> style -> str -> mut {r} builder ->
-    () / alloc, fail oom, state r :=
-  | 0 _ _ _ _ _ _ _ _ -> ()
-  | left from at mode between now others text out -> match scalar at text with
-    | none -> ()
-    | some (code, next) -> (
-      let this := kind_of code;
+  u32 -> u32 -> u32 -> u32 -> kind -> kind -> str -> style -> style -> str ->
+    mut {r} builder -> () / alloc, fail oom, state r :=
+  | left from at next this mode between now others text out
+    when 0 < left ∧ at < str.len text -> (
       let kept := match this with
         | plain -> mode
         | other -> other;
-      let ahead := match scalar next text with
-        | none           -> gap
-        | some (code, _) -> kind_of code;
+      let (code, after) := scalar next text;
+      let ahead := kind_of code;
       match cut this kept mode ahead with
-        | skip   -> walk (left - 1) next next plain between now others text out
-        | inside -> walk (left - 1) from next kept  between now others text out
+        | skip   ->
+          walk (left - 1) next next after ahead plain between now others text out
+        | inside ->
+          walk (left - 1) from next after ahead kept between now others text out
         | behind -> (
           word from next between now text out;
-          walk (left - 1) next next plain between others others text out
+          walk (left - 1) next next after ahead plain between others others text out
         )
         | before -> (
           word from at between now text out;
-          walk (left - 1) at next plain between others others text out
+          walk (left - 1) at next after ahead plain between others others text out
         )
     )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
 
 let border := (
   | skip
@@ -116,12 +124,29 @@ let cut : kind -> kind -> kind -> kind -> border :=
   | upper _ upper lower -> before
   | _ _ _ _             -> inside
 
-let scalar : u32 -> str -> option (u32, u32) :=
-  | at text -> match str.slice at (str.len text) text with
-    | err _   -> none
-    | ok rest -> match utf8.next rest with
-      | none               -> none
-      | some (code, after) -> some (code, str.len text - str.len after)
+// The scalar at an offset and the offset behind it. The end gives 0, which is a gap.
+let scalar : u32 -> str -> (u32, u32) :=
+  | at text -> (
+    let data := str.bytes text;
+    match byte at data with
+      | c when c < 128 -> (c, at + 1)
+      | c when c < 224 -> ((c & 31) * 64 + six (at + 1) data, at + 2)
+      | c when c < 240 -> (
+        ((c & 15) * 64 + six (at + 1) data) * 64 + six (at + 2) data,
+        at + 3
+      )
+      | c -> (
+        let high := ((c & 7) * 64 + six (at + 1) data) * 64 + six (at + 2) data;
+        (high * 64 + six (at + 3) data, at + 4)
+      )
+  )
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let six : u32 -> bytes -> u32 :=
+  | at data -> byte at data & 63
 
 let word :
   u32 -> u32 -> str -> style -> str -> mut {r} builder ->
@@ -151,23 +176,28 @@ let letters :
       letters (left - 1) false how rest out
     )
 
+// Below U+1F80 a letter whose upper case is several has no single one.
 let raise : u32 -> str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | code _ _ out when 97 ≤ code ∧ code ≤ 122 -> builder.add_char (code - 32) out
   | code _ _ out when code < 128             -> builder.add_char code out
-  | _ part rest out -> (
-    let long := case.upper (head part rest);
-    builder.add (string.view long) out
+  | code part rest out -> (
+    let one := case.to_upper code;
+    match one with
+      | one when code < 0x1f80 ∧ ¬(one = code) -> builder.add_char one out
+      | _ -> (
+        let long := case.upper (head part rest);
+        builder.add (string.view long) out
+      )
   )
 
-// Only a capital sigma at the end of the word has a form of its own.
+// A capital sigma at the end of the word has a form of its own, and only U+0130 has a
+// lower case of two.
 let sink : u32 -> str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | code _ _ out when 65 ≤ code ∧ code ≤ 90 -> builder.add_char (code + 32) out
-  | code _ _ out when code < 128            -> builder.add_char code out
-  | 931 _ rest out when str.len rest = 0    -> builder.add_char 962  out
-  | _ part rest out -> (
-    let long := case.lower (head part rest);
-    builder.add (string.view long) out
-  )
+  | code _ _ out when code < 128            -> builder.add_char code       out
+  | 931 _ rest out when str.len rest = 0    -> builder.add_char 962        out
+  | 304 _ _ out  -> builder.add      "i\u{307}" out
+  | code _ _ out -> builder.add_char (case.to_lower code) out
 
 let head : str -> str -> str :=
   | part rest -> match str.slice 0 (str.len part - str.len rest) part with

@@ -18,10 +18,10 @@ let {pub} xxh32 : u32 -> bytes -> u32 :=
 let stripes32 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | left at a b c d data
     when 0 < left ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
-      let a := round32 a (half at data);
-      let b := round32 b (half (at + 4)  data);
-      let c := round32 c (half (at + 8)  data);
-      let d := round32 d (half (at + 12) data);
+      let a := round32 a (four data[at] data[at + 1] data[at + 2] data[at + 3]);
+      let b := round32 b (four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7]);
+      let c := round32 c (four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11]);
+      let d := round32 d (four data[at + 12] data[at + 13] data[at + 14] data[at + 15]);
       stripes32 (left - 1) (at + 16) a b c d data
     )
   | _ at a b c d data -> (
@@ -43,7 +43,9 @@ let finish32 : u32 -> u32 -> bytes -> u32 :=
 
 let rest32 : u32 -> u32 -> u32 -> bytes -> u32 :=
   | left at h data when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    let h := u32.rotate_left 17 (h + half at data * 0xc2b2ae3d) * 0x27d4eb2f;
+    let h := u32.rotate_left 17 (
+      h + four data[at] data[at + 1] data[at + 2] data[at + 3] * 0xc2b2ae3d
+    ) * 0x27d4eb2f;
     rest32 (left - 1) (at + 4) h data
   )
   | left at h data when 0 < left ∧ at < slice.len data -> (
@@ -63,10 +65,18 @@ let {pub} xxh64 : u64 -> bytes -> u64 :=
 let stripes64 : u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
   | left at a b c d data
     when 0 < left ∧ 32 ≤ slice.len data ∧ at ≤ slice.len data - 32 -> (
-      let a := round64 a (word at data);
-      let b := round64 b (word (at + 8)  data);
-      let c := round64 c (word (at + 16) data);
-      let d := round64 d (word (at + 24) data);
+      let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+      let a    := round64 a (joined low high);
+      let low  := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let high := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let b    := round64 b (joined low high);
+      let low  := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let high := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let c    := round64 c (joined low high);
+      let low  := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let high := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let d    := round64 d (joined low high);
       stripes64 (left - 1) (at + 32) a b c d data
     )
   | _ at a b c d data -> (
@@ -93,12 +103,15 @@ let finish64 : u64 -> u32 -> bytes -> u64 :=
 
 let rest64 : u32 -> u32 -> u64 -> bytes -> u64 :=
   | left at h data when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
-    let mixed := u64.rotate_left 27 (h ^ round64 0 (word at data));
+    let low   := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high  := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let mixed := u64.rotate_left 27 (h ^ round64 0 (joined low high));
     let h     := mixed * 0x9e3779b185ebca87 + 0x85ebca77c2b2ae63;
     rest64 (left - 1) (at + 8) h data
   )
   | left at h data when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    let mixed := u64.rotate_left 23 (h ^ (u64 (half at data) * 0x9e3779b185ebca87));
+    let word  := u64 (four data[at] data[at + 1] data[at + 2] data[at + 3]);
+    let mixed := u64.rotate_left 23 (h ^ (word * 0x9e3779b185ebca87));
     let h     := mixed * 0xc2b2ae3d27d4eb4f + 0x165667b19e3779f9;
     rest64 (left - 1) (at + 4) h data
   )
@@ -108,18 +121,10 @@ let rest64 : u32 -> u32 -> u64 -> bytes -> u64 :=
   )
   | _ _ h _ -> h
 
-// Four bytes from at on as a little-endian number.
-let half : u32 -> bytes -> u32 :=
-  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    let low  := u32 data[at] | (u32 data[at + 1] << 8);
-    let high := u32 data[at + 2] | (u32 data[at + 3] << 8);
-    low | (high << 16)
-  )
-  | _ _ -> 0
+// Little-endian numbers. They take the bytes and not an offset, so that one guard at the
+// caller covers all of its reads.
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
-let word : u32 -> bytes -> u64 :=
-  | at data -> (
-    let low  := u64 (half at data);
-    let high := u64 (half (at + 4) data);
-    low ^ (high << 32)
-  )
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
