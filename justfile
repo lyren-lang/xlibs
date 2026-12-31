@@ -14,11 +14,12 @@ boot:
 
 # Compare the answers of all ports, or of the named ones, with their crates
 check *packages=ports: (build packages)
-    {{ compare }} check {{ packages }}
+    # One process for all ports runs out of the steps that Lyren gives a program.
+    for name in {{ packages }}; do {{ compare }} check "$name" || exit 1; done
 
 # Compare the answers and the speed of all ports, or of the named ones
 bench *packages=ports: (build packages)
-    {{ compare }} bench {{ packages }}
+    for name in {{ packages }}; do {{ compare }} bench "$name" || exit 1; done
 
 # Time all ports, or the named ones, and write the speeds into the READMEs
 speeds *packages=ports: (build packages)
