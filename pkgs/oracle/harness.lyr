@@ -1,0 +1,250 @@
+// The program that a package brings to be compared with its crate. It lists its cases,
+// and it answers requests as the reference does.
+//
+//   PROGRAM cases check|bench   one line for each case
+//   PROGRAM                     an answer on stdout for each request on stdin
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f64, u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.hex,
+  encoding.hex.(lower),
+  host,
+  host.(exit, failure, success),
+  num.f64, num.u64, text, text.builder, vec,
+  text.builder.(builder),
+)
+let env.package.(broken, case, mark, mark_bytes, reading, timed, value, dice.(dice))
+let env.package.dice
+let env.package.wire
+
+// run gets the operation without the name of the package in front. draw makes the cases
+// of one round, and benches all that are timed.
+let {pub} serve :
+  (str -> u32 -> str -> reading / e) -> (u32 -> mut dice -> mut (vec case) -> () / e) ->
+    (mut dice -> mut (vec case) -> () / e) ->
+    exit / alloc, fail oom, state, diverge, clock, io, e :=
+  | run draw benches -> match (host.argument 0, host.argument 1) with
+    | (some "cases", some "bench") -> (
+      let d   := mut (dice.seeded 1);
+      let all := mut (vec.empty ());
+      benches d all;
+      list all
+    )
+    | (some "cases", _) -> (
+      let d   := mut (dice.seeded 1);
+      let all := mut (vec.empty ());
+      rounds 0 draw d all;
+      list all
+    )
+    | _                 -> answers run
+
+let rounds :
+  u32 -> (u32 -> mut dice -> mut (vec case) -> () / e) -> mut dice -> mut (vec case) ->
+    () / state, diverge, e :=
+  | i draw d all when i < 400 -> (
+    draw i d all;
+    rounds (i + 1) draw d all
+  )
+  | _ _ _ _ -> ()
+
+let list : ref (vec case) -> exit / alloc, fail oom, state, diverge, io :=
+  | all -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    list_from 0 all out;
+    told (builder.view out)
+  )
+
+let list_from :
+  u32 -> ref (vec case) -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | i all out when i < vec.len all -> (
+    wire.add_case all[i] out;
+    list_from (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let told : str -> exit / alloc, fail oom, io :=
+  | text -> match host.write_output (str.bytes text) with
+    | ok _  -> success
+    | err _ -> failure 1
+
+let answers :
+  (str -> u32 -> str -> reading / e) ->
+    exit / alloc, fail oom, state, diverge, clock, io, e :=
+  | run -> (
+    let data : vec u8 := mut (vec.empty ());
+    match host.gather_input data with
+      | err _ -> failure 1
+      | ok _  -> match str.from_utf8 (vec.view data) with
+        | err _    -> failure 1
+        | ok lines -> (
+          let room := arena 4294967295;
+          let out  := mut (builder.empty_in room);
+          answer lines run out;
+          told (builder.view out)
+        )
+  )
+
+let answer :
+  str -> (str -> u32 -> str -> reading / e) -> mut builder ->
+    () / alloc, fail oom, state, diverge, e :=
+  | left run out -> match text.cut_ascii 10 left with
+    | none -> ()
+    | some (line, more) -> (
+      let one := match wire.parse_request line with
+        | ok (op, runs, input) -> (
+          match text.cut_ascii 46 op with
+            | some (_, name) -> run name runs (string.view input)
+            | none           -> wrong runs "there is no operation ${op}"
+        )
+        | err why -> wrong 1 why;
+      wire.add_answer one out;
+      answer more run out
+    )
+
+let {pub} wrong : u32 -> string -> reading :=
+  | runs why -> reading (seen := broken why, elapsed := 0, runs := runs)
+
+let {pub} unknown : u32 -> str -> reading / alloc, fail oom :=
+  | runs name -> wrong runs "there is no operation ${name}"
+
+// A case whose operation is the label up to a slash. n tells it from others.
+let {pub} add : str -> u32 -> string -> mut (vec case) -> () / alloc, fail oom, state :=
+  | label n input out -> (
+    let op := match text.cut "/" label with
+      | some (op, _) -> op
+      | none         -> label;
+    let one := case (name := "${label}/${n}", op := "${op}", input := input);
+    match vec.push one out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+// The functions from here on time a function. Its first answer is the one to compare.
+
+let {pub} texts :
+  u32 -> (u32 -> string / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let first := body 0;
+    let sum   := mark (string.view first);
+    timed runs (value first) sum (
+      | (n : u32) -> (
+        let made := body n;
+        mark (string.view made)
+      )
+    )
+  )
+
+// A text, or none for an input that the port refuses.
+let {pub} maybe_text :
+  u32 -> (u32 -> option string / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let first := body 0;
+    let sum   := text_mark first;
+    let seen  := match first with
+      | some text -> ":${text}"
+      | none      -> "malformed";
+    timed runs (value seen) sum (
+      | (n : u32) -> (
+        let made := body n;
+        text_mark made
+      )
+    )
+  )
+
+let text_mark : ref (option string) -> u64 :=
+  | some text -> mark (string.view text)
+  | none      -> 1
+
+// Bytes, or none for an input that the port refuses.
+let {pub} maybe_bytes :
+  u32 -> (u32 -> option (vec u8) / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let first := body 0;
+    let sum   := bytes_mark first;
+    let seen  := match first with
+      | some data -> hex.encode lower (vec.view data)
+      | none      -> "malformed";
+    timed runs (value seen) sum (
+      | (n : u32) -> (
+        let made := body n;
+        bytes_mark made
+      )
+    )
+  )
+
+let bytes_mark : ref (option (vec u8)) -> u64 :=
+  | some data -> mark_bytes (vec.view data)
+  | none      -> 1
+
+let {pub} numbers :
+  u32 -> (u32 -> u64 / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let n := body 0;
+    timed runs (value "${n}") n body
+  )
+
+// Compare all bits of a number and not its digits.
+let {pub} reals :
+  u32 -> (u32 -> f64 / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let bits  := u64.of_bytes_le (f64.bytes_le (body 0));
+    let row   := u64.bytes_be bits;
+    let shown := hex.encode lower row[0..8];
+    timed runs (value shown) bits (
+      | (n : u32) -> u64.of_bytes_le (f64.bytes_le (body n))
+    )
+  )
+
+// The bytes that the digits of an input stand for, and none for a wrong one.
+let {pub} octets : str -> vec u8 / alloc, fail oom, state :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let done := with attempt hex.problem
+      hex.into data digits;
+    data
+  )
+
+let {pub} digits_of : bytes -> string / alloc, fail oom :=
+  | data -> hex.encode lower data
+
+// Hand the bytes that an input stands for to a function that times.
+let {pub} on_bytes :
+  (str -> u32 -> ref (vec u8) -> reading / e) -> str -> u32 -> str ->
+    reading / alloc, fail oom, state, e :=
+  | act name runs input -> (
+    let data := octets input;
+    act name runs data
+  )
+
+// The number in the eight bytes from at on, the lowest first. Cases give seeds so.
+let {pub} key_at : u32 -> bytes -> u64 :=
+  | at data -> key_from 8 at data
+
+let key_from : u32 -> u32 -> bytes -> u64 :=
+  | left at data when 0 < left ∧ at < slice.len data ->
+    u64 data[at] + key_from (left - 1) (at + 1) data * 256
+  | _ _ _ -> 0
+
+let {pub} behind : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+// Some digits of base 16 with one byte changed.
+let {pub} damaged : str -> mut dice -> string / alloc, fail oom, state :=
+  | whole d -> (
+    let at       := dice.below (str.len whole >> 1) d * 2;
+    let new_byte := dice.octets 1 2 d;
+    match (str.slice 0 at whole, str.slice (at + 2) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${new_byte}${after}"
+      | _                     -> "${whole}"
+  )

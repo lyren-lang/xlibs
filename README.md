@@ -2,17 +2,25 @@
 
 Rust crates ported to [Lyren](https://github.com/lyren-lang/lyren), each compared with its original for equal answers and for speed.
 
-| Package | Port of | Covers |
-| --- | --- | --- |
-| [murmur3](pkgs/murmur3/murmur3.lyr) | murmur3 0.6.1 | `hash32`, `hash128` (x64) over bytes |
-| [cobs](pkgs/cobs/cobs.lyr) | cobs 0.5.1 | whole packets with the sentinel 0 |
-| [strsim](pkgs/strsim/strsim.lyr) | strsim 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro, Jaro-Winkler |
-| [bs58](pkgs/bs58/bs58.lyr) | bs58 0.5.1 | the Bitcoin alphabet, no checksum |
-| [heck](pkgs/heck/heck.lyr) | heck 0.5.0 | all eight cases |
-| [xxhash](pkgs/xxhash/xxhash.lyr) | xxhash-rust 0.8.21 | `xxh32`, `xxh64` over bytes |
-| [siphash](pkgs/siphash/siphash.lyr) | siphasher 1.0.6 | `sip13`, `sip24` with 64 bits over bytes |
-| [shlex](pkgs/shlex/shlex.lyr) | shlex 2.0.1 | `split`, `quote`, `join` of UTF-8 text |
-| [semver](pkgs/semver/semver.lyr) | semver 1.0.28 | versions, their order, requirements and matching |
+A speed is the time of the crate over that of the port, so above 1 the port is faster. The table has the slowest and the fastest case of each package. Its README has all of them, and the machine.
+
+<!-- speed -->
+| Package | Port of | Covers | Speed |
+| --- | --- | --- | ---: |
+| [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.34 to 10.42 |
+| [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.53 to 8.84 |
+| [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.89 to 1.61 |
+| [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.85 to 0.86 |
+| [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.43 |
+| [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.76 to 1.41 |
+| [sha2](pkgs/sha2) | [sha2](https://crates.io/crates/sha2) 0.11.3 | SHA-256 over bytes | 0.08 to 0.11 |
+| [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.95 to 1.97 |
+| [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.90 to 1.34 |
+| [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.68 to 1.49 |
+| [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.95 to 7.63 |
+| [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.89 to 1.15 |
+| [xxhash](pkgs/xxhash) | [xxhash-rust](https://crates.io/crates/xxhash-rust) 0.8.21 | `xxh32` and `xxh64` over bytes | 0.51 to 1.33 |
+<!-- /speed -->
 
 [oracle](pkgs/oracle/oracle.lyr) is the library that compares. It follows roracle of [idealis](https://github.com/mizchi/idealis).
 
@@ -24,6 +32,7 @@ You need cargo and [just](https://github.com/casey/just). Run everything from th
 just boot    # once: fetch the pinned Lyren and build its compiler
 just check   # equal answers
 just bench   # equal answers, then times
+just speeds  # bench, and write the times into the READMEs
 just ci      # layout, types, tests and check
 ```
 
@@ -42,25 +51,22 @@ To compare some packages only, name them: `just bench cobs heck`.
 
 ## How it compares
 
-`compare` starts two programs, [reference](reference/src/main.rs) with the crates and [port](compare/port.lyr) with the ports, and sends both the same cases. Each repeats a case as often as asked and reports the time it took, so starting a program is not part of a time.
+`compare` starts two programs, [reference](reference/src/main.rs) with the crates and the one of the package in [compare](compare), such as [cobs](compare/cobs.lyr), and sends both the same cases. The program of the package makes the cases too. Each repeats a case as often as asked and reports the time it took, so starting a program is not part of a time.
 
 - An error, an unknown or an invalid answer never counts as a match, not even if both sides give the same one.
 - Times are taken only after all cases matched. Every timed round is compared again, and one difference withdraws all times.
 - The side that goes first changes with each sample. The speed is the median time of the crate over that of the port, so above 1 the port is faster.
 
-## Known differences
-
-- `heck` finds letters with the general categories L and N. Rust also counts Other_Alphabetic, such as some combining vowel signs, so words with those can split elsewhere. The cases do not cover them.
-- `cobs.decode_into` reports where a packet is malformed, the crate how much it had decoded. Only the failure itself is compared.
-- `semver` and `shlex` report the offset of a fault, the crates a message or nothing. Here too only the failure is compared.
-
 ## Add a port
 
-1. Write `pkgs/<name>/<name>.lyr` and its `.config.lyr`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
+1. Write `pkgs/<name>/<name>.lyr`, its `.config.lyr` and its `README.md`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
 2. Pin the crate with `=` in `reference/Cargo.toml` and answer its operations in `reference/src/main.rs`.
-3. Answer the same operations in `compare/ports.lyr` and add cases to `compare/cases.lyr`.
-4. Run `just ci`, then `just bench`.
+3. Write `compare/<name>.lyr`, which answers the same operations and makes the cases. [harness](pkgs/oracle/harness.lyr) has what these programs share.
+4. Add published values to `tests`.
+5. Run `just ci`, then `just speeds <name>`.
+
+The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.md) says what has helped.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `strsim` is MIT, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `strsim` and `ulid` are MIT, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

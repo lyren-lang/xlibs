@@ -1,6 +1,7 @@
 [package]
 name = "xlibs-reference"
 version = "0.0.0"
+default-run = "xlibs-reference"
 edition = "2024"
 publish = false
 
@@ -8,11 +9,15 @@ publish = false
 bs58 = "=0.5.1"
 cobs = { version = "=0.5.1", default-features = false, features = ["alloc"] }
 heck = "=0.5.0"
+md-5 = "=0.11.0"
 murmur3 = "=0.6.1"
 semver = "=1.0.28"
+sha2 = "=0.11.3"
 shlex = "=2.0.1"
 siphasher = "=1.0.6"
+snap = "=1.1.2"
 strsim = "=0.11.1"
+ulid = "=3.0.0"
 xxhash-rust = { version = "=0.8.21", features = ["xxh32", "xxh64"] }
 
 [profile.release]

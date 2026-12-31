@@ -1,0 +1,72 @@
+// Published values and edges of the digests, of snap and of ulid.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), testing.(expect, it, suite), vec)
+let env.deps.(md5, sha2, snap, ulid)
+
+let main :=
+  | () -> with suite
+    with it "sha256"
+      expect (
+        sha2.hex_of (sha2.sha256 (str.bytes ""))
+      ) "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      expect (
+        sha2.hex_of (sha2.sha256 (str.bytes "abc"))
+      ) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    with it "md5"
+      expect (md5.hex_of (md5.md5 (str.bytes ""))) "d41d8cd98f00b204e9800998ecf8427e"
+      expect (
+        md5.hex_of (md5.md5 (str.bytes "message digest"))
+      ) "f96b697d7cb7938d525a2f31aaf161d0"
+    with it "snap"
+      expect (packed "")    "00"
+      expect (packed "abc") "0308616263"
+      expect (packed "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") "1e0061720100"
+      expect (unpacked "0308616263") "abc"
+      expect (unpacked "")       "malformed at 0"
+      expect (unpacked "0308")   "malformed at 1"
+      expect (unpacked "040100") "malformed at 1"
+    with it "ulid"
+      expect (
+        ulid.encode (ulid.ulid (high := 0x4141414141414141, low := 0x4141414141414141))
+      ) "21850M2GA1850M2GA1850M2GA1"
+      expect (again "2d9rw50ma499cmaghm6dd42dtp") "2D9RW50MA499CMAGHM6DD42DTP"
+      expect (again "2D9RW50LA499CMAGHM6DD42DTP") "malformed at 7"
+      expect (again "2D9RW50MA499CMAGHM6DD42DT")  "malformed at 25"
+      expect "${ulid.timestamp_ms (ulid.from_parts 1469918176385 1 2)}" "1469918176385"
+
+let packed : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let out := mut (vec.empty ());
+    snap.compress_into out (str.bytes text);
+    hex.encode lower (vec.view out)
+  )
+
+let unpacked : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let _    := with attempt hex.problem
+      hex.into data digits;
+    let out  := mut (vec.empty ());
+    let done := with attempt snap.malformed
+      snap.decompress_into out (vec.view data);
+    match done with
+      | err (snap.malformed n) -> "malformed at ${n}"
+      | ok _ -> match str.from_utf8 (vec.view out) with
+        | ok text -> "${text}"
+        | err _   -> "no text"
+  )
+
+let again : str -> string / alloc, fail oom :=
+  | text -> (
+    let done := with attempt ulid.malformed
+      ulid.decode text;
+    match done with
+      | ok id -> ulid.encode id
+      | err (ulid.malformed n) -> "malformed at ${n}"
+  )

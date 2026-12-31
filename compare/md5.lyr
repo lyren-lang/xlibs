@@ -1,0 +1,43 @@
+// The operations and cases of md5.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  md5, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes digested name runs input
+
+let digested :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "md5" runs data -> (
+    let first := md5.md5 (vec.view data);
+    timed runs (value (md5.hex_of first)) (u64 first[3]) (
+      | (_ : u32) -> (
+        let digest := md5.md5 (vec.view data);
+        u64 digest[3]
+      )
+    )
+  )
+  | name runs _     -> harness.wrong runs "unknown digest ${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> harness.add "md5.md5" i (dice.octets (dice.below 200 d) 6 d) out
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "md5.md5" 64   (dice.octets 64   256 d) out;
+    harness.add "md5.md5" 4096 (dice.octets 4096 256 d) out
+  )

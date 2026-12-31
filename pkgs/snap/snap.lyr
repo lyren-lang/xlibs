@@ -1,0 +1,489 @@
+// The raw format of Snappy, a port of the crate snap 1.1.2. compress_into makes the same
+// bytes as the crate.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u16, u32, u64),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes),
+)
+let env.std.(num.u32, vec)
+
+// The offset where the input stops being a compressed one.
+let {pub} malformed := new u32
+
+// Put the compressed bytes behind the bytes of a vec.
+let {pub} compress_into :
+  mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r, diverge :=
+  | out data -> (
+    let size := slice.len data;
+    // The bound of the crate, and what may be written too much.
+    room (size + (size >> 3) + (size >> 4) + 2048) out;
+    let to := varint (vec.len out) size out;
+    let to := blocks 0 to out data;
+    vec.truncate to out
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The functions below write at a place to and answer the one behind. The vec is longer
+// than what is written, so that a step may always write 16 bytes. This gives it at
+// least 80 more, enough for everything between two calls but a long literal.
+let spare : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | to out when to + 80 ≤ vec.len out -> ()
+  | _ out -> append zeros[0..1024] out
+
+let zeros : array u8 1024 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let varint :
+  u32 -> u32 -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r, diverge :=
+  | to n out when n < 128 -> (
+    spare to out;
+    put to n out
+  )
+  | to n out -> (
+    spare to out;
+    let to := put to ((n & 127) | 128) out;
+    varint to (n >> 7) out
+  )
+
+let put : u32 -> u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | to n out when to < vec.len out -> (
+    out[to] := u8 (n & 255);
+    to + 1
+  )
+  | to _ _ -> to
+
+let put3 : u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | to a b c out when 3 ≤ vec.len out ∧ to ≤ vec.len out - 3 -> (
+    out[to] := u8 (a & 255);
+    out[to + 1] := u8 (b & 255);
+    out[to + 2] := u8 (c & 255);
+  )
+  | _ _ _ _ _ -> ()
+
+// Offsets have 16 bits, so each 64 KiB stand for themselves. All answers here are the
+// place behind the last byte written.
+let blocks :
+  u32 -> u32 -> mut {r} (vec u8) -> bytes -> u32 / alloc, fail oom, state r, diverge :=
+  | at to out data when at < slice.len data -> (
+    let end := at + u32.least 65536 (slice.len data - at);
+    match at ≤ end ∧ end ≤ slice.len data with
+      | true  -> (
+        let to := block to out data[at..end];
+        blocks end to out data
+      )
+      | false -> to
+  )
+  | _ to _ _ -> to
+
+// Two sizes of the table, since a frame array has one size and starts at zero.
+let block :
+  u32 -> mut {r} (vec u8) -> bytes -> u32 / alloc, fail oom, state r, diverge :=
+  | to out src when slice.len src < 17   -> literal 0 (slice.len src) to out src
+  | to out src when slice.len src ≤ 1024 -> (
+    let seen  := mut (stack.array u16 1024);
+    let shift := table_shift 2 256 24 (slice.len src);
+    search 1 (load32 1 src) 0 to shift seen[0..1024] out src
+  )
+  | to out src -> (
+    let seen  := mut (stack.array u16 16384);
+    let shift := table_shift 6 256 24 (slice.len src);
+    search 1 (load32 1 src) 0 to shift seen[0..16384] out src
+  )
+
+let table_shift : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | left slots shift size when 0 < left ∧ slots < size ->
+    table_shift (left - 1) (slots * 2) (shift - 1) size
+  | _ _ shift _ -> shift
+
+let hashed : u32 -> u32 -> u32 :=
+  | shift x -> (x * 0x1e35a7bd) >> (shift & 31)
+
+// Go on from at. Everything before from is written, and here is the word at at.
+let search :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {t} (slice u16) -> mut {r} (vec u8) -> bytes ->
+    u32 / alloc, fail oom, state r, state t, diverge :=
+  | at here from to shift seen out src -> (
+    match find at (at + 1) 33 here shift seen src with
+      | (0, _)    -> literal from (slice.len src) to out src
+      | (at, old) -> (
+        let to := literal from at to out src;
+        copies at old to shift seen out src
+      )
+  )
+
+// Look for four bytes that came before, and answer both places, or 0 for none. The steps
+// get longer where nothing is found. seen has the last place of each hash. This is a
+// function of its own since its loop needs all registers.
+let find :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {t} (slice u16) -> bytes ->
+    (u32, u32) / state t, diverge :=
+  | at next skip here shift seen src
+    when 15 ≤ slice.len src ∧ next ≤ slice.len src - 15 -> (
+      let old := swap (hashed shift here) at seen;
+      match here ^ load32 old src with
+        | 0 -> (at, old)
+        | _ -> (
+          let word := four src[next] src[next + 1] src[next + 2] src[next + 3];
+          let step := skip >> 5;
+          find next (next + step) (skip + step) word shift seen src
+        )
+    )
+  | _ _ _ _ _ _ _ -> (0, 0)
+
+// Write a copy, and go on with copies while the bytes behind it came before as well.
+let copies :
+  u32 -> u32 -> u32 -> u32 -> mut {t} (slice u16) -> mut {r} (vec u8) -> bytes ->
+    u32 / alloc, fail oom, state r, state t, diverge :=
+  | at old to shift seen out src -> (
+    spare to out;
+    let end := same (at + 4) (old + 4) src;
+    let to  := copy (at - old) (end - at) to out;
+    match end + 15 < slice.len src with
+      | false -> literal end (slice.len src) to out src
+      | true  -> (
+        let word := load64 (end - 1) src;
+        let _    := swap (hashed shift (u32 (word & 0xffffffff))) (end - 1) seen;
+        let here := u32 ((word >> 8) & 0xffffffff);
+        let old  := swap (hashed shift here) end seen;
+        match here ^ load32 old src with
+          | 0 -> copies end old to shift seen out src
+          | _ -> (
+            let word := u32 ((word >> 16) & 0xffffffff);
+            search (end + 1) word end to shift seen out src
+          )
+      )
+  )
+
+let swap : u32 -> u32 -> mut {t} (slice u16) -> u32 / state t :=
+  | hash at seen when hash < slice.len seen -> (
+    let old := u32 seen[hash];
+    seen[hash] := u16 (at & 65535);
+    old
+  )
+  | _ _ _ -> 0
+
+// Where two places stop having the same bytes.
+let same : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at old src
+    when 16 ≤ slice.len src ∧ at ≤ slice.len src - 16 ∧ old ≤ slice.len src - 16 -> (
+      let a0   := four src[at] src[at + 1] src[at + 2] src[at + 3];
+      let a1   := four src[at + 4] src[at + 5] src[at + 6] src[at + 7];
+      let b0   := four src[old] src[old + 1] src[old + 2] src[old + 3];
+      let b1   := four src[old + 4]  src[old + 5]  src[old + 6]  src[old + 7];
+      let c0   := four src[at  + 8]  src[at  + 9]  src[at  + 10] src[at  + 11];
+      let c1   := four src[at  + 12] src[at  + 13] src[at  + 14] src[at  + 15];
+      let d0   := four src[old + 8]  src[old + 9]  src[old + 10] src[old + 11];
+      let d1   := four src[old + 12] src[old + 13] src[old + 14] src[old + 15];
+      let bits := joined a0 a1 ^ joined b0 b1;
+      let more := joined c0 c1 ^ joined d0 d1;
+      match (bits, more) with
+        | (0, 0) -> same (at + 16) (old + 16) src
+        | (0, _) -> at + 8 + low_zeros more
+        | _      -> at + low_zeros bits
+    )
+  | at old src when at < slice.len src ∧ old < slice.len src ∧ (src[at] = src[old]) ->
+    same (at + 1) (old + 1) src
+  | at _ _ -> at
+
+// How many of the low bytes are zero, for a word that is not. There is no branch, as the
+// answer cannot be foreseen: below the lowest bit, count the bytes whose top bit is there.
+let low_zeros : u64 -> u32 :=
+  | bits -> (
+    let below := (bits & (0 - bits)) - 1;
+    let ones  := (below & 0x8080808080808080) >> 7;
+    u32 ((ones * 0x0101010101010101) >> 56)
+  )
+
+let copy :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r, diverge :=
+  | offset size to out when size ≤ 11 ∧ offset ≤ 2047 -> (
+    let high := (offset >> 8) << 5;
+    let less := (size - 4) << 2;
+    put3 to (high | less | 1) offset 0 out;
+    to + 2
+  )
+  | offset size to out when size ≤ 64 -> long_copy offset size to out
+  | offset size to out -> (
+    let part := match 68 ≤ size with
+      | true  -> 64
+      | false -> 60;
+    let to := long_copy offset part to out;
+    spare to out;
+    copy offset (size - part) to out
+  )
+
+let long_copy : u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | offset size to out -> (
+    let less := (size - 1) << 2;
+    put3 to (less | 2) offset (offset >> 8) out;
+    to + 3
+  )
+
+let literal :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes ->
+    u32 / alloc, fail oom, state r, diverge :=
+  | from end to out src when from < end -> (
+    let n := end - from - 1;
+    spare to out;
+    match 0 with
+      | _ when n < 60  -> (
+        let to := put to (n << 2) out;
+        move (n + 1) from to out src;
+        to + n + 1
+      )
+      | _ when n < 256 -> (
+        put3 to 240 n 0 out;
+        long from end (to + 2) out src
+      )
+      | _ -> (
+        put3 to 244 n (n >> 8) out;
+        long from end (to + 3) out src
+      )
+  )
+  | _ _ to _ _ -> to
+
+// Many bytes of the input. To append them is quicker than to write them in steps.
+let long :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes -> u32 / alloc, fail oom, state r :=
+  | from end to out src when from ≤ end ∧ end ≤ slice.len src -> (
+    vec.truncate to out;
+    append src[from..end] out;
+    to + (end - from)
+  )
+  | _ _ to _ _ -> to
+
+// Copy at most 64 bytes. What this writes too much is written again later or cut off, so
+// all 64 go at once where the input has them.
+let move : u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes -> () / state r, diverge :=
+  | _ from to out src
+    when 64 ≤ slice.len src
+      ∧ from ≤ slice.len src - 64
+      ∧ 64 ≤ vec.len out
+      ∧ to ≤ vec.len out - 64 ->
+        simd.store (simd.load src[from..from + 64]) out[to..to + 64]
+  | left from to out src
+    when 16 ≤ slice.len src
+      ∧ from ≤ slice.len src - 16
+      ∧ 16 ≤ vec.len out
+      ∧ to ≤ vec.len out - 16 -> (
+        simd.store (simd.load src[from..from + 16]) out[to..to + 16];
+        match left ≤ 16 with
+          | true  -> ()
+          | false -> move (left - 16) (from + 16) (to + 16) out src
+      )
+  | left from to out src when 0 < left ∧ from < slice.len src ∧ to < vec.len out -> (
+    out[to] := src[from];
+    move (left - 1) (from + 1) (to + 1) out src
+  )
+  | _ _ _ _ _ -> ()
+
+// To index the input itself leaves one check, and to take a slice first three.
+let load32 : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    four data[at] data[at + 1] data[at + 2] data[at + 3]
+  | _ _ -> 0
+
+let load64 : u32 -> bytes -> u64 :=
+  | at src when 8 ≤ slice.len src ∧ at ≤ slice.len src - 8 -> (
+    let a0 := four src[at] src[at + 1] src[at + 2] src[at + 3];
+    let a1 := four src[at + 4] src[at + 5] src[at + 6] src[at + 7];
+    joined a0 a1
+  )
+  | _ _ -> 0
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// Put what the input stands for behind the bytes of a vec. On a failure the vec keeps
+// its length.
+let {pub} decompress_into :
+  mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail malformed, state r, diverge :=
+  | out data -> (
+    let (size, at) := header 0 0 0 data;
+    // Three bytes make at most 64, so a wrong size takes no room.
+    match size >> 5 ≤ slice.len data with
+      | true  -> ()
+      | false -> fail (malformed 0);
+    let start := vec.len out;
+    room (size + 2048) out;
+    match parts at start start (start + size) out data with
+      | 0xffffffff -> vec.truncate (start + size) out
+      | bad -> (
+        vec.truncate start out;
+        fail (malformed bad)
+      )
+  )
+
+let header : u32 -> u32 -> u32 -> bytes -> (u32, u32) / fail malformed, diverge :=
+  | at shift n data when at < slice.len data ∧ at < 5 -> (
+    let c     := u32 data[at];
+    let added := (c & 127) << (shift & 31);
+    match 0 with
+      | _ when (at = 4) ∧ 15 < c -> fail (malformed at)
+      | _ when c < 128           -> ((n | added), at + 1)
+      | _                        -> header (at + 1) (shift + 7) (n | added) data
+  )
+  | at _ _ _ -> fail (malformed at)
+
+// The place of the first wrong part, or 0xffffffff if all is well. at reads and to
+// writes. The output starts at start and has to end at end.
+let parts :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes ->
+    u32 / alloc, fail oom, state r, diverge :=
+  | at to start end out data when at < slice.len data -> (
+    let tag := u32 data[at];
+    match tag & 3 with
+      | 0 -> (
+        let n := tag >> 2;
+        match n < 60 with
+          | true  -> (
+            match at + 1 + n < slice.len data ∧ to + n < end with
+              | false -> at
+              | true  -> (
+                spare to out;
+                move (n + 1) (at + 1) to out data;
+                parts (at + n + 2) (to + n + 1) start end out data
+              )
+          )
+          | false -> (
+            let from := at + n - 58;
+            let n    := little (at + 1) (n - 59) data;
+            match from < slice.len data ∧ n < slice.len data - from ∧ n < end - to with
+              | false -> at
+              | true  -> (
+                let to := long from (from + n + 1) to out data;
+                parts (from + n + 1) to start end out data
+              )
+          )
+      )
+      | _ -> (
+        let entry  := u32 entries[tag];
+        let more   := entry >> 11;
+        let size   := entry & 255;
+        let offset := (entry & 0x700) | trailer (at + 1) more data;
+        match at + more < slice.len data ∧ 0 < offset ∧ offset ≤ to - start ∧ size ≤ end - to with
+          | true  -> (
+            spare to out;
+            again size offset to out;
+            parts (at + 1 + more) (to + size) start end out data
+          )
+          | false -> at
+      )
+  )
+  | _ to _ end _ _ when to = end -> 0xffffffff
+  | at _ _ _ _ _                 -> at
+
+// For the last byte of a copy the size, the top of a short offset and the number of
+// bytes behind it.
+let entries : array u16 256 := [
+  0, 2052, 4097, 8193, 0, 2053, 4098, 8194, 0, 2054, 4099, 8195, 0, 2055, 4100, 8196, 0,
+  2056, 4101, 8197, 0, 2057, 4102, 8198, 0, 2058, 4103, 8199, 0, 2059, 4104, 8200, 0,
+  2308, 4105, 8201, 0, 2309, 4106, 8202, 0, 2310, 4107, 8203, 0, 2311, 4108, 8204, 0,
+  2312, 4109, 8205, 0, 2313, 4110, 8206, 0, 2314, 4111, 8207, 0, 2315, 4112, 8208, 0,
+  2564, 4113, 8209, 0, 2565, 4114, 8210, 0, 2566, 4115, 8211, 0, 2567, 4116, 8212, 0,
+  2568, 4117, 8213, 0, 2569, 4118, 8214, 0, 2570, 4119, 8215, 0, 2571, 4120, 8216, 0,
+  2820, 4121, 8217, 0, 2821, 4122, 8218, 0, 2822, 4123, 8219, 0, 2823, 4124, 8220, 0,
+  2824, 4125, 8221, 0, 2825, 4126, 8222, 0, 2826, 4127, 8223, 0, 2827, 4128, 8224, 0,
+  3076, 4129, 8225, 0, 3077, 4130, 8226, 0, 3078, 4131, 8227, 0, 3079, 4132, 8228, 0,
+  3080, 4133, 8229, 0, 3081, 4134, 8230, 0, 3082, 4135, 8231, 0, 3083, 4136, 8232, 0,
+  3332, 4137, 8233, 0, 3333, 4138, 8234, 0, 3334, 4139, 8235, 0, 3335, 4140, 8236, 0,
+  3336, 4141, 8237, 0, 3337, 4142, 8238, 0, 3338, 4143, 8239, 0, 3339, 4144, 8240, 0,
+  3588, 4145, 8241, 0, 3589, 4146, 8242, 0, 3590, 4147, 8243, 0, 3591, 4148, 8244, 0,
+  3592, 4149, 8245, 0, 3593, 4150, 8246, 0, 3594, 4151, 8247, 0, 3595, 4152, 8248, 0,
+  3844, 4153, 8249, 0, 3845, 4154, 8250, 0, 3846, 4155, 8251, 0, 3847, 4156, 8252, 0,
+  3848, 4157, 8253, 0, 3849, 4158, 8254, 0, 3850, 4159, 8255, 0, 3851, 4160, 8256,
+]
+
+let trailer : u32 -> u32 -> bytes -> u32 :=
+  | at more data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    load32 at data & (u32 0xffffffff >> ((32 - more * 8) & 31))
+  | at more data -> little at more data
+
+// A number of up to four bytes. The caller asks whether they are all there.
+let little : u32 -> u32 -> bytes -> u32 :=
+  | at n data when 0 < n ∧ at < slice.len data -> (
+    u32 data[at] | (little (at + 1) (n - 1) data << 8)
+  )
+  | _ _ _ -> 0
+
+// Bytes of the output once more. They may reach into what this copy itself writes, so
+// near ones come first and then twice as far, until a step of 16 fits between.
+let again : u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | left offset to out
+    when left ≤ offset ∧ offset ≤ to ∧ 64 ≤ vec.len out ∧ to ≤ vec.len out - 64 -> (
+      let from := to - offset;
+      let row  := simd.load out[from..from + 64];
+      simd.store row out[to..to + 64]
+    )
+  // Runs of one byte are the most common copy that reaches into itself.
+  | _ 1 to out when 0 < to ∧ 64 ≤ vec.len out ∧ to ≤ vec.len out - 64 ->
+    simd.store (simd.splat 64 out[to - 1]) out[to..to + 64]
+  | left offset to out
+    when 16 ≤ vec.len out ∧ to ≤ vec.len out - 16 ∧ offset ≤ to ∧ 0 < offset -> (
+      let from := to - offset;
+      let row  := simd.load out[from..from + 16];
+      simd.store row out[to..to + 16];
+      let done := u32.least offset 16;
+      match left ≤ done with
+        | true  -> ()
+        | false -> (
+          match offset < 16 with
+            | true  -> again (left - offset) (offset * 2) (to + offset) out
+            | false -> again (left - 16) offset (to + 16) out
+        )
+    )
+  | _ _ _ _ -> ()

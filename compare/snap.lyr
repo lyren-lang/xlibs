@@ -1,0 +1,142 @@
+// The operations and cases of snap.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder))
+let env.deps.(
+  snap, oracle, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes snapped name runs input
+
+let snapped :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let first := snap_made name data;
+    let seen  := snap_seen first;
+    timed runs (value seen) (snap_mark first) (
+      | (_ : u32) -> snap_mark (snap_made name data)
+    )
+  )
+
+let snap_made :
+  str -> ref (vec u8) ->
+    result (vec u8) snap.malformed / alloc, fail oom, state, diverge :=
+  | "compress" data -> (
+    let out := mut (vec.empty ());
+    snap.compress_into out (vec.view data);
+    ok out
+  )
+  | _ data -> (
+    let out  := mut (vec.empty ());
+    let done := with attempt snap.malformed
+      snap.decompress_into out (vec.view data);
+    match done with
+      | ok _    -> ok out
+      | err why -> err why
+  )
+
+let snap_seen : ref (result (vec u8) snap.malformed) -> string / alloc, fail oom :=
+  | ok out -> harness.digits_of (vec.view out)
+  | err _  -> "malformed"
+
+let snap_mark : ref (result (vec u8) snap.malformed) -> u64 :=
+  | ok out -> oracle.mark_bytes (vec.view out)
+  | err _  -> 1
+
+// The digits of what snap makes of the bytes that some digits stand for.
+let packed : str -> string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let data := harness.octets input;
+    match snap_made "compress" data with
+      | ok out -> harness.digits_of (vec.view out)
+      | err _  -> ""
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := match i with
+      | 0 -> 70000
+      | 1 -> 140000
+      | _ -> dice.below 1500 d;
+    let data := echoes size d;
+    harness.add "snap.compress" i "${data}" out;
+    harness.add "snap.decompress" i (squeezed (string.view data) d) out
+  )
+
+// The digits of about so many bytes in which much comes again: new bytes, pieces of one
+// stock, and long runs.
+let echoes : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | size d -> (
+    let stock := dice.octets 90 256 d;
+    let room  := arena 4294967295;
+    let out   := mut (builder.empty_in room);
+    echo size (string.view stock) out d;
+    builder.text out
+  )
+
+let echo :
+  u32 -> str -> mut builder -> mut dice -> () / alloc, fail oom, state, diverge :=
+  | size stock out d when str.len (builder.view out) < size * 2 -> (
+    match dice.below 5 d with
+      | 0 -> (
+        let new_part := dice.octets (dice.below 80 d) 9 d;
+        builder.add (string.view new_part) out
+      )
+      | 1 -> run_of (dice.below 300 d) (hex_pair (dice.below 3 d)) out
+      | _ -> (
+        let from := dice.below 80 d;
+        let most := 90 - from;
+        let end  := from + dice.below (most + 1) d;
+        match str.slice (from * 2) (end * 2) stock with
+          | ok part -> builder.add part out
+          | err _   -> ()
+      );
+    echo size stock out d
+  )
+  | _ _ _ _ -> ()
+
+let hex_pair : u32 -> str :=
+  | 0 -> "00"
+  | 1 -> "61"
+  | _ -> "ff"
+
+let run_of : u32 -> str -> mut builder -> () / alloc, fail oom, state :=
+  | 0 _ _ -> ()
+  | left one out -> (
+    builder.add one out;
+    run_of (left - 1) one out
+  )
+
+// Something to decompress: mostly what compress made, some of it with a changed byte.
+let squeezed : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | data d -> (
+    let whole := packed data;
+    match dice.below 6 d with
+      | 0 -> dice.octets (dice.below 12 d) 3 d
+      | 1 -> harness.damaged (string.view whole) d
+      | 2 -> harness.damaged (string.view whole) d
+      | _ -> "${whole}"
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let echoed := echoes 16384 d;
+    let noise  := dice.octets 16384 256 d;
+    harness.add "snap.compress/echoes" 16384 "${echoed}" out;
+    harness.add "snap.compress/noise"  16384 "${noise}"  out;
+    harness.add "snap.decompress/echoes" 16384 (packed (string.view echoed)) out;
+    harness.add "snap.decompress/noise"  16384 (packed (string.view noise))  out
+  )

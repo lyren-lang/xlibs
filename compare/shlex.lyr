@@ -1,0 +1,129 @@
+// The operations and cases of shlex.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), text, text.builder, text.builder.(builder))
+let env.deps.(
+  shlex, oracle, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> shelled name runs input
+
+let shelled : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "split" runs input -> (
+    let first := split input;
+    timed runs (value (listed first)) (load first) (| (_ : u32) -> load (split input))
+  )
+  | "quote" runs input -> (
+    let first := quoted input;
+    timed runs (value (told first)) (told_mark first) (
+      | (_ : u32) -> told_mark (quoted input)
+    )
+  )
+  | "join" runs input  -> (
+    let all := mut (vec.empty ());
+    lines (str.len input + 1) input all;
+    let first := joined all;
+    timed runs (value (told first)) (told_mark first) (
+      | (_ : u32) -> told_mark (joined all)
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation shlex.${name}"
+
+let split : str -> result (vec string) shlex.unclosed / alloc, fail oom :=
+  | input -> with attempt shlex.unclosed
+    shlex.split input
+
+let quoted : str -> result string shlex.nul / alloc, fail oom :=
+  | input -> with attempt shlex.nul
+    shlex.quote input
+
+let joined : ref (vec string) -> result string shlex.nul / alloc, fail oom :=
+  | all -> with attempt shlex.nul
+    shlex.join all
+
+let lines : u32 -> str -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left input out -> match text.cut_ascii 10 input with
+    | some (one, more) -> (
+      keep "${one}" out;
+      lines (left - 1) more out
+    )
+    | none -> keep "${input}" out
+
+let keep : string -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let told : ref (result string shlex.nul) -> string / alloc, fail oom :=
+  | ok text -> ":${text}"
+  | err _   -> "nul"
+
+let told_mark : ref (result string shlex.nul) -> u64 :=
+  | ok text -> oracle.mark (string.view text)
+  | err _   -> 1
+
+// Each word in base 16 with a comma behind it, so that no two lists look alike.
+let listed : ref (result (vec string) shlex.unclosed) -> string / alloc, fail oom :=
+  | err _  -> "unclosed"
+  | ok all -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    list_words 0 all out;
+    builder.text out
+  )
+
+let list_words :
+  u32 -> ref (vec string) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i all out when i < vec.len all -> (
+    let word := harness.digits_of (str.bytes (string.view all[i]));
+    builder.add (string.view word) out;
+    builder.add "," out;
+    list_words (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let load : ref (result (vec string) shlex.unclosed) -> u64 :=
+  | ok all -> load_words 0 0 all
+  | err _  -> 1
+
+let load_words : u32 -> u64 -> ref (vec string) -> u64 :=
+  | i sum all when i < vec.len all ->
+    load_words (i + 1) (sum + oracle.mark (string.view all[i])) all
+  | _ sum all -> sum + u64 (vec.len all)
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "shlex.split" i (dice.text "abé \t\n\"\"''\\\\#$x " 16 d) out;
+    harness.add "shlex.quote" i (dice.text (sample_quotes i) 8 d) out;
+    harness.add "shlex.join" i (dice.text "ab ^'\\$\n\n" 12 d) out
+  )
+
+// Every fourth text to quote may have a zero byte, which is refused.
+let sample_quotes : u32 -> str :=
+  | i when i & 3 = 0 -> "ab/\u{0}^'"
+  | _                -> "ab.@/+=~ é^^''\"\\\\$`!*\t\n\u{7f}"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add
+      "shlex.split/plain" 41 "cargo build --release --target aarch64 -p x" out;
+    harness.add
+      "shlex.split/quoted" 42 "git commit -m \"it's a \\\"fix\\\"\" --author 'A B'" out;
+    harness.add "shlex.quote/plain"  24 "target/release/xlibs-ref"  out;
+    harness.add "shlex.quote/quoted" 24 "it's $HOME and \"quoted\"" out
+  )

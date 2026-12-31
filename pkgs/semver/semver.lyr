@@ -76,7 +76,10 @@ let {pub} parse_requirement : str -> requirement / alloc, fail oom, fail malform
     let at   := spaces (slice.len data) 0 data;
     match star (byte at data) with
       | false -> (
-        let all := mut (vec.empty ());
+        let all : vec comparator := mut (vec.empty ());
+        match vec.reserve 2 all with
+          | ok _  -> ()
+          | err _ -> fail (oom ());
         comparators 32 at text all;
         requirement (all := all,)
       )
@@ -95,11 +98,8 @@ let comparators :
   | 0 at _ _ -> fail (malformed at)
   | left at text out -> (
     let data := str.bytes text;
-    let (one, end) := comparator_at at text;
-    match vec.push one out with
-      | ok _  -> ()
-      | err _ -> fail (oom ());
-    let end := spaces (slice.len data) end data;
+    let end  := comparator_at at text out;
+    let end  := spaces (slice.len data) end data;
     match end < slice.len data with
       | false -> ()
       | true  -> (
@@ -108,8 +108,11 @@ let comparators :
       )
   )
 
-let comparator_at : u32 -> str -> (comparator, u32) / alloc, fail oom, fail malformed :=
-  | at text -> (
+// Push the one at an offset and answer its end.
+let comparator_at :
+  u32 -> str -> mut {r} (vec comparator) ->
+    u32 / alloc, fail oom, fail malformed, state r :=
+  | at text out -> (
     let data := str.bytes text;
     let (given, begin) := operator_at at data;
     let (major, end) := number (spaces (slice.len data) begin data) data;
@@ -123,21 +126,37 @@ let comparator_at : u32 -> str -> (comparator, u32) / alloc, fail oom, fail malf
       | (true, _, starred) -> wildcard
       | _                  -> given;
     let (pre, end) := match patch with
-      | given_as _ -> (
+      | given_as _ when dashed (byte end data) -> (
         let (pre, end) := tag 45 true end text;
-        let (_, end) := tag 43 false end text;
-        (pre, end)
+        (pre, build_end end data)
       )
-      | _          -> ("", end);
-    let one := comparator (
-      op    := op,
-      major := major,
-      minor := known minor,
-      patch := known patch,
-      pre   := pre
-    );
-    (one, end)
+      | _                                      -> ("", end);
+    keep (
+      comparator (
+        op    := op,
+        major := major,
+        minor := known minor,
+        patch := known patch,
+        pre   := pre
+      )
+    ) out;
+    end
   )
+
+let dashed : u32 -> bool :=
+  | 45 -> true
+  | 43 -> true
+  | _  -> false
+
+let keep : comparator -> mut {r} (vec comparator) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The crate reads the build of a comparator and forgets it.
+let build_end : u32 -> bytes -> u32 / fail malformed :=
+  | at data when byte at data = 43 -> identifiers (slice.len data) false (at + 1) data
+  | at _ -> at
 
 let field := (
   | missing
@@ -151,13 +170,13 @@ let known : field -> option u64 :=
 
 // A dot with a number or a wildcard behind it, or nothing.
 let part : u32 -> bytes -> (field, u32) / fail malformed :=
-  | at data -> match (byte at data, star (byte (at + 1) data)) with
-    | (46, true)  -> (starred, at + 2)
-    | (46, false) -> (
+  | at data -> match byte at data with
+    | 46 when star (byte (at + 1) data) -> (starred, at + 2)
+    | 46 -> (
       let (n, end) := number (at + 1) data;
       (given_as n, end)
     )
-    | _           -> (missing, at)
+    | _  -> (missing, at)
 
 let operator_at : u32 -> bytes -> (operator, u32) :=
   | at data -> match (byte at data, byte (at + 1) data) with
@@ -197,22 +216,44 @@ let byte : u32 -> bytes -> u32 :=
   | _ _ -> 256
 
 let number : u32 -> bytes -> (u64, u32) / fail malformed :=
-  | at data -> digits (slice.len data) at at 0 data
+  // Most numbers have one digit.
+  | at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+    let n := data[at] - 48;
+    match n < 10 ∧ 9 < data[at + 1] - 48 with
+      | true  -> (u64 n, at + 1)
+      | false -> long_number at data
+  )
+  | at data -> long_number at data
 
-let digits : u32 -> u32 -> u32 -> u64 -> bytes -> (u64, u32) / fail malformed :=
-  | left begin at n data when 0 < left ∧ digit (byte at data) -> (
+let long_number : u32 -> bytes -> (u64, u32) / fail malformed :=
+  | at data -> (
+    // Up to 18 digits cannot be too many for a u64.
+    let (n, end) := digits 18 at 0 data;
+    match (end - at, byte at data) with
+      | (0, _)  -> fail (malformed at)
+      | (1, _)  -> (n, end)
+      | (_, 48) -> fail (malformed (at + 1))
+      | (18, _) -> large 3 end n data
+      | _       -> (n, end)
+  )
+
+let digits : u32 -> u32 -> u64 -> bytes -> (u64, u32) :=
+  | left at n data when 0 < left ∧ at < slice.len data ∧ data[at] - 48 < 10 ->
+    digits (left - 1) (at + 1) (n * 10 + u64 (data[at] - 48)) data
+  | _ at n _ -> (n, at)
+
+let large : u32 -> u32 -> u64 -> bytes -> (u64, u32) / fail malformed :=
+  | left at n data when 0 < left ∧ digit (byte at data) -> (
     let d := u64 (byte at data) - 48;
     match 0 with
-      | _ when begin < at ∧ n < 1                -> fail (malformed at)
       | _ when 1844674407370955161 < n           -> fail (malformed at)
       | _ when 18446744073709551615 - d < n * 10 -> fail (malformed at)
-      | _ -> digits (left - 1) begin (at + 1) (n * 10 + d) data
+      | _ -> large (left - 1) (at + 1) (n * 10 + d) data
   )
-  | _ begin at n _ when begin < at -> (n, at)
-  | _ _ at _ _ -> fail (malformed at)
+  | _ at n _ -> (n, at)
 
 let digit : u32 -> bool :=
-  | c -> 48 ≤ c ∧ c ≤ 57
+  | c -> c - 48 < 10
 
 // The identifiers behind a sign, or an empty text if the sign is not there.
 let tag :
@@ -377,8 +418,19 @@ let fits : ref comparator -> ref version -> bool :=
     | wildcard -> same c v
     | above    -> is greater (relation c v)
     | below    -> is less    (relation c v)
-    | from     -> same c v ∨ is greater (relation c v)
-    | up_to    -> same c v ∨ is less    (relation c v)
+    // With parts missing the numbers may be equal and only the prerelease be lower.
+    | from     -> (
+      match relation c v with
+        | less    -> false
+        | greater -> true
+        | equal   -> is equal (pre_of c v)
+    )
+    | up_to    -> (
+      match relation c v with
+        | less    -> true
+        | greater -> false
+        | equal   -> is equal (pre_of c v)
+    )
     | tilde    -> fits_tilde c v
     | caret    -> fits_caret c v
 
@@ -396,16 +448,22 @@ let pre_of : ref comparator -> ref version -> ordering :=
 
 // Where the version stands to the numbers that the comparator has. Missing ones are equal.
 let relation : ref comparator -> ref version -> ordering :=
-  | c v -> match (numbers v.major c.major, c.minor) with
-    | (equal, none) -> equal
-    | (equal, some minor) ->
-      then_by (numbers v.minor minor) (| () -> patch_relation c v)
-    | (first, _) -> first
+  | c v when v.major < c.major -> less
+  | c v when c.major < v.major -> greater
+  | c v -> match c.minor with
+    | none -> equal
+    | some minor -> match 0 with
+      | _ when v.minor < minor -> less
+      | _ when minor < v.minor -> greater
+      | _                      -> patch_relation c v
 
 let patch_relation : ref comparator -> ref version -> ordering :=
   | c v -> match c.patch with
-    | none       -> equal
-    | some patch -> then_by (numbers v.patch patch) (| () -> pre_of c v)
+    | none -> equal
+    | some patch -> match 0 with
+      | _ when v.patch < patch -> less
+      | _ when patch < v.patch -> greater
+      | _                      -> pre_of c v
 
 let fits_tilde : ref comparator -> ref version -> bool :=
   | c v -> match (decide_bool (c.major = v.major), c.minor) with

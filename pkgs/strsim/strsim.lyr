@@ -1,15 +1,15 @@
 // Distances and similarities of two texts, a port of the crate strsim 0.11.1.
 // Every function counts Unicode scalars.
 let env.core.(
-  array.(slice, vec),
+  array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
-  num.(f64, u32, u64),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
-  text.(str),
+  text.(bytes, str),
 )
 let env.std.(num.f64, num.u32, text.utf8, vec)
 
@@ -49,42 +49,117 @@ let {pub} normalized_levenshtein : str -> str -> f64 / alloc, fail oom :=
       | longest -> 1.0 - real (distance (vec.view xs) (vec.view ys)) / real longest
   )
 
-// One row of the table is enough. row[j] is the distance to the first j + 1
-// scalars of ys, and the column for none of them is passed along.
+// The algorithm of Myers with the blocks of Hyyro. The table of distances is worked out
+// 64 rows at a time, as the differences between neighbors, which are all 1, 0 or -1. ys
+// stands along the rows. carry has for each x what goes down from one block to the next:
+// 1 for more and 2 for less.
 let distance : slice u32 -> slice u32 -> u32 / alloc, fail oom :=
+  | xs ys when slice.len ys = 0            -> slice.len xs
+  | xs ys when slice.len xs < slice.len ys -> blocks_of ys xs
+  | xs ys -> blocks_of xs ys
+
+let blocks_of : slice u32 -> slice u32 -> u32 / alloc, fail oom :=
+  | xs ys when slice.len ys = 0  -> slice.len xs
+  | xs ys when slice.len ys ≤ 64 -> (
+    let keys := mut (stack.array u32 128);
+    let bits := mut (stack.array u64 128);
+    enter 64 0 ys keys bits;
+    let last := (slice.len ys - 1) & 63;
+    lone 0 0xffffffffffffffff 0 (slice.len ys) last xs keys bits
+  )
   | xs ys -> (
-    let row := mut (vec.empty ());
-    count_up (slice.len ys) 1 row;
-    each_row (slice.len xs) 0 (slice.len ys) xs ys row
+    let carry := mut (vec.empty ());
+    all_more (slice.len xs) carry;
+    blocks (slice.len ys) 0 xs ys carry
   )
 
-let each_row :
-  u32 -> u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec u32) -> u32 / state r :=
-  | left at _ xs ys row when 0 < left ∧ at < slice.len xs ->
-    each_row (left - 1) (at + 1) (
-      along (slice.len ys) 0 xs[at] at (at + 1) ys row
-    ) xs ys row
-  | _ _ last _ _ _ -> last
+let all_more : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ -> ()
+  | left out -> match vec.push 1 out with
+    | ok _  -> all_more (left - 1) out
+    | err _ -> fail (oom ())
 
-let along :
-  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> u32 / state r :=
-  | left j x corner before ys row
-    when 0 < left ∧ j < slice.len ys ∧ j < vec.len row -> (
-      let up   := row[j];
-      let kept := match decide_bool (ys[j] = x) with
-        | true  -> corner
-        | false -> corner + 1;
-      let best := u32.least kept (u32.least up before + 1);
-      row[j] := best;
-      along (left - 1) (j + 1) x up best ys row
+let blocks :
+  u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | left at xs ys carry when 0 < left -> (
+    let keys := mut (stack.array u32 128);
+    let bits := mut (stack.array u64 128);
+    enter 64 at ys keys bits;
+    match slice.len ys ≤ at + 64 with
+      | true  -> (
+        let last := (slice.len ys - 1) & 63;
+        column 0 0xffffffffffffffff 0 (slice.len ys) last xs keys bits carry
+      )
+      | false -> (
+        let _ := column 0 0xffffffffffffffff 0 0 63 xs keys bits carry;
+        blocks (left - 1) (at + 64) xs ys carry
+      )
+  )
+  | _ _ _ _ _ -> 0
+
+// Bit i of the entry for a scalar tells whether it stands at at + i. At most 64 of the 128
+// entries are taken, and one without bits is free.
+let enter :
+  u32 -> u32 -> slice u32 -> mut {r} (array u32 128) -> mut {t} (array u64 128) ->
+    () / state r, state t :=
+  | left at ys keys bits when 0 < left ∧ at < slice.len ys -> (
+    let slot := place 128 (home ys[at]) ys[at] keys bits;
+    keys[slot & 127] := ys[at];
+    bits[slot & 127] := bits[slot & 127] | (u64 1 << ((64 - left) & 63));
+    enter (left - 1) (at + 1) ys keys bits
+  )
+  | _ _ _ _ _ -> ()
+
+let home : u32 -> u32 :=
+  | x -> (x * 0x9e3779b1) >> 25
+
+let place : u32 -> u32 -> u32 -> ref (array u32 128) -> ref (array u64 128) -> u32 :=
+  | left slot x keys bits
+    when 0 < left ∧ ¬(keys[slot & 127] = x) ∧ ¬(bits[slot & 127] = 0) ->
+      place (left - 1) (slot + 1) x keys bits
+  | _ slot _ _ _ -> slot
+
+// One block along all of xs. n follows the distance in the row last.
+let column :
+  u32 -> u64 -> u64 -> u32 -> u32 -> slice u32 -> ref (array u32 128) ->
+    ref (array u64 128) -> mut {r} (vec u8) -> u32 / state r :=
+  | at up down n last xs keys bits carry
+    when at < slice.len xs ∧ at < vec.len carry -> (
+      let slot := place 128 (home xs[at]) xs[at] keys bits;
+      let same := bits[slot & 127];
+      let more := u64 (carry[at] & 1);
+      let less := u64 (carry[at] >> 1);
+      let (up, down, high, low) := step same more less up down;
+      let more := u32 ((high >> (last & 63)) & 1);
+      let less := u32 ((low  >> (last & 63)) & 1);
+      carry[at] := u8 ((more | (less << 1)) & 3);
+      column (at + 1) up down (n + more - less) last xs keys bits carry
     )
-  | _ _ _ _ before _ _ -> before
+  | _ _ _ n _ _ _ _ _ -> n
 
-let count_up : u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
-  | 0 _ _ -> ()
-  | left n row -> (
-    push n row;
-    count_up (left - 1) (n + 1) row
+// The same for texts of one block, which need no carry.
+let lone :
+  u32 -> u64 -> u64 -> u32 -> u32 -> slice u32 -> ref (array u32 128) ->
+    ref (array u64 128) -> u32 :=
+  | at up down n last xs keys bits when at < slice.len xs -> (
+    let slot := place 128 (home xs[at]) xs[at] keys bits;
+    let (up, down, high, low) := step bits[slot & 127] 1 0 up down;
+    let more := u32 ((high >> (last & 63)) & 1);
+    let less := u32 ((low  >> (last & 63)) & 1);
+    lone (at + 1) up down (n + more - less) last xs keys bits
+  )
+  | _ _ _ n _ _ _ _ -> n
+
+let step : u64 -> u64 -> u64 -> u64 -> u64 -> (u64, u64, u64, u64) :=
+  | same more less up down -> (
+    let kept := same | down;
+    let same := same | less;
+    let flat := (((same & up) + up) ^ up) | same;
+    let high := down | ((flat | up) ^ 0xffffffffffffffff);
+    let low  := up & flat;
+    let next := (high << 1) | more;
+    let drop := (low  << 1) | less;
+    (drop | ((kept | next) ^ 0xffffffffffffffff), next & kept, high, low)
   )
 
 // Jaro similarity. Scalars match within half the longer length, and matches in
@@ -121,7 +196,9 @@ let likeness : slice u32 -> slice u32 -> f64 / alloc, fail oom :=
     let half    := u32.greatest (u32.greatest (slice.len xs) (slice.len ys) >> 1) 1 - 1;
     let rest    := mut (vec.empty ());
     let matched := mut (vec.empty ());
-    copy (slice.len ys) 0 ys rest;
+    match vec.append ys rest with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
     each_match (slice.len xs) 0 half xs rest matched;
     match vec.len matched with
       | 0 -> 0.0
@@ -184,21 +261,31 @@ let scalars : str -> vec u32 / alloc, fail oom :=
   )
 
 let decode : u32 -> str -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | left text out -> (
+    let data := str.bytes text;
+    let at   := ascii left 0 data out;
+    match str.slice at (str.len text) text with
+      | ok rest -> decode_rest left rest out
+      | err _   -> ()
+  )
+
+// The scalars up to the first one that takes more than a byte.
+let ascii :
+  u32 -> u32 -> bytes -> mut {r} (vec u32) -> u32 / alloc, fail oom, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data ∧ data[at] < 128 -> (
+    push (u32 data[at]) out;
+    ascii (left - 1) (at + 1) data out
+  )
+  | _ at _ _ -> at
+
+let decode_rest : u32 -> str -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
   | 0 _ _ -> ()
   | left text out -> match utf8.next text with
     | none -> ()
     | some (code, rest) -> (
       push code out;
-      decode (left - 1) rest out
+      decode_rest (left - 1) rest out
     )
-
-let copy :
-  u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
-  | left at xs out when 0 < left ∧ at < slice.len xs -> (
-    push xs[at] out;
-    copy (left - 1) (at + 1) xs out
-  )
-  | _ _ _ _ -> ()
 
 let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
   | x out -> match vec.push x out with

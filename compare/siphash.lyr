@@ -1,0 +1,49 @@
+// The operations and cases of siphash.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  siphash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes sip name runs input
+
+let sip : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | name runs data when 16 ≤ vec.len data -> (
+    let all  := vec.view data;
+    let key0 := harness.key_at 0  all;
+    let key1 := harness.key_at 8  all;
+    let rest := harness.behind 16 all;
+    match name with
+      | "sip13" -> harness.numbers runs (| (_ : u32) -> siphash.sip13 key0 key1 rest)
+      | "sip24" -> harness.numbers runs (| (_ : u32) -> siphash.sip24 key0 key1 rest)
+      | _       -> harness.wrong runs "unknown operation siphash.${name}"
+  )
+  | _ runs _ -> harness.wrong runs "expected keys of 16 bytes"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (16 + dice.below 70 d) 6 d;
+    harness.add "siphash.sip13" i "${data}" out;
+    harness.add "siphash.sip24" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "siphash.sip13" 64   (dice.octets 80   256 d) out;
+    harness.add "siphash.sip13" 4096 (dice.octets 4112 256 d) out;
+    harness.add "siphash.sip24" 64   (dice.octets 80   256 d) out;
+    harness.add "siphash.sip24" 4096 (dice.octets 4112 256 d) out
+  )

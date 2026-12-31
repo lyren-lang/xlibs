@@ -8,6 +8,7 @@ let env.core.(
   mem.(alloc, mut),
   num.(u8, u32, u64),
   result.(err, ok),
+  simd.(simd),
   text.(bytes),
 )
 let env.std.(num.u32, num.u64, vec)
@@ -99,59 +100,89 @@ let set : u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
   )
   | _ _ _ -> ()
 
-// The end of a run that has no zero and at most 254 bytes.
-let run_end : u32 -> u32 -> bytes -> u32 :=
-  | at n data when at < slice.len data ∧ n < 254 -> (
-    match data[at] with
-      | 0 -> at
-      | _ -> run_end (at + 1) (n + 1) data
-  )
-  | at _ _ -> at
-
 // Put the packet behind the bytes of a vec. Zeros in front are skipped, and one behind
 // a whole run ends the packet, whatever comes after it.
 let {pub} decode_into :
   mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail malformed, state r, diverge :=
   | out data -> (
-    room (slice.len data) out;
-    decode_from 0 out data
-  )
-
-let decode_from :
-  u32 -> mut {r} (vec u8) -> bytes ->
-    () / alloc, fail oom, fail malformed, state r, diverge :=
-  | at out data when at < slice.len data -> (
-    match data[at] with
-      | 0 -> decode_from (at + 1) out data
-      | _ -> decode_run at out data
-  )
-  | at _ _ -> fail (malformed at)
-
-let decode_run :
-  u32 -> mut {r} (vec u8) -> bytes ->
-    () / alloc, fail oom, fail malformed, state r, diverge :=
-  | at out data when at < slice.len data -> (
-    let code := u32 data[at];
-    let end  := at + code;
-    match end ≤ slice.len data ∧ at + 1 ≤ end with
+    let at := skip_zeros 0 data;
+    match at < slice.len data with
       | false -> fail (malformed at)
       | true  -> (
-        let stop := run_end (at + 1) (255 - code) data;
-        match stop < end with
-          | true  -> fail (malformed stop)
-          | false -> append data[at + 1..end] out
-      );
-    match end < slice.len data with
-      | false -> ()
-      | true  -> match (data[end], code) with
-        | (0, _)   -> ()
-        | (_, 255) -> decode_run end out data
-        | _ -> (
-          push 0 out;
-          decode_run end out data
-        )
+        room (slice.len data) out;
+        decode_from at (next_zero at data) out data
+      )
   )
-  | _ _ _ -> ()
+
+let skip_zeros : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ (data[at] = 0) -> skip_zeros (at + 1) data
+  | at _ -> at
+
+// The first zero from at on, or the end.
+let next_zero : u32 -> bytes -> u32 / diverge :=
+  | at data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let zeros := simd.splat 16 (u8 0);
+    match simd.any (simd.eq (simd.load data[at..at + 16]) zeros) with
+      | false -> next_zero (at + 16) data
+      | true  -> zero_near 16 at data
+  )
+  | at data -> zero_near 16 at data
+
+let zero_near : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ ¬(data[at] = 0) ->
+    zero_near (left - 1) (at + 1) data
+  | _ at _ -> at
+
+// at has a code and stop is the zero that ends the packet. The output is the packet
+// without its first code and with a zero for each other one, up to a run of 254 bytes.
+// So copy a piece and then follow the codes in it.
+let decode_from :
+  u32 -> u32 -> mut {r} (vec u8) -> bytes ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | at stop out data -> (
+    let start := vec.len out;
+    let piece := u32.least stop (at + 1024);
+    append (part (at + 1) piece data) out;
+    let last := follow at piece (start - at - 1) out data;
+    let end  := last + code_at last data;
+    match (slice.len data < end, stop < end) with
+      | (true, _) -> fail (malformed last)
+      | (_, true) -> fail (malformed stop)
+      | _         -> ();
+    match end ≤ piece with
+      | true  -> vec.truncate (start + end - at - 1) out
+      | false -> append (part piece end data) out;
+    match (end < stop, end - last) with
+      | (false, _) -> ()
+      | (_, 255)   -> decode_from end stop out data
+      | _ -> (
+        push 0 out;
+        decode_from end stop out data
+      )
+  )
+
+// Set the zeros and answer the last code: the first of 255, or one whose run leaves
+// the piece. A byte at i stands at i + shift in the output.
+let follow : u32 -> u32 -> u32 -> mut {r} (vec u8) -> bytes -> u32 / state r, diverge :=
+  | at piece shift out data when at < slice.len data -> (
+    let code := u32 data[at];
+    let end  := at + code;
+    match code < 255 ∧ end < piece with
+      | true  -> (
+        set (end + shift) 0 out;
+        follow end piece shift out data
+      )
+      | false -> at
+  )
+  | at _ _ _ _ -> at
+
+let code_at : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
 
 let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | n out -> match vec.reserve n out with

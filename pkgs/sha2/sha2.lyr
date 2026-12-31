@@ -1,0 +1,182 @@
+// SHA-256, a port of that part of the crate sha2 0.11.3.
+let env.core.(
+  array.(array, slice),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref, stack),
+  num.(u8, u32, u64),
+  text.(bytes, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder)
+
+// The digest as eight numbers, the highest byte of each first.
+let {pub} sha256 : bytes -> array u32 8 :=
+  | data -> (
+    let size  := slice.len data;
+    let state := blocks 0 (
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+      0x1f83d9ab, 0x5be0cd19
+    ) data;
+    let last := mut (stack.array u8 128);
+    let rest := size & 63;
+    keep_rest 0 (size - rest) data last[0..128];
+    last[rest] := 128;
+    let end := match rest < 56 with
+      | true  -> 64
+      | false -> 128;
+    write_size (end - 8) (u64 size << 3) last[0..128];
+    let (a, b, c, d, e, f, g, h) := match end with
+      | 64 -> blocks 0 state last[0..64]
+      | _  -> blocks 0 state last[0..128];
+    [a, b, c, d, e, f, g, h]
+  )
+
+// What stands behind the last whole block.
+let keep_rest : u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at data out when i < 64 ∧ at < slice.len data ∧ i < slice.len out -> (
+    out[i] := data[at];
+    keep_rest (i + 1) (at + 1) data out
+  )
+  | _ _ _ _ -> ()
+
+let write_size : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | at bits out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8 -> (
+    out[at] := u8 ((bits >> 56) & 255);
+    out[at + 1] := u8 ((bits >> 48) & 255);
+    out[at + 2] := u8 ((bits >> 40) & 255);
+    out[at + 3] := u8 ((bits >> 32) & 255);
+    out[at + 4] := u8 ((bits >> 24) & 255);
+    out[at + 5] := u8 ((bits >> 16) & 255);
+    out[at + 6] := u8 ((bits >> 8) & 255);
+    out[at + 7] := u8 ((bits) & 255);
+  )
+  | _ _ _ -> ()
+
+let {pub} hex_of : array u32 8 -> string / alloc, fail oom :=
+  | digest -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    add_words 0 digest out;
+    builder.text out
+  )
+
+let add_words :
+  u32 -> array u32 8 -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
+  | i digest out when i < 8 -> (
+    let row  := u32.bytes_be digest[i];
+    let text := hex.encode hex.lower row[0..4];
+    builder.add (string.view text) out;
+    add_words (i + 1) digest out
+  )
+  | _ _ _ -> ()
+
+let blocks :
+  u32 -> (u32, u32, u32, u32, u32, u32, u32, u32) -> bytes ->
+    (u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | at state data -> (
+    let w := mut (stack.array u32 64);
+    all_blocks (slice.len data >> 6) at state w data
+  )
+
+// All whole blocks of 64 bytes. w holds the 64 words that a block grows to.
+let all_blocks :
+  u32 -> u32 -> (u32, u32, u32, u32, u32, u32, u32, u32) -> mut {r} (array u32 64) ->
+    bytes -> (u32, u32, u32, u32, u32, u32, u32, u32) / state r :=
+  | left at (a, b, c, d, e, f, g, h) w data
+    when 0 < left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let row := data[at..at + 64];
+      w[0] := four row[0] row[1] row[2] row[3];
+      w[1] := four row[4] row[5] row[6] row[7];
+      w[2] := four row[8] row[9] row[10] row[11];
+      w[3] := four row[12] row[13] row[14] row[15];
+      w[4] := four row[16] row[17] row[18] row[19];
+      w[5] := four row[20] row[21] row[22] row[23];
+      w[6] := four row[24] row[25] row[26] row[27];
+      w[7] := four row[28] row[29] row[30] row[31];
+      w[8] := four row[32] row[33] row[34] row[35];
+      w[9] := four row[36] row[37] row[38] row[39];
+      w[10] := four row[40] row[41] row[42] row[43];
+      w[11] := four row[44] row[45] row[46] row[47];
+      w[12] := four row[48] row[49] row[50] row[51];
+      w[13] := four row[52] row[53] row[54] row[55];
+      w[14] := four row[56] row[57] row[58] row[59];
+      w[15] := four row[60] row[61] row[62] row[63];
+      grow 16 w;
+      let (i, j, k, l, m, n, o, p) := rounds 0 a b c d e f g h w;
+      let next := (a + i, b + j, c + k, d + l, e + m, f + n, g + o, h + p);
+      all_blocks (left - 1) (at + 64) next w data
+    )
+  | _ _ state _ _ -> state
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> ((u32 a << 24) | (u32 b << 16) | (u32 c << 8) | u32 d)
+
+let grow : u32 -> mut {r} (array u32 64) -> () / state r :=
+  | i w when 16 ≤ i ∧ i < 64 -> (
+    let x := w[i - 15];
+    let y := w[i - 2];
+    let p := u32.rotate_right 7  x ^ u32.rotate_right 18 x ^ (x >> 3);
+    let q := u32.rotate_right 17 y ^ u32.rotate_right 19 y ^ (y >> 10);
+    w[i] := w[i - 16] + p + w[i - 7] + q;
+    grow (i + 1) w
+  )
+  | _ _ -> ()
+
+// Eight rounds at a time, after which each number is back in its place.
+let rounds :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (array u32 64) ->
+    (u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | i a b c d e f g h w when i ≤ 56 -> (
+    let t := h + mix e f g + keys[i] + w[i];
+    let d := d + t;
+    let h := t + most a b c;
+    let t := g + mix d e f + keys[i + 1] + w[i + 1];
+    let c := c + t;
+    let g := t + most h a b;
+    let t := f + mix c d e + keys[i + 2] + w[i + 2];
+    let b := b + t;
+    let f := t + most g h a;
+    let t := e + mix b c d + keys[i + 3] + w[i + 3];
+    let a := a + t;
+    let e := t + most f g h;
+    let t := d + mix a b c + keys[i + 4] + w[i + 4];
+    let h := h + t;
+    let d := t + most e f g;
+    let t := c + mix h a b + keys[i + 5] + w[i + 5];
+    let g := g + t;
+    let c := t + most d e f;
+    let t := b + mix g h a + keys[i + 6] + w[i + 6];
+    let f := f + t;
+    let b := t + most c d e;
+    let t := a + mix f g h + keys[i + 7] + w[i + 7];
+    let e := e + t;
+    let a := t + most b c d;
+    rounds (i + 8) a b c d e f g h w
+  )
+  | _ a b c d e f g h _ -> (a, b, c, d, e, f, g, h)
+
+let mix : u32 -> u32 -> u32 -> u32 :=
+  | e f g -> (
+    let turned := u32.rotate_right 6 e ^ u32.rotate_right 11 e ^ u32.rotate_right 25 e;
+    turned + (g ^ (e & (f ^ g)))
+  )
+
+let most : u32 -> u32 -> u32 -> u32 :=
+  | a b c -> (
+    let turned := u32.rotate_right 2 a ^ u32.rotate_right 13 a ^ u32.rotate_right 22 a;
+    turned + ((a & b) | (c & (a | b)))
+  )
+
+let keys : array u32 64 := [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+  0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+  0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+  0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+  0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+  0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+  0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+  0xc67178f2,
+]

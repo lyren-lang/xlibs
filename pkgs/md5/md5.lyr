@@ -1,0 +1,185 @@
+// MD5, a port of the crate md-5 0.11.0. Two inputs with one digest are easy to make, so
+// it only finds damage and does not stop anyone.
+let env.core.(
+  array.(array, slice),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
+  text.(bytes, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder)
+
+// The digest as four numbers, the lowest byte of each first.
+let {pub} md5 : bytes -> array u32 4 :=
+  | data -> (
+    let size  := slice.len data;
+    let state := blocks 0 (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476) data;
+    let last  := mut (stack.array u8 128);
+    let rest  := size & 63;
+    keep_rest 0 (size - rest) data last[0..128];
+    last[rest] := 128;
+    let end := match rest < 56 with
+      | true  -> 64
+      | false -> 128;
+    write_size (end - 8) (u64 size << 3) last[0..128];
+    let (a, b, c, d) := match end with
+      | 64 -> blocks 0 state last[0..64]
+      | _  -> blocks 0 state last[0..128];
+    [a, b, c, d]
+  )
+
+// What stands behind the last whole block.
+let keep_rest : u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at data out when i < 64 ∧ at < slice.len data ∧ i < slice.len out -> (
+    out[i] := data[at];
+    keep_rest (i + 1) (at + 1) data out
+  )
+  | _ _ _ _ -> ()
+
+let write_size : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | at bits out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8 -> (
+    out[at] := u8 ((bits) & 255);
+    out[at + 1] := u8 ((bits >> 8) & 255);
+    out[at + 2] := u8 ((bits >> 16) & 255);
+    out[at + 3] := u8 ((bits >> 24) & 255);
+    out[at + 4] := u8 ((bits >> 32) & 255);
+    out[at + 5] := u8 ((bits >> 40) & 255);
+    out[at + 6] := u8 ((bits >> 48) & 255);
+    out[at + 7] := u8 ((bits >> 56) & 255);
+  )
+  | _ _ _ -> ()
+
+let {pub} hex_of : array u32 4 -> string / alloc, fail oom :=
+  | digest -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    add_words 0 digest out;
+    builder.text out
+  )
+
+let add_words :
+  u32 -> array u32 4 -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
+  | i digest out when i < 4 -> (
+    let row  := u32.bytes_le digest[i];
+    let text := hex.encode hex.lower row[0..4];
+    builder.add (string.view text) out;
+    add_words (i + 1) digest out
+  )
+  | _ _ _ -> ()
+
+// All whole blocks of 64 bytes.
+let blocks : u32 -> (u32, u32, u32, u32) -> bytes -> (u32, u32, u32, u32) :=
+  | at state data -> all_blocks (slice.len data >> 6) at state data
+
+let all_blocks : u32 -> u32 -> (u32, u32, u32, u32) -> bytes -> (u32, u32, u32, u32) :=
+  | left at (e, f, g, h) data
+    when 0 < left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let row := data[at..at + 64];
+      let w0  := four row[0]  row[1]  row[2]  row[3];
+      let w1  := four row[4]  row[5]  row[6]  row[7];
+      let w2  := four row[8]  row[9]  row[10] row[11];
+      let w3  := four row[12] row[13] row[14] row[15];
+      let w4  := four row[16] row[17] row[18] row[19];
+      let w5  := four row[20] row[21] row[22] row[23];
+      let w6  := four row[24] row[25] row[26] row[27];
+      let w7  := four row[28] row[29] row[30] row[31];
+      let w8  := four row[32] row[33] row[34] row[35];
+      let w9  := four row[36] row[37] row[38] row[39];
+      let w10 := four row[40] row[41] row[42] row[43];
+      let w11 := four row[44] row[45] row[46] row[47];
+      let w12 := four row[48] row[49] row[50] row[51];
+      let w13 := four row[52] row[53] row[54] row[55];
+      let w14 := four row[56] row[57] row[58] row[59];
+      let w15 := four row[60] row[61] row[62] row[63];
+      let (a, b, c, d) := (e, f, g, h);
+      let a := step1 7  0xd76aa478 w0  a b c d;
+      let d := step1 12 0xe8c7b756 w1  d a b c;
+      let c := step1 17 0x242070db w2  c d a b;
+      let b := step1 22 0xc1bdceee w3  b c d a;
+      let a := step1 7  0xf57c0faf w4  a b c d;
+      let d := step1 12 0x4787c62a w5  d a b c;
+      let c := step1 17 0xa8304613 w6  c d a b;
+      let b := step1 22 0xfd469501 w7  b c d a;
+      let a := step1 7  0x698098d8 w8  a b c d;
+      let d := step1 12 0x8b44f7af w9  d a b c;
+      let c := step1 17 0xffff5bb1 w10 c d a b;
+      let b := step1 22 0x895cd7be w11 b c d a;
+      let a := step1 7  0x6b901122 w12 a b c d;
+      let d := step1 12 0xfd987193 w13 d a b c;
+      let c := step1 17 0xa679438e w14 c d a b;
+      let b := step1 22 0x49b40821 w15 b c d a;
+      let a := step2 5  0xf61e2562 w1  a b c d;
+      let d := step2 9  0xc040b340 w6  d a b c;
+      let c := step2 14 0x265e5a51 w11 c d a b;
+      let b := step2 20 0xe9b6c7aa w0  b c d a;
+      let a := step2 5  0xd62f105d w5  a b c d;
+      let d := step2 9  0x02441453 w10 d a b c;
+      let c := step2 14 0xd8a1e681 w15 c d a b;
+      let b := step2 20 0xe7d3fbc8 w4  b c d a;
+      let a := step2 5  0x21e1cde6 w9  a b c d;
+      let d := step2 9  0xc33707d6 w14 d a b c;
+      let c := step2 14 0xf4d50d87 w3  c d a b;
+      let b := step2 20 0x455a14ed w8  b c d a;
+      let a := step2 5  0xa9e3e905 w13 a b c d;
+      let d := step2 9  0xfcefa3f8 w2  d a b c;
+      let c := step2 14 0x676f02d9 w7  c d a b;
+      let b := step2 20 0x8d2a4c8a w12 b c d a;
+      let a := step3 4  0xfffa3942 w5  a b c d;
+      let d := step3 11 0x8771f681 w8  d a b c;
+      let c := step3 16 0x6d9d6122 w11 c d a b;
+      let b := step3 23 0xfde5380c w14 b c d a;
+      let a := step3 4  0xa4beea44 w1  a b c d;
+      let d := step3 11 0x4bdecfa9 w4  d a b c;
+      let c := step3 16 0xf6bb4b60 w7  c d a b;
+      let b := step3 23 0xbebfbc70 w10 b c d a;
+      let a := step3 4  0x289b7ec6 w13 a b c d;
+      let d := step3 11 0xeaa127fa w0  d a b c;
+      let c := step3 16 0xd4ef3085 w3  c d a b;
+      let b := step3 23 0x04881d05 w6  b c d a;
+      let a := step3 4  0xd9d4d039 w9  a b c d;
+      let d := step3 11 0xe6db99e5 w12 d a b c;
+      let c := step3 16 0x1fa27cf8 w15 c d a b;
+      let b := step3 23 0xc4ac5665 w2  b c d a;
+      let a := step4 6  0xf4292244 w0  a b c d;
+      let d := step4 10 0x432aff97 w7  d a b c;
+      let c := step4 15 0xab9423a7 w14 c d a b;
+      let b := step4 21 0xfc93a039 w5  b c d a;
+      let a := step4 6  0x655b59c3 w12 a b c d;
+      let d := step4 10 0x8f0ccc92 w3  d a b c;
+      let c := step4 15 0xffeff47d w10 c d a b;
+      let b := step4 21 0x85845dd1 w1  b c d a;
+      let a := step4 6  0x6fa87e4f w8  a b c d;
+      let d := step4 10 0xfe2ce6e0 w15 d a b c;
+      let c := step4 15 0xa3014314 w6  c d a b;
+      let b := step4 21 0x4e0811a1 w13 b c d a;
+      let a := step4 6  0xf7537e82 w4  a b c d;
+      let d := step4 10 0xbd3af235 w11 d a b c;
+      let c := step4 15 0x2ad7d2bb w2  c d a b;
+      let b := step4 21 0xeb86d391 w9  b c d a;
+      all_blocks (left - 1) (at + 64) (a + e, b + f, c + g, d + h) data
+    )
+  | _ _ state _ -> state
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let step1 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn key word a b c d -> (
+    let mixed := d ^ (b & (c ^ d));
+    b + u32.rotate_left turn (a + key + word + mixed)
+  )
+
+let step2 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn key word a b c d ->
+    b + u32.rotate_left turn (a + key + word + (c & (d ^ 0xffffffff)) + (b & d))
+
+let step3 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn key word a b c d -> b + u32.rotate_left turn (a + key + word + (b ^ c ^ d))
+
+let step4 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn key word a b c d -> (
+    let mixed := c ^ (b | (d ^ 0xffffffff));
+    b + u32.rotate_left turn (a + key + word + mixed)
+  )

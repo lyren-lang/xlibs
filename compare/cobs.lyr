@@ -1,0 +1,101 @@
+// The operations and cases of cobs.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  cobs, oracle, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes stuffed name runs input
+
+// The bytes that a packet becomes, and none of a malformed one.
+let packed :
+  str -> ref (vec u8) ->
+    result (vec u8) cobs.malformed / alloc, fail oom, state, diverge :=
+  | "encode" data -> (
+    let out := mut (vec.empty ());
+    cobs.encode_into out (vec.view data);
+    ok out
+  )
+  | _ data -> (
+    let out  := mut (vec.empty ());
+    let done := with attempt cobs.malformed
+      cobs.decode_into out (vec.view data);
+    match done with
+      | ok _    -> ok out
+      | err why -> err why
+  )
+
+let stuffed :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> match packed name data with
+    | err _    ->
+      timed runs (value "malformed") 1 (| (_ : u32) -> weight (packed name data))
+    | ok first ->
+      timed runs (
+        value (harness.digits_of (vec.view first))
+      ) (oracle.mark_bytes (vec.view first)) (| (_ : u32) -> weight (packed name data))
+
+let weight : result (vec u8) cobs.malformed -> u64 :=
+  | ok out -> oracle.mark_bytes (vec.view out)
+  | err _  -> 1
+
+// The digits of a packet for the bytes that some digits stand for.
+let encoded : str -> string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let data := harness.octets input;
+    match packed "encode" data with
+      | ok out -> harness.digits_of (vec.view out)
+      | err _  -> ""
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := match dice.below 4 d with
+      | 0 -> dice.below 900 d
+      | 1 -> 250 + dice.below 12 d
+      | _ -> dice.below 40 d;
+    let zeros := match dice.below 3 d with
+      | 0 -> 1000
+      | _ -> 5;
+    let data := dice.octets size zeros d;
+    harness.add "cobs.encode" i "${data}" out;
+    harness.add "cobs.decode" i (packet (string.view data) d) out
+  )
+
+// A packet to decode. The port makes it, and the comparison of encode covers that.
+// Some have a changed byte, zeros around them or no bytes at all.
+let packet : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | data d -> (
+    let whole := encoded data;
+    match dice.below 8 d with
+      | 0            -> "00${whole}"
+      | 1            -> "${whole}00"
+      | 2            -> "0000${whole}000341"
+      | 3            -> dice.octets (dice.below 4 d) 2 d
+      | n when n < 6 -> harness.damaged (string.view whole) d
+      | _            -> "${whole}"
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let sparse := dice.octets 4096 256 d;
+    let dense  := dice.octets 4096 4   d;
+    harness.add "cobs.encode/sparse" 4096 "${sparse}" out;
+    harness.add "cobs.decode/sparse" 4096 (encoded (string.view sparse)) out;
+    harness.add "cobs.encode/dense" 4096 "${dense}" out;
+    harness.add "cobs.decode/dense" 4096 (encoded (string.view dense)) out
+  )

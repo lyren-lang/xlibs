@@ -1,0 +1,62 @@
+// The operations and cases of heck.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  heck, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> cased name runs input
+
+let cased : str -> u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "snake" runs input -> harness.texts runs (| (_ : u32) -> heck.snake input)
+  | "shouty_snake" runs input ->
+    harness.texts runs (| (_ : u32) -> heck.shouty_snake input)
+  | "kebab" runs input -> harness.texts runs (| (_ : u32) -> heck.kebab input)
+  | "shouty_kebab" runs input ->
+    harness.texts runs (| (_ : u32) -> heck.shouty_kebab input)
+  | "lower_camel" runs input  ->
+    harness.texts runs (| (_ : u32) -> heck.lower_camel input)
+  | "upper_camel" runs input  ->
+    harness.texts runs (| (_ : u32) -> heck.upper_camel input)
+  | "title" runs input -> harness.texts runs (| (_ : u32) -> heck.title input)
+  | "train" runs input -> harness.texts runs (| (_ : u32) -> heck.train input)
+  | name runs _        -> harness.wrong runs "unknown operation heck.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let name := dice.text "abcXYZ019_- .éÉßΣσдЖ日本काⅷǅͅª" 16 d;
+    styles i name out
+  )
+
+let styles : u32 -> string -> mut (vec case) -> () / alloc, fail oom, state :=
+  | i name out -> (
+    harness.add "heck.snake"        i "${name}" out;
+    harness.add "heck.shouty_snake" i "${name}" out;
+    harness.add "heck.kebab"        i "${name}" out;
+    harness.add "heck.shouty_kebab" i "${name}" out;
+    harness.add "heck.lower_camel"  i "${name}" out;
+    harness.add "heck.upper_camel"  i "${name}" out;
+    harness.add "heck.title"        i "${name}" out;
+    harness.add "heck.train"        i name      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "heck.snake/ascii"       28 "XMLHttpRequestFactoryBuilder"     out;
+    harness.add "heck.upper_camel/ascii" 32 "xml_http_request_factory_builder" out;
+    harness.add "heck.title/ascii"       31 "xml-http request_factoryBuilder"  out;
+    harness.add "heck.snake/unicode" 22 "ÉcoleПриветМирStraßeΣΑΣ" out
+  )

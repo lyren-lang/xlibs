@@ -1,5 +1,8 @@
 compare := ".work/release/compare/compare"
 
+# Every package but the library that compares
+ports := `ls pkgs | grep -vx oracle | tr '\n' ' '`
+
 # List the recipes
 default:
     @just --list
@@ -10,12 +13,16 @@ boot:
     . tools/env.sh && cd vendor/lyren && ./x boot
 
 # Compare the answers of all ports, or of the named ones, with their crates
-check *packages: build
+check *packages=ports: (build packages)
     {{ compare }} check {{ packages }}
 
 # Compare the answers and the speed of all ports, or of the named ones
-bench *packages: build
+bench *packages=ports: (build packages)
     {{ compare }} bench {{ packages }}
+
+# Time all ports, or the named ones, and write the speeds into the READMEs
+speeds *packages=ports: (build packages)
+    . tools/env.sh && tools/speeds.sh {{ packages }}
 
 # Everything but the speed
 [parallel]
@@ -26,24 +33,21 @@ lint:
     . tools/env.sh && lyr fmt --check && lyr lint && lyr check
 
 # Run the tests that need no crate
-[parallel]
-test: (test-file "oracle") (test-file "ports")
+test:
+    . tools/env.sh && for file in tests/*.lyr; do lyr test "$file"; done
 
-[private]
-test-file name:
-    . tools/env.sh && lyr test tests/{{ name }}.lyr
-
-# Build the three programs that compare
-[parallel]
-build: (build-lyren "port") (build-lyren "compare") build-reference
-
-[private]
-build-lyren name:
-    . tools/env.sh && lyr build //compare:{{ name }} --profile release
+# Build the programs that compare all ports, or the named ones
+build *packages=ports: build-reference
+    . tools/env.sh && for name in compare {{ packages }}; do lyr build "//compare:$name" --profile release; done
 
 [private]
 build-reference:
     . tools/env.sh && cargo build --release --locked --manifest-path reference/Cargo.toml
+
+# Write the tables that come from Rust's own Unicode data
+tables:
+    . tools/env.sh && cargo run --release --locked --manifest-path reference/Cargo.toml --bin tables
+    . tools/env.sh && lyr fmt --write pkgs/heck/kinds.lyr
 
 # Look for secrets in what is about to be pushed
 secrets:

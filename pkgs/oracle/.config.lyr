@@ -6,4 +6,10 @@ let wire := lib (name := "wire", deps := [core])
 
 let dice := lib (name := "dice")
 
-let {pub} oracle := package (targets := [core, wire, dice, lib (name := "session", deps := [core])],)
+let {pub} oracle := package (
+  targets := [
+    core, wire, dice,
+    lib (name := "session", deps := [core]),
+    lib (name := "harness", deps := [core, wire, dice]),
+  ],
+)

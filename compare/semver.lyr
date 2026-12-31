@@ -1,0 +1,210 @@
+// The operations and cases of semver.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(cmp.(equal, greater, less), host.(exit), text)
+let env.deps.(
+  semver, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> versioned name runs input
+
+let versioned : str -> u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "version" runs input     -> harness.texts runs (| (_ : u32) -> version_text input)
+  | "requirement" runs input ->
+    harness.texts runs (| (_ : u32) -> requirement_text input)
+  | name runs input -> match text.cut_ascii 10 input with
+    | none        -> harness.wrong runs "expected two lines"
+    | some (a, b) -> paired name runs a b
+
+// The lines are cut before the clock starts, as in the reference.
+let paired : str -> u32 -> str -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "order" runs a b   -> harness.numbers runs (| (_ : u32) -> ordered a b)
+  | "matches" runs a b -> harness.numbers runs (| (_ : u32) -> matched a b)
+  | name runs _ _      -> harness.wrong runs "unknown operation semver.${name}"
+
+let version_text : str -> string / alloc, fail oom :=
+  | input -> match version_of input with
+    | ok v  -> semver.show v
+    | err _ -> "malformed"
+
+let requirement_text : str -> string / alloc, fail oom :=
+  | input -> match requirement_of input with
+    | ok wanted -> semver.show_requirement wanted
+    | err _     -> "malformed"
+
+let version_of : str -> result semver.version semver.malformed / alloc, fail oom :=
+  | input -> with attempt semver.malformed
+    semver.parse input
+
+let requirement_of :
+  str -> result semver.requirement semver.malformed / alloc, fail oom :=
+  | input -> with attempt semver.malformed
+    semver.parse_requirement input
+
+// 1, 2 and 3 for less, equal and greater, and 0 if a line is no version.
+let ordered : str -> str -> u64 / alloc, fail oom :=
+  | a b -> match (version_of a, version_of b) with
+    | (ok a, ok b) -> (
+      match semver.order a b with
+        | less    -> 1
+        | equal   -> 2
+        | greater -> 3
+    )
+    | _            -> 0
+
+// 1 for a match and 2 for none, and 0 if a line cannot be read.
+let matched : str -> str -> u64 / alloc, fail oom :=
+  | a b -> match (requirement_of a, version_of b) with
+    | (ok wanted, ok v) -> (
+      match semver.matches wanted v with
+        | true  -> 1
+        | false -> 2
+    )
+    | _                 -> 0
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let wanted := requirement d;
+    harness.add "semver.version" i (version d) out;
+    harness.add "semver.requirement" i "${wanted}" out;
+    let a := near d;
+    let b := near d;
+    harness.add "semver.order" i "${a}\n${b}" out;
+    let v := near d;
+    harness.add "semver.matches" i "${wanted}\n${v}" out
+  )
+
+let version : mut dice -> string / alloc, fail oom, state :=
+  | d -> (
+    let major := number d;
+    let minor := number d;
+    let patch := number d;
+    let pre   := match dice.below 2 d with
+      | 0 -> ""
+      | _ -> behind "-" d;
+    let build := match dice.below 4 d with
+      | 0 -> behind "+" d
+      | _ -> "";
+    let end := match dice.below 30 d with
+      | 0 -> dice.text ".- +a" 2 d
+      | _ -> "";
+    "${major}.${minor}.${patch}${pre}${build}${end}"
+  )
+
+// Few different ones, so that two are often equal or differ in the last part alone.
+let near : mut dice -> string / alloc, fail oom, state :=
+  | d -> match dice.below 8 d with
+    | 0 -> version d
+    | n -> (
+      let patch := dice.below 3 d;
+      let minor := match n & 1 with
+        | 0 -> 0
+        | _ -> dice.below 3 d;
+      let pre := match dice.below 2 d with
+        | 0 -> ""
+        | _ -> behind "-" d;
+      let build := match dice.below 6 d with
+        | 0 -> behind "+" d
+        | _ -> "";
+      "1.${minor}.${patch}${pre}${build}"
+    )
+
+// Mostly small, so that two versions are often close, and now and then at the limit.
+let number : mut dice -> string / alloc, fail oom, state :=
+  | d -> match dice.below 60 d with
+    | 0            -> "18446744073709551615"
+    | 1            -> "18446744073709551616"
+    | 2            -> "01"
+    | 3            -> ""
+    | n when n < 7 -> "10"
+    | n -> match n & 3 with
+      | 0 -> "1"
+      | 1 -> "2"
+      | _ -> "0"
+
+let behind : str -> mut dice -> string / alloc, fail oom, state :=
+  | sign d -> (
+    let tag := match dice.below 12 d with
+      | 0 -> dice.text "01aB.-" 6 d
+      | 1 -> "alpha"
+      | 2 -> "alpha.1"
+      | 3 -> "alpha.beta"
+      | 4 -> "rc.2"
+      | 5 -> "rc.10"
+      | 6 -> "1"
+      | 7 -> "10"
+      | 8 -> "2"
+      | 9 -> "0"
+      | _ -> dice.exactly "012a" 2 d;
+    "${sign}${tag}"
+  )
+
+let requirement : mut dice -> string / alloc, fail oom, state :=
+  | d -> match dice.below 8 d with
+    | 0 -> dice.text "*xX ,1" 3 d
+    | 1 -> (
+      let a := one_wanted d;
+      let b := one_wanted d;
+      "${a}, ${b}"
+    )
+    | 2 -> (
+      let a := one_wanted d;
+      let b := one_wanted d;
+      " ${a} ,${b} "
+    )
+    | _ -> one_wanted d
+
+let one_wanted : mut dice -> string / alloc, fail oom, state :=
+  | d -> (
+    let sign := match dice.below 12 d with
+      | 0 -> "="
+      | 1 -> ">"
+      | 2 -> ">="
+      | 3 -> "<"
+      | 4 -> "<="
+      | 5 -> "~"
+      | 6 -> "^"
+      | 7 -> ">= "
+      | 8 -> "~ "
+      | _ -> "";
+    let major := match dice.below 2 d with
+      | 0 -> "1"
+      | _ -> number d;
+    let minor := number d;
+    let patch := number d;
+    match dice.below 10 d with
+      | 0 -> "${sign}${major}"
+      | 1 -> "${sign}${major}.${minor}"
+      | 2 -> "${sign}${major}.*"
+      | 3 -> "${sign}${major}.${minor}.x"
+      | 4 -> "${sign}${major}.*.${patch}"
+      | 5 -> "${sign}${major}.X.*"
+      | 6 -> "${sign}${major}.${minor}.${patch}"
+      | _ -> (
+        let pre := behind "-" d;
+        "${sign}${major}.${minor}.${patch}${pre}"
+      )
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "semver.version" 5 "1.0.28" out;
+    harness.add "semver.version/pre" 27 "1.100.1-nightly.20+a1b2c3d4" out;
+    harness.add "semver.requirement" 15 ">=1.2.3, <1.8.0" out;
+    harness.add "semver.matches" 22 ">=1.2.3, <1.8.0\n1.4.10" out
+  )

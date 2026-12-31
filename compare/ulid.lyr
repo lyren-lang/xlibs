@@ -1,0 +1,69 @@
+// The operations and cases of ulid.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok, result),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  ulid, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs input -> harness.on_bytes ulid_text "encode" runs input
+  | "decode" runs input -> ulid_bits runs input
+  | name runs _         -> harness.unknown runs name
+
+let ulid_text :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | _ runs data -> (
+    let all := vec.view data;
+    let id  := ulid.ulid (high := harness.key_at 0 all, low := harness.key_at 8 all);
+    harness.texts runs (| (_ : u32) -> ulid.encode id)
+  )
+
+let ulid_bits : u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | runs input -> (
+    let first := ulid_of input;
+    let seen  := match first with
+      | ok id -> "${id.high} ${id.low}"
+      | err _ -> "malformed";
+    timed runs (value seen) (ulid_mark (ulid_of input)) (
+      | (_ : u32) -> ulid_mark (ulid_of input)
+    )
+  )
+
+let ulid_of : str -> result ulid.ulid ulid.malformed / alloc, fail oom :=
+  | input -> with attempt ulid.malformed
+    ulid.decode input
+
+let ulid_mark : result ulid.ulid ulid.malformed -> u64 :=
+  | ok id -> id.high ^ id.low
+  | err _ -> 1
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "ulid.encode" i (dice.octets 16 4 d) out;
+    let size := match dice.below 8 d with
+      | 0 -> 25 + dice.below 3 d
+      | _ -> 26;
+    let digits := match dice.below 3 d with
+      | 0 -> "0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyzU"
+      | _ -> "0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz";
+    harness.add "ulid.decode" i (dice.exactly digits size d) out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "ulid.encode" 16 (dice.octets 16 256 d) out;
+    harness.add "ulid.decode" 26 "01ARZ3NDEKTSV4RRFFQ69G5FAV" out
+  )

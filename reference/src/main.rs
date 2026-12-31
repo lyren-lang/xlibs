@@ -8,8 +8,11 @@ use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
 use heck::*;
+use md5::Md5;
 use semver::{Version, VersionReq};
+use sha2::{Digest, Sha256};
 use siphasher::sip;
+use ulid::Ulid;
 
 struct Reading {
     elapsed: u128,
@@ -177,6 +180,36 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, matched, |n| n.to_string())
         }
+        "sha2.sha256" => {
+            let data = unhex(input)?;
+            timed(runs, || Sha256::digest(black_box(&data)), hex)
+        }
+        "md5.md5" => {
+            let data = unhex(input)?;
+            timed(runs, || Md5::digest(black_box(&data)), hex)
+        }
+        "snap.compress" => {
+            let data = unhex(input)?;
+            let made = || snap::raw::Encoder::new().compress_vec(black_box(&data));
+            timed(runs, made, |out| out.map_or("malformed".into(), hex))
+        }
+        "snap.decompress" => {
+            let data = unhex(input)?;
+            let made = || snap::raw::Decoder::new().decompress_vec(black_box(&data));
+            timed(runs, made, |out| out.map_or("malformed".into(), hex))
+        }
+        "ulid.encode" => {
+            let data = unhex(input)?;
+            let (high, rest) = data.split_first_chunk().ok_or("expected 16 bytes")?;
+            let low = rest.try_into().map_err(|_| "expected 16 bytes")?;
+            let id = Ulid(u128::from(u64::from_le_bytes(*high)) << 64 | u128::from(u64::from_le_bytes(low)));
+            timed(runs, || black_box(id).to_string(), |s| s)
+        }
+        "ulid.decode" => timed(
+            runs,
+            || Ulid::from_string(black_box(input)),
+            |id| id.map_or("malformed".into(), |id| format!("{} {}", (id.0 >> 64) as u64, id.0 as u64)),
+        ),
         _ => return Err(format!("unknown operation {op}")),
     })
 }

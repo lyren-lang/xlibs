@@ -1,4 +1,4 @@
-// compare check|bench [PACKAGE...]: the ports beside the crates that they come from.
+// compare check|bench PACKAGE...: the ports beside the crates that they come from.
 //
 // The status is 0 if all matched, 2 if an answer differed, 3 if nothing could be said
 // and 64 for a wrong command.
@@ -26,37 +26,19 @@ let env.deps.(
   oracle.(case, matched, mismatch, reading, status),
   oracle.session.(outcome),
 )
-let env.package.cases
 
 let main : () -> exit / alloc, fail oom, state, diverge, io, async, process, log :=
-  | () -> match host.argument 0 with
-    | some "check" -> packages false
-    | some "bench" -> packages true
+  | () -> match (host.argument 0, host.argument 1) with
+    | (some "check", some _) -> named 1 false 0
+    | (some "bench", some _) -> (
+      println "| case | crate | port | speed |";
+      println "| --- | ---: | ---: | ---: |";
+      named 1 true 0
+    )
     | _ -> (
-      host.warn "usage: compare check|bench [PACKAGE...]";
+      host.warn "usage: compare check|bench PACKAGE...";
       failure 64
     )
-
-let packages :
-  bool -> exit / alloc, fail oom, state, diverge, io, async, process, log :=
-  | timed -> (
-    match timed with
-      | true  -> (
-        println "| case | crate | port | speed |";
-        println "| --- | ---: | ---: | ---: |"
-      )
-      | false -> ();
-    match host.argument 1 with
-      | some _ -> named 1 timed 0
-      | none   -> each cases.packages timed 0
-  )
-
-let each :
-  str -> bool -> u32 ->
-    exit / alloc, fail oom, state, diverge, io, async, process, log :=
-  | names timed kept -> match text.cut_ascii 32 names with
-    | some (name, more) -> each more timed (graver kept (package timed name))
-    | none              -> ended (graver kept (package timed names))
 
 let named :
   u32 -> bool -> u32 ->
@@ -82,20 +64,25 @@ let graver : u32 -> u32 -> u32 :=
 let package :
   bool -> str -> u32 / alloc, fail oom, state, diverge, io, async, process, log :=
   | timed name -> (
-    let d   := mut (dice.seeded 1);
-    let all := mut (vec.empty ());
-    match timed with
-      | true  -> cases.add_benches name d all
-      | false -> cases.add_checks name 400 d all;
-    let result := match timed with
-      | true  -> session.bench session.usual reference port all
-      | false -> session.check reference port all;
+    let port :=
+      | (all : ref (vec case)) (runs : ref (vec u32)) ->
+        asked ".work/release/compare/${name}" all runs;
+    let result := match cases_of timed name with
+      | err why -> err why
+      | ok all  -> (
+        let done := match timed with
+          | true  -> session.bench session.usual reference port all
+          | false -> session.check reference port all;
+        match done with
+          | ok rows -> ok (all, rows)
+          | err why -> err why
+      );
     match result with
       | err why -> (
         host.warn "${name}: ${why}";
         64
       )
-      | ok rows -> (
+      | ok (all, rows) -> (
         report timed 0 0 all rows;
         verdict name timed rows
       )
@@ -163,10 +150,40 @@ let reference :
     result (vec reading) string / alloc, fail oom, state, diverge, async, process :=
   | all runs -> asked "reference/target/release/xlibs-reference" all runs
 
-let port :
-  ref (vec case) -> ref (vec u32) ->
-    result (vec reading) string / alloc, fail oom, state, diverge, async, process :=
-  | all runs -> asked ".work/release/compare/port" all runs
+// The program of a package knows its cases.
+let cases_of :
+  bool -> str ->
+    result (vec case) string / alloc, fail oom, state, diverge, async, process :=
+  | timed name -> (
+    let program := ".work/release/compare/${name}";
+    let mode    := match timed with
+      | true  -> "bench"
+      | false -> "check";
+    let start :=
+      host.program program
+        |> host.with_argument "cases"
+        |> host.with_argument "${mode}";
+    match process.output start with
+      | err cause ->
+        err "${program}: ${host.reason cause}. Build it first, see README.md"
+      | ok ended when ended.status = 0 -> (
+        let all := mut (vec.empty ());
+        match read_cases (string.view ended.text) all with
+          | some why -> err "${program}: ${why}"
+          | none     -> ok all
+      )
+      | ok ended -> err "${program} ended with ${ended.status}"
+  )
+
+let read_cases :
+  str -> mut (vec case) -> option string / alloc, fail oom, state, diverge :=
+  | left all -> match text.cut_ascii 10 left with
+    | none -> none
+    | some (line, more) -> match wire.parse_case line with
+      | err why -> some why
+      | ok one  -> match vec.push one all with
+        | ok _  -> read_cases more all
+        | err _ -> fail (oom ())
 
 // One process answers all cases of a round.
 let asked :

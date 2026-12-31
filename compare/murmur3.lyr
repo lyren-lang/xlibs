@@ -1,0 +1,54 @@
+// The operations and cases of murmur3.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  murmur3, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes murmur name runs input
+
+let murmur : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "hash32" runs data  -> (
+    let h := murmur3.hash32 0 (vec.view data);
+    timed runs (value "${h}") (u64 h) (
+      | (_ : u32) -> u64 (murmur3.hash32 0 (vec.view data))
+    )
+  )
+  | "hash128" runs data -> (
+    let (x, y) := murmur3.hash128 0 (vec.view data);
+    timed runs (value "${x} ${y}") (x ^ y) (
+      | (_ : u32) -> (
+        let (x, y) := murmur3.hash128 0 (vec.view data);
+        x ^ y
+      )
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation murmur3.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 70 d) 6 d;
+    harness.add "murmur3.hash32" i "${data}" out;
+    harness.add "murmur3.hash128" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "murmur3.hash32"  64   (dice.octets 64   256 d) out;
+    harness.add "murmur3.hash32"  4096 (dice.octets 4096 256 d) out;
+    harness.add "murmur3.hash128" 64   (dice.octets 64   256 d) out;
+    harness.add "murmur3.hash128" 4096 (dice.octets 4096 256 d) out
+  )

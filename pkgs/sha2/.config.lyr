@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} sha2 := package (targets := [lib (name := "sha2")],)

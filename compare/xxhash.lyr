@@ -1,0 +1,51 @@
+// The operations and cases of xxhash.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  xxhash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes xx name runs input
+
+let xx : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | name runs data when 8 ≤ vec.len data -> (
+    let all  := vec.view data;
+    let seed := harness.key_at 0 all;
+    let rest := harness.behind 8 all;
+    match name with
+      | "xxh32" -> (
+        let seed := u32 (seed & 0xffffffff);
+        harness.numbers runs (| (_ : u32) -> u64 (xxhash.xxh32 seed rest))
+      )
+      | "xxh64" -> harness.numbers runs (| (_ : u32) -> xxhash.xxh64 seed rest)
+      | _       -> harness.wrong runs "unknown operation xxhash.${name}"
+  )
+  | _ runs _ -> harness.wrong runs "expected a seed of 8 bytes"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (8 + dice.below 110 d) 6 d;
+    harness.add "xxhash.xxh32" i "${data}" out;
+    harness.add "xxhash.xxh64" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "xxhash.xxh32" 64   (dice.octets 72   256 d) out;
+    harness.add "xxhash.xxh32" 4096 (dice.octets 4104 256 d) out;
+    harness.add "xxhash.xxh64" 64   (dice.octets 72   256 d) out;
+    harness.add "xxhash.xxh64" 4096 (dice.octets 4104 256 d) out
+  )

@@ -1,0 +1,65 @@
+// The operations and cases of bs58.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok, result),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  bs58, oracle, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode" runs input -> unspelled runs input
+  | name runs input     -> harness.on_bytes digits name runs input
+
+let digits : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "encode" runs data ->
+    harness.texts runs (| (_ : u32) -> bs58.encode (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation bs58.${name}"
+
+let unspelled : u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | runs input -> (
+    let first := base58 input;
+    let seen  := match first with
+      | ok out -> harness.digits_of (vec.view out)
+      | err _  -> "malformed";
+    timed runs (value seen) (heft (base58 input)) (| (_ : u32) -> heft (base58 input))
+  )
+
+let base58 : str -> result (vec u8) bs58.stray / alloc, fail oom :=
+  | input -> with attempt bs58.stray
+    bs58.decode input
+
+let heft : result (vec u8) bs58.stray -> u64 :=
+  | ok out -> oracle.mark_bytes (vec.view out)
+  | err _  -> 1
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 70 d) 4 d;
+    harness.add "bs58.encode" i data out;
+    harness.add "bs58.decode" i (dice.text (sample_digits i) 60 d) out
+  )
+
+// Every second text of digits may have a character that is none.
+let sample_digits : u32 -> str :=
+  | i when i & 1 = 0 -> "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+  | _                -> "1123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0é"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "bs58.encode" 32  (dice.octets 32  256 d) out;
+    harness.add "bs58.encode" 256 (dice.octets 256 256 d) out;
+    harness.add "bs58.decode" 44  (dice.exactly (sample_digits 0) 44  d) out;
+    harness.add "bs58.decode" 350 (dice.exactly (sample_digits 0) 350 d) out
+  )

@@ -1,6 +1,7 @@
 // xxHash with 32 and 64 bits, a port of the crate xxhash-rust 0.8.21.
 let env.core.(
   array.(slice),
+  bool.(false, true),
   num.(u8, u32, u64),
   text.(bytes),
 )
@@ -35,7 +36,9 @@ let round32 : u32 -> u32 -> u32 :=
 
 let finish32 : u32 -> u32 -> bytes -> u32 :=
   | h at data -> (
-    let h := rest32 (slice.len data) at (h + slice.len data) data;
+    let h := match at < slice.len data with
+      | true  -> rest32 (slice.len data) at (h + slice.len data) data
+      | false -> h + slice.len data;
     let h := (h ^ (h >> 15)) * 0x85ebca77;
     let h := (h ^ (h >> 13)) * 0xc2b2ae3d;
     h ^ (h >> 16)
@@ -95,7 +98,9 @@ let merge : u64 -> u64 -> u64 :=
 
 let finish64 : u64 -> u32 -> bytes -> u64 :=
   | h at data -> (
-    let h := rest64 (slice.len data) at (h + u64 (slice.len data)) data;
+    let h := match at < slice.len data with
+      | true  -> rest64 (slice.len data) at (h + u64 (slice.len data)) data
+      | false -> h + u64 (slice.len data);
     let h := (h ^ (h >> 33)) * 0xc2b2ae3d27d4eb4f;
     let h := (h ^ (h >> 29)) * 0x165667b19e3779f9;
     h ^ (h >> 32)

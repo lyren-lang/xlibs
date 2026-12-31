@@ -1,0 +1,89 @@
+// The operations and cases of strsim.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(host.(exit), text)
+let env.deps.(
+  strsim, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> match text.cut_ascii 10 input with
+    | some (a, b) -> similar name runs a b
+    | none        -> harness.wrong runs "expected two lines"
+
+let similar : str -> u32 -> str -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "hamming" runs a b     -> (
+    let seen := match strsim.hamming a b with
+      | some n -> "${n}"
+      | none   -> "none";
+    timed runs (value seen) (distance (strsim.hamming a b)) (
+      | (_ : u32) -> distance (strsim.hamming a b)
+    )
+  )
+  | "levenshtein" runs a b -> (
+    let n := strsim.levenshtein a b;
+    timed runs (value "${n}") (u64 n) (| (_ : u32) -> u64 (strsim.levenshtein a b))
+  )
+  | "normalized_levenshtein" runs a b ->
+    harness.reals runs (| (_ : u32) -> strsim.normalized_levenshtein a b)
+  | "jaro" runs a b -> harness.reals runs (| (_ : u32) -> strsim.jaro a b)
+  | "jaro_winkler" runs a b ->
+    harness.reals runs (| (_ : u32) -> strsim.jaro_winkler a b)
+  | name runs _ _ -> harness.wrong runs "unknown operation strsim.${name}"
+
+let distance : option u32 -> u64 :=
+  | some n -> u64 n
+  | none   -> 4294967296
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let letters := match dice.below 3 d with
+      | 0 -> "ab"
+      | 1 -> "abcdefgh"
+      | _ -> "あいう漢aé";
+    let most := match dice.below 8 d with
+      | 0 -> 200
+      | 1 -> 70
+      | _ -> 14;
+    let a := dice.text letters most d;
+    let b := match dice.below 6 d with
+      | 0 -> "${a}"
+      | _ -> dice.text letters most d;
+    let pair := "${a}\n${b}";
+    harness.add "strsim.hamming"     i "${pair}" out;
+    harness.add "strsim.levenshtein" i "${pair}" out;
+    harness.add "strsim.normalized_levenshtein" i "${pair}" out;
+    harness.add "strsim.jaro" i "${pair}" out;
+    harness.add "strsim.jaro_winkler" i pair out
+  )
+
+let pairs :
+  str -> str -> u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state :=
+  | kind letters size d out -> (
+    let a    := dice.exactly letters size d;
+    let b    := dice.exactly letters size d;
+    let pair := "${a}\n${b}";
+    let near := "strsim.levenshtein/${kind}";
+    let like := "strsim.jaro_winkler/${kind}";
+    harness.add (string.view near) size "${pair}" out;
+    harness.add (string.view like) size pair out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    pairs "ascii"   "abcdefgh"   16  d out;
+    pairs "ascii"   "abcdefgh"   128 d out;
+    pairs "unicode" "あいう漢字" 128 d out
+  )

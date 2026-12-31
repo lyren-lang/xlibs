@@ -1,0 +1,34 @@
+# What makes a port fast
+
+Findings about the pinned Lyren on Apple silicon, from the ports in this repository. Each was measured with `just bench`.
+
+## Bounds
+
+- One guard in the form `n ≤ slice.len xs ∧ at ≤ slice.len xs - n` removes the checks of `xs[at]` to `xs[at + n - 1]`. The checker also proves an index from other guards, such as `old ≤ at`, but the compiler then checks each index at run time. Guard every offset in that form.
+- `xs[at..at + 4]` checks its ends three times, even behind a guard. Index the slice itself for a few bytes, and take a part only for `simd.load` and `simd.store`.
+- Give the bytes of a word to one function, `four xs[at] xs[at + 1] xs[at + 2] xs[at + 3]`, and shift them together there. This becomes one load.
+
+## Output
+
+- `vec.push` for each byte is slow. Append whole slices, or make the vec longer than needed, write 16 or 64 bytes at a time with `simd.store` and cut it with `vec.truncate`. Writes of single bytes are not joined.
+- `vec.fill` with bytes is slow. Append a slice instead.
+- `"${part}"` of a part of the input takes one allocation. Collect pieces only where the output differs from the input.
+- `stack.array` needs no allocation and is right for blocks and small tables.
+
+## Tables
+
+- Keep large tables in a text and read them with `str.bytes`. A constant array of some kilobytes is copied to the stack each time it is used.
+
+## Loops
+
+- A loop with many inputs keeps some of them on the stack. Move an inner loop into a function that takes only what it needs.
+- Where a branch cannot be foreseen, compute both sides and choose with a mask.
+- A search with `simd.eq` and `simd.any` looks at 16 bytes at a time.
+
+## Out of reach
+
+Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind.
+
+## Limits
+
+The checker has one budget for the proofs of a whole program. This is why each package has a program of its own in [compare](compare).

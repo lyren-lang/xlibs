@@ -1,24 +1,32 @@
 let env.std.build.(binary, external, package)
 
-let packages := [
-  external (package := "oracle",  name := "oracle"),
-  external (package := "oracle",  name := "wire"),
-  external (package := "oracle",  name := "dice"),
-  external (package := "oracle",  name := "session"),
-  external (package := "murmur3", name := "murmur3"),
-  external (package := "cobs",    name := "cobs"),
-  external (package := "strsim",  name := "strsim"),
-  external (package := "bs58",    name := "bs58"),
-  external (package := "heck",    name := "heck"),
-  external (package := "xxhash",  name := "xxhash"),
-  external (package := "siphash", name := "siphash"),
-  external (package := "shlex",   name := "shlex"),
-  external (package := "semver",  name := "semver"),
-]
+let core    := external (package := "oracle", name := "oracle")
+
+let wire    := external (package := "oracle", name := "wire")
+
+let dice    := external (package := "oracle", name := "dice")
+
+let session := external (package := "oracle", name := "session")
+
+let harness := external (package := "oracle", name := "harness")
 
 let {pub} compare := package (
+  // A program of its own for each package, since the checker has one limit on the proofs
+  // of a program.
   targets := [
-    binary (name := "compare", source := "main.lyr", deps := packages),
-    binary (name := "port",    deps := packages),
+    binary (name := "compare", source := "main.lyr", deps := [core, wire, session]),
+    binary (name := "murmur3", deps := [core, dice, harness, external (package := "murmur3", name := "murmur3")]),
+    binary (name := "cobs", deps := [core, dice, harness, external (package := "cobs", name := "cobs")]),
+    binary (name := "bs58", deps := [core, dice, harness, external (package := "bs58", name := "bs58")]),
+    binary (name := "strsim", deps := [core, dice, harness, external (package := "strsim", name := "strsim")]),
+    binary (name := "heck", deps := [core, dice, harness, external (package := "heck", name := "heck")]),
+    binary (name := "xxhash", deps := [core, dice, harness, external (package := "xxhash", name := "xxhash")]),
+    binary (name := "siphash", deps := [core, dice, harness, external (package := "siphash", name := "siphash")]),
+    binary (name := "shlex", deps := [core, dice, harness, external (package := "shlex", name := "shlex")]),
+    binary (name := "semver", deps := [core, dice, harness, external (package := "semver", name := "semver")]),
+    binary (name := "sha2", deps := [core, dice, harness, external (package := "sha2", name := "sha2")]),
+    binary (name := "md5", deps := [core, dice, harness, external (package := "md5", name := "md5")]),
+    binary (name := "snap", deps := [core, dice, harness, external (package := "snap", name := "snap")]),
+    binary (name := "ulid", deps := [core, dice, harness, external (package := "ulid", name := "ulid")]),
   ],
 )

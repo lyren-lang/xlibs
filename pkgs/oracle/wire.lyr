@@ -1,6 +1,7 @@
 // The lines between a program that compares and one that has another implementation.
 //
 //   request  op TAB runs TAB hex(input)
+//   case     name TAB op TAB hex(input)
 //   answer   elapsed TAB kind TAB hex(payload)
 //
 // An answer stands in the place of its request.
@@ -21,6 +22,26 @@ let env.std.(
   text.builder.(builder),
 )
 let env.package.(broken, case, observation, reading, unfit, unsure, value)
+
+let {pub} add_case : ref case -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | c out -> (
+    builder.add (string.view c.name) out;
+    builder.add "\t" out;
+    builder.add (string.view c.op) out;
+    builder.add "\t" out;
+    let input := hex.encode lower (str.bytes (string.view c.input));
+    builder.add (string.view input) out;
+    builder.add "\n" out
+  )
+
+let {pub} parse_case : str -> result case string / alloc, fail oom :=
+  | line -> match text.cut_ascii 9 line with
+    | none -> err "no case in \"${line}\""
+    | some (name, more) -> match text.cut_ascii 9 more with
+      | none -> err "no input in \"${line}\""
+      | some (op, digits) -> match input_of digits with
+        | ok input -> ok (case (name := "${name}", op := "${op}", input := input))
+        | err why  -> err "the input ${hex.message why}"
 
 let {pub} add_request :
   ref case -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
