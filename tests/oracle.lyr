@@ -1,0 +1,136 @@
+// What the oracle has to refuse: a port that is wrong, now and then or in time.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, missed, suite), vec)
+let env.deps.(
+  oracle,
+  oracle.(broken, case, observation, reading, unfit, unsure, value),
+  oracle.session,
+  oracle.session.(settings),
+)
+
+let main :=
+  | () -> with suite
+    with it "only equal values match"
+      expect (judged (value  "a") (value  "a")) "matched"
+      expect (judged (value  "a") (value  "b")) "mismatch"
+      expect (judged (value  "a") (unsure "x")) "unknown"
+      expect (judged (unsure "x") (unsure "x")) "unknown"
+      expect (judged (unfit  "x") (unfit  "x")) "invalid"
+      expect (judged (broken "x") (broken "x")) "error"
+      expect (judged (unfit  "x") (broken "x")) "error"
+    with it "a set without cases or with a name twice is refused"
+      expect (checked honest 0 "a" "b") "refused: there are no cases"
+      expect (checked honest 2 "a" "a") "refused: two cases have the name a"
+    with it "check compares every case"
+      expect (checked honest 2 "a" "b") "matched"
+      expect (checked liar   2 "a" "b") "mismatch"
+      expect (checked short  2 "a" "b") "refused: 2 cases have 2 and 0 answers"
+    with it "bench gives times once all match"
+      expect (benched honest) "matched 1000 1000"
+    with it "a wrong answer takes the times back"
+      expect (benched liar) "mismatch none none"
+      expect (benched late) "mismatch none none"
+    with it "a clock that stands still gives no times"
+      expect (benched still) "unknown none none"
+
+let judged : observation -> observation -> string / alloc, fail oom :=
+  | a b -> (
+    let verdict := oracle.judge a b;
+    "${oracle.status_name verdict}"
+  )
+
+let kinds := (
+  | honest
+  | liar
+  | late
+  | still
+  | short
+)
+
+let checked : kinds -> u32 -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | kind count a b -> (
+    let all := two count a b;
+    match session.check (side honest) (side kind) all with
+      | err why -> "refused: ${why}"
+      | ok rows -> (
+        let verdict := session.worst rows;
+        "${oracle.status_name verdict}"
+      )
+  )
+
+let benched : kinds -> string / alloc, fail oom, state, diverge :=
+  | kind -> (
+    let how := settings (samples := 4, target := 1000, most := 100000);
+    let all := two 2 "a" "b";
+    match session.bench how (side honest) (side kind) all with
+      | err why -> "refused: ${why}"
+      | ok rows -> (
+        let verdict := session.worst rows;
+        match vec.first rows with
+          | none     -> "no rows"
+          | some row ->
+            "${oracle.status_name verdict} ${time row.theirs} ${time row.ours}"
+      )
+  )
+
+let time : option u64 -> string / alloc, fail oom :=
+  | some t -> "${t}"
+  | none   -> "none"
+
+let two : u32 -> str -> str -> vec case / alloc, fail oom :=
+  | count a b -> (
+    let all := mut (vec.empty ());
+    match count with
+      | 0 -> ()
+      | _ -> (
+        put a all;
+        put b all
+      );
+    all
+  )
+
+let put : str -> mut {r} (vec case) -> () / alloc, fail oom, state r :=
+  | name all ->
+    match vec.push (case (name := "${name}", op := "f", input := "")) all with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+
+// An implementation that takes a nanosecond for each run.
+let side :
+  kinds -> ref (vec case) -> ref (vec u32) ->
+    result (vec reading) string / alloc, fail oom, state, diverge :=
+  | short _ _     -> ok (vec.empty ())
+  | kind all runs -> (
+    let out := mut (vec.empty ());
+    fill kind 0 runs out;
+    ok out
+  )
+
+// late answers well until a round is long.
+let fill :
+  kinds -> u32 -> ref (vec u32) -> mut (vec reading) ->
+    () / alloc, fail oom, state, diverge :=
+  | kind i runs out when i < vec.len runs -> (
+    let n    := runs[i];
+    let seen := match kind with
+      | liar             -> value "wrong"
+      | late when 99 < n -> value "wrong"
+      | _                -> value "right";
+    let elapsed := match kind with
+      | still -> 0
+      | _     -> u64 n;
+    match vec.push (reading (seen := seen, elapsed := elapsed, runs := n)) out with
+      | ok _  -> fill kind (i + 1) runs out
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> ()

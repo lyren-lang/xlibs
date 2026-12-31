@@ -1,0 +1,95 @@
+amends "package://pkg.pkl-lang.org/github.com/mizchi/pkfire/pkfire@0.16.0#/Taskfile.pkl"
+
+// lyr and cargo reuse their own builds, so no task here has a cache.
+local boot: Task = new {
+  cache = false
+  name = "boot"
+  description = "Fetch the pinned Lyren and build its compiler"
+  cmd = "git submodule update --init --depth 1 && . tools/env.sh && cd vendor/lyren && ./x boot"
+}
+
+local port: Task = new {
+  cache = false
+  name = "build:port"
+  description = "Build the program that runs the ports"
+  cmd = ". tools/env.sh && lyr build //compare:port --profile release"
+}
+
+local compare: Task = new {
+  cache = false
+  name = "build:compare"
+  description = "Build the program that compares"
+  cmd = ". tools/env.sh && lyr build //compare:compare --profile release"
+}
+
+local reference: Task = new {
+  cache = false
+  name = "build:reference"
+  description = "Build the program that runs the crates"
+  cmd = ". tools/env.sh && cargo build --release --locked --manifest-path reference/Cargo.toml"
+}
+
+local lint: Task = new {
+  cache = false
+  name = "lint"
+  description = "Check layout, style and types"
+  cmd = ". tools/env.sh && lyr fmt --check && lyr lint && lyr check"
+}
+
+local test: Task = new {
+  cache = false
+  name = "test"
+  description = "Run the tests that need no crate"
+  cmd = ". tools/env.sh && lyr test tests/oracle.lyr && lyr test tests/ports.lyr"
+}
+
+local check: Task = new {
+  cache = false
+  name = "check"
+  description = "Compare all ports with their crates"
+  cmd = ".work/release/compare/compare check"
+  deps { port; compare; reference }
+}
+
+local bench: Task = new {
+  cache = false
+  name = "bench"
+  description = "Compare the answers and the speed of all ports"
+  cmd = ".work/release/compare/compare bench"
+  deps { port; compare; reference }
+}
+
+local ci: Task = new {
+  cache = false
+  name = "ci"
+  description = "Everything but the speed"
+  cmd = "echo ok"
+  deps { lint; test; check }
+}
+
+local secretlint: Task = new {
+  cache = false
+  name = "lint:secretlint"
+  description = "Look for secrets in what is about to be pushed"
+  cmd =
+    #"""
+    set -eu
+    upstream=$(git rev-parse --symbolic-full-name '@{push}' 2>/dev/null \
+            || git rev-parse --symbolic-full-name '@{u}' 2>/dev/null || true)
+    if [ -n "$upstream" ]; then
+      git diff --name-only --diff-filter=ACMR -z "$upstream..HEAD" -- . ':!vendor/lyren'
+    else
+      git ls-files -z -- . ':!vendor/lyren'
+    fi | xargs -0 pnpm exec secretlint --
+    """#
+}
+
+local prePush: Task = new {
+  cache = false
+  name = "pre-push"
+  description = "The gate of git push"
+  cmd = "echo ok"
+  deps { secretlint }
+}
+
+tasks { boot; port; compare; reference; lint; test; check; bench; ci; secretlint; prePush }

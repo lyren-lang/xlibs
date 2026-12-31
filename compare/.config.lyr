@@ -1,0 +1,20 @@
+let env.std.build.(binary, external, package)
+
+let packages := [
+  external (package := "oracle",  name := "oracle"),
+  external (package := "oracle",  name := "wire"),
+  external (package := "oracle",  name := "dice"),
+  external (package := "oracle",  name := "session"),
+  external (package := "murmur3", name := "murmur3"),
+  external (package := "cobs",    name := "cobs"),
+  external (package := "strsim",  name := "strsim"),
+  external (package := "bs58",    name := "bs58"),
+  external (package := "heck",    name := "heck"),
+]
+
+let {pub} compare := package (
+  targets := [
+    binary (name := "compare", source := "main.lyr", deps := packages),
+    binary (name := "port",    deps := packages),
+  ],
+)

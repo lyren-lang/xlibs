@@ -1,0 +1,100 @@
+// The lines between a program that compares and one that has another implementation.
+//
+//   request  op TAB runs TAB hex(input)
+//   answer   elapsed TAB kind TAB hex(payload)
+//
+// An answer stands in the place of its request.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  encoding.hex,
+  encoding.hex.(lower),
+  num.u32, num.u64, text, text.builder, vec,
+  text.builder.(builder),
+)
+let env.package.(broken, case, observation, reading, unfit, unsure, value)
+
+let {pub} add_request :
+  ref case -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | c runs out -> (
+    builder.add (string.view c.op) out;
+    builder.add "\t" out;
+    builder.add_u64 (u64 runs) out;
+    builder.add "\t" out;
+    let input := hex.encode lower (str.bytes (string.view c.input));
+    builder.add (string.view input) out;
+    builder.add "\n" out
+  )
+
+// The answer on a line, for so many runs.
+let {pub} parse_answer : u32 -> str -> result reading string / alloc, fail oom :=
+  | runs line -> match text.cut_ascii 9 line with
+    | none -> err "no answer in \"${line}\""
+    | some (first, more) -> match (u64.parse first, text.cut_ascii 9 more) with
+      | (ok elapsed, some (kind, payload)) -> answer runs elapsed kind payload
+      | _                                  -> err "no answer in \"${line}\""
+
+let answer : u32 -> u64 -> str -> str -> result reading string / alloc, fail oom :=
+  | runs elapsed kind payload -> (
+    let plain := with attempt hex.problem
+      hex.text payload;
+    match plain with
+      | err why  -> err "the payload ${hex.message why}"
+      | ok plain -> match kind with
+        | "value"   ->
+          ok (reading (seen := value plain, elapsed := elapsed, runs := runs))
+        | "unknown" ->
+          ok (reading (seen := unsure plain, elapsed := elapsed, runs := runs))
+        | "invalid" ->
+          ok (reading (seen := unfit plain, elapsed := elapsed, runs := runs))
+        | "error"   ->
+          ok (reading (seen := broken plain, elapsed := elapsed, runs := runs))
+        | _         -> err "there is no kind ${kind}"
+  )
+
+// Take a request apart: the operation, the runs and the input.
+let {pub} parse_request : str -> result (str, u32, string) string / alloc, fail oom :=
+  | line -> match text.cut_ascii 9 line with
+    | none -> err "no request in \"${line}\""
+    | some (op, more) -> match text.cut_ascii 9 more with
+      | none -> err "no input in \"${line}\""
+      | some (runs, digits) -> match (u32.parse runs, input_of digits) with
+        | (ok n, ok input) when 0 < n -> ok (op, n, input)
+        | _                           -> err "no runs or no digits in \"${line}\""
+
+let input_of : str -> result string hex.problem / alloc, fail oom :=
+  | digits -> with attempt hex.problem
+    hex.text digits
+
+let {pub} add_answer :
+  ref reading -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | r out -> (
+    let payload := payload_of r.seen;
+    let digits  := hex.encode lower (str.bytes (string.view payload));
+    builder.add_u64 r.elapsed out;
+    builder.add "\t" out;
+    builder.add (kind_of r.seen) out;
+    builder.add "\t" out;
+    builder.add (string.view digits) out;
+    builder.add "\n" out
+  )
+
+let kind_of : ref observation -> str :=
+  | value _  -> "value"
+  | unsure _ -> "unknown"
+  | unfit _  -> "invalid"
+  | broken _ -> "error"
+
+let payload_of : ref observation -> string / alloc, fail oom :=
+  | value x    -> "${x}"
+  | unsure why -> "${why}"
+  | unfit why  -> "${why}"
+  | broken why -> "${why}"

@@ -1,0 +1,305 @@
+// The order of work: compare every case once, and time only what matched. Each answer
+// of a timed run is compared too, and one that differs takes all speeds back.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(string),
+)
+let env.std.(text, vec)
+let env.package
+let env.package.(case, matched, observation, reading, status, unknown)
+
+// An implementation: the readings of all cases, for so many runs of each.
+//
+//   ref (vec case) -> ref (vec u32) -> result (vec reading) string / e
+
+let {pub} settings := (
+  samples : u32,
+  target  : u64,
+  most    : u32,
+)
+
+let {pub} usual := settings (samples := 12, target := 5000000, most := 100000000)
+
+// What came of one case. wanted and found stand for a call that did not match, and
+// before it for the first one. The times are picoseconds of a run.
+let {pub} outcome := (
+  verdict : status,
+  wanted  : observation,
+  found   : observation,
+  theirs  : option u64,
+  ours    : option u64,
+)
+
+// What makes a set of cases unusable, or none.
+let {pub} flaw : ref (vec case) -> option string / alloc, fail oom, diverge :=
+  | cases when vec.len cases = 0 -> some "there are no cases"
+  | cases -> repeated_name 0 1 cases
+
+let repeated_name :
+  u32 -> u32 -> ref (vec case) -> option string / alloc, fail oom, diverge :=
+  | i j cases when i < vec.len cases ∧ j < vec.len cases -> (
+    match text.equal (string.view cases[i].name) (string.view cases[j].name) with
+      | true  -> some "two cases have the name ${cases[i].name}"
+      | false -> repeated_name i (j + 1) cases
+  )
+  | i _ cases when i < vec.len cases -> repeated_name (i + 1) (i + 2) cases
+  | _ _ _ -> none
+
+let {pub} check :
+  (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) ->
+    result (vec outcome) string / alloc, fail oom, diverge, state, e :=
+  | theirs ours cases -> match flaw cases with
+    | some why -> err why
+    | none     -> (
+      let once : vec u32 := mut (vec.empty ());
+      vec.fill (u32 1) (vec.len cases) once;
+      match theirs cases once with
+        | err why   -> err "reference: ${why}"
+        | ok wanted -> match ours cases once with
+          | err why  -> err "port: ${why}"
+          | ok found -> paired (vec.len cases) wanted found
+    )
+
+// Both sides have to answer every case.
+let paired :
+  u32 -> ref (vec reading) -> ref (vec reading) ->
+    result (vec outcome) string / alloc, fail oom, diverge :=
+  | n wanted found when (vec.len wanted = n) ∧ (vec.len found = n) -> (
+    let out := mut (vec.empty ());
+    pair_up 0 wanted found out;
+    ok out
+  )
+  | n wanted found ->
+    err "${n} cases have ${vec.len wanted} and ${vec.len found} answers"
+
+let pair_up :
+  u32 -> ref (vec reading) -> ref (vec reading) -> mut {r} (vec outcome) ->
+    () / alloc, fail oom, diverge, state r :=
+  | i ws fs out when i < vec.len ws ∧ i < vec.len fs -> (
+    let row := outcome (
+      verdict := oracle.judge ws[i].seen fs[i].seen,
+      wanted  := oracle.again ws[i].seen,
+      found   := oracle.again fs[i].seen,
+      theirs  := none,
+      ours    := none
+    );
+    match vec.push row out with
+      | ok _  -> pair_up (i + 1) ws fs out
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> ()
+
+let {pub} worst : ref (vec outcome) -> status / diverge :=
+  | rows -> gravest 0 matched rows
+
+let gravest : u32 -> status -> ref (vec outcome) -> status / diverge :=
+  | i kept rows when i < vec.len rows -> (
+    match oracle.gravity kept < oracle.gravity rows[i].verdict with
+      | true  -> gravest (i + 1) rows[i].verdict rows
+      | false -> gravest (i + 1) kept rows
+  )
+  | _ kept _ -> kept
+
+let {pub} bench :
+  settings -> (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) ->
+    result (vec outcome) string / alloc, fail oom, diverge, state, e :=
+  | how theirs ours cases -> match check theirs ours cases with
+    | err why -> err why
+    | ok rows -> match worst rows with
+      | matched -> timed how theirs ours cases rows
+      | _       -> ok rows
+
+let timed :
+  settings -> (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) -> vec outcome ->
+    result (vec outcome) string / alloc, fail oom, diverge, state, e :=
+  | how theirs ours cases rows -> (
+    let table := mut rows;
+    let runs_t : vec u32 := mut (vec.empty ());
+    let runs_o : vec u32 := mut (vec.empty ());
+    vec.fill (u32 1) (vec.len cases) runs_t;
+    vec.fill (u32 1) (vec.len cases) runs_o;
+    match settled 12 how theirs cases runs_t table with
+      | some why -> err "reference: ${why}"
+      | none     -> match settled 12 how ours cases runs_o table with
+        | some why -> err "port: ${why}"
+        | none     -> (
+          let times_t := mut (vec.empty ());
+          let times_o := mut (vec.empty ());
+          match rounds 0 how theirs ours cases runs_t runs_o times_t times_o table with
+            | some why -> err why
+            | none     -> (
+              finish times_t times_o table;
+              ok table
+            )
+        )
+  )
+
+// Raise the runs of each case until a round of it takes long enough.
+let settled :
+  u32 -> settings ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) -> mut {r} (vec u32) -> mut {t} (vec outcome) ->
+    option string / alloc, fail oom, diverge, state r, state t, e :=
+  | 0 _ _ _ _ _ -> none
+  | left how ask cases runs table -> match ask cases runs with
+    | err why  -> some why
+    | ok found -> (
+      watch 0 found table;
+      match raised 0 false how found runs with
+        | true  -> settled (left - 1) how ask cases runs table
+        | false -> none
+    )
+
+let raised :
+  u32 -> bool -> settings -> ref (vec reading) -> mut {r} (vec u32) ->
+    bool / diverge, state r :=
+  | i any how found runs when i < vec.len found ∧ i < vec.len runs -> (
+    let next   := oracle.next_runs how.target how.most found[i];
+    let before := runs[i];
+    runs[i] := next;
+    match next with
+      | n when before < n -> raised (i + 1) true how found runs
+      | _                 -> raised (i + 1) any  how found runs
+  )
+  | _ any _ _ _ -> any
+
+// Compare the answers of a timed round with the reference of the first check.
+let watch :
+  u32 -> ref (vec reading) -> mut {t} (vec outcome) ->
+    () / diverge, alloc, fail oom, state t :=
+  | i found table when i < vec.len found ∧ i < vec.len table -> (
+    look found[i].seen table[i];
+    watch (i + 1) found table
+  )
+  | _ _ _ -> ()
+
+// The first call that differs stays in the report.
+let look : ref observation -> mut {t} outcome -> () / alloc, fail oom, state t :=
+  | seen row -> match (row.verdict, oracle.judge row.wanted seen) with
+    | (matched, matched) -> ()
+    | (matched, other)   -> (
+      row.verdict := other;
+      row.found := oracle.again seen;
+      ()
+    )
+    | _                  -> ()
+
+// The side that starts changes with each round.
+let rounds :
+  u32 -> settings ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) -> ref (vec u32) -> ref (vec u32) -> mut {a} (vec u64) ->
+    mut {b} (vec u64) -> mut {t} (vec outcome) ->
+    option string / alloc, fail oom, diverge, state a, state b, state t, e :=
+  | n how theirs ours cases runs_t runs_o times_t times_o table
+    when n < how.samples -> (
+      let failed := match mod n 2 with
+        | 0 -> (
+          match sampled theirs cases runs_t times_t table with
+            | some why -> some why
+            | none     -> sampled ours cases runs_o times_o table
+        )
+        | _ -> match sampled ours cases runs_o times_o table with
+          | some why -> some why
+          | none     -> sampled theirs cases runs_t times_t table;
+      match failed with
+        | some why -> some why
+        | none     ->
+          rounds (n + 1) how theirs ours cases runs_t runs_o times_t times_o table
+    )
+  | _ _ _ _ _ _ _ _ _ _ -> none
+
+let sampled :
+  (ref (vec case) -> ref (vec u32) -> result (vec reading) string / e) ->
+    ref (vec case) -> ref (vec u32) -> mut {a} (vec u64) -> mut {t} (vec outcome) ->
+    option string / alloc, fail oom, diverge, state a, state t, e :=
+  | ask cases runs times table -> match ask cases runs with
+    | err why -> some why
+    | ok found when vec.len found = vec.len cases -> (
+      watch 0 found table;
+      keep_times 0 found times;
+      none
+    )
+    | ok found -> some "${vec.len cases} cases have ${vec.len found} answers"
+
+// A time that no clock saw is a 0.
+let keep_times :
+  u32 -> ref (vec reading) -> mut {a} (vec u64) ->
+    () / alloc, fail oom, diverge, state a :=
+  | i found times when i < vec.len found -> (
+    let time := match oracle.per_run found[i] with
+      | some t -> t
+      | none   -> 0;
+    match vec.push time times with
+      | ok _  -> keep_times (i + 1) found times
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ -> ()
+
+// Only a table without a failure gets times.
+let finish :
+  ref (vec u64) -> ref (vec u64) -> mut {t} (vec outcome) ->
+    () / alloc, fail oom, diverge, state :=
+  | times_t times_o table -> match worst table with
+    | matched -> medians 0 times_t times_o table
+    | _       -> ()
+
+let medians :
+  u32 -> ref (vec u64) -> ref (vec u64) -> mut {t} (vec outcome) ->
+    () / alloc, fail oom, diverge, state :=
+  | i times_t times_o table when i < vec.len table -> (
+    let width := vec.len table;
+    let t     := middle i width times_t;
+    let o     := middle i width times_o;
+    settle t o table[i];
+    medians (i + 1) times_t times_o table
+  )
+  | _ _ _ _ -> ()
+
+let settle : option u64 -> option u64 -> mut {t} outcome -> () / state t :=
+  | (some t) (some o) row -> (
+    row.theirs := some t;
+    row.ours := some o;
+    ()
+  )
+  | _ _ row -> (
+    row.verdict := unknown;
+    ()
+  )
+
+// The median of one case, or none if some round has no time.
+let middle :
+  u32 -> u32 -> ref (vec u64) -> option u64 / alloc, fail oom, state, diverge :=
+  | at width times -> (
+    let own := mut (vec.empty ());
+    match every at width times own with
+      | true  -> oracle.median own
+      | false -> none
+  )
+
+let every :
+  u32 -> u32 -> ref (vec u64) -> mut {r} (vec u64) ->
+    bool / alloc, fail oom, diverge, state r :=
+  | at width times own when at < vec.len times -> (
+    match times[at] with
+      | 0    -> false
+      | time -> match vec.push time own with
+        | ok _  -> every (at + width) width times own
+        | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> true

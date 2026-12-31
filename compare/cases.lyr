@@ -1,0 +1,175 @@
+// The cases of each package. check has many small inputs, and bench a few whose size
+// says something about speed.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), text, vec)
+let env.deps.(oracle.dice, oracle.dice.(dice), oracle.(case))
+let env.package.ports
+
+let {pub} packages : str := "murmur3 cobs strsim bs58 heck"
+
+let {pub} add_checks :
+  str -> u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | name count d out -> many 0 count name d out
+
+let many :
+  u32 -> u32 -> str -> mut dice -> mut (vec case) ->
+    () / alloc, fail oom, state, diverge :=
+  | i count name d out when i < count -> (
+    draw name i d out;
+    many (i + 1) count name d out
+  )
+  | _ _ _ _ _ -> ()
+
+let draw :
+  str -> u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | "murmur3" i d out -> (
+    let data := dice.octets (dice.below 70 d) 6 d;
+    add "murmur3.hash32" i "${data}" out;
+    add "murmur3.hash128" i data out
+  )
+  | "cobs" i d out    -> (
+    let size := match dice.below 4 d with
+      | 0 -> dice.below 900 d
+      | 1 -> 250 + dice.below 12 d
+      | _ -> dice.below 40 d;
+    let zeros := match dice.below 3 d with
+      | 0 -> 1000
+      | _ -> 5;
+    let data := dice.octets size zeros d;
+    add "cobs.encode" i "${data}" out;
+    add "cobs.decode" i (packet (string.view data) d) out
+  )
+  | "bs58" i d out    -> (
+    let data := dice.octets (dice.below 70 d) 4 d;
+    add "bs58.encode" i data out;
+    add "bs58.decode" i (dice.text (sample_digits i) 60 d) out
+  )
+  | "strsim" i d out  -> (
+    let letters := match dice.below 3 d with
+      | 0 -> "ab"
+      | 1 -> "abcdefgh"
+      | _ -> "あいう漢aé";
+    let a := dice.text letters 14 d;
+    let b := match dice.below 6 d with
+      | 0 -> "${a}"
+      | _ -> dice.text letters 14 d;
+    let pair := "${a}\n${b}";
+    add "strsim.hamming"     i "${pair}" out;
+    add "strsim.levenshtein" i "${pair}" out;
+    add "strsim.normalized_levenshtein" i "${pair}" out;
+    add "strsim.jaro" i "${pair}" out;
+    add "strsim.jaro_winkler" i pair out
+  )
+  | "heck" i d out    -> (
+    let name := dice.text "abcXYZ019_- .éÉßΣσдЖ日本" 16 d;
+    styles i name out
+  )
+  | _ _ _ _ -> ()
+
+// Every second text of digits may have a character that is none.
+let sample_digits : u32 -> str :=
+  | i when i & 1 = 0 -> "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+  | _                -> "1123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0é"
+
+let styles : u32 -> string -> mut (vec case) -> () / alloc, fail oom, state :=
+  | i name out -> (
+    add "heck.snake"        i "${name}" out;
+    add "heck.shouty_snake" i "${name}" out;
+    add "heck.kebab"        i "${name}" out;
+    add "heck.shouty_kebab" i "${name}" out;
+    add "heck.lower_camel"  i "${name}" out;
+    add "heck.upper_camel"  i "${name}" out;
+    add "heck.title"        i "${name}" out;
+    add "heck.train"        i name      out
+  )
+
+// A packet to decode. The port makes it, and the comparison of encode covers that.
+// Some have a changed byte, zeros around them or no bytes at all.
+let packet : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | data d -> (
+    let whole := ports.encoded data;
+    match dice.below 8 d with
+      | 0            -> "00${whole}"
+      | 1            -> "${whole}00"
+      | 2            -> "0000${whole}000341"
+      | 3            -> dice.octets (dice.below 4 d) 2 d
+      | n when n < 6 -> damaged (string.view whole) d
+      | _            -> "${whole}"
+  )
+
+let damaged : str -> mut dice -> string / alloc, fail oom, state :=
+  | whole d -> (
+    let at       := dice.below (str.len whole >> 1) d * 2;
+    let new_byte := dice.octets 1 2 d;
+    match (str.slice 0 at whole, str.slice (at + 2) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${new_byte}${after}"
+      | _                     -> "${whole}"
+  )
+
+let {pub} add_benches :
+  str -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | "murmur3" d out -> (
+    add "murmur3.hash32"  64   (dice.octets 64   256 d) out;
+    add "murmur3.hash32"  4096 (dice.octets 4096 256 d) out;
+    add "murmur3.hash128" 64   (dice.octets 64   256 d) out;
+    add "murmur3.hash128" 4096 (dice.octets 4096 256 d) out
+  )
+  | "cobs" d out    -> (
+    let sparse := dice.octets 4096 256 d;
+    let dense  := dice.octets 4096 4   d;
+    add "cobs.encode/sparse" 4096 "${sparse}" out;
+    add "cobs.decode/sparse" 4096 (ports.encoded (string.view sparse)) out;
+    add "cobs.encode/dense" 4096 "${dense}" out;
+    add "cobs.decode/dense" 4096 (ports.encoded (string.view dense)) out
+  )
+  | "bs58" d out    -> (
+    add "bs58.encode" 32  (dice.octets 32  256 d) out;
+    add "bs58.encode" 256 (dice.octets 256 256 d) out;
+    add "bs58.decode" 44  (dice.exactly (sample_digits 0) 44  d) out;
+    add "bs58.decode" 350 (dice.exactly (sample_digits 0) 350 d) out
+  )
+  | "strsim" d out  -> (
+    pairs "ascii"   "abcdefgh"   16  d out;
+    pairs "ascii"   "abcdefgh"   128 d out;
+    pairs "unicode" "あいう漢字" 128 d out
+  )
+  | "heck" _ out    -> (
+    add "heck.snake/ascii"       28 "XMLHttpRequestFactoryBuilder"     out;
+    add "heck.upper_camel/ascii" 32 "xml_http_request_factory_builder" out;
+    add "heck.title/ascii"       31 "xml-http request_factoryBuilder"  out;
+    add "heck.snake/unicode" 22 "ÉcoleПриветМирStraßeΣΑΣ" out
+  )
+  | _ _ _ -> ()
+
+let pairs :
+  str -> str -> u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state :=
+  | kind letters size d out -> (
+    let a    := dice.exactly letters size d;
+    let b    := dice.exactly letters size d;
+    let pair := "${a}\n${b}";
+    let near := "strsim.levenshtein/${kind}";
+    let like := "strsim.jaro_winkler/${kind}";
+    add (string.view near) size "${pair}" out;
+    add (string.view like) size pair out
+  )
+
+let add : str -> u32 -> string -> mut (vec case) -> () / alloc, fail oom, state :=
+  | label n input out -> (
+    let op := match text.cut "/" label with
+      | some (op, _) -> op
+      | none         -> label;
+    let one := case (name := "${label}/${n}", op := "${op}", input := input);
+    match vec.push one out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )

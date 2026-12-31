@@ -1,0 +1,197 @@
+// Base58 with the alphabet of Bitcoin, a port of the crate bs58 0.5.1.
+let env.core.(
+  arith.(div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The offset of the first byte that is no digit.
+let {pub} stray := new u32
+
+let {pub} encode : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let zeros := leading (slice.len data) 0 0 data;
+    let limbs := mut (vec.empty ());
+    pack_bytes (slice.len data) zeros data limbs;
+    let out := mut (vec.empty ());
+    repeat zeros 49 out;
+    spell (vec.len limbs) true limbs out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+// Five digits of base 58 stand in one limb, the lowest limb first. Four bytes go
+// in at a time, so no product passes 2^62.
+let pack_bytes :
+  u32 -> u32 -> bytes -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | left at data limbs when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let word := (
+      u32 data[at] << 24
+    ) | (u32 data[at + 1] << 16) | (u32 data[at + 2] << 8) | u32 data[at + 3];
+    grow (vec.len limbs) 0 4294967296 656356768 (u64 word) limbs;
+    pack_bytes (left - 1) (at + 4) data limbs
+  )
+  | left at data limbs when 0 < left ∧ at < slice.len data -> (
+    grow (vec.len limbs) 0 256 656356768 (u64 data[at]) limbs;
+    pack_bytes (left - 1) (at + 1) data limbs
+  )
+  | _ _ _ _ -> ()
+
+// limbs := limbs * scale + carry, with limbs below base. The carry stays below
+// 2^32 + 1, so one more limb always takes it.
+let grow :
+  u32 -> u32 -> u64 -> u64 -> u64 -> mut {r} (vec u64) ->
+    () / alloc, fail oom, state r :=
+  | left at scale base carry limbs when 0 < left ∧ 0 < base ∧ at < vec.len limbs -> (
+    let sum := limbs[at] * scale + carry;
+    limbs[at] := mod sum base;
+    grow (left - 1) (at + 1) scale base (div sum base) limbs
+  )
+  | _ _ _ _ 0 _ -> ()
+  | _ _ _ base carry limbs when 0 < base -> (
+    push_limb (mod carry base) limbs;
+    match div carry base with
+      | 0    -> ()
+      | more -> push_limb more limbs
+  )
+  | _ _ _ _ _ _ -> ()
+
+let push_limb : u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | x limbs -> match vec.push x limbs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Write the limbs, the highest first and without zeros in front.
+let spell :
+  u32 -> bool -> ref (vec u64) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left leads limbs out when 0 < left ∧ left ≤ vec.len limbs -> (
+    let x       := u32 (limbs[left - 1] & 0xffffffff);
+    let started := spell_five 5 11316496 leads x out;
+    spell (left - 1) started limbs out
+  )
+  | _ _ _ _ -> ()
+
+let spell_five :
+  u32 -> u32 -> bool -> u32 -> mut {r} (vec u8) -> bool / alloc, fail oom, state r :=
+  | 0 _ leads _ _ -> leads
+  | left unit leads x out when 0 < unit -> (
+    let digit := div x unit;
+    let rest  := x - digit * unit;
+    match (leads, digit) with
+      | (true, 0) -> spell_five (left - 1) (div unit 58) true rest out
+      | _ -> (
+        push digits[mod digit 58] out;
+        spell_five (left - 1) (div unit 58) false rest out
+      )
+  )
+  | _ _ leads _ _ -> leads
+
+let {pub} decode : str -> vec u8 / alloc, fail oom, fail stray :=
+  | text -> (
+    let data  := str.bytes text;
+    let ones  := leading (slice.len data) 0 49 data;
+    let limbs := mut (vec.empty ());
+    pack_digits (slice.len data) ones data limbs;
+    let out := mut (vec.empty ());
+    repeat ones 0 out;
+    unpack (vec.len limbs) true limbs out;
+    out
+  )
+
+let pack_digits :
+  u32 -> u32 -> bytes -> mut {r} (vec u64) ->
+    () / alloc, fail oom, fail stray, state r :=
+  | left at data limbs when 0 < left ∧ 5 ≤ slice.len data ∧ at ≤ slice.len data - 5 -> (
+    let a    := worth at data;
+    let b    := worth (at + 1) data;
+    let c    := worth (at + 2) data;
+    let d    := worth (at + 3) data;
+    let e    := worth (at + 4) data;
+    let word := (((a * 58 + b) * 58 + c) * 58 + d) * 58 + e;
+    grow (vec.len limbs) 0 656356768 4294967296 word limbs;
+    pack_digits (left - 1) (at + 5) data limbs
+  )
+  | left at data limbs when 0 < left ∧ at < slice.len data -> (
+    grow (vec.len limbs) 0 58 4294967296 (worth at data) limbs;
+    pack_digits (left - 1) (at + 1) data limbs
+  )
+  | _ _ _ _ -> ()
+
+let worth : u32 -> bytes -> u64 / fail stray :=
+  | at data when at < slice.len data -> (
+    match values[u32 data[at]] with
+      | 255 -> fail (stray at)
+      | v   -> u64 v
+  )
+  | at _ -> fail (stray at)
+
+let unpack :
+  u32 -> bool -> ref (vec u64) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left leads limbs out when 0 < left ∧ left ≤ vec.len limbs -> (
+    let x := u32 (limbs[left - 1] & 0xffffffff);
+    let a := octet leads (x >> 24) out;
+    let b := octet a ((x >> 16) & 255) out;
+    let c := octet b ((x >> 8)  & 255) out;
+    let d := octet c (x & 255) out;
+    unpack (left - 1) d limbs out
+  )
+  | _ _ _ _ -> ()
+
+let octet : bool -> u32 -> mut {r} (vec u8) -> bool / alloc, fail oom, state r :=
+  | true 0 _ -> true
+  | _ x out  -> (
+    push (u8 (x & 255)) out;
+    false
+  )
+
+// How many bytes at the start are this one.
+let leading : u32 -> u32 -> u8 -> bytes -> u32 :=
+  | left at byte data when 0 < left ∧ at < slice.len data ∧ (data[at] = byte) ->
+    leading (left - 1) (at + 1) byte data
+  | _ at _ _ -> at
+
+let repeat : u32 -> u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left byte out -> (
+    push byte out;
+    repeat (left - 1) byte out
+  )
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | byte out -> match vec.push byte out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The alphabet: no 0, O, I and l, which look like others.
+let digits : array u8 58 := [
+  49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 76, 77,
+  78, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104,
+  105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122,
+]
+
+// What a byte is worth as a digit, and 255 if it is none.
+let values : array u8 256 := [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3,
+  4, 5, 6, 7, 8, 255, 255, 255, 255, 255, 255, 255, 9, 10, 11, 12, 13, 14, 15, 16, 255,
+  17, 18, 19, 20, 21, 255, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 255, 255, 255,
+  255, 255, 255, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 255, 44, 45, 46, 47, 48,
+  49, 50, 51, 52, 53, 54, 55, 56, 57, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255,
+]

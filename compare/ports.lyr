@@ -1,0 +1,193 @@
+// The operations of all ports. Each one reads its input before the clock starts.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), num.f64, num.u64, text, vec)
+let env.deps.(
+  bs58, cobs, heck, murmur3, oracle, strsim,
+  oracle.(broken, reading, timed, value),
+)
+
+let {pub} run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | op runs input -> match text.cut_ascii 46 op with
+    | some ("murmur3", name)     -> on_bytes murmur  name runs input
+    | some ("cobs",    name)     -> on_bytes stuffed name runs input
+    | some ("bs58",    "decode") -> unspelled runs input
+    | some ("bs58",    name)     -> on_bytes digits name runs input
+    | some ("strsim",  name)     -> (
+      match text.cut_ascii 10 input with
+        | some (a, b) -> similar name runs a b
+        | none        -> wrong runs "expected two lines"
+    )
+    | some ("heck", name) -> cased name runs input
+    | _                   -> wrong runs "unknown operation ${op}"
+
+let wrong : u32 -> string -> reading :=
+  | runs why -> reading (seen := broken why, elapsed := 0, runs := runs)
+
+// Time a function that makes a text. The first call gives the answer to compare.
+let texts :
+  u32 -> (u32 -> string / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let first := body 0;
+    let mark  := oracle.mark (string.view first);
+    timed runs (value first) mark (
+      | (n : u32) -> (
+        let made := body n;
+        oracle.mark (string.view made)
+      )
+    )
+  )
+
+let on_bytes :
+  (str -> u32 -> ref (vec u8) -> reading / e) -> str -> u32 -> str ->
+    reading / alloc, fail oom, state, e :=
+  | act name runs input -> (
+    let plain := with attempt hex.problem
+      octets input;
+    match plain with
+      | ok data -> act name runs data
+      | err why -> wrong runs (hex.message why)
+  )
+
+let octets : str -> vec u8 / alloc, state, fail hex.problem :=
+  | input -> (
+    let data := mut (vec.empty ());
+    hex.into data input;
+    data
+  )
+
+let murmur : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "hash32" runs data  -> (
+    let h := murmur3.hash32 0 (vec.view data);
+    timed runs (value "${h}") (u64 h) (
+      | (_ : u32) -> u64 (murmur3.hash32 0 (vec.view data))
+    )
+  )
+  | "hash128" runs data -> (
+    let (x, y) := murmur3.hash128 0 (vec.view data);
+    timed runs (value "${x} ${y}") (x ^ y) (
+      | (_ : u32) -> (
+        let (x, y) := murmur3.hash128 0 (vec.view data);
+        x ^ y
+      )
+    )
+  )
+  | name runs _ -> wrong runs "unknown operation murmur3.${name}"
+
+// The bytes that a packet becomes, and none of a malformed one.
+let packed :
+  str -> ref (vec u8) ->
+    result (vec u8) cobs.malformed / alloc, fail oom, state, diverge :=
+  | "encode" data -> (
+    let out := mut (vec.empty ());
+    cobs.encode_into out (vec.view data);
+    ok out
+  )
+  | _ data -> (
+    let out  := mut (vec.empty ());
+    let done := with attempt cobs.malformed
+      cobs.decode_into out (vec.view data);
+    match done with
+      | ok _    -> ok out
+      | err why -> err why
+  )
+
+let stuffed :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> match packed name data with
+    | err _    ->
+      timed runs (value "malformed") 1 (| (_ : u32) -> weight (packed name data))
+    | ok first ->
+      timed runs (
+        value (hex.encode lower (vec.view first))
+      ) (oracle.mark_bytes (vec.view first)) (| (_ : u32) -> weight (packed name data))
+
+let weight : result (vec u8) cobs.malformed -> u64 :=
+  | ok out -> oracle.mark_bytes (vec.view out)
+  | err _  -> 1
+
+let digits : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "encode" runs data -> texts runs (| (_ : u32) -> bs58.encode (vec.view data))
+  | name runs _        -> wrong runs "unknown operation bs58.${name}"
+
+let similar : str -> u32 -> str -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "hamming" runs a b     -> (
+    let seen := match strsim.hamming a b with
+      | some n -> "${n}"
+      | none   -> "none";
+    timed runs (value seen) (distance (strsim.hamming a b)) (
+      | (_ : u32) -> distance (strsim.hamming a b)
+    )
+  )
+  | "levenshtein" runs a b -> (
+    let n := strsim.levenshtein a b;
+    timed runs (value "${n}") (u64 n) (| (_ : u32) -> u64 (strsim.levenshtein a b))
+  )
+  | "normalized_levenshtein" runs a b ->
+    reals runs (| (_ : u32) -> strsim.normalized_levenshtein a b)
+  | "jaro" runs a b         -> reals runs (| (_ : u32) -> strsim.jaro a b)
+  | "jaro_winkler" runs a b -> reals runs (| (_ : u32) -> strsim.jaro_winkler a b)
+  | name runs _ _           -> wrong runs "unknown operation strsim.${name}"
+
+let distance : option u32 -> u64 :=
+  | some n -> u64 n
+  | none   -> 4294967296
+
+// Compare all bits of a number and not its digits.
+let reals : u32 -> (u32 -> f64 / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let bits  := u64.of_bytes_le (f64.bytes_le (body 0));
+    let row   := u64.bytes_be bits;
+    let shown := hex.encode lower row[0..8];
+    timed runs (value shown) bits (
+      | (n : u32) -> u64.of_bytes_le (f64.bytes_le (body n))
+    )
+  )
+
+let cased : str -> u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "snake" runs input        -> texts runs (| (_ : u32) -> heck.snake        input)
+  | "shouty_snake" runs input -> texts runs (| (_ : u32) -> heck.shouty_snake input)
+  | "kebab" runs input        -> texts runs (| (_ : u32) -> heck.kebab        input)
+  | "shouty_kebab" runs input -> texts runs (| (_ : u32) -> heck.shouty_kebab input)
+  | "lower_camel" runs input  -> texts runs (| (_ : u32) -> heck.lower_camel  input)
+  | "upper_camel" runs input  -> texts runs (| (_ : u32) -> heck.upper_camel  input)
+  | "title" runs input        -> texts runs (| (_ : u32) -> heck.title        input)
+  | "train" runs input        -> texts runs (| (_ : u32) -> heck.train        input)
+  | name runs _               -> wrong runs "unknown operation heck.${name}"
+
+let unspelled : u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | runs input -> (
+    let first := base58 input;
+    let seen  := match first with
+      | ok out -> hex.encode lower (vec.view out)
+      | err _  -> "malformed";
+    timed runs (value seen) (heft (base58 input)) (| (_ : u32) -> heft (base58 input))
+  )
+
+let base58 : str -> result (vec u8) bs58.stray / alloc, fail oom :=
+  | input -> with attempt bs58.stray
+    bs58.decode input
+
+let heft : result (vec u8) bs58.stray -> u64 :=
+  | ok out -> oracle.mark_bytes (vec.view out)
+  | err _  -> 1
+
+// The digits of a packet for the bytes that some digits stand for.
+let {pub} encoded : str -> string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let plain := with attempt hex.problem
+      octets input;
+    match plain with
+      | err _   -> ""
+      | ok data -> match packed "encode" data with
+        | ok out -> hex.encode lower (vec.view out)
+        | err _  -> ""
+  )

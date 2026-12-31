@@ -1,0 +1,161 @@
+// Compares two implementations on the same cases, and their speed once they agree.
+// A port of the core of the crate roracle, see README.md.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(cmp.(equal, greater, less, ordering), host, text, vec)
+
+// What an implementation gave for a case. Only a value can match.
+let {pub} observation := (
+  | value  string
+  | unsure string
+  | unfit  string
+  | broken string
+)
+
+// One input of one operation.
+let {pub} case := (
+  name  : string,
+  op    : string,
+  input : string,
+)
+
+// An answer and the nanoseconds that so many runs took.
+let {pub} reading := (
+  seen    : observation,
+  elapsed : u64,
+  runs    : u32,
+)
+
+let {pub} status := (
+  | matched
+  | invalid
+  | unknown
+  | mismatch
+  | error
+)
+
+// The statuses from the mildest to the gravest, as roracle orders them.
+let {pub} gravity : ref status -> u32 :=
+  | matched  -> 0
+  | invalid  -> 1
+  | unknown  -> 2
+  | mismatch -> 3
+  | error    -> 4
+
+let {pub} status_name : ref status -> str :=
+  | matched  -> "matched"
+  | invalid  -> "invalid"
+  | unknown  -> "unknown"
+  | mismatch -> "mismatch"
+  | error    -> "error"
+
+// Two sides that both failed do not match, also with the same reason.
+let {pub} judge : ref observation -> ref observation -> status :=
+  | wanted found -> match (wanted, found) with
+    | (broken _, _) -> error
+    | (_, broken _) -> error
+    | (unfit _, _)  -> invalid
+    | (_, unfit _)  -> invalid
+    | (unsure _, _) -> unknown
+    | (_, unsure _) -> unknown
+    | (value a, value b) -> match text.equal (string.view a) (string.view b) with
+      | true  -> matched
+      | false -> mismatch
+
+let {pub} shown : ref observation -> string / alloc, fail oom :=
+  | value x    -> "${x}"
+  | unsure why -> "unknown: ${why}"
+  | unfit why  -> "invalid: ${why}"
+  | broken why -> "error: ${why}"
+
+// Time so many runs of a body. seen is the answer that gets compared, and mark is
+// what the body gives for it. A run that gives another mark breaks the reading.
+let {pub} timed :
+  u32 -> observation -> u64 -> (u32 -> u64 / e) -> reading / clock, diverge, e :=
+  | runs seen mark body -> (
+    let start := host.now ();
+    let sum   := repeated 0 runs 0 body;
+    let end   := host.now ();
+    match decide_bool (sum = mark * u64 runs) with
+      | true  -> reading (seen := seen, elapsed := end - start, runs := runs)
+      | false ->
+        reading (
+          seen    := broken "a timed run gave another answer",
+          elapsed := 0,
+          runs    := runs
+        )
+  )
+
+let repeated : u32 -> u32 -> u64 -> (u32 -> u64 / e) -> u64 / diverge, e :=
+  | n runs sum body when n < runs -> repeated (n + 1) runs (sum + body n) body
+  | _ _ sum _ -> sum
+
+// The mark of a text for timed: its length and its last byte, which only all of the
+// work gives.
+let {pub} mark : str -> u64 :=
+  | x -> mark_bytes (str.bytes x)
+
+let {pub} mark_bytes : bytes -> u64 :=
+  | data when 0 < slice.len data ->
+    u64 (slice.len data) * 256 + u64 data[slice.len data - 1]
+  | _                            -> 0
+
+let by_size : ref u64 -> ref u64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+// The middle one of the times of a run in picoseconds, and none without any.
+let {pub} median : mut (vec u64) -> option u64 / state, diverge :=
+  | xs -> (
+    vec.sort_unstable by_size xs;
+    let half := vec.len xs >> 1;
+    match vec.len xs with
+      | 0 -> none
+      | n when (mod n 2 = 1) ∧ half < vec.len xs -> some xs[half]
+      | _ when 0 < half ∧ half < vec.len xs -> (
+        let low := xs[half - 1];
+        let gap := xs[half] - low;
+        some (low + (gap >> 1))
+      )
+      | _                                   -> none
+  )
+
+// Picoseconds of one run. A clock that did not move tells nothing.
+let {pub} per_run : ref reading -> option u64 :=
+  | r when 0 < r.elapsed ∧ 0 < r.runs -> some (div (r.elapsed * 1000) (u64 r.runs))
+  | _                                 -> none
+
+// The runs for the next round, so that it takes about as long as wanted. A round that
+// is long enough keeps its number.
+let {pub} next_runs : u64 -> u32 -> ref reading -> u32 :=
+  | wanted most r when r.elapsed < wanted -> (
+    let guess := match r.elapsed with
+      | 0 -> u64 r.runs * 100
+      | time when 0 < time -> ((div (wanted * u64 r.runs) time * 5) >> 2) + 1
+      | _                  -> u64 r.runs;
+    let step := match u64 r.runs * 100 < guess with
+      | true  -> u64 r.runs * 100
+      | false -> guess;
+    match u64 most < step with
+      | true  -> most
+      | false -> u32 (step & 0xffffffff)
+  )
+  | _ _ r -> r.runs
+
+// A copy of an observation.
+let {pub} again : ref observation -> observation / alloc, fail oom :=
+  | value x    -> value "${x}"
+  | unsure why -> unsure "${why}"
+  | unfit why  -> unfit "${why}"
+  | broken why -> broken "${why}"

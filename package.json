@@ -1,0 +1,1 @@
+{"name":"xlibs","private":true,"devDependencies":{"@secretlint/secretlint-rule-preset-recommend":"13.1.0","secretlint":"15.5.0"}}

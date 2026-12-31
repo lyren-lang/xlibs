@@ -1,0 +1,9 @@
+let env.std.build.(lib, package)
+
+let core := lib (name := "oracle")
+
+let wire := lib (name := "wire", deps := [core])
+
+let dice := lib (name := "dice")
+
+let {pub} oracle := package (targets := [core, wire, dice, lib (name := "session", deps := [core])],)

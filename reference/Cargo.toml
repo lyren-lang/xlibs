@@ -1,0 +1,16 @@
+[package]
+name = "xlibs-reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bs58 = "=0.5.1"
+cobs = { version = "=0.5.1", default-features = false, features = ["alloc"] }
+heck = "=0.5.0"
+murmur3 = "=0.6.1"
+strsim = "=0.11.1"
+
+[profile.release]
+codegen-units = 1
+lto = true

@@ -1,0 +1,209 @@
+// Distances and similarities of two texts, a port of the crate strsim 0.11.1.
+// Every function counts Unicode scalars.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(num.f64, num.u32, text.utf8, vec)
+
+// How many places differ, or none for texts of different lengths.
+let {pub} hamming : str -> str -> option u32 / alloc, fail oom :=
+  | a b -> (
+    let xs := scalars a;
+    let ys := scalars b;
+    match decide_bool (vec.len xs = vec.len ys) with
+      | true  -> some (differing (vec.len xs) 0 0 (vec.view xs) (vec.view ys))
+      | false -> none
+  )
+
+let differing : u32 -> u32 -> u32 -> slice u32 -> slice u32 -> u32 :=
+  | left at n xs ys when 0 < left ∧ at < slice.len xs ∧ at < slice.len ys -> (
+    match decide_bool (xs[at] = ys[at]) with
+      | true  -> differing (left - 1) (at + 1) n xs ys
+      | false -> differing (left - 1) (at + 1) (n + 1) xs ys
+  )
+  | _ _ n _ _ -> n
+
+// The fewest insertions, deletions and substitutions that turn a into b.
+let {pub} levenshtein : str -> str -> u32 / alloc, fail oom :=
+  | a b -> (
+    let xs := scalars a;
+    let ys := scalars b;
+    distance (vec.view xs) (vec.view ys)
+  )
+
+// 1 for equal texts and 0 where every scalar has to change.
+let {pub} normalized_levenshtein : str -> str -> f64 / alloc, fail oom :=
+  | a b -> (
+    let xs := scalars a;
+    let ys := scalars b;
+    match u32.greatest (vec.len xs) (vec.len ys) with
+      | 0       -> 1.0
+      | longest -> 1.0 - real (distance (vec.view xs) (vec.view ys)) / real longest
+  )
+
+// One row of the table is enough. row[j] is the distance to the first j + 1
+// scalars of ys, and the column for none of them is passed along.
+let distance : slice u32 -> slice u32 -> u32 / alloc, fail oom :=
+  | xs ys -> (
+    let row := mut (vec.empty ());
+    count_up (slice.len ys) 1 row;
+    each_row (slice.len xs) 0 (slice.len ys) xs ys row
+  )
+
+let each_row :
+  u32 -> u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec u32) -> u32 / state r :=
+  | left at _ xs ys row when 0 < left ∧ at < slice.len xs ->
+    each_row (left - 1) (at + 1) (
+      along (slice.len ys) 0 xs[at] at (at + 1) ys row
+    ) xs ys row
+  | _ _ last _ _ _ -> last
+
+let along :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> u32 / state r :=
+  | left j x corner before ys row
+    when 0 < left ∧ j < slice.len ys ∧ j < vec.len row -> (
+      let up   := row[j];
+      let kept := match decide_bool (ys[j] = x) with
+        | true  -> corner
+        | false -> corner + 1;
+      let best := u32.least kept (u32.least up before + 1);
+      row[j] := best;
+      along (left - 1) (j + 1) x up best ys row
+    )
+  | _ _ _ _ before _ _ -> before
+
+let count_up : u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left n row -> (
+    push n row;
+    count_up (left - 1) (n + 1) row
+  )
+
+// Jaro similarity. Scalars match within half the longer length, and matches in
+// another order count for less.
+let {pub} jaro : str -> str -> f64 / alloc, fail oom :=
+  | a b -> (
+    let xs := scalars a;
+    let ys := scalars b;
+    likeness (vec.view xs) (vec.view ys)
+  )
+
+// Jaro similarity with a bonus for up to four equal scalars at the start.
+let {pub} jaro_winkler : str -> str -> f64 / alloc, fail oom :=
+  | a b -> (
+    let xs   := scalars a;
+    let ys   := scalars b;
+    let base := likeness (vec.view xs) (vec.view ys);
+    match 0.7 < base with
+      | false -> base
+      | true  ->
+        base + 0.1 * real (shared 4 0 (vec.view xs) (vec.view ys)) * (1.0 - base)
+  )
+
+let shared : u32 -> u32 -> slice u32 -> slice u32 -> u32 :=
+  | left at xs ys
+    when 0 < left ∧ at < slice.len xs ∧ at < slice.len ys ∧ (xs[at] = ys[at]) ->
+      shared (left - 1) (at + 1) xs ys
+  | _ at _ _ -> at
+
+let likeness : slice u32 -> slice u32 -> f64 / alloc, fail oom :=
+  | xs ys when (slice.len xs = 0) ∧ (slice.len ys = 0) -> 1.0
+  | xs ys when (slice.len xs = 0) ∨ (slice.len ys = 0) -> 0.0
+  | xs ys -> (
+    let half    := u32.greatest (u32.greatest (slice.len xs) (slice.len ys) >> 1) 1 - 1;
+    let rest    := mut (vec.empty ());
+    let matched := mut (vec.empty ());
+    copy (slice.len ys) 0 ys rest;
+    each_match (slice.len xs) 0 half xs rest matched;
+    match vec.len matched with
+      | 0 -> 0.0
+      | n -> (
+        let moved := reordered (slice.len ys) 0 0 0 ys rest matched;
+        let m     := real n;
+        (
+          m / real (slice.len xs)
+            + m / real (slice.len ys)
+            + (m - real (moved >> 1)) / m
+        ) / 3.0
+      )
+  )
+
+// No scalar has this number, so it marks the ones that are taken.
+let taken : u32 := 0xffffffff
+
+let each_match :
+  u32 -> u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> mut {s} (vec u32) ->
+    () / alloc, fail oom, state r, state s :=
+  | left at half xs rest matched when 0 < left ∧ at < slice.len xs -> (
+    let x    := xs[at];
+    let from := at - u32.least at half;
+    match take (half * 2 + 1) from (at + half + 1) x rest with
+      | true  -> push x matched
+      | false -> ();
+    each_match (left - 1) (at + 1) half xs rest matched
+  )
+  | _ _ _ _ _ _ -> ()
+
+let take : u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> bool / state r :=
+  | left j end x rest when 0 < left ∧ j < end ∧ j < vec.len rest -> (
+    match decide_bool (rest[j] = x) with
+      | true  -> (
+        rest[j] := taken;
+        true
+      )
+      | false -> take (left - 1) (j + 1) end x rest
+  )
+  | _ _ _ _ _ -> false
+
+let reordered :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> ref (vec u32) -> ref (vec u32) -> u32 :=
+  | left j k moved ys rest matched
+    when 0 < left ∧ j < slice.len ys ∧ j < vec.len rest ∧ k < vec.len matched -> (
+      match (decide_bool (rest[j] = taken), decide_bool (ys[j] = matched[k])) with
+        | (false, _)    -> reordered (left - 1) (j + 1) k moved ys rest matched
+        | (true, true)  -> reordered (left - 1) (j + 1) (k + 1) moved ys rest matched
+        | (true, false) ->
+          reordered (left - 1) (j + 1) (k + 1) (moved + 1) ys rest matched
+    )
+  | _ _ _ moved _ _ _ -> moved
+
+let scalars : str -> vec u32 / alloc, fail oom :=
+  | text -> (
+    let out : vec u32 := mut (vec.empty ());
+    let _ := vec.reserve (str.len text) out;
+    decode (str.len text) text out;
+    out
+  )
+
+let decode : u32 -> str -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left text out -> match utf8.next text with
+    | none -> ()
+    | some (code, rest) -> (
+      push code out;
+      decode (left - 1) rest out
+    )
+
+let copy :
+  u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | left at xs out when 0 < left ∧ at < slice.len xs -> (
+    push xs[at] out;
+    copy (left - 1) (at + 1) xs out
+  )
+  | _ _ _ _ -> ()
+
+let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let real : u32 -> f64 :=
+  | n -> f64.of_u64 (u64 n)

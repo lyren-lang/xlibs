@@ -1,0 +1,74 @@
+// Draws for the inputs of cases. The same seed gives the same inputs on each machine.
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(bool),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.hex, hash, text.builder, text.utf8, text.builder.(builder))
+
+let {pub} dice := (at : u64,)
+
+let {pub} seeded : u64 -> dice :=
+  | seed -> dice (at := hash.mix seed,)
+
+// A number below n, and 0 for none. The small bias does not matter for a test.
+let {pub} below : u32 -> mut {r} dice -> u32 / state r :=
+  | n d -> (
+    d.at := d.at + 0x9e3779b97f4a7c15;
+    let drawn := u32 (hash.mix d.at >> 32);
+    match n with
+      | 0            -> 0
+      | n when 0 < n -> mod drawn n
+      | _            -> 0
+  )
+
+// A text of at most so many characters out of an alphabet.
+let {pub} text : str -> u32 -> mut {r} dice -> string / alloc, fail oom, state r :=
+  | alphabet most d -> exactly alphabet (below (most + 1) d) d
+
+let {pub} exactly : str -> u32 -> mut {r} dice -> string / alloc, fail oom, state r :=
+  | alphabet size d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    letters size (utf8.count alphabet) alphabet out d;
+    builder.text out
+  )
+
+let letters :
+  u32 -> u32 -> str -> mut {s} builder -> mut {r} dice ->
+    () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ -> ()
+  | left many alphabet out d -> (
+    let (_, from) := utf8.cut (below many d) alphabet;
+    let (one, _) := utf8.cut 1 from;
+    builder.add one out;
+    letters (left - 1) many alphabet out d
+  )
+
+// The digits of so many bytes in base 16. One in zeros of them is a zero byte.
+let {pub} octets : u32 -> u32 -> mut {r} dice -> string / alloc, fail oom, state r :=
+  | size zeros d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    pairs size zeros out d;
+    builder.text out
+  )
+
+let pairs :
+  u32 -> u32 -> mut {s} builder -> mut {r} dice ->
+    () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ -> ()
+  | left zeros out d -> (
+    let byte := match below zeros d with
+      | 0 -> 0
+      | _ -> u8 (below 256 d & 255);
+    builder.add (hex.digit hex.lower (byte >> 4)) out;
+    builder.add (hex.digit hex.lower byte) out;
+    pairs (left - 1) zeros out d
+  )

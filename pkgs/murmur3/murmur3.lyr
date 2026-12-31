@@ -1,0 +1,89 @@
+// MurmurHash3, a port of the crate murmur3 0.6.1.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.(num.u32, num.u64)
+
+let {pub} hash32 : u32 -> bytes -> u32 :=
+  | seed data -> finish32 (blocks32 (slice.len data) 0 seed data ^ slice.len data)
+
+// left only shrinks to show that the loop ends.
+let blocks32 : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at h data when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let word := u32 data[
+      at
+    ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+    let mixed := u32.rotate_left 13 (h ^ scramble32 word) * 5 + 0xe6546b64;
+    blocks32 (left - 1) (at + 4) mixed data
+  )
+  | _ at h data -> h ^ scramble32 (u32 (tail 8 at 0 0 data & 0xffffffff))
+
+let scramble32 : u32 -> u32 :=
+  | k -> u32.rotate_left 15 (k * 0xcc9e2d51) * 0x1b873593
+
+let finish32 : u32 -> u32 :=
+  | h -> (
+    let a := (h ^ (h >> 16)) * 0x85ebca6b;
+    let b := (a ^ (a >> 13)) * 0xc2b2ae35;
+    b ^ (b >> 16)
+  )
+
+// The bytes from at on as a little-endian number, at most eight of them.
+let tail : u32 -> u32 -> u32 -> u64 -> bytes -> u64 :=
+  | left at shift word data when 0 < left ∧ at < slice.len data ∧ shift < 64 ->
+    tail (left - 1) (at + 1) (shift + 8) (word | (u64 data[at] << shift)) data
+  | _ _ _ word _ -> word
+
+let {pub} hash128 : u32 -> bytes -> (u64, u64) :=
+  | seed data -> blocks128 (slice.len data) 0 (u64 seed) (u64 seed) data
+
+let blocks128 : u32 -> u32 -> u64 -> u64 -> bytes -> (u64, u64) :=
+  | left at x y data when 0 < left ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let x    := (u64.rotate_left 27 (x ^ first (word_at at data)) + y) * 5 + 0x52dce729;
+    let high := second (word_at (at + 8) data);
+    let y    := (u64.rotate_left 31 (y ^ high) + x) * 5 + 0x38495ab5;
+    blocks128 (left - 1) (at + 16) x y data
+  )
+  | _ at x y data -> (
+    let size := u64 (slice.len data);
+    let x    := x ^ first (tail 8 at 0 0 data) ^ size;
+    let y    := y ^ second (rest at data) ^ size;
+    let x    := x + y;
+    let y    := y + x;
+    let x    := finish64 x;
+    let y    := finish64 y;
+    let x    := x + y;
+    (x, y + x)
+  )
+
+let rest : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 ->
+    tail 8 (at + 8) 0 0 data
+  | _ _ -> 0
+
+let word_at : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low := u32 data[
+      at
+    ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+    let high := u32 data[
+      at + 4
+    ] | (u32 data[at + 5] << 8) | (u32 data[at + 6] << 16) | (u32 data[at + 7] << 24);
+    u64 low | (u64 high << 32)
+  )
+  | _ _ -> 0
+
+let first : u64 -> u64 :=
+  | k -> u64.rotate_left 31 (k * 0x87c37b91114253d5) * 0x4cf5ad432745937f
+
+let second : u64 -> u64 :=
+  | k -> u64.rotate_left 33 (k * 0x4cf5ad432745937f) * 0x87c37b91114253d5
+
+let finish64 : u64 -> u64 :=
+  | k -> (
+    let a := (k ^ (k >> 33)) * 0xff51afd7ed558ccd;
+    let b := (a ^ (a >> 33)) * 0xc4ceb9fe1a85ec53;
+    b ^ (b >> 33)
+  )

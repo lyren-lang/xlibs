@@ -1,0 +1,4 @@
+[submodule "vendor/lyren"]
+	path = vendor/lyren
+	url = https://github.com/lyren-lang/lyren
+	shallow = true

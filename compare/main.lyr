@@ -1,0 +1,215 @@
+// compare check|bench [PACKAGE...]: the ports beside the crates that they come from.
+//
+// The status is 0 if all matched, 2 if an answer differed, 3 if nothing could be said
+// and 64 for a wrong command.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  fmt, host,
+  host.(exit, failure, success),
+  io.(println),
+  process, testing.bench, text, text.builder, vec,
+)
+let env.deps.(
+  oracle, oracle.dice, oracle.session, oracle.wire,
+  oracle.(case, matched, mismatch, reading, status),
+  oracle.session.(outcome),
+)
+let env.package.cases
+
+let main : () -> exit / alloc, fail oom, state, diverge, io, async, process, log :=
+  | () -> match host.argument 0 with
+    | some "check" -> packages false
+    | some "bench" -> packages true
+    | _ -> (
+      host.warn "usage: compare check|bench [PACKAGE...]";
+      failure 64
+    )
+
+let packages :
+  bool -> exit / alloc, fail oom, state, diverge, io, async, process, log :=
+  | timed -> (
+    match timed with
+      | true  -> (
+        println "| case | crate | port | speed |";
+        println "| --- | ---: | ---: | ---: |"
+      )
+      | false -> ();
+    match host.argument 1 with
+      | some _ -> named 1 timed 0
+      | none   -> each cases.packages timed 0
+  )
+
+let each :
+  str -> bool -> u32 ->
+    exit / alloc, fail oom, state, diverge, io, async, process, log :=
+  | names timed kept -> match text.cut_ascii 32 names with
+    | some (name, more) -> each more timed (graver kept (package timed name))
+    | none              -> ended (graver kept (package timed names))
+
+let named :
+  u32 -> bool -> u32 ->
+    exit / alloc, fail oom, state, diverge, io, async, process, log :=
+  | i timed kept -> match host.argument i with
+    | some name -> named (i + 1) timed (graver kept (package timed (string.view name)))
+    | none      -> ended kept
+
+let ended : u32 -> exit :=
+  | 0 -> success
+  | 2 -> failure 2
+  | 3 -> failure 3
+  | _ -> failure 64
+
+let graver : u32 -> u32 -> u32 :=
+  | 64 _ -> 64
+  | _ 64 -> 64
+  | 2 _  -> 2
+  | _ 2  -> 2
+  | 3 _  -> 3
+  | _ b  -> b
+
+let package :
+  bool -> str -> u32 / alloc, fail oom, state, diverge, io, async, process, log :=
+  | timed name -> (
+    let d   := mut (dice.seeded 1);
+    let all := mut (vec.empty ());
+    match timed with
+      | true  -> cases.add_benches name d all
+      | false -> cases.add_checks name 400 d all;
+    let result := match timed with
+      | true  -> session.bench session.usual reference port all
+      | false -> session.check reference port all;
+    match result with
+      | err why -> (
+        host.warn "${name}: ${why}";
+        64
+      )
+      | ok rows -> (
+        report timed 0 0 all rows;
+        verdict name timed rows
+      )
+  )
+
+let verdict :
+  str -> bool -> ref (vec outcome) -> u32 / alloc, fail oom, diverge, io, log :=
+  | name timed rows -> (
+    let failed := count_failed 0 0 rows;
+    match (timed, failed) with
+      | (true, 0) -> ()
+      | (_,    0) -> println "${name}: ${vec.len rows} cases matched"
+      | _         -> host.warn "${name}: ${failed} of ${vec.len rows} cases failed";
+    match session.worst rows with
+      | matched        -> 0
+      | oracle.unknown -> 3
+      | _              -> 2
+  )
+
+let count_failed : u32 -> u32 -> ref (vec outcome) -> u32 / diverge :=
+  | i n rows when i < vec.len rows -> (
+    match rows[i].verdict with
+      | matched -> count_failed (i + 1) n rows
+      | _       -> count_failed (i + 1) (n + 1) rows
+  )
+  | _ n _ -> n
+
+// All speeds, or the first five failures. One failure takes the speeds back.
+let report :
+  bool -> u32 -> u32 -> ref (vec case) -> ref (vec outcome) ->
+    () / alloc, fail oom, diverge, io, log :=
+  | timed i failures all rows
+    when i < vec.len all ∧ i < vec.len rows ∧ failures < 5 -> (
+      match rows[i].verdict with
+        | matched -> (
+          match (rows[i].theirs, rows[i].ours) with
+            | (some t, some o) ->
+              println (
+                "| ${all[i].name} | ${bench.shown t} | ${bench.shown o} | ${ratio t o} |"
+              )
+            | _                -> ();
+          report timed (i + 1) failures all rows
+        )
+        | _ -> (
+          host.warn "${oracle.status_name rows[i].verdict} ${all[i].name}";
+          host.warn "  input  ${all[i].input}";
+          host.warn "  wanted ${oracle.shown rows[i].wanted}";
+          host.warn "  found  ${oracle.shown rows[i].found}";
+          report timed (i + 1) (failures + 1) all rows
+        )
+    )
+  | _ _ _ _ _ -> ()
+
+// How fast the port is when the crate is 1, with two digits.
+let ratio : u64 -> u64 -> string / alloc, fail oom :=
+  | theirs ours when 0 < ours -> (
+    let hundredths := div (theirs * 100 + (ours >> 1)) ours;
+    let whole      := div hundredths 100;
+    "${whole}.${fmt.zeros 2 "${hundredths - whole * 100}"}"
+  )
+  | _ _ -> "n/a"
+
+let reference :
+  ref (vec case) -> ref (vec u32) ->
+    result (vec reading) string / alloc, fail oom, state, diverge, async, process :=
+  | all runs -> asked "reference/target/release/xlibs-reference" all runs
+
+let port :
+  ref (vec case) -> ref (vec u32) ->
+    result (vec reading) string / alloc, fail oom, state, diverge, async, process :=
+  | all runs -> asked ".work/release/compare/port" all runs
+
+// One process answers all cases of a round.
+let asked :
+  string -> ref (vec case) -> ref (vec u32) ->
+    result (vec reading) string / alloc, fail oom, state, diverge, async, process :=
+  | program all runs -> (
+    let room  := arena 4294967295;
+    let lines := mut (builder.empty_in room);
+    ask 0 all runs lines;
+    let text  := builder.text lines;
+    let start := host.program program |> host.with_input text;
+    match process.output start with
+      | err cause ->
+        err "${program}: ${host.reason cause}. Build it first, see README.md"
+      | ok ended when ended.status = 0 -> (
+        let out := mut (vec.empty ());
+        match answers 0 runs (string.view ended.text) out with
+          | some why -> err "${program}: ${why}"
+          | none     -> ok out
+      )
+      | ok ended -> err "${program} ended with ${ended.status}"
+  )
+
+let ask :
+  u32 -> ref (vec case) -> ref (vec u32) -> mut builder.builder ->
+    () / alloc, fail oom, state, diverge :=
+  | i all runs lines when i < vec.len all ∧ i < vec.len runs -> (
+    wire.add_request all[i] runs[i] lines;
+    ask (i + 1) all runs lines
+  )
+  | _ _ _ _ -> ()
+
+let answers :
+  u32 -> ref (vec u32) -> str -> mut (vec reading) ->
+    option string / alloc, fail oom, state, diverge :=
+  | i runs left out when i < vec.len runs -> (
+    match text.cut_ascii 10 left with
+      | none -> some "${vec.len runs} requests have ${i} answers"
+      | some (line, more) -> match wire.parse_answer runs[i] line with
+        | err why -> some why
+        | ok one  -> match vec.push one out with
+          | ok _  -> answers (i + 1) runs more out
+          | err _ -> fail (oom ())
+  )
+  | _ _ left _ when str.len left = 0 -> none
+  | _ _ _ _ -> some "more answers than requests"

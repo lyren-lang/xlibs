@@ -1,0 +1,20 @@
+let env.std.build.(full, member, native, profile, workspace)
+let env.core.bool.(true)
+
+let dev     := profile (name := "dev",     backend := native)
+
+let release := profile (name := "release", backend := native, optimize := true)
+
+let {pub} root := workspace (
+  members := [
+    member (name := "oracle",  path := "pkgs/oracle"),
+    member (name := "murmur3", path := "pkgs/murmur3"),
+    member (name := "cobs",    path := "pkgs/cobs"),
+    member (name := "strsim",  path := "pkgs/strsim"),
+    member (name := "bs58",    path := "pkgs/bs58"),
+    member (name := "heck",    path := "pkgs/heck"),
+    member (name := "compare", path := "compare"),
+  ],
+  profiles := [dev, release],
+  dialect  := full,
+)

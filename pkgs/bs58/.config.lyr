@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} bs58 := package (targets := [lib (name := "bs58")],)

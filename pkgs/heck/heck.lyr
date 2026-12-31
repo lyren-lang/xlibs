@@ -1,0 +1,175 @@
+// Case styles of names, a port of the crate heck 0.5.0.
+//
+// A word ends at anything that is no letter and no digit, between a small letter and a
+// capital, as in camel|Case, and before the last capital of a run, as in XML|Http.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder), text.case, text.unicode, text.utf8)
+
+let {pub} snake : str -> string / alloc, fail oom :=
+  | text -> styled "_" small small text
+
+let {pub} shouty_snake : str -> string / alloc, fail oom :=
+  | text -> styled "_" large large text
+
+let {pub} kebab : str -> string / alloc, fail oom :=
+  | text -> styled "-" small small text
+
+let {pub} shouty_kebab : str -> string / alloc, fail oom :=
+  | text -> styled "-" large large text
+
+let {pub} lower_camel : str -> string / alloc, fail oom :=
+  | text -> styled "" small capital text
+
+let {pub} upper_camel : str -> string / alloc, fail oom :=
+  | text -> styled "" capital capital text
+
+let {pub} title : str -> string / alloc, fail oom :=
+  | text -> styled " " capital capital text
+
+let {pub} train : str -> string / alloc, fail oom :=
+  | text -> styled "-" capital capital text
+
+let style := (
+  | small
+  | large
+  | capital
+)
+
+// What a scalar is for the borders of words.
+let kind := (
+  | gap
+  | plain
+  | lower
+  | upper
+)
+
+let kind_of : u32 -> kind :=
+  | c when 97 ≤ c ∧ c ≤ 122 -> lower
+  | c when 65 ≤ c ∧ c ≤ 90  -> upper
+  | c when 48 ≤ c ∧ c ≤ 57  -> plain
+  | c when c < 128          -> gap
+  | c -> match (unicode.lower c, unicode.upper c) with
+    | (true, _) -> lower
+    | (_, true) -> upper
+    | _ -> match (unicode.letter c, unicode.number c) with
+      | (false, false) -> gap
+      | _              -> plain
+
+let styled : str -> style -> style -> str -> string / alloc, fail oom :=
+  | between first others text -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    walk (str.len text) 0 0 plain between first others text out;
+    builder.text out
+  )
+
+// from is where the word starts, at the scalar to look at, and mode the last kind
+// of letter in the word.
+let walk :
+  u32 -> u32 -> u32 -> kind -> str -> style -> style -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | 0 _ _ _ _ _ _ _ _ -> ()
+  | left from at mode between now others text out -> match scalar at text with
+    | none -> ()
+    | some (code, next) -> (
+      let this := kind_of code;
+      let kept := match this with
+        | plain -> mode
+        | other -> other;
+      let ahead := match scalar next text with
+        | none           -> gap
+        | some (code, _) -> kind_of code;
+      match cut this kept mode ahead with
+        | skip   -> walk (left - 1) next next plain between now others text out
+        | inside -> walk (left - 1) from next kept  between now others text out
+        | behind -> (
+          word from next between now text out;
+          walk (left - 1) next next plain between others others text out
+        )
+        | before -> (
+          word from at between now text out;
+          walk (left - 1) at next plain between others others text out
+        )
+    )
+
+let border := (
+  | skip
+  | inside
+  | behind
+  | before
+)
+
+let cut : kind -> kind -> kind -> kind -> border :=
+  | gap _ _ _           -> skip
+  | _ _ _ gap           -> behind
+  | _ lower _ upper     -> behind
+  | upper _ upper lower -> before
+  | _ _ _ _             -> inside
+
+let scalar : u32 -> str -> option (u32, u32) :=
+  | at text -> match str.slice at (str.len text) text with
+    | err _   -> none
+    | ok rest -> match utf8.next rest with
+      | none               -> none
+      | some (code, after) -> some (code, str.len text - str.len after)
+
+let word :
+  u32 -> u32 -> str -> style -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | from end between how text out -> match str.slice from end text with
+    | err _   -> ()
+    | ok part -> (
+      match builder.is_empty out with
+        | true  -> ()
+        | false -> builder.add between out;
+      letters (str.len part) true how part out
+    )
+
+let letters :
+  u32 -> bool -> style -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ _ -> ()
+  | left first how part out -> match utf8.next part with
+    | none -> ()
+    | some (code, rest) -> (
+      let raised := match (how, first) with
+        | (large, _)      -> true
+        | (capital, true) -> true
+        | _               -> false;
+      match raised with
+        | true  -> raise code part rest out
+        | false -> sink code part rest out;
+      letters (left - 1) false how rest out
+    )
+
+let raise : u32 -> str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | code _ _ out when 97 ≤ code ∧ code ≤ 122 -> builder.add_char (code - 32) out
+  | code _ _ out when code < 128             -> builder.add_char code out
+  | _ part rest out -> (
+    let long := case.upper (head part rest);
+    builder.add (string.view long) out
+  )
+
+// Only a capital sigma at the end of the word has a form of its own.
+let sink : u32 -> str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | code _ _ out when 65 ≤ code ∧ code ≤ 90 -> builder.add_char (code + 32) out
+  | code _ _ out when code < 128            -> builder.add_char code out
+  | 931 _ rest out when str.len rest = 0    -> builder.add_char 962  out
+  | _ part rest out -> (
+    let long := case.lower (head part rest);
+    builder.add (string.view long) out
+  )
+
+let head : str -> str -> str :=
+  | part rest -> match str.slice 0 (str.len part - str.len rest) part with
+    | ok one -> one
+    | err _  -> ""
