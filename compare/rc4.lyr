@@ -1,0 +1,103 @@
+// The operations and cases of rc4.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  rc4, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  // A byte for the size of the key, the key and the data.
+  | "applied" runs data -> (
+    let size := match vec.len data with
+      | 0 -> 0
+      | _ -> u32 (harness.key_at 0 (vec.view data) & 255);
+    let rest := harness.behind 1 (vec.view data);
+    let key  := front size rest;
+    let text := harness.behind size rest;
+    harness.maybe_bytes runs (| (_ : u32) -> applied key text)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation rc4.${name}"
+
+let front : u32 -> bytes -> bytes :=
+  | n data when n ≤ slice.len data -> data[0..n]
+  | _ data -> data
+
+let copied : bytes -> vec u8 / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+// In two calls, to see that the stream goes on.
+let applied : bytes -> bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | key data -> (
+    let done := with attempt rc4.bad_key
+      rc4.keyed key;
+    match done with
+      | err _     -> none
+      | ok cipher -> (
+        let c    := mut cipher;
+        let half := match slice.len data < 64 with
+          | true  -> slice.len data >> 1
+          | false -> 0;
+        let one   := mut (copied (front half data));
+        let other := mut (copied (harness.behind half data));
+        rc4.apply c one;
+        rc4.apply c other;
+        match half with
+          | 0 -> some other
+          | _ -> (
+            match vec.append (vec.view other) one with
+              | ok _  -> ()
+              | err _ -> fail (oom ());
+            some one
+          )
+      )
+  )
+
+let one_byte : u32 -> vec u8 / alloc, fail oom, state :=
+  | n -> (
+    let out := mut (vec.empty ());
+    match vec.push (u8 (n & 255)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := dice.below 40 d;
+    let row  := one_byte size;
+    let head := harness.digits_of (vec.view row);
+    let data := dice.octets (size + dice.below 200 d) 256 d;
+    harness.add "rc4.applied" i "${head}${data}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "rc4.applied" 64   "10${dice.octets 80   256 d}" out;
+    harness.add "rc4.applied" 4096 "10${dice.octets 4112 256 d}" out
+  )

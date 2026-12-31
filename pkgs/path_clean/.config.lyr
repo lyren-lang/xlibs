@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} path_clean := package (targets := [lib (name := "path_clean")],)

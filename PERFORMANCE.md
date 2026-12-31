@@ -73,3 +73,6 @@ The README lists every case below 0.8 with its speed. For the ones that are not 
 - `permutation` sorts by insertion in runs of 8 and then merges, and calls the comparison as a function value for each pair. The crate uses the stable sort of the Rust library. `apply` and `composed` are below the goal too, for reasons not known yet.
 - `color_quant` misses the goal only with 16 colours. The cause is not known.
 - `unit_prefix` is far behind in `decimal` and `binary`, which take 1 to 2 ns in the crate, and a little behind in `parse`. The cause is not known. A first step is to look at the machine code of `divided` and at how the answer, a sum of a number and a pair, is returned.
+- `integer_encoding` reads up to eight bytes as one number and has a branch for each size. The crate goes byte by byte, and the processor guesses its loop well for the numbers of the benchmark. Writing meets the goal.
+- `rc4` swaps two bytes of a table and reads a third for each byte of data. The indices need no test in either program. The cause is not known.
+- `tiny_keccak` takes about 220 ns for the permutation and the crate 165 ns, although both keep the state in names. Short inputs also pay for a block and a `vec` that are filled byte by byte.

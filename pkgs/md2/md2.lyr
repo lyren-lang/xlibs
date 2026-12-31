@@ -1,0 +1,133 @@
+// MD2, a port of the crate md2 0.11.0. It is broken and only for old data.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.encoding.hex
+
+// The digest is the first 16 bytes of the state.
+let {pub} md2 : bytes -> array u8 16 / diverge :=
+  | data -> (
+    let state := mut (stack.array u8 48);
+    let sum   := mut (stack.array u8 16);
+    let whole := slice.len data - (slice.len data & 15);
+    all 0 whole data state sum[0..16];
+    let last := mut (stack.array u8 16);
+    ending 0 whole (16 - (slice.len data & 15)) data last[0..16];
+    summed 0 (u32 sum[15]) 0 last[0..16] sum[0..16];
+    mixed 0 last[0..16] state;
+    mixed 0 sum[0..16]  state;
+    [
+      state[0],
+      state[1],
+      state[2],
+      state[3],
+      state[4],
+      state[5],
+      state[6],
+      state[7],
+      state[8],
+      state[9],
+      state[10],
+      state[11],
+      state[12],
+      state[13],
+      state[14],
+      state[15]
+    ]
+  )
+
+let {pub} hex_of : array u8 16 -> string / alloc, fail oom :=
+  | digest -> hex.encode hex.lower digest[0..16]
+
+let all :
+  u32 -> u32 -> bytes -> mut {r} (array u8 48) -> mut {s} (slice u8 16) ->
+    () / state r, state s, diverge :=
+  | at whole data state sum
+    when at < whole ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+      summed 0 (u32 sum[15]) at data sum;
+      mixed at data state;
+      all (at + 16) whole data state sum
+    )
+  | _ _ _ _ _ -> ()
+
+// What is missing in the last block is filled with the number of missing bytes.
+let ending :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8 16) -> () / state r, diverge :=
+  | i at fill data out when i < 16 -> (
+    out[i] := match at < slice.len data with
+      | true  -> u8 (byte at data & 255)
+      | false -> u8 (fill & 255);
+    ending (i + 1) (at + 1) fill data out
+  )
+  | _ _ _ _ _ -> ()
+
+let summed :
+  u32 -> u32 -> u32 -> bytes -> mut {s} (slice u8 16) -> () / state s, diverge :=
+  | i last at data sum when i < 16 ∧ at < slice.len data -> (
+    let n := sum[i] ^ table[data[at] ^ u8 (last & 255)];
+    sum[i] := n;
+    summed (i + 1) (u32 n) (at + 1) data sum
+  )
+  | _ _ _ _ _ -> ()
+
+let mixed : u32 -> bytes -> mut {r} (array u8 48) -> () / state r, diverge :=
+  | at data state when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    entered 0 data[at..at + 16] state;
+    rounds 0 0 state
+  )
+  | _ _ _ -> ()
+
+let entered : u32 -> slice u8 16 -> mut {r} (array u8 48) -> () / state r, diverge :=
+  | i data state when i < 16 -> (
+    state[i + 16] := data[i];
+    state[i + 32] := data[i] ^ state[i];
+    entered (i + 1) data state
+  )
+  | _ _ _ -> ()
+
+let rounds : u32 -> u32 -> mut {r} (array u8 48) -> () / state r, diverge :=
+  | round last state when round < 18 -> (
+    let last := through 0 last state;
+    rounds (round + 1) (last + round) state
+  )
+  | _ _ _ -> ()
+
+let through : u32 -> u32 -> mut {r} (array u8 48) -> u32 / state r, diverge :=
+  | i last state when i < 48 -> (
+    let n := state[i] ^ table[u8 (last & 255)];
+    state[i] := n;
+    through (i + 1) (u32 n) state
+  )
+  | _ last _ -> last
+
+// Digits of pi.
+let table : array u8 256 := [
+  41, 46, 67, 201, 162, 216, 124, 1, 61, 54, 84, 161, 236, 240, 6, 19, 98, 167, 5, 243,
+  192, 199, 115, 140, 152, 147, 43, 217, 188, 76, 130, 202, 30, 155, 87, 60, 253, 212,
+  224, 22, 103, 66, 111, 24, 138, 23, 229, 18, 190, 78, 196, 214, 218, 158, 222, 73,
+  160, 251, 245, 142, 187, 47, 238, 122, 169, 104, 121, 145, 21, 178, 7, 63, 148, 194,
+  16, 137, 11, 34, 95, 33, 128, 127, 93, 154, 90, 144, 50, 39, 53, 62, 204, 231, 191,
+  247, 151, 3, 255, 25, 48, 179, 72, 165, 181, 209, 215, 94, 146, 42, 172, 86, 170, 198,
+  79, 184, 56, 210, 150, 164, 125, 182, 118, 252, 107, 226, 156, 116, 4, 241, 69, 157,
+  112, 89, 100, 113, 135, 32, 134, 91, 207, 101, 230, 45, 168, 2, 27, 96, 37, 173, 174,
+  176, 185, 246, 28, 70, 97, 105, 52, 64, 126, 15, 85, 71, 163, 35, 221, 81, 175, 58,
+  195, 92, 249, 206, 186, 197, 234, 38, 44, 83, 13, 110, 133, 40, 132, 9, 211, 223, 205,
+  244, 65, 129, 77, 82, 106, 220, 55, 200, 108, 193, 171, 250, 36, 225, 123, 8, 12, 189,
+  177, 74, 120, 136, 149, 139, 227, 99, 232, 109, 233, 203, 213, 254, 59, 0, 29, 57,
+  242, 239, 183, 14, 102, 88, 208, 228, 166, 119, 114, 248, 235, 117, 75, 10, 49, 68,
+  80, 180, 143, 237, 31, 26, 219, 153, 141, 51, 159, 17, 131, 20
+]
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

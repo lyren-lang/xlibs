@@ -1,0 +1,7 @@
+let env.std.build.(external, lib, package)
+
+let adler2 := external (package := "adler2", name := "adler2")
+
+let {pub} adler32 := package (
+  targets := [lib (name := "adler32", deps := [adler2])],
+)

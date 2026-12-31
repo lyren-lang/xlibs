@@ -1,0 +1,71 @@
+// The operations and cases of gcd.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, vec)
+let env.deps.(
+  gcd, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let a := harness.key_at 0 (vec.view data);
+    let b := harness.key_at 8 (vec.view data);
+    divided name runs a b
+  )
+
+let divided :
+  str -> u32 -> u64 -> u64 -> reading / clock, alloc, fail oom, state, diverge :=
+  | "gcd" runs a b   -> harness.numbers runs (| (_ : u32) -> gcd.gcd a b)
+  | "gcd32" runs a b -> (
+    let a := u32 (a & 0xffffffff);
+    let b := u32 (b & 0xffffffff);
+    harness.numbers runs (| (_ : u32) -> u64 (gcd.gcd32 a b))
+  )
+  | name runs _ _    -> harness.wrong runs "unknown operation gcd.${name}"
+
+// Two numbers with a factor in common.
+let two : u32 -> u32 -> mut dice -> string / alloc, fail oom, state :=
+  | many same d -> (
+    let f    := u64 (1 + dice.below same d);
+    let a    := f * u64 (dice.below many d);
+    let b    := f * u64 (dice.below many d);
+    let rows := [a, b];
+    let one  := u64.bytes_le rows[0];
+    let two  := u64.bytes_le rows[1];
+    "${harness.digits_of one[0..8]}${harness.digits_of two[0..8]}"
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := match i & 3 with
+      | 0 -> dice.octets 16 256 d
+      | 1 -> two 9 9 d
+      | _ -> two 0x7fffffff 0x7fffffff d;
+    harness.add "gcd.gcd"   i "${data}" out;
+    harness.add "gcd.gcd32" i "${data}" out;
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "gcd.gcd"   1 "d10a3f2c55e19b27f04c8811a93d6e5b" out;
+    harness.add "gcd.gcd32" 1 "d10a3f2c00000000f04c881100000000" out;
+  )

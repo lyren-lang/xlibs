@@ -1,0 +1,94 @@
+// Published answers for ten small ports.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(
+  adler32, crc16, gcd, integer_encoding, md2, md4, murmurhash32, oorandom,
+  oracle.harness, path_clean, shell_escape,
+)
+
+let main :=
+  | () -> with suite
+    // The check values of the catalogue of Greg Cook.
+    with it "crc16"
+      expect (sum_of crc16.arc)         "47933"
+      expect (sum_of crc16.xmodem)      "12739"
+      expect (sum_of crc16.modbus)      "19255"
+      expect (sum_of crc16.ccitt_false) "10673"
+      expect (sum_of crc16.dnp)         "60034"
+    // RFC 1319 and RFC 1320.
+    with it "md2 and md4"
+      expect (md2.hex_of (md2.md2 (str.bytes "")))    "8350e5a3e24c153df2275c9f80692773"
+      expect (md2.hex_of (md2.md2 (str.bytes "abc"))) "da853b0d3f88d99b30283a69e6ded6bb"
+      expect (md4.hex_of (md4.md4 (str.bytes "")))    "31d6cfe0d16ae931b73c59d7e0c089c0"
+      expect (md4.hex_of (md4.md4 (str.bytes "abc"))) "a448017aaf21d8525fc10ae87aa6729d"
+    with it "adler32"
+      expect "${adler32.hash (adler32.of_bytes (str.bytes "Wikipedia"))}" "300286872"
+      expect (moved ()) "true"
+    with it "gcd"
+      expect "${gcd.gcd 48 36}"   "12"
+      expect "${gcd.gcd 0 9}"     "9"
+      expect "${gcd.gcd32 17 13}" "1"
+    with it "integer_encoding"
+      expect (encoded 300)    "ac02"
+      expect (read    "ac02") "300 2"
+      expect (read    "ac")   "none"
+      expect (read "ffffffffffffffffff02") "none"
+    with it "murmurhash32"
+      expect "${murmurhash32.murmurhash3 0 (str.bytes "")}" "0"
+      expect "${murmurhash32.murmurhash3 1 (str.bytes "")}" "1364076727"
+    // The first number of pcg32 for the seed 42 and the stream 54.
+    with it "oorandom"
+      expect (first ()) "2707161783"
+    with it "path_clean"
+      expect (path_clean.clean "") "."
+      expect (path_clean.clean "/../a//b/./../c") "/a/c"
+      expect (path_clean.clean "../../a/..") "../.."
+    with it "shell_escape"
+      expect (shell_escape.unix "linker=gcc -L/foo") "'linker=gcc -L/foo'"
+      expect (shell_escape.unix "") "''"
+      expect (shell_escape.windows "a b\\") "\"a b\\\\\""
+
+let sum_of : crc16.kind -> string / alloc, fail oom, state :=
+  | kind -> (
+    let tables := crc16.prepared kind;
+    "${crc16.sum (vec.view tables) (str.bytes "123456789")}"
+  )
+
+let moved : () -> string / alloc, fail oom :=
+  | () -> (
+    let from := adler32.of_bytes (str.bytes "abcd");
+    let to   := adler32.add 101 (adler32.remove 4 97 from);
+    let same := adler32.of_bytes (str.bytes "bcde");
+    match adler32.hash to ^ adler32.hash same with
+      | 0 -> "true"
+      | _ -> "false"
+  )
+
+let encoded : u64 -> string / alloc, fail oom, state, diverge :=
+  | n -> (
+    let out := mut (vec.empty ());
+    integer_encoding.write_var n out;
+    harness.digits_of (vec.view out)
+  )
+
+let read : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    match integer_encoding.read_var (vec.view data) with
+      | some (n, size) -> "${n} ${size}"
+      | none           -> "none"
+  )
+
+let first : () -> string / alloc, fail oom :=
+  | () -> (
+    let (n, _) := oorandom.next32 (oorandom.made32 42 54);
+    "${n}"
+  )

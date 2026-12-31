@@ -1,0 +1,160 @@
+// The small random numbers of the crate oorandom 11.1.5. No secret may depend on them.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+
+let {pub} rand32 := (
+  state     : u64,
+  increment : u64
+)
+
+// The state and the increment in halves, so that no step has to put them together.
+let {pub} rand64 := (
+  low      : u64,
+  high     : u64,
+  add_low  : u64,
+  add_high : u64
+)
+
+let {pub} usual_increment32 : u64 := 1442695040888963407
+
+let {pub} usual_increment64 : u128 := 0x2fe0e169ffbd06e35bc307bd4d2f814f
+
+let {pub} made32 : u64 -> u64 -> rand32 :=
+  | seed increment -> (
+    let odd := (increment << 1) | 1;
+    stepped32 (rand32 (state := odd + seed, increment := odd))
+  )
+
+let {pub} made64 : u128 -> u128 -> rand64 :=
+  | seed increment -> (
+    let odd   := (increment << 1) | 1;
+    let state := odd + seed;
+    stepped64 (
+      rand64 (
+        low      := u64 (state & 0xffffffffffffffff),
+        high     := u64 (state >> 64),
+        add_low  := u64 (odd & 0xffffffffffffffff),
+        add_high := u64 (odd >> 64)
+      )
+    )
+  )
+
+let stepped32 : rand32 -> rand32 :=
+  | g ->
+    rand32 (
+      state     := g.state * 6364136223846793005 + g.increment,
+      increment := g.increment
+    )
+
+// The state times 47026247687942121848144207491837523525 and the increment.
+let stepped64 : rand64 -> rand64 :=
+  | g -> (
+    let whole := u128 g.low * 4865540595714422341 + u128 g.add_low;
+    let cross := g.low * 2549297995355413924 + g.high * 4865540595714422341;
+    rand64 (
+      low      := u64 (whole & 0xffffffffffffffff),
+      high     := u64 (whole >> 64) + cross + g.add_high,
+      add_low  := g.add_low,
+      add_high := g.add_high
+    )
+  )
+
+// A number and the generator to go on with.
+let {pub} next32 : rand32 -> (u32, rand32) :=
+  | g -> (
+    let s     := g.state;
+    let word  := ((s >> 18) ^ s) >> 27 & 0xffffffff;
+    let twice := word | (word << 32);
+    (u32 (twice >> (s >> 59) & 0xffffffff), stepped32 g)
+  )
+
+let {pub} next64 : rand64 -> (u64, rand64) :=
+  | g -> (
+    let word := (g.high >> 23) ^ ((g.high << 6) | (g.low >> 58));
+    let by   := g.high >> 58;
+    ((word >> (by & 63)) | (word << (0 - by & 63)), stepped64 g)
+  )
+
+// At least 0 and below 1, with the 24 bits that an f32 has.
+let {pub} float32 : rand32 -> (f64, rand32) :=
+  | g -> (
+    let (n, g) := next32 g;
+    (f64 (n >> 8) * 0x1p-24, g)
+  )
+
+// At least 0 and below 1.
+let {pub} float64 : rand64 -> (f64, rand64) :=
+  | g -> (
+    let (n, g) := next64 g;
+    (f64.round (n >> 11) * 0x1p-53, g)
+  )
+
+// At least low and below high, which has to be above low.
+let {pub} range32 : u32 -> u32 -> rand32 -> (u32, rand32) / diverge :=
+  | low high g -> (
+    let size := high - low;
+    let (whole, g) := drawn32 size g;
+    match u32 (whole & 0xffffffff) < size with
+      | false -> (u32 (whole >> 32) + low, g)
+      | true  -> (
+        let (n, g) := again32 (left_over32 size) size whole g;
+        (n + low, g)
+      )
+  )
+
+let left_over32 : u32 -> u32 :=
+  | 0    -> 0
+  | size -> mod (0 - size) size
+
+let drawn32 : u32 -> rand32 -> (u64, rand32) :=
+  | size g -> (
+    let (n, g) := next32 g;
+    (u64 n * u64 size, g)
+  )
+
+let again32 : u32 -> u32 -> u64 -> rand32 -> (u32, rand32) / diverge :=
+  | least size whole g when u32 (whole & 0xffffffff) < least -> (
+    let (whole, g) := drawn32 size g;
+    again32 least size whole g
+  )
+  | _ _ whole g -> (u32 (whole >> 32), g)
+
+let {pub} range64 : u64 -> u64 -> rand64 -> (u64, rand64) / diverge :=
+  | low high g -> (
+    let size := high - low;
+    let (whole, g) := drawn64 size g;
+    match u64 (whole & 0xffffffffffffffff) < size with
+      | false -> (u64 (whole >> 64) + low, g)
+      | true  -> (
+        let (n, g) := again64 (left_over64 size) size whole g;
+        (n + low, g)
+      )
+  )
+
+let left_over64 : u64 -> u64 :=
+  | 0    -> 0
+  | size -> mod (0 - size) size
+
+let drawn64 : u64 -> rand64 -> (u128, rand64) :=
+  | size g -> (
+    let (n, g) := next64 g;
+    (u128 n * u128 size, g)
+  )
+
+let again64 : u64 -> u64 -> u128 -> rand64 -> (u64, rand64) / diverge :=
+  | least size whole g when u64 (whole & 0xffffffffffffffff) < least -> (
+    let (whole, g) := drawn64 size g;
+    again64 least size whole g
+  )
+  | _ _ whole g -> (u64 (whole >> 64), g)

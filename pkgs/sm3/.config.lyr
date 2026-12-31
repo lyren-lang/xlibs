@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} sm3 := package (targets := [lib (name := "sm3")],)

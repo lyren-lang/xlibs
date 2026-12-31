@@ -1,0 +1,47 @@
+// The operations and cases of sm3.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  sm3, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "sm3" runs data -> (
+    let first := sm3.sm3 (vec.view data);
+    timed runs (value (sm3.hex_of first)) (u64 first[3]) (
+      | (_ : u32) -> (
+        let digest := sm3.sm3 (vec.view data);
+        u64 digest[3]
+      )
+    )
+  )
+  | name runs _     -> harness.wrong runs "unknown operation sm3.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (harness.add "sm3.sm3" i (dice.octets (dice.below 200 d) 256 d) out)
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "sm3.sm3" 64   (dice.octets 64   256 d) out;
+    harness.add "sm3.sm3" 4096 (dice.octets 4096 256 d) out;
+  )

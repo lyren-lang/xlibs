@@ -1,0 +1,67 @@
+// MurmurHash2 and MurmurHash3 with 32 bits, a port of the crate murmurhash32 0.4.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.num.u32
+
+// The seed that the crate takes if none is given.
+let {pub} usual_seed : u32 := 3242157231
+
+let {pub} murmurhash2 : u32 -> bytes -> u32 / diverge :=
+  | seed data -> second 0 (seed ^ slice.len data) data
+
+let second : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at h data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let k := four data[at] data[at + 1] data[at + 2] data[at + 3] * 0x5bd1e995;
+    let k := (k ^ (k >> 24)) * 0x5bd1e995;
+    second (at + 4) (h * 0x5bd1e995 ^ k) data
+  )
+  | at h data -> (
+    let h := match slice.len data - at with
+      | 0 -> h
+      | _ -> (h ^ rest at data) * 0x5bd1e995;
+    let h := (h ^ (h >> 13)) * 0x5bd1e995;
+    h ^ (h >> 15)
+  )
+
+let {pub} murmurhash3 : u32 -> bytes -> u32 / diverge :=
+  | seed data -> third 0 seed data
+
+let third : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at h data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let k := mixed (four data[at] data[at + 1] data[at + 2] data[at + 3]);
+    third (at + 4) (u32.rotate_left 13 (h ^ k) * 5 + 0xe6546b64) data
+  )
+  | at h data -> (
+    let h := h ^ mixed (rest at data) ^ slice.len data;
+    let h := (h ^ (h >> 16)) * 0x85ebca6b;
+    let h := (h ^ (h >> 13)) * 0xc2b2ae35;
+    h ^ (h >> 16)
+  )
+
+let mixed : u32 -> u32 :=
+  | k -> u32.rotate_left 15 (k * 0xcc9e2d51) * 0x1b873593
+
+// The last bytes, fewer than four.
+let rest : u32 -> bytes -> u32 :=
+  | at data -> (
+    let low := byte at data | (byte (at + 1) data << 8);
+    low | (byte (at + 2) data << 16)
+  )
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

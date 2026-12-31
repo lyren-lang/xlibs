@@ -1,0 +1,200 @@
+// CRC-16 in 22 kinds, a port of the crate crc16 0.4.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.deps.crc
+
+let {pub} kind := (
+  poly   : u32,
+  init   : u32,
+  turned : bool,
+  last   : u32
+)
+
+let {pub} arc : kind := kind (
+  poly   := 0x8005,
+  init   := 0x0000,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} aug_ccitt : kind := kind (
+  poly   := 0x1021,
+  init   := 0x1d0f,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} buypass : kind := kind (
+  poly   := 0x8005,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} ccitt_false : kind := kind (
+  poly   := 0x1021,
+  init   := 0xffff,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} cdma2000 : kind := kind (
+  poly   := 0xc867,
+  init   := 0xffff,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} dds_110 : kind := kind (
+  poly   := 0x8005,
+  init   := 0x800d,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} dect_r : kind := kind (
+  poly   := 0x0589,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0001
+)
+
+let {pub} dect_x : kind := kind (
+  poly   := 0x0589,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} dnp : kind := kind (
+  poly   := 0x3d65,
+  init   := 0x0000,
+  turned := true,
+  last   := 0xffff
+)
+
+let {pub} en_13757 : kind := kind (
+  poly   := 0x3d65,
+  init   := 0x0000,
+  turned := false,
+  last   := 0xffff
+)
+
+let {pub} genibus : kind := kind (
+  poly   := 0x1021,
+  init   := 0xffff,
+  turned := false,
+  last   := 0xffff
+)
+
+let {pub} maxim : kind := kind (
+  poly   := 0x8005,
+  init   := 0x0000,
+  turned := true,
+  last   := 0xffff
+)
+
+let {pub} mcrf4xx : kind := kind (
+  poly   := 0x1021,
+  init   := 0xffff,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} riello : kind := kind (
+  poly   := 0x1021,
+  init   := 0xb2aa,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} t10_dif : kind := kind (
+  poly   := 0x8bb7,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} teledisk : kind := kind (
+  poly   := 0xa097,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0000
+)
+
+let {pub} tms37157 : kind := kind (
+  poly   := 0x1021,
+  init   := 0x89ec,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} usb : kind := kind (
+  poly   := 0x8005,
+  init   := 0xffff,
+  turned := true,
+  last   := 0xffff
+)
+
+let {pub} crc_a : kind := kind (
+  poly   := 0x1021,
+  init   := 0xc6c6,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} kermit : kind := kind (
+  poly   := 0x1021,
+  init   := 0x0000,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} modbus : kind := kind (
+  poly   := 0x8005,
+  init   := 0xffff,
+  turned := true,
+  last   := 0x0000
+)
+
+let {pub} x_25 : kind := kind (
+  poly   := 0x1021,
+  init   := 0xffff,
+  turned := true,
+  last   := 0xffff
+)
+
+let {pub} xmodem : kind := kind (
+  poly   := 0x1021,
+  init   := 0x0000,
+  turned := false,
+  last   := 0x0000
+)
+
+// The tables for a kind. Making them takes far longer than a short sum, so keep them.
+let {pub} prepared : kind -> vec u32 / alloc, fail oom, state :=
+  | k ->
+    crc.prepared (
+      crc.algorithm (
+        width  := 16,
+        poly   := k.poly,
+        init   := k.init,
+        refin  := k.turned,
+        refout := k.turned,
+        xorout := k.last
+      )
+    )
+
+let {pub} sum : slice u32 -> bytes -> u32 :=
+  | tables data -> crc.checksum tables data

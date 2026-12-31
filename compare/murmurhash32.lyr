@@ -1,0 +1,64 @@
+// The operations and cases of murmurhash32.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  murmurhash32, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "murmurhash2" runs data ->
+    harness.numbers runs (
+      | (_ : u32) ->
+        u64 (murmurhash32.murmurhash2 murmurhash32.usual_seed (vec.view data))
+    )
+  | "murmurhash3" runs data ->
+    harness.numbers runs (
+      | (_ : u32) ->
+        u64 (murmurhash32.murmurhash3 murmurhash32.usual_seed (vec.view data))
+    )
+  | "seeded2" runs data     ->
+    harness.numbers runs (
+      | (_ : u32) -> u64 (murmurhash32.murmurhash2 77 (vec.view data))
+    )
+  | "seeded3" runs data     ->
+    harness.numbers runs (
+      | (_ : u32) -> u64 (murmurhash32.murmurhash3 77 (vec.view data))
+    )
+  | name runs _ -> harness.wrong runs "unknown operation murmurhash32.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 70 d) 256 d;
+    harness.add "murmurhash32.murmurhash2" i "${data}" out;
+    harness.add "murmurhash32.murmurhash3" i "${data}" out;
+    harness.add "murmurhash32.seeded2"     i "${data}" out;
+    harness.add "murmurhash32.seeded3"     i data      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "murmurhash32.murmurhash2" 16   (dice.octets 16   256 d) out;
+    harness.add "murmurhash32.murmurhash2" 4096 (dice.octets 4096 256 d) out;
+    harness.add "murmurhash32.murmurhash3" 16   (dice.octets 16   256 d) out;
+    harness.add "murmurhash32.murmurhash3" 4096 (dice.octets 4096 256 d) out
+  )

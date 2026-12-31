@@ -1,0 +1,87 @@
+// The operations and cases of xtea.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  xtea, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let key  := front 16 (vec.view data);
+    let text := harness.behind 16 (vec.view data);
+    changed name runs key text
+  )
+
+let changed :
+  str -> u32 -> bytes -> bytes -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs key text when 16 ≤ slice.len key -> (
+    let made := xtea.keyed key[0..16];
+    let keys := made[0..64];
+    match name with
+      | "encrypt" ->
+        harness.maybe_bytes runs (| (_ : u32) -> some (encrypted keys text))
+      | _ -> harness.maybe_bytes runs (| (_ : u32) -> some (decrypted keys text))
+  )
+  | _ runs _ _ -> harness.wrong runs "expected a key"
+
+let encrypted : slice u32 64 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | keys text -> (
+    let out := mut (copied text);
+    xtea.encrypt_blocks keys out;
+    out
+  )
+
+let decrypted : slice u32 64 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | keys text -> (
+    let out := mut (copied text);
+    xtea.decrypt_blocks keys out;
+    out
+  )
+
+let front : u32 -> bytes -> bytes :=
+  | n data when n ≤ slice.len data -> data[0..n]
+  | _ data -> data
+
+let copied : bytes -> vec u8 / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (16 + 8 * dice.below 12 d) 256 d;
+    harness.add "xtea.encrypt" i "${data}" out;
+    harness.add "xtea.decrypt" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 4112 256 d;
+    harness.add "xtea.encrypt" 8 (dice.octets 24 256 d) out;
+    harness.add "xtea.encrypt" 4096 "${data}" out;
+    harness.add "xtea.decrypt" 4096 data out
+  )

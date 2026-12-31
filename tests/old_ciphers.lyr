@@ -1,0 +1,112 @@
+// Published answers for ciphers and digests.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(idea, oracle.harness, rc4, sha1_smol, sm3, tiny_keccak, xtea)
+
+let main :=
+  | () -> with suite
+    // RFC 3174.
+    with it "sha1"
+      expect (
+        sha1_smol.hex_of (sha1_smol.sha1 (str.bytes "abc"))
+      ) "a9993e364706816aba3e25717850c26c9cd0d89d"
+      expect (
+        sha1_smol.hex_of (sha1_smol.sha1 (str.bytes ""))
+      ) "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    // The first example of GB/T 32905.
+    with it "sm3"
+      expect (
+        sm3.hex_of (sm3.sm3 (str.bytes "abc"))
+      ) "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
+    // FIPS 202, and the hash of nothing that Ethereum uses.
+    with it "sha3, shake and keccak"
+      expect (
+        sha3 "abc"
+      ) "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+      expect (
+        shake ()
+      ) "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"
+      expect (
+        keccak ""
+      ) "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    // The first example of the paper, and one from the page of Wikipedia.
+    with it "rc4"
+      expect (streamed "Key" "Plaintext") "bbf316e8d940af0ad3"
+      expect (streamed ""    "Plaintext") "refused"
+    with it "xtea and idea"
+      expect (
+        with_xtea "000102030405060708090a0b0c0d0e0f" "4142434445464748"
+      ) "cae7697e006ee921"
+      expect (
+        with_idea "00010002000300040005000600070008" "0000000100020003"
+      ) "11fbed2b01986de5"
+
+let sha3 : str -> string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := tiny_keccak.sha3 tiny_keccak.bytes_32 (str.bytes data);
+    harness.digits_of (vec.view out)
+  )
+
+let keccak : str -> string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := tiny_keccak.keccak tiny_keccak.bytes_32 (str.bytes data);
+    harness.digits_of (vec.view out)
+  )
+
+let shake : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let out := tiny_keccak.shake128 32 (str.bytes "");
+    harness.digits_of (vec.view out)
+  )
+
+let streamed : str -> str -> string / alloc, fail oom, state, diverge :=
+  | key data -> (
+    let out := mut (vec.empty ());
+    match vec.append (str.bytes data) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let made := with attempt rc4.bad_key
+      rc4.keyed (str.bytes key);
+    match made with
+      | err _     -> "refused"
+      | ok cipher -> (
+        let c := mut cipher;
+        rc4.apply c out;
+        harness.digits_of (vec.view out)
+      )
+  )
+
+let with_xtea : str -> str -> string / alloc, fail oom, state, diverge :=
+  | key data -> (
+    let key  := harness.octets key;
+    let data := mut (harness.octets data);
+    match vec.len key with
+      | 16 -> (
+        let keys := xtea.keyed key[0..16];
+        xtea.encrypt_blocks keys[0..64] data;
+        harness.digits_of (vec.view data)
+      )
+      | _  -> "refused"
+  )
+
+let with_idea : str -> str -> string / alloc, fail oom, state, diverge :=
+  | key data -> (
+    let key  := harness.octets key;
+    let data := mut (harness.octets data);
+    match vec.len key with
+      | 16 -> (
+        let keys := idea.ahead key[0..16];
+        idea.turn_blocks keys[0..52] data;
+        harness.digits_of (vec.view data)
+      )
+      | _  -> "refused"
+  )

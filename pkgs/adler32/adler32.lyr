@@ -1,0 +1,58 @@
+// Adler-32 that can also drop bytes, a port of the crate adler32 1.2.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.deps.adler2
+
+// Both halves are below 65521.
+let {pub} rolling := (
+  a : u32,
+  b : u32
+)
+
+let {pub} empty : rolling := rolling (a := 1, b := 0)
+
+let {pub} of_value : u32 -> rolling :=
+  | sum -> rolling (a := sum & 0xffff, b := sum >> 16)
+
+let {pub} of_bytes : bytes -> rolling :=
+  | data -> of_value (adler2.adler32 data)
+
+let {pub} hash : rolling -> u32 :=
+  | r -> ((r.b << 16) | r.a)
+
+let {pub} add : u8 -> rolling -> rolling :=
+  | byte r -> (
+    let a := less (r.a + u32 byte);
+    rolling (a := a, b := less (r.b + a))
+  )
+
+let {pub} append : bytes -> rolling -> rolling :=
+  | data r -> of_value (adler2.resumed (hash r) data)
+
+// Take away the first of size bytes that the sum stands for.
+let {pub} remove : u32 -> u8 -> rolling -> rolling :=
+  | size byte r -> (
+    let n := u32 byte;
+    rolling (
+      a := less (r.a + 65521 - n),
+      b := mod (r.b + 65520 + (65521 - size) * n) 65521
+    )
+  )
+
+// The rest after a division by 65521 for what is below twice that.
+let less : u32 -> u32 :=
+  | n -> (
+    let down := n - 65521;
+    down + (down >> 31) * 65521
+  )

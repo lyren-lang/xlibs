@@ -1,0 +1,152 @@
+// Integers with a variable or a fixed number of bytes, a port of the crate
+// integer-encoding 4.1.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.i64, num.u32, num.u64, vec)
+
+// Put a number behind the bytes of a vec, in groups of 7 bits with the lowest first.
+let {pub} write_var :
+  u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | n out when n < 128 -> push (u32 n) out
+  | n out -> (
+    let row  := mut (stack.array u8 10);
+    let size := groups 0 n row[0..10];
+    match size ≤ 10 with
+      | true  -> append row[0..size] out
+      | false -> ()
+  )
+
+let groups : u32 -> u64 -> mut {s} (slice u8 10) -> u32 / state s, diverge :=
+  | at n row when 128 ≤ n ∧ at < 10 -> (
+    row[at] := u8 (n & 127 | 128);
+    groups (at + 1) (n >> 7) row
+  )
+  | at n row when at < 10 -> (
+    row[at] := u8 (n & 127);
+    at + 1
+  )
+  | at _ _ -> at
+
+// Numbers near 0 of both signs are short.
+let {pub} write_signed_var :
+  i64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | n out -> (
+    let word := word_of n;
+    write_var ((word << 1) ^ (0 - (word >> 63))) out
+  )
+
+let {pub} var_size : u64 -> u32 :=
+  | n -> div (70 - u64.leading_zeros (n | 1)) 7
+
+// The number at the start and how many bytes it takes. It is none if the bytes end too
+// early or the number has more than 64 bits.
+let {pub} read_var : bytes -> option (u64, u32) / diverge :=
+  | data when 1 ≤ slice.len data ∧ data[0] < 128 -> some (u64 data[0], 1)
+  | data when 8 ≤ slice.len data -> (
+    let low  := four data[0] data[1] data[2] data[3];
+    let high := four data[4] data[5] data[6] data[7];
+    let word := u64 low | (u64 high << 32);
+    // A branch for each size lets the processor go on to the next number at once.
+    match 0 with
+      | _ when word & 0x8000 < 1           -> some (joined (word & 0x7fff),         2)
+      | _ when word & 0x800000 < 1         -> some (joined (word & 0x7fffff),       3)
+      | _ when word & 0x80000000 < 1       -> some (joined (word & 0x7fffffff),     4)
+      | _ when word & 0x8000000000 < 1     -> some (joined (word & 0x7fffffffff),   5)
+      | _ when word & 0x800000000000 < 1   -> some (joined (word & 0x7fffffffffff), 6)
+      | _ when word & 0x80000000000000 < 1 -> some (joined (word & 0x7fffffffffffff), 7)
+      | _ when word & 0x8000000000000000 < 1 -> some (joined word, 8)
+      | _                                    -> grouped 8 56 (joined word) data
+  )
+  | data -> grouped 0 0 0 data
+
+// The groups of 7 bits side by side.
+let joined : u64 -> u64 :=
+  | word -> (
+    let word := (word & 0x007f007f007f007f) | ((word & 0x7f007f007f007f00) >> 1);
+    let word := (word & 0x00003fff00003fff) | ((word & 0x3fff00003fff0000) >> 2);
+    (word & 0x0fffffff) | ((word & 0x0fffffff00000000) >> 4)
+  )
+
+let grouped : u32 -> u32 -> u64 -> bytes -> option (u64, u32) / diverge :=
+  | at shift n data when at < slice.len data ∧ at < 9   -> (
+    let byte := data[at];
+    let n    := n | (u64 (byte & 127) << (u64 shift & 63));
+    match byte < 128 with
+      | true  -> some (n, at + 1)
+      | false -> grouped (at + 1) (shift + 7) n data
+  )
+  | at _ n data when at < slice.len data ∧ data[at] < 2 ->
+    some (n | (u64 data[at] << 63), at + 1)
+  | _ _ _ _ -> none
+
+// The same for a number of at most the given size, as 0xffff for one of 16 bits.
+let {pub} read_var_below : u64 -> bytes -> option (u64, u32) / diverge :=
+  | most data -> match read_var data with
+    | some (n, size) when n ≤ most -> some (n, size)
+    | _                            -> none
+
+let {pub} read_signed_var : bytes -> option (i64, u32) / diverge :=
+  | data -> match read_var data with
+    | some (n, size) -> (
+      let sign := 0 - (n & 1);
+      some (number_of ((n >> 1) ^ sign), size)
+    )
+    | none -> none
+
+// With 4 or 8 bytes, the lowest first.
+let {pub} write_fixed32 : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    let row := u32.bytes_le n;
+    append row[0..4] out
+  )
+
+let {pub} write_fixed64 : u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    let row := u64.bytes_le n;
+    append row[0..8] out
+  )
+
+// None unless there are 4 bytes.
+let {pub} read_fixed32 : bytes -> option u32 :=
+  | data when 4 ≤ slice.len data ∧ slice.len data ≤ 4 ->
+    some (four data[0] data[1] data[2] data[3])
+  | _                                                 -> none
+
+// None unless there are 8 bytes.
+let {pub} read_fixed64 : bytes -> option u64 :=
+  | data when 8 ≤ slice.len data ∧ slice.len data ≤ 8 -> (
+    let low  := four data[0] data[1] data[2] data[3];
+    let high := four data[4] data[5] data[6] data[7];
+    some (u64 low | (u64 high << 32))
+  )
+  | _                                                 -> none
+
+let word_of : i64 -> u64 :=
+  | n -> (u64 (n & 0x7fffffffffffffff) | (u64 (n >> 63 & 1) << 63))
+
+let number_of : u64 -> i64 :=
+  | w -> i64 (w & 0x7fffffffffffffff) - (i64 (w >> 63) << 63)
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

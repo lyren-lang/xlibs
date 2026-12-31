@@ -1,0 +1,162 @@
+// The block cipher IDEA, a port of the crate idea 0.6.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The numbers to encrypt with.
+let {pub} ahead : slice u8 16 -> array u32 52 / state, diverge :=
+  | key -> (
+    let keys := mut (stack.array u32 52);
+    begun 0 key keys;
+    grown 8 keys;
+    keys
+  )
+
+// The numbers to decrypt with.
+let {pub} back : slice u8 16 -> array u32 52 / state, diverge :=
+  | key -> (
+    let keys := ahead key;
+    let out  := mut (stack.array u32 52);
+    turned 0 keys out;
+    out
+  )
+
+let begun : u32 -> slice u8 16 -> mut {r} (array u32 52) -> () / state r, diverge :=
+  | i key out when i < 8 -> (
+    out[i] := (u32 key[2 * i] << 8) | u32 key[2 * i + 1];
+    begun (i + 1) key out
+  )
+  | _ _ _ -> ()
+
+// Each eight numbers are the 128 bits of the ones in front, turned by 25.
+let grown : u32 -> mut {r} (array u32 52) -> () / state r, diverge :=
+  | i out when 15 ≤ i ∧ i < 52 -> (
+    let a := match i & 7 with
+      | 7 -> out[i - 15]
+      | _ -> out[i - 7];
+    let b := match i & 7 with
+      | 6 -> out[i - 14]
+      | 7 -> out[i - 14]
+      | _ -> out[i - 6];
+    out[i] := ((a << 9) | (b >> 7)) & 0xffff;
+    grown (i + 1) out
+  )
+  | i out when 8 ≤ i ∧ i < 15  -> (
+    let b := match i with
+      | 14 -> out[0]
+      | _  -> out[i - 6];
+    out[i] := ((out[i - 7] << 9) | (b >> 7)) & 0xffff;
+    grown (i + 1) out
+  )
+  | _ _ -> ()
+
+let turned :
+  u32 -> ref (array u32 52) -> mut {r} (array u32 52) -> () / state r, diverge :=
+  | i keys out when i < 9 -> (
+    let to   := i * 6;
+    let from := 48 - i * 6;
+    let (m, n) := match i with
+      | 0 -> (1, 2)
+      | 8 -> (1, 2)
+      | _ -> (2, 1);
+    put to (inverse (at from keys)) out;
+    put (to + 1) (0 - at (from + m) keys & 0xffff) out;
+    put (to + 2) (0 - at (from + n) keys & 0xffff) out;
+    put (to + 3) (inverse (at (from + 3) keys)) out;
+    match i < 8 with
+      | true  -> (
+        put (to + 4) (at (from - 2) keys) out;
+        put (to + 5) (at (from - 1) keys) out
+      )
+      | false -> ();
+    turned (i + 1) keys out
+  )
+  | _ _ _ -> ()
+
+let at : u32 -> ref (array u32 52) -> u32 :=
+  | i keys when i < 52 -> keys[i]
+  | _ _                -> 0
+
+let put : u32 -> u32 -> mut {r} (array u32 52) -> () / state r :=
+  | i n out when i < 52 -> (
+    out[i] := n;
+  )
+  | _ _ _ -> ()
+
+// The number that gives 1 as a product modulo 65537, by the theorem of Fermat.
+let inverse : u32 -> u32 / diverge :=
+  | n when n < 2 -> n
+  | n            -> raised 15 n n
+
+let raised : u32 -> u32 -> u32 -> u32 / diverge :=
+  | 0 _ out -> out
+  | left square out -> (
+    let square := times square square;
+    raised (left - 1) square (times out square)
+  )
+
+// The product modulo 65537, where 0 stands for 65536.
+let times : u32 -> u32 -> u32 :=
+  | a b -> (
+    let whole := a * b;
+    match whole with
+      | 0 -> 1 - a - b & 0xffff
+      | _ -> (
+        let low  := whole & 0xffff;
+        let high := whole >> 16;
+        let rest := low - high;
+        rest + (rest >> 31) & 0xffff
+      )
+  )
+
+// All whole blocks of 8 bytes, each by itself. The keys tell the direction.
+let {pub} turn_blocks : slice u32 52 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | keys data -> blocks 0 keys data
+
+let blocks : u32 -> slice u32 52 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at keys data when 8 ≤ vec.len data ∧ at ≤ vec.len data - 8 -> (
+    let a := (u32 data[at] << 8) | u32 data[at + 1];
+    let b := (u32 data[at + 2] << 8) | u32 data[at + 3];
+    let c := (u32 data[at + 4] << 8) | u32 data[at + 5];
+    let d := (u32 data[at + 6] << 8) | u32 data[at + 7];
+    let (a, b, c, d) := rounds 0 a b c d keys;
+    let a := times a keys[48];
+    let e := c + keys[49];
+    let c := b + keys[50];
+    let d := times d keys[51];
+    data[at] := u8 (a >> 8 & 255);
+    data[at + 1] := u8 (a & 255);
+    data[at + 2] := u8 (e >> 8 & 255);
+    data[at + 3] := u8 (e & 255);
+    data[at + 4] := u8 (c >> 8 & 255);
+    data[at + 5] := u8 (c & 255);
+    data[at + 6] := u8 (d >> 8 & 255);
+    data[at + 7] := u8 (d & 255);
+    blocks (at + 8) keys data
+  )
+  | _ _ _ -> ()
+
+let rounds :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 52 -> (u32, u32, u32, u32) / diverge :=
+  | i a b c d keys when i ≤ 42 -> (
+    let a := times a keys[i];
+    let b := b + keys[i + 1] & 0xffff;
+    let c := c + keys[i + 2] & 0xffff;
+    let d := times d keys[i + 3];
+    let s := times (a ^ c) keys[i + 4];
+    let t := times ((b ^ d) + s & 0xffff) keys[i + 5];
+    let s := s + t & 0xffff;
+    rounds (i + 6) (a ^ t) (c ^ t) (b ^ s) (d ^ s) keys
+  )
+  | _ a b c d _ -> (a, b, c, d)

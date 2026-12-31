@@ -1,0 +1,24 @@
+// The greatest common divisor, a port of the crate gcd 2.3.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+
+// The crate also has a way with shifts and differences. Without an instruction that counts
+// zeros it takes three times as long here as these divisions.
+let {pub} gcd : u64 -> u64 -> u64 / diverge :=
+  | a 0 -> a
+  | a b -> gcd b (mod a b)
+
+let {pub} gcd32 : u32 -> u32 -> u32 / diverge :=
+  | a 0 -> a
+  | a b -> gcd32 b (mod a b)

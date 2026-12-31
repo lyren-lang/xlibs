@@ -1436,6 +1436,278 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 }
             }
         }
+        op if op.starts_with("crc16.") => {
+            use crc16::*;
+            let data = unhex(input)?;
+            macro_rules! sum {
+                ($name:ident) => {
+                    timed(runs, || State::<$name>::calculate(black_box(&data)), |n| n.to_string())
+                };
+            }
+            match &op[6..] {
+                "arc" => sum!(ARC),
+                "aug_ccitt" => sum!(AUG_CCITT),
+                "buypass" => sum!(BUYPASS),
+                "ccitt_false" => sum!(CCITT_FALSE),
+                "cdma2000" => sum!(CDMA2000),
+                "dds_110" => sum!(DDS_110),
+                "dect_r" => sum!(DECT_R),
+                "dect_x" => sum!(DECT_X),
+                "dnp" => sum!(DNP),
+                "en_13757" => sum!(EN_13757),
+                "genibus" => sum!(GENIBUS),
+                "maxim" => sum!(MAXIM),
+                "mcrf4xx" => sum!(MCRF4XX),
+                "riello" => sum!(RIELLO),
+                "t10_dif" => sum!(T10_DIF),
+                "teledisk" => sum!(TELEDISK),
+                "tms37157" => sum!(TMS37157),
+                "usb" => sum!(USB),
+                "crc_a" => sum!(CRC_A),
+                "kermit" => sum!(KERMIT),
+                "modbus" => sum!(MODBUS),
+                "x_25" => sum!(X_25),
+                "xmodem" => sum!(XMODEM),
+                _ => return Err("unknown kind".into()),
+            }
+        }
+        op if op.starts_with("murmurhash32.") => {
+            use murmurhash32::*;
+            let data = unhex(input)?;
+            let sum = || match op {
+                "murmurhash32.murmurhash2" => murmurhash2(black_box(&data)),
+                "murmurhash32.murmurhash3" => murmurhash3(black_box(&data)),
+                "murmurhash32.seeded2" => murmurhash2_with_seed::<77>(black_box(&data)),
+                _ => murmurhash3_with_seed::<77>(black_box(&data)),
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        op if op.starts_with("oorandom.") => {
+            use oorandom::{Rand32, Rand64};
+            let ns = u64s(&unhex(input)?);
+            let &[a, b, c] = &ns[..] else { return Err("expected three numbers".into()) };
+            let wide = u128::from(b) << 64 | u128::from(a);
+            let low = c & 0xffff;
+            macro_rules! sum {
+                ($made:expr, $g:ident => $n:expr) => {
+                    || {
+                        let mut $g = $made;
+                        (0..64).fold(0u64, |sum, _| sum.wrapping_mul(31).wrapping_add($n))
+                    }
+                };
+            }
+            let shown = |n: u64| n.to_string();
+            let small = || Rand32::new_inc(black_box(a), black_box(b));
+            match op {
+                "oorandom.next32" => timed(runs, sum!(small(), g => g.rand_u32().into()), shown),
+                "oorandom.next64" => {
+                    timed(runs, sum!(Rand64::new(black_box(wide)), g => g.rand_u64()), shown)
+                }
+                "oorandom.float32" => {
+                    timed(runs, sum!(small(), g => f64::from(g.rand_float()).to_bits()), shown)
+                }
+                "oorandom.float64" => timed(
+                    runs,
+                    sum!(Rand64::new_inc(7, black_box(wide)), g => g.rand_float().to_bits()),
+                    shown,
+                ),
+                "oorandom.range32" => {
+                    let (low, high) = black_box((low as u32, low as u32 + 1 + (c >> 33) as u32));
+                    timed(runs, sum!(small(), g => g.rand_range(low..high).into()), shown)
+                }
+                _ => {
+                    let (low, high) = black_box((low, low + 1 + (c >> 1)));
+                    let made = || Rand64::new_inc(black_box(wide), 9);
+                    timed(runs, sum!(made(), g => g.rand_range(low..high)), shown)
+                }
+            }
+        }
+        op if op.starts_with("adler32.") => {
+            use adler32::RollingAdler32;
+            let data = unhex(input)?;
+            let sum = || {
+                let data = black_box(&data[..]);
+                match op {
+                    "adler32.of_bytes" => RollingAdler32::from_buffer(data).hash().into(),
+                    "adler32.append" => {
+                        let (a, b) = data.split_at(data.len() / 2);
+                        let mut sum = RollingAdler32::from_buffer(a);
+                        sum.update_buffer(b);
+                        sum.hash().into()
+                    }
+                    _ if data.len() < 32 => RollingAdler32::from_buffer(data).hash().into(),
+                    _ => {
+                        let mut roll = RollingAdler32::from_buffer(&data[..32]);
+                        (32..data.len()).fold(7u64, |sum, at| {
+                            roll.remove(32, data[at - 32]);
+                            roll.update(data[at]);
+                            sum.wrapping_mul(31).wrapping_add(roll.hash().into())
+                        })
+                    }
+                }
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        op if op.starts_with("gcd.") => {
+            use gcd::Gcd;
+            let ns = u64s(&unhex(input)?);
+            let &[a, b] = &ns[..] else { return Err("expected two numbers".into()) };
+            let shown = |n: u64| n.to_string();
+            match op {
+                "gcd.gcd" => timed(runs, || black_box(a).gcd(black_box(b)), shown),
+                _ => timed(runs, || black_box(a as u32).gcd(black_box(b as u32)).into(), shown),
+            }
+        }
+        op if op.starts_with("integer_encoding.") => {
+            use integer_encoding::*;
+            let data = unhex(input)?;
+            let numbers = u64s(&data);
+            let shown = |n: u64| n.to_string();
+            fn all<T: VarInt>(data: &[u8], word: impl Fn(T) -> u64) -> u64 {
+                let (mut at, mut sum) = (0, 0u64);
+                while at < data.len() {
+                    let Some((n, size)) = T::decode_var(&data[at..]) else {
+                        return sum.wrapping_mul(2) + 1;
+                    };
+                    sum = sum.wrapping_mul(31).wrapping_add(word(n));
+                    at += size;
+                }
+                sum.wrapping_mul(2)
+            }
+            fn written<T: VarInt>(numbers: impl Iterator<Item = T>) -> Vec<u8> {
+                let mut out = Vec::new();
+                let mut row = [0; 10];
+                for n in numbers {
+                    let size = n.encode_var(&mut row);
+                    out.extend_from_slice(&row[..size]);
+                }
+                out
+            }
+            let bytes = |out: Vec<u8>| hex(out);
+            match op {
+                "integer_encoding.write_var" => {
+                    timed(runs, || written(black_box(&numbers).iter().copied()), bytes)
+                }
+                "integer_encoding.write_signed_var" => {
+                    timed(runs, || written(black_box(&numbers).iter().map(|&n| n as i64)), bytes)
+                }
+                "integer_encoding.read_var" => {
+                    timed(runs, || all::<u64>(black_box(&data), |n| n), shown)
+                }
+                "integer_encoding.read_signed_var" => {
+                    timed(runs, || all::<i64>(black_box(&data), |n| n as u64), shown)
+                }
+                "integer_encoding.read_small" => {
+                    let read = || {
+                        u16::decode_var(black_box(&data)).map_or(0, |(n, size)| u64::from(n) * 16 + size as u64)
+                    };
+                    timed(runs, read, shown)
+                }
+                "integer_encoding.sizes" => {
+                    let sum = || {
+                        numbers.iter().fold(0u64, |sum, n| {
+                            sum.wrapping_mul(11).wrapping_add(n.required_space() as u64)
+                        })
+                    };
+                    timed(runs, sum, shown)
+                }
+                _ => {
+                    let made = || match (u32::decode_fixed(&data), u64::decode_fixed(&data)) {
+                        (Some(n), _) => Some(n.wrapping_add(1).encode_fixed_vec()),
+                        (_, Some(n)) => Some(n.wrapping_add(1).encode_fixed_vec()),
+                        _ => None,
+                    };
+                    timed(runs, made, |out| out.map_or("malformed".into(), hex))
+                }
+            }
+        }
+        "path_clean.clean" => {
+            timed(runs, || path_clean::clean(black_box(input)), |path| path.display().to_string())
+        }
+        "shell_escape.unix" => {
+            timed(runs, || shell_escape::unix::escape(black_box(input).into()).into_owned(), |text| text)
+        }
+        "shell_escape.windows" => {
+            timed(runs, || shell_escape::windows::escape(black_box(input).into()).into_owned(), |text| text)
+        }
+        "md2.md2" => {
+            let data = unhex(input)?;
+            timed(runs, || md2::Md2::digest(black_box(&data)), hex)
+        }
+        "md4.md4" => {
+            let data = unhex(input)?;
+            timed(runs, || md4::Md4::digest(black_box(&data)), hex)
+        }
+        "rc4.applied" => {
+            use rc4::{KeyInit, Rc4, StreamCipher};
+            let all = unhex(input)?;
+            let (&size, rest) = all.split_first().ok_or("expected a key")?;
+            let (key, data) = rest.split_at(usize::from(size));
+            let made = || {
+                let mut cipher = Rc4::new_from_slice(black_box(key)).ok()?;
+                let mut out = black_box(data).to_vec();
+                cipher.apply_keystream(&mut out);
+                Some(out)
+            };
+            timed(runs, made, |out| out.map_or("malformed".into(), hex))
+        }
+        "xtea.encrypt" | "xtea.decrypt" | "idea.encrypt" | "idea.decrypt" => {
+            let all = unhex(input)?;
+            let (key, data) = all.split_at_checked(16).ok_or("expected a key")?;
+            macro_rules! changed {
+                ($name:ident :: $kind:ident) => {{
+                    use $name::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+                    let cipher = $name::$kind::new_from_slice(key).unwrap();
+                    let forward = op.ends_with("encrypt");
+                    let changed = || {
+                        let mut out = black_box(data).to_vec();
+                        let (blocks, _) = Array::slice_as_chunks_mut(&mut out);
+                        if forward {
+                            cipher.encrypt_blocks(blocks);
+                        } else {
+                            cipher.decrypt_blocks(blocks);
+                        }
+                        out
+                    };
+                    timed(runs, changed, hex)
+                }};
+            }
+            if op.starts_with("xtea") { changed!(xtea::Xtea) } else { changed!(idea::Idea) }
+        }
+        "sha1_smol.sha1" => {
+            let data = unhex(input)?;
+            timed(runs, || sha1_smol::Sha1::from(black_box(&data)).digest().bytes(), |out| hex(out))
+        }
+        "sm3.sm3" => {
+            let data = unhex(input)?;
+            timed(runs, || sm3::Sm3::digest(black_box(&data)), hex)
+        }
+        op if op.starts_with("tiny_keccak.") => {
+            use tiny_keccak::{Hasher, Keccak, Sha3, Shake};
+            let data = unhex(input)?;
+            fn filled(mut kind: impl Hasher, size: usize, data: &[u8]) -> Vec<u8> {
+                let mut out = vec![0; size];
+                kind.update(data);
+                kind.finalize(&mut out);
+                out
+            }
+            let made = || {
+                let data = black_box(&data[..]);
+                match &op[12..] {
+                    "sha3_224" => filled(Sha3::v224(), 28, data),
+                    "sha3_256" => filled(Sha3::v256(), 32, data),
+                    "sha3_384" => filled(Sha3::v384(), 48, data),
+                    "sha3_512" => filled(Sha3::v512(), 64, data),
+                    "keccak_224" => filled(Keccak::v224(), 28, data),
+                    "keccak_256" => filled(Keccak::v256(), 32, data),
+                    "keccak_384" => filled(Keccak::v384(), 48, data),
+                    "keccak_512" => filled(Keccak::v512(), 64, data),
+                    "shake128" => filled(Shake::v128(), 400, data),
+                    _ => filled(Shake::v256(), 400, data),
+                }
+            };
+            timed(runs, made, hex)
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

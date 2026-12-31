@@ -1,0 +1,185 @@
+// The operations and cases of integer_encoding.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.i64, num.u64, vec)
+let env.deps.(
+  integer_encoding, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "write_var" runs data -> (
+    let ns := numbers (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> some (written 0 (vec.view ns)))
+  )
+  | "write_signed_var" runs data -> (
+    let ns := numbers (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> some (signed 0 (vec.view ns)))
+  )
+  | "read_var" runs data ->
+    harness.numbers runs (| (_ : u32) -> all 0 0 (vec.view data))
+  | "read_signed_var" runs data ->
+    harness.numbers runs (| (_ : u32) -> all_signed 0 0 (vec.view data))
+  | "read_small" runs data -> harness.numbers runs (
+    | (_ : u32) -> (
+      match integer_encoding.read_var_below 0xffff (vec.view data) with
+        | some (n, size) -> n * 16 + u64 size
+        | none           -> 0
+    )
+  )
+  | "sizes" runs data -> (
+    let ns := numbers (vec.view data);
+    harness.numbers runs (| (_ : u32) -> sizes 0 0 (vec.view ns))
+  )
+  | "fixed" runs data -> harness.maybe_bytes runs (| (_ : u32) -> fixed (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation integer_encoding.${name}"
+
+let word_of : i64 -> u64 :=
+  | n -> (u64 (n & 0x7fffffffffffffff) | (u64 (n >> 63 & 1) << 63))
+
+let number_of : u64 -> i64 :=
+  | w -> i64 (w & 0x7fffffffffffffff) - (i64 (w >> 63) << 63)
+
+let numbers : bytes -> vec u64 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    gathered 0 data out;
+    out
+  )
+
+let gathered :
+  u32 -> bytes -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
+  | at data out when at < slice.len data -> (
+    match vec.push (harness.key_at at data) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gathered (at + 8) data out
+  )
+  | _ _ _ -> ()
+
+let written : u32 -> slice u64 -> vec u8 / alloc, fail oom, state, diverge :=
+  | at ns -> (
+    let out := mut (vec.empty ());
+    each at ns out;
+    out
+  )
+
+let each :
+  u32 -> slice u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at ns out when at < slice.len ns -> (
+    integer_encoding.write_var ns[at] out;
+    each (at + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let signed : u32 -> slice u64 -> vec u8 / alloc, fail oom, state, diverge :=
+  | at ns -> (
+    let out := mut (vec.empty ());
+    each_signed at ns out;
+    out
+  )
+
+let each_signed :
+  u32 -> slice u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at ns out when at < slice.len ns -> (
+    integer_encoding.write_signed_var (number_of ns[at]) out;
+    each_signed (at + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let all : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when at < slice.len data -> (
+    match integer_encoding.read_var data[at..slice.len data] with
+      | some (n, size) -> all (at + size) (sum * 31 + n) data
+      | none           -> sum * 2 + 1
+  )
+  | _ sum _ -> sum * 2
+
+let all_signed : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when at < slice.len data -> (
+    match integer_encoding.read_signed_var data[at..slice.len data] with
+      | some (n, size) -> all_signed (at + size) (sum * 31 + word_of n) data
+      | none           -> sum * 2 + 1
+  )
+  | _ sum _ -> sum * 2
+
+let sizes : u32 -> u64 -> slice u64 -> u64 / diverge :=
+  | at sum ns when at < slice.len ns ->
+    sizes (at + 1) (sum * 11 + u64 (integer_encoding.var_size ns[at])) ns
+  | _ sum _ -> sum
+
+let fixed : bytes -> option (vec u8) / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match (integer_encoding.read_fixed32 data, integer_encoding.read_fixed64 data) with
+      | (some n, _) -> integer_encoding.write_fixed32 (n + 1) out
+      | (_, some n) -> integer_encoding.write_fixed64 (n + 1) out
+      | _           -> ();
+    match vec.len out with
+      | 0 -> none
+      | _ -> some out
+  )
+
+let encoded : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    let ns   := numbers (vec.view data);
+    let out  := written 0 (vec.view ns);
+    harness.digits_of (vec.view out)
+  )
+
+// Numbers of all sizes.
+let mixed : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | 0 _    -> ""
+  | left d -> (
+    let more := mixed (left - 1) d;
+    let size := dice.below 9 d;
+    let row  := dice.octets size 256 d;
+    let zero := dice.octets (8 - size) 1 d;
+    "${row}${zero}${more}"
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let ns := mixed (dice.below 12 d) d;
+    harness.add "integer_encoding.write_var" i "${ns}" out;
+    harness.add "integer_encoding.write_signed_var" i "${ns}" out;
+    harness.add "integer_encoding.sizes" i "${ns}" out;
+    let data := match i & 3 with
+      | 0 -> dice.octets (dice.below 30 d) 256 d
+      | 1 ->
+        "${dice.exactly "f" (16 + 2 * dice.below 3 d) d}0${dice.exactly "0123" 1 d}"
+      | _ -> encoded (string.view ns);
+    harness.add "integer_encoding.read_var"        i "${data}" out;
+    harness.add "integer_encoding.read_signed_var" i "${data}" out;
+    harness.add "integer_encoding.read_small"      i data      out;
+    harness.add "integer_encoding.fixed" i (dice.octets (dice.below 10 d) 256 d) out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let ns   := mixed 128 d;
+    let data := encoded (string.view ns);
+    harness.add "integer_encoding.write_var"        128 "${ns}"   out;
+    harness.add "integer_encoding.write_signed_var" 128 ns        out;
+    harness.add "integer_encoding.read_var"         128 "${data}" out;
+    harness.add "integer_encoding.read_signed_var"  128 data      out
+  )

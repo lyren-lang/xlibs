@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} md4 := package (targets := [lib (name := "md4")],)

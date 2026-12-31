@@ -1,0 +1,43 @@
+// The operations and cases of path_clean.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  path_clean, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "clean" runs input -> harness.texts runs (| (_ : u32) -> path_clean.clean input)
+  | name runs _        -> harness.wrong runs "unknown operation path_clean.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := match i & 3 with
+      | 0 -> dice.text "./" 12 d
+      | 1 -> "/${dice.text "../a" 16 d}"
+      | _ -> dice.text "..//aé" 24 d;
+    harness.add "path_clean.clean" i text out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "path_clean.clean/short" 1 "a/./b/../c" out;
+    harness.add
+      "path_clean.clean/long" 1
+      "/home/ada//projects/./one/../two/src/../../three/lib/./mod/main.rs" out
+  )

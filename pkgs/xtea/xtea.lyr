@@ -1,0 +1,210 @@
+// The block cipher XTEA, a port of the crate xtea 0.1.0. Words have their lowest byte first,
+// as in the crate.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The key with the sums of all rounds, which are the same for each block.
+let {pub} keyed : slice u8 16 -> array u32 64 / state, diverge :=
+  | key -> (
+    let k := [
+      four key[0]  key[1]  key[2]  key[3],
+      four key[4]  key[5]  key[6]  key[7],
+      four key[8]  key[9]  key[10] key[11],
+      four key[12] key[13] key[14] key[15],
+    ];
+    let out := mut (stack.array u32 64);
+    summed 0 0 k out;
+    out
+  )
+
+let summed :
+  u32 -> u32 -> array u32 4 -> mut {r} (array u32 64) -> () / state r, diverge :=
+  | i sum k out when i < 63 -> (
+    out[i] := sum + k[sum & 3];
+    let sum := sum + 0x9e3779b9;
+    out[i + 1] := sum + k[sum >> 11 & 3];
+    summed (i + 2) sum k out
+  )
+  | _ _ _ _ -> ()
+
+let {pub} encrypt : u32 -> u32 -> slice u32 64 -> (u32, u32) / diverge :=
+  | a b c -> forward 0 a b c
+
+let forward : u32 -> u32 -> u32 -> slice u32 64 -> (u32, u32) / diverge :=
+  | i a b c when i ≤ 56 -> (
+    let a := a + (mixed b ^ c[i]);
+    let b := b + (mixed a ^ c[i + 1]);
+    let a := a + (mixed b ^ c[i + 2]);
+    let b := b + (mixed a ^ c[i + 3]);
+    let a := a + (mixed b ^ c[i + 4]);
+    let b := b + (mixed a ^ c[i + 5]);
+    let a := a + (mixed b ^ c[i + 6]);
+    let b := b + (mixed a ^ c[i + 7]);
+    forward (i + 8) a b c
+  )
+  | _ a b _ -> (a, b)
+
+let {pub} decrypt : u32 -> u32 -> slice u32 64 -> (u32, u32) / diverge :=
+  | a b c -> back 64 a b c
+
+let back : u32 -> u32 -> u32 -> slice u32 64 -> (u32, u32) / diverge :=
+  | i a b c when 8 ≤ i ∧ i ≤ 64 -> (
+    let b := b - (mixed a ^ c[i - 1]);
+    let a := a - (mixed b ^ c[i - 2]);
+    let b := b - (mixed a ^ c[i - 3]);
+    let a := a - (mixed b ^ c[i - 4]);
+    let b := b - (mixed a ^ c[i - 5]);
+    let a := a - (mixed b ^ c[i - 6]);
+    let b := b - (mixed a ^ c[i - 7]);
+    let a := a - (mixed b ^ c[i - 8]);
+    back (i - 8) a b c
+  )
+  | _ a b _ -> (a, b)
+
+let mixed : u32 -> u32 :=
+  | n -> ((n << 4) ^ (n >> 5)) + n
+
+// All whole blocks of 8 bytes, each by itself.
+let {pub} encrypt_blocks : slice u32 64 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | c data -> fours true 0 c data
+
+let {pub} decrypt_blocks : slice u32 64 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | c data -> fours false 0 c data
+
+// Four blocks at a time, then the ones left.
+let fours : bool -> u32 -> slice u32 64 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | ahead at c data when 32 ≤ vec.len data ∧ at ≤ vec.len data - 32 -> (
+    four_blocks ahead c data[at..at + 32];
+    fours ahead (at + 32) c data
+  )
+  | ahead at c data -> blocks ahead at c data
+
+let four_blocks :
+  bool -> slice u32 64 -> mut {r} (slice u8 32) -> () / state r, diverge :=
+  | ahead c row -> (
+    let a := gathered (four row[0] row[1] row[2] row[3]) (
+      four row[8] row[9] row[10] row[11]
+    ) (four row[16] row[17] row[18] row[19]) (four row[24] row[25] row[26] row[27]);
+    let b := gathered (four row[4] row[5] row[6] row[7]) (
+      four row[12] row[13] row[14] row[15]
+    ) (four row[20] row[21] row[22] row[23]) (four row[28] row[29] row[30] row[31]);
+    let (a, b) := match ahead with
+      | true  -> forward_all 0 a b c
+      | false -> back_all 64 a b c;
+    let n := simd.lane 0 a;
+    row[0] := u8 (n & 255);
+    row[1] := u8 (n >> 8 & 255);
+    row[2] := u8 (n >> 16 & 255);
+    row[3] := u8 (n >> 24);
+    let n := simd.lane 1 a;
+    row[8] := u8 (n & 255);
+    row[9] := u8 (n >> 8 & 255);
+    row[10] := u8 (n >> 16 & 255);
+    row[11] := u8 (n >> 24);
+    let n := simd.lane 2 a;
+    row[16] := u8 (n & 255);
+    row[17] := u8 (n >> 8 & 255);
+    row[18] := u8 (n >> 16 & 255);
+    row[19] := u8 (n >> 24);
+    let n := simd.lane 3 a;
+    row[24] := u8 (n & 255);
+    row[25] := u8 (n >> 8 & 255);
+    row[26] := u8 (n >> 16 & 255);
+    row[27] := u8 (n >> 24);
+    let n := simd.lane 0 b;
+    row[4] := u8 (n & 255);
+    row[5] := u8 (n >> 8 & 255);
+    row[6] := u8 (n >> 16 & 255);
+    row[7] := u8 (n >> 24);
+    let n := simd.lane 1 b;
+    row[12] := u8 (n & 255);
+    row[13] := u8 (n >> 8 & 255);
+    row[14] := u8 (n >> 16 & 255);
+    row[15] := u8 (n >> 24);
+    let n := simd.lane 2 b;
+    row[20] := u8 (n & 255);
+    row[21] := u8 (n >> 8 & 255);
+    row[22] := u8 (n >> 16 & 255);
+    row[23] := u8 (n >> 24);
+    let n := simd.lane 3 b;
+    row[28] := u8 (n & 255);
+    row[29] := u8 (n >> 8 & 255);
+    row[30] := u8 (n >> 16 & 255);
+    row[31] := u8 (n >> 24);
+  )
+
+let gathered : u32 -> u32 -> u32 -> u32 -> simd u32 4 :=
+  | a b c d -> (
+    let x := simd.shuffle (0, 1) (simd.splat 1 a) (simd.splat 1 b);
+    let y := simd.shuffle (0, 1) (simd.splat 1 c) (simd.splat 1 d);
+    simd.shuffle (0, 1, 2, 3) x y
+  )
+
+let forward_all :
+  u32 -> simd u32 4 -> simd u32 4 -> slice u32 64 ->
+    (simd u32 4, simd u32 4) / diverge :=
+  | i a b c when i ≤ 56 -> (
+    let a := a + (mixed_all b ^ simd.splat 4 c[i]);
+    let b := b + (mixed_all a ^ simd.splat 4 c[i + 1]);
+    let a := a + (mixed_all b ^ simd.splat 4 c[i + 2]);
+    let b := b + (mixed_all a ^ simd.splat 4 c[i + 3]);
+    let a := a + (mixed_all b ^ simd.splat 4 c[i + 4]);
+    let b := b + (mixed_all a ^ simd.splat 4 c[i + 5]);
+    let a := a + (mixed_all b ^ simd.splat 4 c[i + 6]);
+    let b := b + (mixed_all a ^ simd.splat 4 c[i + 7]);
+    forward_all (i + 8) a b c
+  )
+  | _ a b _ -> (a, b)
+
+let back_all :
+  u32 -> simd u32 4 -> simd u32 4 -> slice u32 64 ->
+    (simd u32 4, simd u32 4) / diverge :=
+  | i a b c when 8 ≤ i ∧ i ≤ 64 -> (
+    let b := b - (mixed_all a ^ simd.splat 4 c[i - 1]);
+    let a := a - (mixed_all b ^ simd.splat 4 c[i - 2]);
+    let b := b - (mixed_all a ^ simd.splat 4 c[i - 3]);
+    let a := a - (mixed_all b ^ simd.splat 4 c[i - 4]);
+    let b := b - (mixed_all a ^ simd.splat 4 c[i - 5]);
+    let a := a - (mixed_all b ^ simd.splat 4 c[i - 6]);
+    let b := b - (mixed_all a ^ simd.splat 4 c[i - 7]);
+    let a := a - (mixed_all b ^ simd.splat 4 c[i - 8]);
+    back_all (i - 8) a b c
+  )
+  | _ a b _ -> (a, b)
+
+let mixed_all : simd u32 4 -> simd u32 4 :=
+  | n -> ((n << 4) ^ (n >> 5)) + n
+
+let blocks : bool -> u32 -> slice u32 64 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | ahead at c data when 8 ≤ vec.len data ∧ at ≤ vec.len data - 8 -> (
+    let a := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let b := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let (a, b) := match ahead with
+      | true  -> forward 0 a b c
+      | false -> back 64 a b c;
+    data[at] := u8 (a & 255);
+    data[at + 1] := u8 (a >> 8 & 255);
+    data[at + 2] := u8 (a >> 16 & 255);
+    data[at + 3] := u8 (a >> 24);
+    data[at + 4] := u8 (b & 255);
+    data[at + 5] := u8 (b >> 8 & 255);
+    data[at + 6] := u8 (b >> 16 & 255);
+    data[at + 7] := u8 (b >> 24);
+    blocks ahead (at + 8) c data
+  )
+  | _ _ _ _ -> ()
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

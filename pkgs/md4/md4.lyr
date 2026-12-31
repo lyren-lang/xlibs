@@ -1,0 +1,162 @@
+// MD4, a port of the crate md4 0.11.0. It is broken and only for old data.
+let env.core.(
+  array.(array, slice),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
+  text.(bytes, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder)
+
+// The digest as four numbers, the lowest byte of each first.
+let {pub} md4 : bytes -> array u32 4 :=
+  | data -> (
+    let size  := slice.len data;
+    let state := blocks 0 (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476) data;
+    let last  := mut (stack.array u8 128);
+    let rest  := size & 63;
+    keep_rest 0 (size - rest) data last[0..128];
+    last[rest] := 128;
+    let end := match rest < 56 with
+      | true  -> 64
+      | false -> 128;
+    write_size (end - 8) (u64 size << 3) last[0..128];
+    let (a, b, c, d) := match end with
+      | 64 -> blocks 0 state last[0..64]
+      | _  -> blocks 0 state last[0..128];
+    [a, b, c, d]
+  )
+
+// What stands behind the last whole block.
+let keep_rest : u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at data out when i < 64 ∧ at < slice.len data ∧ i < slice.len out -> (
+    out[i] := data[at];
+    keep_rest (i + 1) (at + 1) data out
+  )
+  | _ _ _ _ -> ()
+
+let write_size : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | at bits out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8 -> (
+    out[at] := u8 ((bits) & 255);
+    out[at + 1] := u8 ((bits >> 8) & 255);
+    out[at + 2] := u8 ((bits >> 16) & 255);
+    out[at + 3] := u8 ((bits >> 24) & 255);
+    out[at + 4] := u8 ((bits >> 32) & 255);
+    out[at + 5] := u8 ((bits >> 40) & 255);
+    out[at + 6] := u8 ((bits >> 48) & 255);
+    out[at + 7] := u8 ((bits >> 56) & 255);
+  )
+  | _ _ _ -> ()
+
+let {pub} hex_of : array u32 4 -> string / alloc, fail oom :=
+  | digest -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    add_words 0 digest out;
+    builder.text out
+  )
+
+let add_words :
+  u32 -> array u32 4 -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
+  | i digest out when i < 4 -> (
+    let row  := u32.bytes_le digest[i];
+    let text := hex.encode hex.lower row[0..4];
+    builder.add (string.view text) out;
+    add_words (i + 1) digest out
+  )
+  | _ _ _ -> ()
+
+// All whole blocks of 64 bytes.
+let blocks : u32 -> (u32, u32, u32, u32) -> bytes -> (u32, u32, u32, u32) :=
+  | at state data -> all_blocks (slice.len data >> 6) at state data
+
+let all_blocks : u32 -> u32 -> (u32, u32, u32, u32) -> bytes -> (u32, u32, u32, u32) :=
+  | left at (e, f, g, h) data
+    when 0 < left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let row := data[at..at + 64];
+      let w0  := four row[0]  row[1]  row[2]  row[3];
+      let w1  := four row[4]  row[5]  row[6]  row[7];
+      let w2  := four row[8]  row[9]  row[10] row[11];
+      let w3  := four row[12] row[13] row[14] row[15];
+      let w4  := four row[16] row[17] row[18] row[19];
+      let w5  := four row[20] row[21] row[22] row[23];
+      let w6  := four row[24] row[25] row[26] row[27];
+      let w7  := four row[28] row[29] row[30] row[31];
+      let w8  := four row[32] row[33] row[34] row[35];
+      let w9  := four row[36] row[37] row[38] row[39];
+      let w10 := four row[40] row[41] row[42] row[43];
+      let w11 := four row[44] row[45] row[46] row[47];
+      let w12 := four row[48] row[49] row[50] row[51];
+      let w13 := four row[52] row[53] row[54] row[55];
+      let w14 := four row[56] row[57] row[58] row[59];
+      let w15 := four row[60] row[61] row[62] row[63];
+      let (a, b, c, d) := (e, f, g, h);
+      let a := step1 3  w0  a b c d;
+      let d := step1 7  w1  d a b c;
+      let c := step1 11 w2  c d a b;
+      let b := step1 19 w3  b c d a;
+      let a := step1 3  w4  a b c d;
+      let d := step1 7  w5  d a b c;
+      let c := step1 11 w6  c d a b;
+      let b := step1 19 w7  b c d a;
+      let a := step1 3  w8  a b c d;
+      let d := step1 7  w9  d a b c;
+      let c := step1 11 w10 c d a b;
+      let b := step1 19 w11 b c d a;
+      let a := step1 3  w12 a b c d;
+      let d := step1 7  w13 d a b c;
+      let c := step1 11 w14 c d a b;
+      let b := step1 19 w15 b c d a;
+      let a := step2 3  w0  a b c d;
+      let d := step2 5  w4  d a b c;
+      let c := step2 9  w8  c d a b;
+      let b := step2 13 w12 b c d a;
+      let a := step2 3  w1  a b c d;
+      let d := step2 5  w5  d a b c;
+      let c := step2 9  w9  c d a b;
+      let b := step2 13 w13 b c d a;
+      let a := step2 3  w2  a b c d;
+      let d := step2 5  w6  d a b c;
+      let c := step2 9  w10 c d a b;
+      let b := step2 13 w14 b c d a;
+      let a := step2 3  w3  a b c d;
+      let d := step2 5  w7  d a b c;
+      let c := step2 9  w11 c d a b;
+      let b := step2 13 w15 b c d a;
+      let a := step3 3  w0  a b c d;
+      let d := step3 9  w8  d a b c;
+      let c := step3 11 w4  c d a b;
+      let b := step3 15 w12 b c d a;
+      let a := step3 3  w2  a b c d;
+      let d := step3 9  w10 d a b c;
+      let c := step3 11 w6  c d a b;
+      let b := step3 15 w14 b c d a;
+      let a := step3 3  w1  a b c d;
+      let d := step3 9  w9  d a b c;
+      let c := step3 11 w5  c d a b;
+      let b := step3 15 w13 b c d a;
+      let a := step3 3  w3  a b c d;
+      let d := step3 9  w11 d a b c;
+      let c := step3 11 w7  c d a b;
+      let b := step3 15 w15 b c d a;
+      all_blocks (left - 1) (at + 64) (a + e, b + f, c + g, d + h) data
+    )
+  | _ _ state _ -> state
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let step1 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn word a b c d -> (
+    let one := d ^ (b & (c ^ d));
+    u32.rotate_left turn (a + word + one)
+  )
+
+let step2 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn word a b c d ->
+    u32.rotate_left turn (a + word + 0x5a827999 + (b & c) + (d & (b ^ c)))
+
+let step3 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turn word a b c d -> u32.rotate_left turn (a + word + 0x6ed9eba1 + (b ^ c ^ d))

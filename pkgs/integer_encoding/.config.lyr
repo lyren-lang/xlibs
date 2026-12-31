@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} integer_encoding := package (targets := [lib (name := "integer_encoding")],)

@@ -1,0 +1,103 @@
+// The shortest path with the same meaning, a port of the crate path-clean 1.0.1 for Unix.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// Nothing is looked up in the file system, so a part that is a link can lead elsewhere.
+let {pub} clean : str -> string / alloc, fail oom, state, diverge :=
+  | path -> (
+    let data := str.bytes path;
+    let out  := mut (vec.empty ());
+    room (slice.len data + 4) out;
+    match byte 0 data with
+      | 47 -> append (str.bytes "/") out
+      | _  -> ();
+    let base := vec.len out;
+    parts 0 0 base data out;
+    match vec.len out with
+      | 0 -> "."
+      | _ -> match str.from_utf8 (vec.view out) with
+        | ok text -> "${text}"
+        | err _   -> ""
+  )
+
+// known is how many parts at the end of out can be taken away by "..".
+let parts :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | at known base data out when at < slice.len data -> (
+    let end  := finish at data;
+    let next := end + 1;
+    match (end - at, byte at data, byte (at + 1) data) with
+      | (0, _, _)   -> parts next known base data out
+      | (1, 46, _)  -> parts next known base data out
+      | (2, 46, 46) -> (
+        match (known, base) with
+          | (0, 1) -> parts next 0 base data out
+          | (0, _) -> (
+            add at end base data out;
+            parts next 0 base data out
+          )
+          | _ -> (
+            drop (vec.len out) base out;
+            parts next (known - 1) base data out
+          )
+      )
+      | _ -> (
+        add at end base data out;
+        parts next (known + 1) base data out
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let finish : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 47 -> at
+      | _  -> finish (at + 1) data
+  )
+  | at _ -> at
+
+let add :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end base data out when from ≤ end ∧ end ≤ slice.len data -> (
+    match vec.len out - base with
+      | 0 -> ()
+      | _ -> append (str.bytes "/") out;
+    append data[from..end] out
+  )
+  | _ _ _ _ _ -> ()
+
+// Take away the last part and the slash in front of it.
+let drop : u32 -> u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at base out when base < at ∧ 0 < at ∧ at ≤ vec.len out -> (
+    match u32 out[at - 1] with
+      | 47 -> vec.truncate (at - 1) out
+      | _  -> drop (at - 1) base out
+  )
+  | _ base out -> vec.truncate base out
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

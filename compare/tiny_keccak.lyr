@@ -1,0 +1,92 @@
+// The operations and cases of tiny_keccak.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  tiny_keccak, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "sha3_224" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.sha3 tiny_keccak.bytes_28 (vec.view data))
+    )
+  | "sha3_256" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.sha3 tiny_keccak.bytes_32 (vec.view data))
+    )
+  | "sha3_384" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.sha3 tiny_keccak.bytes_48 (vec.view data))
+    )
+  | "sha3_512" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.sha3 tiny_keccak.bytes_64 (vec.view data))
+    )
+  | "keccak_224" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.keccak tiny_keccak.bytes_28 (vec.view data))
+    )
+  | "keccak_256" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.keccak tiny_keccak.bytes_32 (vec.view data))
+    )
+  | "keccak_384" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.keccak tiny_keccak.bytes_48 (vec.view data))
+    )
+  | "keccak_512" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.keccak tiny_keccak.bytes_64 (vec.view data))
+    )
+  | "shake128" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.shake128 400 (vec.view data))
+    )
+  | "shake256" runs data   ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (tiny_keccak.shake256 400 (vec.view data))
+    )
+  | name runs _ -> harness.wrong runs "unknown operation tiny_keccak.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let label := match mod i 10 with
+      | 0 -> "tiny_keccak.sha3_224"
+      | 1 -> "tiny_keccak.sha3_256"
+      | 2 -> "tiny_keccak.sha3_384"
+      | 3 -> "tiny_keccak.sha3_512"
+      | 4 -> "tiny_keccak.keccak_224"
+      | 5 -> "tiny_keccak.keccak_256"
+      | 6 -> "tiny_keccak.keccak_384"
+      | 7 -> "tiny_keccak.keccak_512"
+      | 8 -> "tiny_keccak.shake128"
+      | _ -> "tiny_keccak.shake256";
+    harness.add label i (dice.octets (dice.below 450 d) 256 d) out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "tiny_keccak.keccak_256" 64   (dice.octets 64   256 d) out;
+    harness.add "tiny_keccak.sha3_256"   4096 (dice.octets 4096 256 d) out;
+    harness.add "tiny_keccak.shake128"   64   (dice.octets 64   256 d) out
+  )

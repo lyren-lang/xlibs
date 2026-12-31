@@ -1,0 +1,45 @@
+// The operations and cases of shell_escape.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  shell_escape, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "unix" runs input    -> harness.texts runs (| (_ : u32) -> shell_escape.unix input)
+  | "windows" runs input ->
+    harness.texts runs (| (_ : u32) -> shell_escape.windows input)
+  | name runs _ -> harness.wrong runs "unknown operation shell_escape.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := match i & 3 with
+      | 0 -> dice.text "abc-_=/,.+Z9" 12 d
+      | 1 -> dice.text "a\"\\ " 12 d
+      | _ -> dice.text "ab '!\"\\\n\té$" 20 d;
+    harness.add "shell_escape.unix" i "${text}" out;
+    harness.add "shell_escape.windows" i text out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "shell_escape.unix/plain"  1 "target/release/build/xlibs-1.0"      out;
+    harness.add "shell_escape.unix/quoted" 1 "it's a file name with spaces.txt"    out;
+    harness.add "shell_escape.windows"     1 "C:\\Program Files\\some \"thing\"\\" out
+  )

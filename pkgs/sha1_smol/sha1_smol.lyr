@@ -1,0 +1,353 @@
+// SHA-1, a port of the crate sha1_smol 1.0.1. Two inputs with one digest can be made, so it
+// is only for data that has it already.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder)
+
+// The digest as five numbers, the highest byte of each first.
+let {pub} sha1 : bytes -> array u32 5 / diverge :=
+  | data -> (
+    let size  := slice.len data;
+    let state := blocks 0 (
+      0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0
+    ) data;
+    let last := mut (stack.array u8 128);
+    let rest := size & 63;
+    keep_rest 0 (size - rest) data last[0..128];
+    last[rest] := 128;
+    let end := match rest < 56 with
+      | true  -> 64
+      | false -> 128;
+    write_size (end - 8) (u64 size << 3) last[0..128];
+    let (a, b, c, d, e) := match end with
+      | 64 -> blocks 0 state last[0..64]
+      | _  -> blocks 0 state last[0..128];
+    [a, b, c, d, e]
+  )
+
+// What stands behind the last whole block.
+let keep_rest : u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at data out when i < 64 ∧ at < slice.len data ∧ i < slice.len out -> (
+    out[i] := data[at];
+    keep_rest (i + 1) (at + 1) data out
+  )
+  | _ _ _ _ -> ()
+
+let write_size : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | at bits out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8 -> (
+    out[at] := u8 ((bits >> 56) & 255);
+    out[at + 1] := u8 ((bits >> 48) & 255);
+    out[at + 2] := u8 ((bits >> 40) & 255);
+    out[at + 3] := u8 ((bits >> 32) & 255);
+    out[at + 4] := u8 ((bits >> 24) & 255);
+    out[at + 5] := u8 ((bits >> 16) & 255);
+    out[at + 6] := u8 ((bits >> 8) & 255);
+    out[at + 7] := u8 ((bits) & 255);
+  )
+  | _ _ _ -> ()
+
+let {pub} hex_of : array u32 5 -> string / alloc, fail oom :=
+  | digest -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    add_words 0 digest out;
+    builder.text out
+  )
+
+let add_words :
+  u32 -> array u32 5 -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
+  | i digest out when i < 5 -> (
+    let row  := u32.bytes_be digest[i];
+    let text := hex.encode hex.lower row[0..4];
+    builder.add (string.view text) out;
+    add_words (i + 1) digest out
+  )
+  | _ _ _ -> ()
+
+let blocks :
+  u32 -> (u32, u32, u32, u32, u32) -> bytes -> (u32, u32, u32, u32, u32) / diverge :=
+  | at (f, g, h, i, j) data when 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+    let row := data[at..at + 64];
+    let w0  := four row[0]  row[1]  row[2]  row[3];
+    let w1  := four row[4]  row[5]  row[6]  row[7];
+    let w2  := four row[8]  row[9]  row[10] row[11];
+    let w3  := four row[12] row[13] row[14] row[15];
+    let w4  := four row[16] row[17] row[18] row[19];
+    let w5  := four row[20] row[21] row[22] row[23];
+    let w6  := four row[24] row[25] row[26] row[27];
+    let w7  := four row[28] row[29] row[30] row[31];
+    let w8  := four row[32] row[33] row[34] row[35];
+    let w9  := four row[36] row[37] row[38] row[39];
+    let w10 := four row[40] row[41] row[42] row[43];
+    let w11 := four row[44] row[45] row[46] row[47];
+    let w12 := four row[48] row[49] row[50] row[51];
+    let w13 := four row[52] row[53] row[54] row[55];
+    let w14 := four row[56] row[57] row[58] row[59];
+    let w15 := four row[60] row[61] row[62] row[63];
+    let (a, b, c, d, e) := (f, g, h, i, j);
+    let e   := pick a b c d e w0;
+    let b   := u32.rotate_left 30 b;
+    let d   := pick e a b c d w1;
+    let a   := u32.rotate_left 30 a;
+    let c   := pick d e a b c w2;
+    let e   := u32.rotate_left 30 e;
+    let b   := pick c d e a b w3;
+    let d   := u32.rotate_left 30 d;
+    let a   := pick b c d e a w4;
+    let c   := u32.rotate_left 30 c;
+    let e   := pick a b c d e w5;
+    let b   := u32.rotate_left 30 b;
+    let d   := pick e a b c d w6;
+    let a   := u32.rotate_left 30 a;
+    let c   := pick d e a b c w7;
+    let e   := u32.rotate_left 30 e;
+    let b   := pick c d e a b w8;
+    let d   := u32.rotate_left 30 d;
+    let a   := pick b c d e a w9;
+    let c   := u32.rotate_left 30 c;
+    let e   := pick a b c d e w10;
+    let b   := u32.rotate_left 30 b;
+    let d   := pick e a b c d w11;
+    let a   := u32.rotate_left 30 a;
+    let c   := pick d e a b c w12;
+    let e   := u32.rotate_left 30 e;
+    let b   := pick c d e a b w13;
+    let d   := u32.rotate_left 30 d;
+    let a   := pick b c d e a w14;
+    let c   := u32.rotate_left 30 c;
+    let e   := pick a b c d e w15;
+    let b   := u32.rotate_left 30 b;
+    let w0  := u32.rotate_left 1 (w13 ^ w8 ^ w2 ^ w0);
+    let d   := pick e a b c d w0;
+    let a   := u32.rotate_left 30 a;
+    let w1  := u32.rotate_left 1 (w14 ^ w9 ^ w3 ^ w1);
+    let c   := pick d e a b c w1;
+    let e   := u32.rotate_left 30 e;
+    let w2  := u32.rotate_left 1 (w15 ^ w10 ^ w4 ^ w2);
+    let b   := pick c d e a b w2;
+    let d   := u32.rotate_left 30 d;
+    let w3  := u32.rotate_left 1 (w0 ^ w11 ^ w5 ^ w3);
+    let a   := pick b c d e a w3;
+    let c   := u32.rotate_left 30 c;
+    let w4  := u32.rotate_left 1 (w1 ^ w12 ^ w6 ^ w4);
+    let e   := odd1 a b c d e w4;
+    let b   := u32.rotate_left 30 b;
+    let w5  := u32.rotate_left 1 (w2 ^ w13 ^ w7 ^ w5);
+    let d   := odd1 e a b c d w5;
+    let a   := u32.rotate_left 30 a;
+    let w6  := u32.rotate_left 1 (w3 ^ w14 ^ w8 ^ w6);
+    let c   := odd1 d e a b c w6;
+    let e   := u32.rotate_left 30 e;
+    let w7  := u32.rotate_left 1 (w4 ^ w15 ^ w9 ^ w7);
+    let b   := odd1 c d e a b w7;
+    let d   := u32.rotate_left 30 d;
+    let w8  := u32.rotate_left 1 (w5 ^ w0 ^ w10 ^ w8);
+    let a   := odd1 b c d e a w8;
+    let c   := u32.rotate_left 30 c;
+    let w9  := u32.rotate_left 1 (w6 ^ w1 ^ w11 ^ w9);
+    let e   := odd1 a b c d e w9;
+    let b   := u32.rotate_left 30 b;
+    let w10 := u32.rotate_left 1 (w7 ^ w2 ^ w12 ^ w10);
+    let d   := odd1 e a b c d w10;
+    let a   := u32.rotate_left 30 a;
+    let w11 := u32.rotate_left 1 (w8 ^ w3 ^ w13 ^ w11);
+    let c   := odd1 d e a b c w11;
+    let e   := u32.rotate_left 30 e;
+    let w12 := u32.rotate_left 1 (w9 ^ w4 ^ w14 ^ w12);
+    let b   := odd1 c d e a b w12;
+    let d   := u32.rotate_left 30 d;
+    let w13 := u32.rotate_left 1 (w10 ^ w5 ^ w15 ^ w13);
+    let a   := odd1 b c d e a w13;
+    let c   := u32.rotate_left 30 c;
+    let w14 := u32.rotate_left 1 (w11 ^ w6 ^ w0 ^ w14);
+    let e   := odd1 a b c d e w14;
+    let b   := u32.rotate_left 30 b;
+    let w15 := u32.rotate_left 1 (w12 ^ w7 ^ w1 ^ w15);
+    let d   := odd1 e a b c d w15;
+    let a   := u32.rotate_left 30 a;
+    let w0  := u32.rotate_left 1 (w13 ^ w8 ^ w2 ^ w0);
+    let c   := odd1 d e a b c w0;
+    let e   := u32.rotate_left 30 e;
+    let w1  := u32.rotate_left 1 (w14 ^ w9 ^ w3 ^ w1);
+    let b   := odd1 c d e a b w1;
+    let d   := u32.rotate_left 30 d;
+    let w2  := u32.rotate_left 1 (w15 ^ w10 ^ w4 ^ w2);
+    let a   := odd1 b c d e a w2;
+    let c   := u32.rotate_left 30 c;
+    let w3  := u32.rotate_left 1 (w0 ^ w11 ^ w5 ^ w3);
+    let e   := odd1 a b c d e w3;
+    let b   := u32.rotate_left 30 b;
+    let w4  := u32.rotate_left 1 (w1 ^ w12 ^ w6 ^ w4);
+    let d   := odd1 e a b c d w4;
+    let a   := u32.rotate_left 30 a;
+    let w5  := u32.rotate_left 1 (w2 ^ w13 ^ w7 ^ w5);
+    let c   := odd1 d e a b c w5;
+    let e   := u32.rotate_left 30 e;
+    let w6  := u32.rotate_left 1 (w3 ^ w14 ^ w8 ^ w6);
+    let b   := odd1 c d e a b w6;
+    let d   := u32.rotate_left 30 d;
+    let w7  := u32.rotate_left 1 (w4 ^ w15 ^ w9 ^ w7);
+    let a   := odd1 b c d e a w7;
+    let c   := u32.rotate_left 30 c;
+    let w8  := u32.rotate_left 1 (w5 ^ w0 ^ w10 ^ w8);
+    let e   := most a b c d e w8;
+    let b   := u32.rotate_left 30 b;
+    let w9  := u32.rotate_left 1 (w6 ^ w1 ^ w11 ^ w9);
+    let d   := most e a b c d w9;
+    let a   := u32.rotate_left 30 a;
+    let w10 := u32.rotate_left 1 (w7 ^ w2 ^ w12 ^ w10);
+    let c   := most d e a b c w10;
+    let e   := u32.rotate_left 30 e;
+    let w11 := u32.rotate_left 1 (w8 ^ w3 ^ w13 ^ w11);
+    let b   := most c d e a b w11;
+    let d   := u32.rotate_left 30 d;
+    let w12 := u32.rotate_left 1 (w9 ^ w4 ^ w14 ^ w12);
+    let a   := most b c d e a w12;
+    let c   := u32.rotate_left 30 c;
+    let w13 := u32.rotate_left 1 (w10 ^ w5 ^ w15 ^ w13);
+    let e   := most a b c d e w13;
+    let b   := u32.rotate_left 30 b;
+    let w14 := u32.rotate_left 1 (w11 ^ w6 ^ w0 ^ w14);
+    let d   := most e a b c d w14;
+    let a   := u32.rotate_left 30 a;
+    let w15 := u32.rotate_left 1 (w12 ^ w7 ^ w1 ^ w15);
+    let c   := most d e a b c w15;
+    let e   := u32.rotate_left 30 e;
+    let w0  := u32.rotate_left 1 (w13 ^ w8 ^ w2 ^ w0);
+    let b   := most c d e a b w0;
+    let d   := u32.rotate_left 30 d;
+    let w1  := u32.rotate_left 1 (w14 ^ w9 ^ w3 ^ w1);
+    let a   := most b c d e a w1;
+    let c   := u32.rotate_left 30 c;
+    let w2  := u32.rotate_left 1 (w15 ^ w10 ^ w4 ^ w2);
+    let e   := most a b c d e w2;
+    let b   := u32.rotate_left 30 b;
+    let w3  := u32.rotate_left 1 (w0 ^ w11 ^ w5 ^ w3);
+    let d   := most e a b c d w3;
+    let a   := u32.rotate_left 30 a;
+    let w4  := u32.rotate_left 1 (w1 ^ w12 ^ w6 ^ w4);
+    let c   := most d e a b c w4;
+    let e   := u32.rotate_left 30 e;
+    let w5  := u32.rotate_left 1 (w2 ^ w13 ^ w7 ^ w5);
+    let b   := most c d e a b w5;
+    let d   := u32.rotate_left 30 d;
+    let w6  := u32.rotate_left 1 (w3 ^ w14 ^ w8 ^ w6);
+    let a   := most b c d e a w6;
+    let c   := u32.rotate_left 30 c;
+    let w7  := u32.rotate_left 1 (w4 ^ w15 ^ w9 ^ w7);
+    let e   := most a b c d e w7;
+    let b   := u32.rotate_left 30 b;
+    let w8  := u32.rotate_left 1 (w5 ^ w0 ^ w10 ^ w8);
+    let d   := most e a b c d w8;
+    let a   := u32.rotate_left 30 a;
+    let w9  := u32.rotate_left 1 (w6 ^ w1 ^ w11 ^ w9);
+    let c   := most d e a b c w9;
+    let e   := u32.rotate_left 30 e;
+    let w10 := u32.rotate_left 1 (w7 ^ w2 ^ w12 ^ w10);
+    let b   := most c d e a b w10;
+    let d   := u32.rotate_left 30 d;
+    let w11 := u32.rotate_left 1 (w8 ^ w3 ^ w13 ^ w11);
+    let a   := most b c d e a w11;
+    let c   := u32.rotate_left 30 c;
+    let w12 := u32.rotate_left 1 (w9 ^ w4 ^ w14 ^ w12);
+    let e   := odd2 a b c d e w12;
+    let b   := u32.rotate_left 30 b;
+    let w13 := u32.rotate_left 1 (w10 ^ w5 ^ w15 ^ w13);
+    let d   := odd2 e a b c d w13;
+    let a   := u32.rotate_left 30 a;
+    let w14 := u32.rotate_left 1 (w11 ^ w6 ^ w0 ^ w14);
+    let c   := odd2 d e a b c w14;
+    let e   := u32.rotate_left 30 e;
+    let w15 := u32.rotate_left 1 (w12 ^ w7 ^ w1 ^ w15);
+    let b   := odd2 c d e a b w15;
+    let d   := u32.rotate_left 30 d;
+    let w0  := u32.rotate_left 1 (w13 ^ w8 ^ w2 ^ w0);
+    let a   := odd2 b c d e a w0;
+    let c   := u32.rotate_left 30 c;
+    let w1  := u32.rotate_left 1 (w14 ^ w9 ^ w3 ^ w1);
+    let e   := odd2 a b c d e w1;
+    let b   := u32.rotate_left 30 b;
+    let w2  := u32.rotate_left 1 (w15 ^ w10 ^ w4 ^ w2);
+    let d   := odd2 e a b c d w2;
+    let a   := u32.rotate_left 30 a;
+    let w3  := u32.rotate_left 1 (w0 ^ w11 ^ w5 ^ w3);
+    let c   := odd2 d e a b c w3;
+    let e   := u32.rotate_left 30 e;
+    let w4  := u32.rotate_left 1 (w1 ^ w12 ^ w6 ^ w4);
+    let b   := odd2 c d e a b w4;
+    let d   := u32.rotate_left 30 d;
+    let w5  := u32.rotate_left 1 (w2 ^ w13 ^ w7 ^ w5);
+    let a   := odd2 b c d e a w5;
+    let c   := u32.rotate_left 30 c;
+    let w6  := u32.rotate_left 1 (w3 ^ w14 ^ w8 ^ w6);
+    let e   := odd2 a b c d e w6;
+    let b   := u32.rotate_left 30 b;
+    let w7  := u32.rotate_left 1 (w4 ^ w15 ^ w9 ^ w7);
+    let d   := odd2 e a b c d w7;
+    let a   := u32.rotate_left 30 a;
+    let w8  := u32.rotate_left 1 (w5 ^ w0 ^ w10 ^ w8);
+    let c   := odd2 d e a b c w8;
+    let e   := u32.rotate_left 30 e;
+    let w9  := u32.rotate_left 1 (w6 ^ w1 ^ w11 ^ w9);
+    let b   := odd2 c d e a b w9;
+    let d   := u32.rotate_left 30 d;
+    let w10 := u32.rotate_left 1 (w7 ^ w2 ^ w12 ^ w10);
+    let a   := odd2 b c d e a w10;
+    let c   := u32.rotate_left 30 c;
+    let w11 := u32.rotate_left 1 (w8 ^ w3 ^ w13 ^ w11);
+    let e   := odd2 a b c d e w11;
+    let b   := u32.rotate_left 30 b;
+    let w12 := u32.rotate_left 1 (w9 ^ w4 ^ w14 ^ w12);
+    let d   := odd2 e a b c d w12;
+    let a   := u32.rotate_left 30 a;
+    let w13 := u32.rotate_left 1 (w10 ^ w5 ^ w15 ^ w13);
+    let c   := odd2 d e a b c w13;
+    let e   := u32.rotate_left 30 e;
+    let w14 := u32.rotate_left 1 (w11 ^ w6 ^ w0 ^ w14);
+    let b   := odd2 c d e a b w14;
+    let d   := u32.rotate_left 30 d;
+    let w15 := u32.rotate_left 1 (w12 ^ w7 ^ w1 ^ w15);
+    let a   := odd2 b c d e a w15;
+    let c   := u32.rotate_left 30 c;
+    blocks (at + 64) (a + f, b + g, c + h, d + i, e + j) data
+  )
+  | _ state _ -> state
+
+// The first term is the newest number, so it comes last.
+let pick : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d e w -> (
+    let sum := e + w + 0x5a827999 + (d ^ (b & (c ^ d)));
+    sum + u32.rotate_left 5 a
+  )
+
+let odd1 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d e w -> (
+    let sum := e + w + 0x6ed9eba1 + (b ^ c ^ d);
+    sum + u32.rotate_left 5 a
+  )
+
+let most : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d e w -> (
+    let sum := e + w + 0x8f1bbcdc + (b & c) + (d & (b ^ c));
+    sum + u32.rotate_left 5 a
+  )
+
+let odd2 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d e w -> (
+    let sum := e + w + 0xca62c1d6 + (b ^ c ^ d);
+    sum + u32.rotate_left 5 a
+  )
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> ((u32 a << 24) | (u32 b << 16) | (u32 c << 8) | u32 d)

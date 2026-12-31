@@ -1,0 +1,7 @@
+let env.std.build.(external, lib, package)
+
+let crc := external (package := "crc", name := "crc")
+
+let {pub} crc16 := package (
+  targets := [lib (name := "crc16", deps := [crc])],
+)

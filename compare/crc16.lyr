@@ -1,0 +1,101 @@
+// The operations and cases of crc16.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  crc16, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let tables := crc16.prepared (kind_of name);
+    checked runs (vec.view tables) (vec.view data)
+  )
+
+let checked :
+  u32 -> slice u32 -> bytes -> reading / clock, alloc, fail oom, state, diverge :=
+  | runs tables data ->
+    harness.numbers runs (| (_ : u32) -> u64 (crc16.sum tables data))
+
+let kind_of : str -> crc16.kind :=
+  | "arc"         -> crc16.arc
+  | "aug_ccitt"   -> crc16.aug_ccitt
+  | "buypass"     -> crc16.buypass
+  | "ccitt_false" -> crc16.ccitt_false
+  | "cdma2000"    -> crc16.cdma2000
+  | "dds_110"     -> crc16.dds_110
+  | "dect_r"      -> crc16.dect_r
+  | "dect_x"      -> crc16.dect_x
+  | "dnp"         -> crc16.dnp
+  | "en_13757"    -> crc16.en_13757
+  | "genibus"     -> crc16.genibus
+  | "maxim"       -> crc16.maxim
+  | "mcrf4xx"     -> crc16.mcrf4xx
+  | "riello"      -> crc16.riello
+  | "t10_dif"     -> crc16.t10_dif
+  | "teledisk"    -> crc16.teledisk
+  | "tms37157"    -> crc16.tms37157
+  | "usb"         -> crc16.usb
+  | "crc_a"       -> crc16.crc_a
+  | "kermit"      -> crc16.kermit
+  | "modbus"      -> crc16.modbus
+  | "x_25"        -> crc16.x_25
+  | _             -> crc16.xmodem
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let label := match mod i 23 with
+      | 0  -> "crc16.arc"
+      | 1  -> "crc16.aug_ccitt"
+      | 2  -> "crc16.buypass"
+      | 3  -> "crc16.ccitt_false"
+      | 4  -> "crc16.cdma2000"
+      | 5  -> "crc16.dds_110"
+      | 6  -> "crc16.dect_r"
+      | 7  -> "crc16.dect_x"
+      | 8  -> "crc16.dnp"
+      | 9  -> "crc16.en_13757"
+      | 10 -> "crc16.genibus"
+      | 11 -> "crc16.maxim"
+      | 12 -> "crc16.mcrf4xx"
+      | 13 -> "crc16.riello"
+      | 14 -> "crc16.t10_dif"
+      | 15 -> "crc16.teledisk"
+      | 16 -> "crc16.tms37157"
+      | 17 -> "crc16.usb"
+      | 18 -> "crc16.crc_a"
+      | 19 -> "crc16.kermit"
+      | 20 -> "crc16.modbus"
+      | 21 -> "crc16.x_25"
+      | _  -> "crc16.xmodem";
+    let size := match i & 7 with
+      | 0 -> dice.below 3000 d
+      | _ -> dice.below 80   d;
+    harness.add label i (dice.octets size 256 d) out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "crc16.arc"    16   (dice.octets 16   256 d) out;
+    harness.add "crc16.arc"    4096 (dice.octets 4096 256 d) out;
+    harness.add "crc16.xmodem" 4096 (dice.octets 4096 256 d) out
+  )

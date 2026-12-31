@@ -1,0 +1,75 @@
+// The operations and cases of adler32.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  adler32, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "of_bytes" runs data -> harness.numbers runs (
+    | (_ : u32) -> (
+      let sum := adler32.of_bytes (vec.view data);
+      u64 (adler32.hash sum)
+    )
+  )
+  // The sum over a window of 32 bytes that moves along.
+  | "rolled" runs data   -> harness.numbers runs (| (_ : u32) -> rolled (vec.view data))
+  | "append" runs data   -> harness.numbers runs (
+    | (_ : u32) -> (
+      let half := vec.len data >> 1;
+      let all  := harness.behind 0 (vec.view data);
+      let r    := adler32.of_bytes (front half all);
+      u64 (adler32.hash (adler32.append (harness.behind half all) r))
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation adler32.${name}"
+
+let front : u32 -> bytes -> bytes :=
+  | n data when n ≤ slice.len data -> data[0..n]
+  | _ data -> data
+
+let rolled : bytes -> u64 / diverge :=
+  | data when 32 ≤ slice.len data -> moved 32 7 (adler32.of_bytes data[0..32]) data
+  | data -> u64 (adler32.hash (adler32.of_bytes data))
+
+let moved : u32 -> u64 -> adler32.rolling -> bytes -> u64 / diverge :=
+  | at sum r data when 32 ≤ at ∧ at < slice.len data -> (
+    let r := adler32.add data[at] (adler32.remove 32 data[at - 32] r);
+    moved (at + 1) (sum * 31 + u64 (adler32.hash r)) r data
+  )
+  | _ sum _ _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 300 d) 256 d;
+    harness.add "adler32.of_bytes" i "${data}" out;
+    harness.add "adler32.rolled"   i "${data}" out;
+    harness.add "adler32.append"   i data      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "adler32.of_bytes" 64   (dice.octets 64   256 d) out;
+    harness.add "adler32.of_bytes" 4096 (dice.octets 4096 256 d) out;
+    harness.add "adler32.rolled"   1024 (dice.octets 1024 256 d) out
+  )

@@ -8,6 +8,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | Package | Port of | Covers | Speed |
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
+| [adler32](pkgs/adler32) | [adler32](https://crates.io/crates/adler32) 1.2.0 | Adler-32 that can also drop bytes | 0.94 to 4.31 |
 | [ascii85](pkgs/ascii85) | [ascii85](https://crates.io/crates/ascii85) 0.2.1 | Ascii85 between `<~` and `~>` | 0.84 to 2.79 |
 | [base16ct](pkgs/base16ct) | [base16ct](https://crates.io/crates/base16ct) 1.0.0 | Base16 without tables or branches on the data | 0.42 to 2.51 |
 | [base32](pkgs/base32) | [base32](https://crates.io/crates/base32) 1.0.0 | Base32 of RFC 4648 with and without padding, of Crockford, z-base-32 and Nix | 1.06 to 2.57 |
@@ -22,27 +23,36 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
 | [color_quant](pkgs/color_quant) | [color_quant](https://crates.io/crates/color_quant) 1.1.0 | fewer colours for an image with the network NeuQuant | 0.71 to 1.22 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 1.21 to 1.97 |
+| [crc16](pkgs/crc16) | [crc16](https://crates.io/crates/crc16) 0.4.0 | CRC-16 in 23 kinds | 1.80 to 19.95 |
 | [data_url](pkgs/data_url) | [data-url](https://crates.io/crates/data-url) 0.3.2 | the type and the bytes of `data:` URLs, by the rules of browsers | 1.03 to 4.41 |
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
 | [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.90 to 3.24 |
 | [fastrand](pkgs/fastrand) | [fastrand](https://crates.io/crates/fastrand) 2.5.0 | fast random numbers of the generator wyrand | 0.76 to 1.11 |
 | [fletcher](pkgs/fletcher) | [fletcher](https://crates.io/crates/fletcher) 1.0.0 | the checksums Fletcher-16, Fletcher-32 and Fletcher-64 | 0.89 to 1.11 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
+| [gcd](pkgs/gcd) | [gcd](https://crates.io/crates/gcd) 2.3.0 | the greatest common divisor | 0.86 to 0.88 |
 | [geohash](pkgs/geohash) | [geohash](https://crates.io/crates/geohash) 0.13.2 | geohashes, the areas they name and their neighbours | 0.83 to 3.28 |
 | [hamming](pkgs/hamming) | [hamming](https://crates.io/crates/hamming) 0.1.3 | how many bits are set or differ in bytes | 0.98 to 1.04 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
+| [idea](pkgs/idea) | [idea](https://crates.io/crates/idea) 0.6.0 | the block cipher IDEA, for data that has it already | 0.99 to 1.14 |
+| [integer_encoding](pkgs/integer_encoding) | [integer-encoding](https://crates.io/crates/integer-encoding) 4.1.0 | integers with a variable or a fixed number of bytes | 0.64 to 1.09 |
 | [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |
 | [jumphash](pkgs/jumphash) | [jumphash](https://crates.io/crates/jumphash) 0.1.10 | jump consistent hashing | 0.66 to 0.71 |
 | [leb128](pkgs/leb128) | [leb128](https://crates.io/crates/leb128) 0.2.7 | numbers in groups of 7 bits, with a sign or without, as DWARF and WebAssembly have them | 0.84 to 2.77 |
 | [luhn](pkgs/luhn) | [luhn](https://crates.io/crates/luhn) 1.0.2 | the check digit of card numbers and ISIN codes | 2.12 to 4.23 |
+| [md2](pkgs/md2) | [md2](https://crates.io/crates/md2) 0.11.0 | the digest MD2, for data that has it already | 0.87 to 0.88 |
+| [md4](pkgs/md4) | [md4](https://crates.io/crates/md4) 0.11.0 | the digest MD4, for data that has it already | 0.83 to 0.84 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [metrohash](pkgs/metrohash) | [metrohash](https://crates.io/crates/metrohash) 1.0.7 | MetroHash of 64 and of 128 bits | 1.00 to 1.02 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
+| [murmurhash32](pkgs/murmurhash32) | [murmurhash32](https://crates.io/crates/murmurhash32) 0.4.0 | MurmurHash2 and MurmurHash3 with 32 bits | 0.99 to 1.10 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
+| [oorandom](pkgs/oorandom) | [oorandom](https://crates.io/crates/oorandom) 11.1.5 | small generators of random numbers with 32 and 64 bits | 0.83 to 0.89 |
+| [path_clean](pkgs/path_clean) | [path-clean](https://crates.io/crates/path-clean) 1.0.1 | the shortest path with the same meaning | 1.46 to 2.16 |
 | [pathdiff](pkgs/pathdiff) | [pathdiff](https://crates.io/crates/pathdiff) 0.2.3 | the way from one path to another | 1.48 to 1.83 |
 | [permutation](pkgs/permutation) | [permutation](https://crates.io/crates/permutation) 0.4.1 | orders of a list as values of their own | 0.47 to 0.70 |
 | [polyline](pkgs/polyline) | [polyline](https://crates.io/crates/polyline) 0.11.0 | encoded polylines as Google Maps has them | 0.83 to 0.89 |
@@ -54,6 +64,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
 | [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |
 | [rand_xoshiro](pkgs/rand_xoshiro) | [rand_xoshiro](https://crates.io/crates/rand_xoshiro) 0.8.2 | the generators xoshiro256++, xoshiro256** and xoshiro256+ | 1.01 to 1.04 |
+| [rc4](pkgs/rc4) | [rc4](https://crates.io/crates/rc4) 0.2.0 | the stream cipher RC4, for data that has it already | 0.72 to 0.80 |
 | [ripemd](pkgs/ripemd) | [ripemd](https://crates.io/crates/ripemd) 0.2.0 | RIPEMD-160 over bytes | 1.36 to 1.37 |
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [roff](pkgs/roff) | [roff](https://crates.io/crates/roff) 1.1.1 | man pages and other texts in ROFF | 6.31 to 6.31 |
@@ -62,13 +73,17 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
+| [sha1_smol](pkgs/sha1_smol) | [sha1_smol](https://crates.io/crates/sha1_smol) 1.0.1 | the digest SHA-1, for data that has it already | 0.83 to 0.83 |
 | [sha2](pkgs/sha2) | [sha2](https://crates.io/crates/sha2) 0.11.3 | SHA-256 over bytes | 0.09 to 0.13 |
+| [shell_escape](pkgs/shell_escape) | [shell-escape](https://crates.io/crates/shell-escape) 0.1.5 | arguments as a shell takes them back | 1.27 to 2.03 |
 | [shell_words](pkgs/shell_words) | [shell-words](https://crates.io/crates/shell-words) 1.1.1 | words as a shell reads and quotes them | 1.33 to 1.98 |
 | [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.92 to 1.80 |
 | [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.85 to 1.30 |
+| [sm3](pkgs/sm3) | [sm3](https://crates.io/crates/sm3) 0.5.0 | the digest SM3 of GB/T 32905 | 0.94 to 0.97 |
 | [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.72 to 1.56 |
 | [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.91 to 7.84 |
 | [termtree](pkgs/termtree) | [termtree](https://crates.io/crates/termtree) 1.0.0 | trees drawn with lines | 1.01 to 1.45 |
+| [tiny_keccak](pkgs/tiny_keccak) | [tiny-keccak](https://crates.io/crates/tiny-keccak) 2.0.2 | SHA-3, SHAKE and Keccak | 0.62 to 0.74 |
 | [twofish](pkgs/twofish) | [twofish](https://crates.io/crates/twofish) 0.8.0 | the block cipher Twofish | 1.11 to 69.94 |
 | [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.90 to 1.18 |
 | [unescaper](pkgs/unescaper) | [unescaper](https://crates.io/crates/unescaper) 0.2.0 | texts with escapes behind a backslash | 2.30 to 26.14 |
@@ -79,6 +94,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [vlq](pkgs/vlq) | [vlq](https://crates.io/crates/vlq) 0.5.1 | numbers in the letters of Base64, as source maps have them | 0.80 to 1.14 |
 | [wildmatch](pkgs/wildmatch) | [wildmatch](https://crates.io/crates/wildmatch) 2.7.0 | `*` and `?` in UTF-8 text | 1.42 to 1.67 |
 | [wyhash](pkgs/wyhash) | [wyhash](https://crates.io/crates/wyhash) 0.6.0 | the hash in its version final3, its secrets and its random numbers | 0.84 to 1.36 |
+| [xtea](pkgs/xtea) | [xtea](https://crates.io/crates/xtea) 0.1.0 | the block cipher XTEA | 0.93 to 1.31 |
 | [xxhash](pkgs/xxhash) | [xxhash-rust](https://crates.io/crates/xxhash-rust) 0.8.21 | `xxh32` and `xxh64` over bytes | 0.65 to 1.31 |
 | [y4m](pkgs/y4m) | [y4m](https://crates.io/crates/y4m) 0.8.0 | uncompressed video in YUV4MPEG2 | 1.85 to 3.72 |
 | [z85](pkgs/z85) | [z85](https://crates.io/crates/z85) 3.0.7 | Base85 of ZeroMQ, with the padding of the crate | 0.84 to 1.30 |
@@ -99,17 +115,23 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [permutation.sort/1024](pkgs/permutation) | 0.47 |
 | [permutation.words/1024](pkgs/permutation) | 0.47 |
 | [permutation.compose/512](pkgs/permutation) | 0.53 |
+| [tiny_keccak.keccak_256/64](pkgs/tiny_keccak) | 0.62 |
 | [base16ct.encode_lower/32](pkgs/base16ct) | 0.63 |
+| [integer_encoding.read_signed_var/128](pkgs/integer_encoding) | 0.64 |
+| [tiny_keccak.shake128/64](pkgs/tiny_keccak) | 0.65 |
 | [unit_prefix.parse/6](pkgs/unit_prefix) | 0.65 |
 | [xxhash.xxh32/64](pkgs/xxhash) | 0.65 |
 | [jumphash.slot/10](pkgs/jumphash) | 0.66 |
 | [permutation.apply/scatter/1024](pkgs/permutation) | 0.67 |
 | [jumphash.slot/65536](pkgs/jumphash) | 0.68 |
+| [integer_encoding.read_var/128](pkgs/integer_encoding) | 0.69 |
 | [permutation.apply/gather/1024](pkgs/permutation) | 0.70 |
 | [color_quant.colours/16/1024](pkgs/color_quant) | 0.71 |
 | [jumphash.slot_of/1000](pkgs/jumphash) | 0.71 |
+| [rc4.applied/64](pkgs/rc4) | 0.72 |
 | [snap.compress/echoes/16384](pkgs/snap) | 0.72 |
 | [unit_prefix.parse/8](pkgs/unit_prefix) | 0.72 |
+| [tiny_keccak.sha3_256/4096](pkgs/tiny_keccak) | 0.74 |
 | [rustc_hash.hash/8](pkgs/rustc_hash) | 0.75 |
 | [fastrand.reshuffle/256](pkgs/fastrand) | 0.76 |
 <!-- /slow -->
@@ -161,4 +183,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint` and `snap` are BSD-3-Clause, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fletcher`, `http_range_header`, `integer_encoding`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.

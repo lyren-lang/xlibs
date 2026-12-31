@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} rc4 := package (targets := [lib (name := "rc4")],)

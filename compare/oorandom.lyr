@@ -1,0 +1,131 @@
+// The operations and cases of oorandom.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  oorandom, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let a := harness.key_at 0  (vec.view data);
+    let b := harness.key_at 8  (vec.view data);
+    let c := harness.key_at 16 (vec.view data);
+    drawn name runs a b c
+  )
+
+// 64 numbers in a row.
+let drawn :
+  str -> u32 -> u64 -> u64 -> u64 -> reading / clock, alloc, fail oom, state, diverge :=
+  | "next32" runs a b _  ->
+    harness.numbers runs (| (_ : u32) -> small 64 0 (oorandom.made32 a b))
+  | "next64" runs a b _  ->
+    harness.numbers runs (
+      | (_ : u32) -> wide 64 0 (oorandom.made64 (joined a b) oorandom.usual_increment64)
+    )
+  | "float32" runs a b _ ->
+    harness.numbers runs (| (_ : u32) -> small_floats 64 0 (oorandom.made32 a b))
+  | "float64" runs a b _ ->
+    harness.numbers runs (
+      | (_ : u32) -> wide_floats 64 0 (oorandom.made64 7 (joined a b))
+    )
+  | "range32" runs a b c -> (
+    let low  := u32 (c & 0xffff);
+    let high := low + 1 + u32 (c >> 33);
+    harness.numbers runs (
+      | (_ : u32) -> small_ranges 64 0 low high (oorandom.made32 a b)
+    )
+  )
+  | "range64" runs a b c -> (
+    let low  := c & 0xffff;
+    let high := low + 1 + (c >> 1);
+    harness.numbers runs (
+      | (_ : u32) -> wide_ranges 64 0 low high (oorandom.made64 (joined a b) 9)
+    )
+  )
+  | name runs _ _ _ -> harness.wrong runs "unknown operation oorandom.${name}"
+
+let joined : u64 -> u64 -> u128 :=
+  | low high -> ((u128 high << 64) | u128 low)
+
+let small : u32 -> u64 -> oorandom.rand32 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := oorandom.next32 g;
+    small (left - 1) (sum * 31 + u64 n) g
+  )
+
+let wide : u32 -> u64 -> oorandom.rand64 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := oorandom.next64 g;
+    wide (left - 1) (sum * 31 + n) g
+  )
+
+let small_floats : u32 -> u64 -> oorandom.rand32 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := oorandom.float32 g;
+    small_floats (left - 1) (sum * 31 + bits.u64 n) g
+  )
+
+let wide_floats : u32 -> u64 -> oorandom.rand64 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := oorandom.float64 g;
+    wide_floats (left - 1) (sum * 31 + bits.u64 n) g
+  )
+
+let small_ranges : u32 -> u64 -> u32 -> u32 -> oorandom.rand32 -> u64 / diverge :=
+  | 0 sum _ _ _ -> sum
+  | left sum low high g -> (
+    let (n, g) := oorandom.range32 low high g;
+    small_ranges (left - 1) (sum * 31 + u64 n) low high g
+  )
+
+let wide_ranges : u32 -> u64 -> u64 -> u64 -> oorandom.rand64 -> u64 / diverge :=
+  | 0 sum _ _ _ -> sum
+  | left sum low high g -> (
+    let (n, g) := oorandom.range64 low high g;
+    wide_ranges (left - 1) (sum * 31 + n) low high g
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets 24 256 d;
+    harness.add "oorandom.next32"  i "${data}" out;
+    harness.add "oorandom.next64"  i "${data}" out;
+    harness.add "oorandom.float32" i "${data}" out;
+    harness.add "oorandom.float64" i "${data}" out;
+    harness.add "oorandom.range32" i "${data}" out;
+    harness.add "oorandom.range64" i data      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 24 256 d;
+    harness.add "oorandom.next32"  64 "${data}" out;
+    harness.add "oorandom.next64"  64 "${data}" out;
+    harness.add "oorandom.float64" 64 "${data}" out;
+    harness.add "oorandom.range32" 64 "${data}" out;
+    harness.add "oorandom.range64" 64 data      out
+  )

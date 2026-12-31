@@ -1,0 +1,145 @@
+// Arguments as a shell takes them back, a port of the crate shell-escape 0.1.5.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// For the shells of Unix.
+let {pub} unix : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    match (slice.len data, plain 0 data < slice.len data) with
+      | (0, _)     -> "''"
+      | (_, false) -> "${text}"
+      | _ -> (
+        let out := mut (vec.empty ());
+        room (slice.len data + 32) out;
+        append (str.bytes "'") out;
+        quoted 0 0 data out;
+        append (str.bytes "'") out;
+        text_of out
+      )
+  )
+
+// The first byte that is not harmless.
+let plain : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ (harmless[data[at]] < 1) -> at
+  | at data when at < slice.len data -> plain (at + 1) data
+  | at _ -> at
+
+// A quote and an exclamation mark stand outside of the quotes.
+let quoted :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from at data out when at < slice.len data -> (
+    match u32 data[at] with
+      | 39 -> (
+        piece from at data out;
+        append (str.bytes "'\\''") out;
+        quoted (at + 1) (at + 1) data out
+      )
+      | 33 -> (
+        piece from at data out;
+        append (str.bytes "'\\!'") out;
+        quoted (at + 1) (at + 1) data out
+      )
+      | _  -> quoted from (at + 1) data out
+  )
+  | from at data out -> piece from at data out
+
+let piece : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end data out when from ≤ end ∧ end ≤ slice.len data ->
+    append data[from..end] out
+  | _ _ _ _ -> ()
+
+// For programs of Windows that take their arguments apart as the C library does.
+let {pub} windows : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    match (slice.len data, quiet 0 data) with
+      | (0, _)    -> "\"\""
+      | (_, true) -> "${text}"
+      | _ -> (
+        let out := mut (vec.empty ());
+        room (slice.len data + 32) out;
+        append (str.bytes "\"") out;
+        slashed 0 0 0 data out;
+        append (str.bytes "\"") out;
+        text_of out
+      )
+  )
+
+let quiet : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 34 -> false
+      | 9  -> false
+      | 10 -> false
+      | 32 -> false
+      | _  -> quiet (at + 1) data
+  )
+  | _ _ -> true
+
+// run is how many backslashes stand in front of at. They are doubled before a quote and
+// at the end.
+let slashed :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | from at run data out when at < slice.len data -> (
+    match u32 data[at] with
+      | 92 -> slashed from (at + 1) (run + 1) data out
+      | 34 -> (
+        piece from at data out;
+        slashes (run + 1) out;
+        slashed at (at + 1) 0 data out
+      )
+      | _  -> slashed from (at + 1) 0 data out
+  )
+  | from at run data out -> (
+    piece from at data out;
+    slashes run out
+  )
+
+let slashes : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ -> ()
+  | left out -> (
+    append (str.bytes "\\") out;
+    slashes (left - 1) out
+  )
+
+let text_of : ref (vec u8) -> string / alloc, fail oom :=
+  | out -> match str.from_utf8 (vec.view out) with
+    | ok text -> "${text}"
+    | err _   -> ""
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// 1 for a letter, a digit and one of -_=/,.+
+let harmless : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]

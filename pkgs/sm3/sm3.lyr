@@ -1,0 +1,565 @@
+// The digest SM3 of the standard GB/T 32905, a port of the crate sm3 0.5.0.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, num.u32, text.builder)
+
+// The digest as eight numbers, the highest byte of each first.
+let {pub} sm3 : bytes -> array u32 8 / diverge :=
+  | data -> (
+    let size  := slice.len data;
+    let state := blocks 0 (
+      0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600, 0xa96f30bc, 0x163138aa,
+      0xe38dee4d, 0xb0fb0e4e
+    ) data;
+    let last := mut (stack.array u8 128);
+    let rest := size & 63;
+    keep_rest 0 (size - rest) data last[0..128];
+    last[rest] := 128;
+    let end := match rest < 56 with
+      | true  -> 64
+      | false -> 128;
+    write_size (end - 8) (u64 size << 3) last[0..128];
+    let (a, b, c, d, e, f, g, h) := match end with
+      | 64 -> blocks 0 state last[0..64]
+      | _  -> blocks 0 state last[0..128];
+    [a, b, c, d, e, f, g, h]
+  )
+
+// What stands behind the last whole block.
+let keep_rest : u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | i at data out when i < 64 ∧ at < slice.len data ∧ i < slice.len out -> (
+    out[i] := data[at];
+    keep_rest (i + 1) (at + 1) data out
+  )
+  | _ _ _ _ -> ()
+
+let write_size : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | at bits out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8 -> (
+    out[at] := u8 ((bits >> 56) & 255);
+    out[at + 1] := u8 ((bits >> 48) & 255);
+    out[at + 2] := u8 ((bits >> 40) & 255);
+    out[at + 3] := u8 ((bits >> 32) & 255);
+    out[at + 4] := u8 ((bits >> 24) & 255);
+    out[at + 5] := u8 ((bits >> 16) & 255);
+    out[at + 6] := u8 ((bits >> 8) & 255);
+    out[at + 7] := u8 ((bits) & 255);
+  )
+  | _ _ _ -> ()
+
+let {pub} hex_of : array u32 8 -> string / alloc, fail oom :=
+  | digest -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    add_words 0 digest out;
+    builder.text out
+  )
+
+let add_words :
+  u32 -> array u32 8 -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
+  | i digest out when i < 8 -> (
+    let row  := u32.bytes_be digest[i];
+    let text := hex.encode hex.lower row[0..4];
+    builder.add (string.view text) out;
+    add_words (i + 1) digest out
+  )
+  | _ _ _ -> ()
+
+let blocks :
+  u32 -> (u32, u32, u32, u32, u32, u32, u32, u32) -> bytes ->
+    (u32, u32, u32, u32, u32, u32, u32, u32) / diverge :=
+  | at state data when 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+    let row := data[at..at + 64];
+    let (a, b, c, d, e, f, g, h) := state;
+    let w0  := four row[0]  row[1]  row[2]  row[3];
+    let w1  := four row[4]  row[5]  row[6]  row[7];
+    let w2  := four row[8]  row[9]  row[10] row[11];
+    let w3  := four row[12] row[13] row[14] row[15];
+    let w4  := four row[16] row[17] row[18] row[19];
+    let w5  := four row[20] row[21] row[22] row[23];
+    let w6  := four row[24] row[25] row[26] row[27];
+    let w7  := four row[28] row[29] row[30] row[31];
+    let w8  := four row[32] row[33] row[34] row[35];
+    let w9  := four row[36] row[37] row[38] row[39];
+    let w10 := four row[40] row[41] row[42] row[43];
+    let w11 := four row[44] row[45] row[46] row[47];
+    let w12 := four row[48] row[49] row[50] row[51];
+    let w13 := four row[52] row[53] row[54] row[55];
+    let w14 := four row[56] row[57] row[58] row[59];
+    let w15 := four row[60] row[61] row[62] row[63];
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x79cc4519);
+    let d   := d + one_f a b c + (s ^ r) + (w0 ^ w4);
+    let h   := spread (h + one_g e f g + s + w0);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0xf3988a32);
+    let c   := c + one_f d a b + (s ^ r) + (w1 ^ w5);
+    let g   := spread (g + one_g h e f + s + w1);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0xe7311465);
+    let b   := b + one_f c d a + (s ^ r) + (w2 ^ w6);
+    let f   := spread (f + one_g g h e + s + w2);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xce6228cb);
+    let a   := a + one_f b c d + (s ^ r) + (w3 ^ w7);
+    let e   := spread (e + one_g f g h + s + w3);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x9cc45197);
+    let d   := d + one_f a b c + (s ^ r) + (w4 ^ w8);
+    let h   := spread (h + one_g e f g + s + w4);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x3988a32f);
+    let c   := c + one_f d a b + (s ^ r) + (w5 ^ w9);
+    let g   := spread (g + one_g h e f + s + w5);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x7311465e);
+    let b   := b + one_f c d a + (s ^ r) + (w6 ^ w10);
+    let f   := spread (f + one_g g h e + s + w6);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xe6228cbc);
+    let a   := a + one_f b c d + (s ^ r) + (w7 ^ w11);
+    let e   := spread (e + one_g f g h + s + w7);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xcc451979);
+    let d   := d + one_f a b c + (s ^ r) + (w8 ^ w12);
+    let h   := spread (h + one_g e f g + s + w8);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x988a32f3);
+    let c   := c + one_f d a b + (s ^ r) + (w9 ^ w13);
+    let g   := spread (g + one_g h e f + s + w9);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x311465e7);
+    let b   := b + one_f c d a + (s ^ r) + (w10 ^ w14);
+    let f   := spread (f + one_g g h e + s + w10);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x6228cbce);
+    let a   := a + one_f b c d + (s ^ r) + (w11 ^ w15);
+    let e   := spread (e + one_g f g h + s + w11);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w0  := grown w0 w7 w13 w3 w10;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xc451979c);
+    let d   := d + one_f a b c + (s ^ r) + (w12 ^ w0);
+    let h   := spread (h + one_g e f g + s + w12);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w1  := grown w1 w8 w14 w4 w11;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x88a32f39);
+    let c   := c + one_f d a b + (s ^ r) + (w13 ^ w1);
+    let g   := spread (g + one_g h e f + s + w13);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w2  := grown w2 w9 w15 w5 w12;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x11465e73);
+    let b   := b + one_f c d a + (s ^ r) + (w14 ^ w2);
+    let f   := spread (f + one_g g h e + s + w14);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w3  := grown w3 w10 w0 w6 w13;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x228cbce6);
+    let a   := a + one_f b c d + (s ^ r) + (w15 ^ w3);
+    let e   := spread (e + one_g f g h + s + w15);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w4  := grown w4 w11 w1 w7 w14;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x9d8a7a87);
+    let d   := d + two_f a b c + (s ^ r) + (w0 ^ w4);
+    let h   := spread (h + two_g e f g + s + w0);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w5  := grown w5 w12 w2 w8 w15;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x3b14f50f);
+    let c   := c + two_f d a b + (s ^ r) + (w1 ^ w5);
+    let g   := spread (g + two_g h e f + s + w1);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w6  := grown w6 w13 w3 w9 w0;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x7629ea1e);
+    let b   := b + two_f c d a + (s ^ r) + (w2 ^ w6);
+    let f   := spread (f + two_g g h e + s + w2);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w7  := grown w7 w14 w4 w10 w1;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xec53d43c);
+    let a   := a + two_f b c d + (s ^ r) + (w3 ^ w7);
+    let e   := spread (e + two_g f g h + s + w3);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w8  := grown w8 w15 w5 w11 w2;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xd8a7a879);
+    let d   := d + two_f a b c + (s ^ r) + (w4 ^ w8);
+    let h   := spread (h + two_g e f g + s + w4);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w9  := grown w9 w0 w6 w12 w3;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0xb14f50f3);
+    let c   := c + two_f d a b + (s ^ r) + (w5 ^ w9);
+    let g   := spread (g + two_g h e f + s + w5);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w10 := grown w10 w1 w7 w13 w4;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x629ea1e7);
+    let b   := b + two_f c d a + (s ^ r) + (w6 ^ w10);
+    let f   := spread (f + two_g g h e + s + w6);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w11 := grown w11 w2 w8 w14 w5;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xc53d43ce);
+    let a   := a + two_f b c d + (s ^ r) + (w7 ^ w11);
+    let e   := spread (e + two_g f g h + s + w7);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w12 := grown w12 w3 w9 w15 w6;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x8a7a879d);
+    let d   := d + two_f a b c + (s ^ r) + (w8 ^ w12);
+    let h   := spread (h + two_g e f g + s + w8);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w13 := grown w13 w4 w10 w0 w7;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x14f50f3b);
+    let c   := c + two_f d a b + (s ^ r) + (w9 ^ w13);
+    let g   := spread (g + two_g h e f + s + w9);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w14 := grown w14 w5 w11 w1 w8;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x29ea1e76);
+    let b   := b + two_f c d a + (s ^ r) + (w10 ^ w14);
+    let f   := spread (f + two_g g h e + s + w10);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w15 := grown w15 w6 w12 w2 w9;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x53d43cec);
+    let a   := a + two_f b c d + (s ^ r) + (w11 ^ w15);
+    let e   := spread (e + two_g f g h + s + w11);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w0  := grown w0 w7 w13 w3 w10;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xa7a879d8);
+    let d   := d + two_f a b c + (s ^ r) + (w12 ^ w0);
+    let h   := spread (h + two_g e f g + s + w12);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w1  := grown w1 w8 w14 w4 w11;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x4f50f3b1);
+    let c   := c + two_f d a b + (s ^ r) + (w13 ^ w1);
+    let g   := spread (g + two_g h e f + s + w13);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w2  := grown w2 w9 w15 w5 w12;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x9ea1e762);
+    let b   := b + two_f c d a + (s ^ r) + (w14 ^ w2);
+    let f   := spread (f + two_g g h e + s + w14);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w3  := grown w3 w10 w0 w6 w13;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x3d43cec5);
+    let a   := a + two_f b c d + (s ^ r) + (w15 ^ w3);
+    let e   := spread (e + two_g f g h + s + w15);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w4  := grown w4 w11 w1 w7 w14;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x7a879d8a);
+    let d   := d + two_f a b c + (s ^ r) + (w0 ^ w4);
+    let h   := spread (h + two_g e f g + s + w0);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w5  := grown w5 w12 w2 w8 w15;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0xf50f3b14);
+    let c   := c + two_f d a b + (s ^ r) + (w1 ^ w5);
+    let g   := spread (g + two_g h e f + s + w1);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w6  := grown w6 w13 w3 w9 w0;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0xea1e7629);
+    let b   := b + two_f c d a + (s ^ r) + (w2 ^ w6);
+    let f   := spread (f + two_g g h e + s + w2);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w7  := grown w7 w14 w4 w10 w1;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xd43cec53);
+    let a   := a + two_f b c d + (s ^ r) + (w3 ^ w7);
+    let e   := spread (e + two_g f g h + s + w3);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w8  := grown w8 w15 w5 w11 w2;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xa879d8a7);
+    let d   := d + two_f a b c + (s ^ r) + (w4 ^ w8);
+    let h   := spread (h + two_g e f g + s + w4);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w9  := grown w9 w0 w6 w12 w3;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x50f3b14f);
+    let c   := c + two_f d a b + (s ^ r) + (w5 ^ w9);
+    let g   := spread (g + two_g h e f + s + w5);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w10 := grown w10 w1 w7 w13 w4;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0xa1e7629e);
+    let b   := b + two_f c d a + (s ^ r) + (w6 ^ w10);
+    let f   := spread (f + two_g g h e + s + w6);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w11 := grown w11 w2 w8 w14 w5;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x43cec53d);
+    let a   := a + two_f b c d + (s ^ r) + (w7 ^ w11);
+    let e   := spread (e + two_g f g h + s + w7);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w12 := grown w12 w3 w9 w15 w6;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x879d8a7a);
+    let d   := d + two_f a b c + (s ^ r) + (w8 ^ w12);
+    let h   := spread (h + two_g e f g + s + w8);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w13 := grown w13 w4 w10 w0 w7;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x0f3b14f5);
+    let c   := c + two_f d a b + (s ^ r) + (w9 ^ w13);
+    let g   := spread (g + two_g h e f + s + w9);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w14 := grown w14 w5 w11 w1 w8;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x1e7629ea);
+    let b   := b + two_f c d a + (s ^ r) + (w10 ^ w14);
+    let f   := spread (f + two_g g h e + s + w10);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w15 := grown w15 w6 w12 w2 w9;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x3cec53d4);
+    let a   := a + two_f b c d + (s ^ r) + (w11 ^ w15);
+    let e   := spread (e + two_g f g h + s + w11);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w0  := grown w0 w7 w13 w3 w10;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x79d8a7a8);
+    let d   := d + two_f a b c + (s ^ r) + (w12 ^ w0);
+    let h   := spread (h + two_g e f g + s + w12);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w1  := grown w1 w8 w14 w4 w11;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0xf3b14f50);
+    let c   := c + two_f d a b + (s ^ r) + (w13 ^ w1);
+    let g   := spread (g + two_g h e f + s + w13);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w2  := grown w2 w9 w15 w5 w12;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0xe7629ea1);
+    let b   := b + two_f c d a + (s ^ r) + (w14 ^ w2);
+    let f   := spread (f + two_g g h e + s + w14);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w3  := grown w3 w10 w0 w6 w13;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xcec53d43);
+    let a   := a + two_f b c d + (s ^ r) + (w15 ^ w3);
+    let e   := spread (e + two_g f g h + s + w15);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w4  := grown w4 w11 w1 w7 w14;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x9d8a7a87);
+    let d   := d + two_f a b c + (s ^ r) + (w0 ^ w4);
+    let h   := spread (h + two_g e f g + s + w0);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w5  := grown w5 w12 w2 w8 w15;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x3b14f50f);
+    let c   := c + two_f d a b + (s ^ r) + (w1 ^ w5);
+    let g   := spread (g + two_g h e f + s + w1);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w6  := grown w6 w13 w3 w9 w0;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x7629ea1e);
+    let b   := b + two_f c d a + (s ^ r) + (w2 ^ w6);
+    let f   := spread (f + two_g g h e + s + w2);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w7  := grown w7 w14 w4 w10 w1;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xec53d43c);
+    let a   := a + two_f b c d + (s ^ r) + (w3 ^ w7);
+    let e   := spread (e + two_g f g h + s + w3);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w8  := grown w8 w15 w5 w11 w2;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xd8a7a879);
+    let d   := d + two_f a b c + (s ^ r) + (w4 ^ w8);
+    let h   := spread (h + two_g e f g + s + w4);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w9  := grown w9 w0 w6 w12 w3;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0xb14f50f3);
+    let c   := c + two_f d a b + (s ^ r) + (w5 ^ w9);
+    let g   := spread (g + two_g h e f + s + w5);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w10 := grown w10 w1 w7 w13 w4;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x629ea1e7);
+    let b   := b + two_f c d a + (s ^ r) + (w6 ^ w10);
+    let f   := spread (f + two_g g h e + s + w6);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w11 := grown w11 w2 w8 w14 w5;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0xc53d43ce);
+    let a   := a + two_f b c d + (s ^ r) + (w7 ^ w11);
+    let e   := spread (e + two_g f g h + s + w7);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w12 := grown w12 w3 w9 w15 w6;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0x8a7a879d);
+    let d   := d + two_f a b c + (s ^ r) + (w8 ^ w12);
+    let h   := spread (h + two_g e f g + s + w8);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w13 := grown w13 w4 w10 w0 w7;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x14f50f3b);
+    let c   := c + two_f d a b + (s ^ r) + (w9 ^ w13);
+    let g   := spread (g + two_g h e f + s + w9);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w14 := grown w14 w5 w11 w1 w8;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x29ea1e76);
+    let b   := b + two_f c d a + (s ^ r) + (w10 ^ w14);
+    let f   := spread (f + two_g g h e + s + w10);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w15 := grown w15 w6 w12 w2 w9;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x53d43cec);
+    let a   := a + two_f b c d + (s ^ r) + (w11 ^ w15);
+    let e   := spread (e + two_g f g h + s + w11);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let w0  := grown w0 w7 w13 w3 w10;
+    let r   := u32.rotate_left 12 a;
+    let s   := u32.rotate_left 7 (r + e + 0xa7a879d8);
+    let d   := d + two_f a b c + (s ^ r) + (w12 ^ w0);
+    let h   := spread (h + two_g e f g + s + w12);
+    let b   := u32.rotate_left 9  b;
+    let f   := u32.rotate_left 19 f;
+    let w1  := grown w1 w8 w14 w4 w11;
+    let r   := u32.rotate_left 12 d;
+    let s   := u32.rotate_left 7 (r + h + 0x4f50f3b1);
+    let c   := c + two_f d a b + (s ^ r) + (w13 ^ w1);
+    let g   := spread (g + two_g h e f + s + w13);
+    let a   := u32.rotate_left 9  a;
+    let e   := u32.rotate_left 19 e;
+    let w2  := grown w2 w9 w15 w5 w12;
+    let r   := u32.rotate_left 12 c;
+    let s   := u32.rotate_left 7 (r + g + 0x9ea1e762);
+    let b   := b + two_f c d a + (s ^ r) + (w14 ^ w2);
+    let f   := spread (f + two_g g h e + s + w14);
+    let d   := u32.rotate_left 9  d;
+    let h   := u32.rotate_left 19 h;
+    let w3  := grown w3 w10 w0 w6 w13;
+    let r   := u32.rotate_left 12 b;
+    let s   := u32.rotate_left 7 (r + f + 0x3d43cec5);
+    let a   := a + two_f b c d + (s ^ r) + (w15 ^ w3);
+    let e   := spread (e + two_g f g h + s + w15);
+    let c   := u32.rotate_left 9  c;
+    let g   := u32.rotate_left 19 g;
+    let (i, j, k, l, m, n, o, p) := state;
+    let state := (a ^ i, b ^ j, c ^ k, d ^ l, e ^ m, f ^ n, g ^ o, h ^ p);
+    blocks (at + 64) state data
+  )
+  | _ state _ -> state
+
+let grown : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d e -> (
+    let t := a ^ b ^ u32.rotate_left 15 c;
+    let t := t ^ u32.rotate_left 15 t ^ u32.rotate_left 23 t;
+    t ^ u32.rotate_left 7 d ^ e
+  )
+
+let spread : u32 -> u32 :=
+  | x -> x ^ u32.rotate_left 9 x ^ u32.rotate_left 17 x
+
+let one_f : u32 -> u32 -> u32 -> u32 :=
+  | x y z -> x ^ y ^ z
+
+let one_g : u32 -> u32 -> u32 -> u32 :=
+  | x y z -> x ^ y ^ z
+
+let two_f : u32 -> u32 -> u32 -> u32 :=
+  | x y z -> (x & y) + (z & (x ^ y))
+
+let two_g : u32 -> u32 -> u32 -> u32 :=
+  | x y z -> z ^ (x & (y ^ z))
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> ((u32 a << 24) | (u32 b << 16) | (u32 c << 8) | u32 d)
