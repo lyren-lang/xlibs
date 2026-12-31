@@ -1,0 +1,50 @@
+// The operations and cases of pathdiff.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(host.(exit), text)
+let env.deps.(
+  oracle.dice, oracle.harness, pathdiff,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+// The path and the base are two lines.
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "diff" runs input -> (
+    match text.cut_ascii 10 input with
+      | none -> harness.wrong runs "expected two lines"
+      | some (path, base) ->
+        harness.maybe_text runs (| (_ : u32) -> pathdiff.diff path base)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation pathdiff.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let front := dice.text "a/."     5 d;
+    let one   := dice.text "ab//..é" 9 d;
+    let other := dice.text "ab//..é" 9 d;
+    let input := match i & 3 with
+      | 0 -> "${one}\n${other}"
+      | 1 -> "/${one}\n/${other}"
+      | 2 -> "/${front}/${one}\n/${front}/${other}"
+      | _ -> "${front}/${one}\n${front}/${other}";
+    harness.add "pathdiff.diff" i input out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "pathdiff.diff/down" 1 "/home/ada/src/main.rs\n/home/ada" out;
+    harness.add
+      "pathdiff.diff/across" 4
+      "/home/ada/projects/one/src/main.rs\n/home/ada/work/two/tests" out
+  )

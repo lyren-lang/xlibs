@@ -1,0 +1,92 @@
+// The operations and cases of proquint.
+let env.core.(
+  arith.(bits),
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  proquint, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "read16" runs input -> harness.numbers runs (
+    | (_ : u32) -> told (
+      with attempt proquint.problem
+        u64 (proquint.read16 input)
+    )
+  )
+  | "read32" runs input -> harness.numbers runs (
+    | (_ : u32) -> told (
+      with attempt proquint.problem
+        u64 (proquint.read32 input)
+    )
+  )
+  | "read64" runs input -> harness.numbers runs (
+    | (_ : u32) -> told (
+      with attempt proquint.problem
+        proquint.read64 input
+    )
+  )
+  | name runs input     -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "write16" runs data -> (
+    let n := u32 (harness.key_at 0 (vec.view data) & 0xffff);
+    harness.texts runs (| (_ : u32) -> proquint.write16 n)
+  )
+  | "write32" runs data -> (
+    let n := u32 (harness.key_at 0 (vec.view data) & 0xffffffff);
+    harness.texts runs (| (_ : u32) -> proquint.write32 n)
+  )
+  | "write64" runs data -> (
+    let n := harness.key_at 0 (vec.view data);
+    harness.texts runs (| (_ : u32) -> proquint.write64 n)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation proquint.${name}"
+
+let told : result u64 proquint.problem -> u64 :=
+  | ok n -> n
+  | err proquint.too_small -> 7
+  | err _ -> 8
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets 8 256 d;
+    harness.add "proquint.write16" i "${data}" out;
+    harness.add "proquint.write32" i "${data}" out;
+    harness.add "proquint.write64" i "${data}" out;
+    let octets := harness.octets (string.view data);
+    let n      := harness.key_at 0 (vec.view octets);
+    let more   := dice.text "babdigzuvo-xé" 9 d;
+    let text   := match dice.below 5 d with
+      | 0 -> "${more}"
+      | 1 -> proquint.write16 (u32 (n & 65535))
+      | 2 -> proquint.write32 (u32 (n & 0xffffffff))
+      | 3 -> "${proquint.write32 (u32 (n & 0xffffffff))}${more}"
+      | _ -> proquint.write64 n;
+    harness.add "proquint.read16" i "${text}" out;
+    harness.add "proquint.read32" i "${text}" out;
+    harness.add "proquint.read64" i text      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 8 256 d;
+    harness.add "proquint.write32" 1 "${data}"     out;
+    harness.add "proquint.write64" 1 "${data}"     out;
+    harness.add "proquint.read32"  1 "lusab-babad" out;
+    harness.add "proquint.read64" 1 "lusab-babad-gutih-tugad" out
+  )

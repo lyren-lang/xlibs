@@ -1,0 +1,150 @@
+// The way from one path to another, a port of the crate pathdiff 0.2.3 for Unix.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The path as seen from base. It is none if there is no way without asking the file system,
+// as from a base that goes up to a place without a name.
+let {pub} diff : str -> str -> option string / alloc, fail oom, state, diverge :=
+  | path base -> match (byte 0 (str.bytes path), byte 0 (str.bytes base)) with
+    | (47, 47) -> between path base
+    | (47, _)  -> some "${path}"
+    | (_, 47)  -> none
+    | _        -> between path base
+
+let between : str -> str -> option string / alloc, fail oom, state, diverge :=
+  | path base -> (
+    let out := mut (vec.empty ());
+    room (str.len path + str.len base + 16) out;
+    match walk 0 0 (str.bytes path) (str.bytes base) out with
+      | false -> none
+      | true  -> match str.from_utf8 (vec.view out) with
+        | ok text -> some "${text}"
+        | err _   -> none
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Whether there is a way.
+let walk :
+  u32 -> u32 -> bytes -> bytes -> mut {r} (vec u8) ->
+    bool / alloc, fail oom, state r, diverge :=
+  | i j a b out -> (
+    let from := start i a;
+    let end  := finish from a;
+    let next := start j b;
+    let stop := finish next b;
+    match (from < end, next < stop) with
+      | (false, false) -> true
+      | (true,  false) -> (
+        rest from end a out;
+        true
+      )
+      | (false, true)  -> (
+        up out;
+        walk end stop a b out
+      )
+      | _ -> match vec.len out < 1 ∧ same from end next stop a b with
+        | true  -> walk end stop a b out
+        | false -> match (stop - next, byte next b, byte (stop - 1) b) with
+          | (1, 46, _)  -> (
+            add from end a out;
+            walk end stop a b out
+          )
+          | (2, 46, 46) -> false
+          | _ -> (
+            up out;
+            ups stop b out;
+            rest from end a out;
+            true
+          )
+  )
+
+// Where the next part begins. A dot is left out unless the path begins with it.
+let start : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match (u32 data[at], byte (at + 1) data) with
+      | (47, _)              -> start (at + 1) data
+      | (46, 47) when 0 < at -> start (at + 2) data
+      | (46, 0) when 0 < at ∧ slice.len data ≤ at + 1 -> at + 1
+      | _                                             -> at
+  )
+  | at _ -> at
+
+let finish : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 47 -> at
+      | _  -> finish (at + 1) data
+  )
+  | at _ -> at
+
+let same : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | i end j stop a b -> match (i < end, j < stop) with
+    | (false, false) -> true
+    | (true, true)   -> (
+      match byte i a ^ byte j b with
+        | 0 -> same (i + 1) end (j + 1) stop a b
+        | _ -> false
+    )
+    | _              -> false
+
+let rest :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from end data out when from < end -> (
+    add from end data out;
+    let next := start end data;
+    rest next (finish next data) data out
+  )
+  | _ _ _ _ -> ()
+
+let ups : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at data out -> (
+    let from := start at data;
+    let end  := finish from data;
+    match from < end with
+      | true  -> (
+        up out;
+        ups end data out
+      )
+      | false -> ()
+  )
+
+let up : mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | out -> (
+    apart out;
+    append (str.bytes "..") out
+  )
+
+let add : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end data out when from ≤ end ∧ end ≤ slice.len data -> (
+    apart out;
+    append data[from..end] out
+  )
+  | _ _ _ _ -> ()
+
+let apart : mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | out -> match vec.len out with
+    | 0 -> ()
+    | _ -> append (str.bytes "/") out
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

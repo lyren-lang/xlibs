@@ -82,5 +82,8 @@ let {pub} compare := package (
     binary (name := "bytesize", deps := [core, dice, harness, external (package := "bytesize", name := "bytesize")]),
     binary (name := "polyline", deps := [core, dice, harness, external (package := "polyline", name := "polyline")]),
     binary (name := "shell_words", deps := [core, dice, harness, external (package := "shell_words", name := "shell_words")]),
+    binary (name := "hamming", deps := [core, dice, harness, external (package := "hamming", name := "hamming")]),
+    binary (name := "proquint", deps := [core, dice, harness, external (package := "proquint", name := "proquint")]),
+    binary (name := "pathdiff", deps := [core, dice, harness, external (package := "pathdiff", name := "pathdiff")]),
   ],
 )

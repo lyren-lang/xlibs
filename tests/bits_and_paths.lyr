@@ -1,0 +1,71 @@
+// What hamming, pathdiff and proquint give and what they turn down.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(hamming, pathdiff, proquint, proquint.(too_large, too_small))
+
+let main :=
+  | () -> with suite
+    with it "hamming"
+      expect "${hamming.weight (str.bytes "")}"   "0"
+      expect "${hamming.weight (str.bytes "a~")}" "9"
+      expect (apart "karolin" "kathrin") "9"
+      expect (apart "one"     "four")    "unequal"
+    with it "pathdiff"
+      expect (way "/foo/bar/baz"  "/foo/bar")     "baz"
+      expect (way "/foo/bar"      "/foo/bar/baz") ".."
+      expect (way "/foo/bar/quux" "/foo/bar/baz") "../quux"
+      expect (way "foo/bar/baz/" "foo") "bar/baz"
+      expect (way "/foo" "bar") "/foo"
+      expect (way "foo"   "/bar")   "none"
+      expect (way "foo"   "../bar") "none"
+      expect (way "."     "foo")    "../."
+      expect (way "./foo" "./foo")  ""
+    with it "proquint"
+      expect (proquint.write32 0x7f000001) "lusab-babad"
+      expect (proquint.write16 0x7f00)     "lusab"
+      expect (proquint.write64 0x7f0000013f54dcc1) "lusab-babad-gutih-tugad"
+      expect (
+        told (
+          with attempt proquint.problem
+            proquint.read64 "lusab-babad-gutih-tugad"
+        )
+      ) "9151314448174341313"
+      expect (
+        told (
+          with attempt proquint.problem
+            u64 (proquint.read32 "lusab")
+        )
+      ) "too small"
+      expect (
+        told (
+          with attempt proquint.problem
+            u64 (proquint.read16 "lusab-babad")
+        )
+      ) "too large"
+
+let apart : str -> str -> string / alloc, fail oom, diverge :=
+  | a b -> (
+    let done := with attempt hamming.unequal
+      hamming.distance (str.bytes a) (str.bytes b);
+    match done with
+      | ok n  -> "${n}"
+      | err _ -> "unequal"
+  )
+
+let way : str -> str -> string / alloc, fail oom, state, diverge :=
+  | path base -> match pathdiff.diff path base with
+    | some text -> text
+    | none      -> "none"
+
+let told : result u64 proquint.problem -> string / alloc, fail oom :=
+  | ok n          -> "${n}"
+  | err too_small -> "too small"
+  | err too_large -> "too large"

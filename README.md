@@ -27,6 +27,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [fletcher](pkgs/fletcher) | [fletcher](https://crates.io/crates/fletcher) 1.0.0 | the checksums Fletcher-16, Fletcher-32 and Fletcher-64 | 0.89 to 1.11 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [geohash](pkgs/geohash) | [geohash](https://crates.io/crates/geohash) 0.13.2 | geohashes, the areas they name and their neighbours | 0.83 to 3.28 |
+| [hamming](pkgs/hamming) | [hamming](https://crates.io/crates/hamming) 0.1.3 | how many bits are set or differ in bytes | 0.98 to 1.04 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
@@ -39,9 +40,11 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
+| [pathdiff](pkgs/pathdiff) | [pathdiff](https://crates.io/crates/pathdiff) 0.2.3 | the way from one path to another | 1.48 to 1.83 |
 | [polyline](pkgs/polyline) | [polyline](https://crates.io/crates/polyline) 0.11.0 | encoded polylines as Google Maps has them | 0.83 to 0.89 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [primal_check](pkgs/primal_check) | [primal-check](https://crates.io/crates/primal-check) 0.3.4 | whether a number of 64 bits is prime, or a power | 0.98 to 11.55 |
+| [proquint](pkgs/proquint) | [proquint](https://crates.io/crates/proquint) 0.1.0 | numbers as words that can be spoken | 2.77 to 4.37 |
 | [punycode](pkgs/punycode) | [punycode](https://crates.io/crates/punycode) 0.4.1 | Punycode of RFC 3492, for a label of a host name in other letters than ASCII | 0.87 to 1.37 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
@@ -123,4 +126,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint` and `snap` are BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

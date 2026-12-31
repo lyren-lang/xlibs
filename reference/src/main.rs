@@ -1242,6 +1242,44 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             let words: Vec<&str> = input.split('\n').collect();
             timed(runs, || shell_words::join(black_box(&words)), |text| text)
         }
+        "hamming.weight" => {
+            let data = unhex(input)?;
+            timed(runs, || hamming::weight(black_box(&data)), |n| n.to_string())
+        }
+        "hamming.distance" => {
+            let data = unhex(input)?;
+            // Two vecs of their own, which the crate wants to be aligned alike.
+            let (a, b) = data.split_at(data.len() / 2);
+            let (a, b) = (a.to_vec(), b.to_vec());
+            timed(runs, || hamming::distance(black_box(&a), black_box(&b)), |n| n.to_string())
+        }
+        op if op.starts_with("proquint.write") => {
+            use proquint::Quintable;
+            let data = unhex(input)?;
+            let n = u64s(&data)[0];
+            match op {
+                "proquint.write16" => timed(runs, || (black_box(n) as u16).to_quint(), |text| text),
+                "proquint.write32" => timed(runs, || (black_box(n) as u32).to_quint(), |text| text),
+                _ => timed(runs, || black_box(n).to_quint(), |text| text),
+            }
+        }
+        op if op.starts_with("proquint.read") => {
+            use proquint::{QuintError, Quintable};
+            let told = |e| if matches!(e, QuintError::InputTooSmall) { 7 } else { 8 };
+            let read = || match op {
+                "proquint.read16" => u16::from_quint(black_box(input)).map_or_else(told, u64::from),
+                "proquint.read32" => u32::from_quint(black_box(input)).map_or_else(told, u64::from),
+                _ => u64::from_quint(black_box(input)).unwrap_or_else(told),
+            };
+            timed(runs, read, |n| n.to_string())
+        }
+        "pathdiff.diff" => {
+            let (path, base) = pair()?;
+            let made = || pathdiff::diff_paths(black_box(path), black_box(base));
+            timed(runs, made, |made| {
+                made.map_or("malformed".into(), |path| format!(":{}", path.display()))
+            })
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

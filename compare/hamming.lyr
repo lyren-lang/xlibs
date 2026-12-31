@@ -1,0 +1,70 @@
+// The operations and cases of hamming.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  hamming, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "weight" runs data   ->
+    harness.numbers runs (| (_ : u32) -> hamming.weight (vec.view data))
+  // The two halves of the input.
+  | "distance" runs data -> (
+    let half  := vec.len data >> 1;
+    let other := harness.behind half (vec.view data);
+    let first := front half (vec.view data);
+    harness.numbers runs (| (_ : u32) -> apart first (front half other))
+  )
+  | name runs _ -> harness.wrong runs "unknown operation hamming.${name}"
+
+let front : u32 -> bytes -> bytes :=
+  | n data when n ≤ slice.len data -> data[0..n]
+  | _ data -> data
+
+let apart : bytes -> bytes -> u64 / diverge :=
+  | a b -> (
+    let done := with attempt hamming.unequal
+      hamming.distance a b;
+    match done with
+      | ok n  -> n
+      | err _ -> 0
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := match i & 1 with
+      | 0 -> dice.below 80   d
+      | _ -> dice.below 1200 d;
+    let data := match i & 7 with
+      | 7 -> dice.exactly "f" (4 * size) d
+      | _ -> dice.octets (2 * size) 256 d;
+    harness.add "hamming.weight" i "${data}" out;
+    harness.add "hamming.distance" i data out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "hamming.weight"   64   (dice.octets 64   256 d) out;
+    harness.add "hamming.weight"   4096 (dice.octets 4096 256 d) out;
+    harness.add "hamming.distance" 64   (dice.octets 128  256 d) out;
+    harness.add "hamming.distance" 4096 (dice.octets 8192 256 d) out
+  )

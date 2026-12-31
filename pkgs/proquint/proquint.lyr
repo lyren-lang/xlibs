@@ -1,0 +1,107 @@
+// Numbers as words that can be spoken, a port of the crate proquint 0.1.0.
+let env.core.(
+  array.(array, slice),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+
+let {pub} problem := (
+  | too_small
+  | too_large
+)
+
+// The lower 16 bits as one word.
+let {pub} write16 : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (stack.array u8 5);
+    word (u32 (n & 65535)) row[0..5];
+    text_of row[0..5]
+  )
+
+let {pub} write32 : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (stack.array u8 11);
+    word (n >> 16) row[0..5];
+    row[5] := 45;
+    word (n & 65535) row[6..11];
+    text_of row[0..11]
+  )
+
+let {pub} write64 : u64 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (stack.array u8 23);
+    word (u32 (n >> 48 & 65535)) row[0..5];
+    row[5] := 45;
+    word (u32 (n >> 32 & 65535)) row[6..11];
+    row[11] := 45;
+    word (u32 (n >> 16 & 65535)) row[12..17];
+    row[17] := 45;
+    word (u32 (n & 65535)) row[18..23];
+    text_of row[0..23]
+  )
+
+let text_of : bytes -> string / alloc, fail oom :=
+  | row -> match str.from_utf8 row with
+    | ok text -> "${text}"
+    | err _   -> ""
+
+let word : u32 -> mut {s} (slice u8 5) -> () / state s :=
+  | n row -> (
+    row[0] := consonants[n >> 12 & 15];
+    row[1] := vowels[n >> 10 & 3];
+    row[2] := consonants[n >> 6 & 15];
+    row[3] := vowels[n >> 4 & 3];
+    row[4] := consonants[n & 15];
+  )
+
+let {pub} read16 : str -> u32 / fail problem, diverge :=
+  | text -> u32 (read 16 text & 65535)
+
+let {pub} read32 : str -> u32 / fail problem, diverge :=
+  | text -> u32 (read 32 text & 0xffffffff)
+
+let {pub} read64 : str -> u64 / fail problem, diverge :=
+  | text -> read 64 text
+
+// All other characters are skipped, as in the crate.
+let read : u32 -> str -> u64 / fail problem, diverge :=
+  | want text -> (
+    let (n, bits) := letters 0 0 0 (str.bytes text);
+    match (want ≤ bits, bits ≤ want) with
+      | (true, true) -> n
+      | (false, _)   -> fail too_small
+      | _            -> fail too_large
+  )
+
+let letters : u32 -> u64 -> u32 -> bytes -> (u64, u32) / diverge :=
+  | at n bits data when at < slice.len data -> (
+    let known := u32 values[u32 data[at]];
+    let size  := known >> 4;
+    letters (at + 1) ((n << u64 size) | u64 (known & 15)) (bits + size) data
+  )
+  | _ n bits _ -> (n, bits)
+
+let consonants : array u8 16 := [
+  98, 100, 102, 103, 104, 106, 107, 108, 109, 110, 112, 114, 115, 116, 118, 122
+]
+
+let vowels : array u8 4 := [97, 105, 111, 117]
+
+// 16 times the bits that a letter gives, and its value. 0 for all others.
+let values : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 64, 0, 65, 0, 66, 67, 68, 33, 69, 70, 71, 72, 73,
+  34, 74, 0, 75, 76, 77, 35, 78, 0, 0, 0, 79, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0
+]

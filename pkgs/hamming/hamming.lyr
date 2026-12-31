@@ -1,0 +1,183 @@
+// How many bits are set or differ in bytes, a port of the crate hamming 0.1.3.
+let env.core.(
+  array.(slice),
+  effect.(diverge, fail),
+  num.(u8, u32, u64),
+  simd.(simd),
+  text.(bytes),
+)
+
+// Two texts of bytes have different lengths.
+let {pub} unequal := new ()
+
+// How many bits are set.
+let {pub} weight : bytes -> u64 / diverge :=
+  | data -> weigh 0 0 0 (simd.splat 16 (u8 0)) data
+
+// How many bits differ.
+let {pub} distance : bytes -> bytes -> u64 / fail unequal, diverge :=
+  | a b when slice.len a ≤ slice.len b ∧ slice.len b ≤ slice.len a ->
+    differ 0 0 0 (simd.splat 16 (u8 0)) a b
+  | _ _ -> fail (unequal ())
+
+// Each round adds at most 48 to a lane, so 5 of them fit in 8 bits. Fewer than 5 leave
+// room for the rows that may come behind.
+let weigh : u32 -> u32 -> u64 -> simd u8 16 -> bytes -> u64 / diverge :=
+  | at 5 sum lanes a -> weigh at 0 (sum + total lanes) (simd.splat 16 (u8 0)) a
+  | at round sum lanes a when 96 ≤ slice.len a ∧ at ≤ slice.len a - 96 -> (
+    let a_row := a[at..at + 96];
+    let a0    := simd.load a_row[0..16];
+    let a1    := simd.load a_row[16..32];
+    let a2    := simd.load a_row[32..48];
+    let a3    := simd.load a_row[48..64];
+    let a4    := simd.load a_row[64..80];
+    let a5    := simd.load a_row[80..96];
+    let ones  := triple a0 a1 a2 + triple a3 a4 a5;
+    weigh (at + 96) (round + 1) sum (lanes + ones) a
+  )
+  | at round sum lanes a when 64 ≤ slice.len a ∧ at ≤ slice.len a - 64 -> (
+    let a_row := a[at..at + 64];
+    let a0    := simd.load a_row[0..16];
+    let a1    := simd.load a_row[16..32];
+    let a2    := simd.load a_row[32..48];
+    let a3    := simd.load a_row[48..64];
+    weigh (at + 64) round sum (lanes + triple a0 a1 a2 + sixteen a3) a
+  )
+  | at round sum lanes a when 16 ≤ slice.len a ∧ at ≤ slice.len a - 16 ->
+    weigh (at + 16) round sum (lanes + sixteen (simd.load a[at..at + 16])) a
+  | at _ sum lanes a -> weigh_rest at (sum + total lanes) a
+
+let weigh_rest : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    weigh_rest (at + 8) (sum + eight (low | (high << 32))) data
+  )
+  | at sum data when at < slice.len data ->
+    weigh_rest (at + 1) (sum + eight (u64 data[at])) data
+  | _ sum _ -> sum
+
+let differ : u32 -> u32 -> u64 -> simd u8 16 -> bytes -> bytes -> u64 / diverge :=
+  | at 5 sum lanes a b -> differ at 0 (sum + total lanes) (simd.splat 16 (u8 0)) a b
+  | at round sum lanes a b
+    when 96 ≤ slice.len a
+      ∧ at ≤ slice.len a - 96
+      ∧ 96 ≤ slice.len b
+      ∧ at ≤ slice.len b - 96 -> (
+        let a_row := a[at..at + 96];
+        let a0    := simd.load a_row[0..16];
+        let a1    := simd.load a_row[16..32];
+        let a2    := simd.load a_row[32..48];
+        let a3    := simd.load a_row[48..64];
+        let a4    := simd.load a_row[64..80];
+        let a5    := simd.load a_row[80..96];
+        let b_row := b[at..at + 96];
+        let b0    := simd.load b_row[0..16];
+        let b1    := simd.load b_row[16..32];
+        let b2    := simd.load b_row[32..48];
+        let b3    := simd.load b_row[48..64];
+        let b4    := simd.load b_row[64..80];
+        let b5    := simd.load b_row[80..96];
+        let ones  := triple (a0 ^ b0) (a1 ^ b1) (a2 ^ b2);
+        let more  := triple (a3 ^ b3) (a4 ^ b4) (a5 ^ b5);
+        differ (at + 96) (round + 1) sum (lanes + ones + more) a b
+      )
+  | at round sum lanes a b
+    when 64 ≤ slice.len a
+      ∧ at ≤ slice.len a - 64
+      ∧ 64 ≤ slice.len b
+      ∧ at ≤ slice.len b - 64 -> (
+        let a_row := a[at..at + 64];
+        let a0    := simd.load a_row[0..16];
+        let a1    := simd.load a_row[16..32];
+        let a2    := simd.load a_row[32..48];
+        let a3    := simd.load a_row[48..64];
+        let b_row := b[at..at + 64];
+        let b0    := simd.load b_row[0..16];
+        let b1    := simd.load b_row[16..32];
+        let b2    := simd.load b_row[32..48];
+        let b3    := simd.load b_row[48..64];
+        let ones  := triple (a0 ^ b0) (a1 ^ b1) (a2 ^ b2) + sixteen (a3 ^ b3);
+        differ (at + 64) round sum (lanes + ones) a b
+      )
+  | at round sum lanes a b
+    when 16 ≤ slice.len a
+      ∧ at ≤ slice.len a - 16
+      ∧ 16 ≤ slice.len b
+      ∧ at ≤ slice.len b - 16 -> (
+        let row := simd.load a[at..at + 16] ^ simd.load b[at..at + 16];
+        differ (at + 16) round sum (lanes + sixteen row) a b
+      )
+  | at _ sum lanes a b -> differ_rest at (sum + total lanes) a b
+
+let differ_rest : u32 -> u64 -> bytes -> bytes -> u64 / diverge :=
+  | at sum a b
+    when 8 ≤ slice.len a
+      ∧ at ≤ slice.len a - 8
+      ∧ 8 ≤ slice.len b
+      ∧ at ≤ slice.len b - 8 -> (
+        let low   := four a[at] a[at + 1] a[at + 2] a[at + 3];
+        let high  := four a[at + 4] a[at + 5] a[at + 6] a[at + 7];
+        let first := low | (high << 32);
+        let low   := four b[at] b[at + 1] b[at + 2] b[at + 3];
+        let high  := four b[at + 4] b[at + 5] b[at + 6] b[at + 7];
+        let other := low | (high << 32);
+        differ_rest (at + 8) (sum + eight (first ^ other)) a b
+      )
+  | at sum a b when at < slice.len a ∧ at < slice.len b ->
+    differ_rest (at + 1) (sum + eight (u64 (a[at] ^ b[at]))) a b
+  | _ sum _ _ -> sum
+
+// How many bits are set in each byte of the three together. The bits of c are added to
+// the pairs of a and b, which have room for them.
+let triple : simd u8 16 -> simd u8 16 -> simd u8 16 -> simd u8 16 :=
+  | a b c -> (
+    let one  := simd.splat 16 (u8 0x55);
+    let two  := simd.splat 16 (u8 0x33);
+    let four := simd.splat 16 (u8 15);
+    let a    := a - ((a >> 1) & one) + (c & one);
+    let b    := b - ((b >> 1) & one) + ((c >> 1) & one);
+    let a    := (a & two) + ((a >> 2) & two);
+    let b    := (b & two) + ((b >> 2) & two);
+    let sum  := a + b;
+    (sum & four) + ((sum >> 4) & four)
+  )
+
+let sixteen : simd u8 16 -> simd u8 16 :=
+  | v -> (
+    let two   := simd.splat 16 (u8 0x33);
+    let pairs := v - ((v >> 1) & simd.splat 16 (u8 0x55));
+    let fours := (pairs & two) + ((pairs >> 2) & two);
+    (fours + (fours >> 4)) & simd.splat 16 (u8 15)
+  )
+
+let eight : u64 -> u64 :=
+  | n -> (
+    let pairs := n - ((n >> 1) & 0x5555555555555555);
+    let fours := (pairs & 0x3333333333333333) + ((pairs >> 2) & 0x3333333333333333);
+    ((fours + (fours >> 4)) & 0x0f0f0f0f0f0f0f0f) * 0x0101010101010101 >> 56
+  )
+
+let total : simd u8 16 -> u64 :=
+  | v ->
+    u64 (
+      u32 (simd.lane 0 v)
+        + u32 (simd.lane 1 v)
+        + u32 (simd.lane 2 v)
+        + u32 (simd.lane 3 v)
+        + u32 (simd.lane 4 v)
+        + u32 (simd.lane 5 v)
+        + u32 (simd.lane 6 v)
+        + u32 (simd.lane 7 v)
+        + u32 (simd.lane 8 v)
+        + u32 (simd.lane 9 v)
+        + u32 (simd.lane 10 v)
+        + u32 (simd.lane 11 v)
+        + u32 (simd.lane 12 v)
+        + u32 (simd.lane 13 v)
+        + u32 (simd.lane 14 v)
+        + u32 (simd.lane 15 v)
+    )
+
+let four : u8 -> u8 -> u8 -> u8 -> u64 :=
+  | a b c d -> u64 (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
