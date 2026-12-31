@@ -874,6 +874,68 @@ let {pub} begin : mut solver -> () / state :=
     s.now.most := larger (f64 s.now.givens * 0.6) 100.0;
   )
 
+// Before the first conflict nothing tells the variables apart but how often they occur, and
+// the value that makes more clauses hold is the better guess. The other solver of a problem
+// with a theory knows more than the clauses, so begin does without.
+let primed : mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
+  | s mem act -> (
+    let n := s.size;
+    counted s.given n (mut mem[0..vec.len mem]) (mut act[0..vec.len act]);
+    leaning 0 n (mut mem[0..vec.len mem]);
+    piled 0 s.heap n (mut mem[0..vec.len mem]) (mut act[0..vec.len act])
+  )
+
+let counted :
+  u32 -> u32 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | 0 _ _ _ -> ()
+  | clause n m a -> (
+    counted_in (clause + 3) (clause + 3 + get clause m) n m a;
+    counted (get (clause + 2) m) n m a
+  )
+
+// Until leaning, the marks are how much more often a variable occurs than its opposite.
+let counted_in :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | at end n m a when at < end -> (
+    let lit  := get at m;
+    let mark := n * 10 + (lit >> 1) * 4 + 2;
+    put mark (get mark m + 1 - (lit & 1) * 2) m;
+    nudged (lit >> 1) a;
+    counted_in (at + 1) end n m a
+  )
+  | _ _ _ _ _ -> ()
+
+let nudged : u32 -> mut {t} (slice f64) -> () / state t :=
+  | v a when v < slice.len a -> (
+    a[v] := a[v] + 1e-6;
+  )
+  | _ _ -> ()
+
+let leaning : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | v n m when v < n -> (
+    let info := n * 10 + v * 4;
+    let more := get (info + 2) m;
+    match (more, more >> 31) with
+      | (0, _) -> ()
+      | (_, 0) -> put (info + 3) 1 m
+      | _      -> put (info + 3) 0 m;
+    put (info + 2) 0 m;
+    leaning (v + 1) n m
+  )
+  | _ _ _ -> ()
+
+let piled :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | at size n m a when at < size -> (
+    let v := get (n * 16 + at) m;
+    rise n at v (score v a) m a;
+    piled (at + 1) size n m a
+  )
+  | _ _ _ _ _ -> ()
+
 // Goes on until nothing more follows from the trail. False if the clauses cannot hold.
 let {pub} follow : mut solver -> bool / alloc, fail oom, state, diverge :=
   | s -> match s.now.broken with
@@ -1008,6 +1070,9 @@ let {pub} solve : mut solver -> option (vec u32) / alloc, fail oom, state, diver
     | true  -> none
     | false -> (
       begin s;
+      match s.now.conflicts with
+        | 0 -> primed s.now s.mem s.act
+        | _ -> ();
       match searched s.now s.mem s.act with
         | true  -> (
           let out := mut (vec.empty ());

@@ -83,7 +83,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
-| [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 0.73 to 1.86 |
+| [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 1.31 to 33.01 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
 | [sha1_smol](pkgs/sha1_smol) | [sha1_smol](https://crates.io/crates/sha1_smol) 1.0.1 | the digest SHA-1, for data that has it already | 0.83 to 0.83 |
@@ -93,7 +93,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.92 to 1.80 |
 | [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.85 to 1.30 |
 | [sm3](pkgs/sm3) | [sm3](https://crates.io/crates/sm3) 0.5.0 | the digest SM3 of GB/T 32905 | 0.94 to 0.97 |
-| [smt](pkgs/smt) | [rusmt](https://github.com/mizchi/idealis/tree/d8690fe2e47ef09913b6c0ef442cf2e0f7df1ff9/crates/rusmt) at `d8690fe` | whether a formula of SMT-LIB over truth values and linear integers can hold, and values for which it does | 4.05 to 4.80 |
+| [smt](pkgs/smt) | [rusmt](https://github.com/mizchi/idealis/tree/d8690fe2e47ef09913b6c0ef442cf2e0f7df1ff9/crates/rusmt) at `d8690fe` | whether a formula of SMT-LIB over truth values and linear integers can hold, and values for which it does | 4.05 to 5.33 |
 | [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.72 to 1.56 |
 | [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.91 to 7.84 |
 | [termtree](pkgs/termtree) | [termtree](https://crates.io/crates/termtree) 1.0.0 | trees drawn with lines | 1.01 to 1.45 |
@@ -153,7 +153,6 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [rc4.applied/64](pkgs/rc4) | 0.72 |
 | [snap.compress/echoes/16384](pkgs/snap) | 0.72 |
 | [unit_prefix.parse/8](pkgs/unit_prefix) | 0.72 |
-| [sat.solve/loose/2000](pkgs/sat) | 0.73 |
 | [tiny_keccak.sha3_256/4096](pkgs/tiny_keccak) | 0.74 |
 | [rustc_hash.hash/8](pkgs/rustc_hash) | 0.75 |
 | [fastrand.reshuffle/256](pkgs/fastrand) | 0.76 |
