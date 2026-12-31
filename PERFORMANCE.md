@@ -53,6 +53,8 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind. This is the case for `sha2`.
 - A vector of bytes cannot turn into one of words. `simd.shuffle` of `simd.splat` puts single words into a vector, but each word costs two instructions or more. For `xxh32` with 64 bytes this took 5.2 ns instead of 6.1, and 4.6 with two lanes as numbers and two in a vector, which keeps the units for both kinds of products busy. The crate loads whole vectors and needs 3.0.
 
+- `trailing_zeros` does not become an instruction. The length of a match in `snap` depends on it, and all steps after that wait for the answer. `low_zeros` in [snap](pkgs/snap/snap.lyr) needs seven steps with a product, and the version of the standard library is slower: 6.7 µs instead of 5.9.
+
 ## Limits
 
 The checker has one budget for the proofs of a whole program. This is why each package has a program of its own in [compare](compare).
