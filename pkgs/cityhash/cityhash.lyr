@@ -1,0 +1,330 @@
+// CityHash with 128 bits, a port of the crate cityhash-rs 1.0.1. The answers of the
+// versions 1.0.2, 1.0.3 and 1.1.0 of CityHash differ, so each has a function. All give the
+// high and the low half.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.(num.u32, num.u64)
+
+let {pub} hash_102 : bytes -> (u64, u64) :=
+  | data when 144 ≤ slice.len data -> (
+    let state := start (word 0 data ^ 0xc949d7c7509e6557) (word 8 data) data;
+    let state := blocks_102 (steps data) 16 state data;
+    ended_102 state data
+  )
+  | data -> short_103 data
+
+let {pub} hash_103 : bytes -> (u64, u64) :=
+  | data when 144 ≤ slice.len data -> (
+    let state := start (word 0 data ^ 0xc949d7c7509e6557) (word 8 data) data;
+    let (x, y, z, v, u, w, t) := blocks_103 (steps data) 16 state data;
+    let x := x + u64.rotate_left 15 (v + z) * 0xc3a5c85c97cb3127;
+    let z := z + u64.rotate_left 27 w * 0xc3a5c85c97cb3127;
+    tail_103 (rows data) (slice.len data) 1 (x, y, z, v, u, w, t) data
+  )
+  | data -> short_103 data
+
+let {pub} hash_110 : bytes -> (u64, u64) :=
+  | data when 144 ≤ slice.len data -> (
+    let state := start (word 0 data) (word 8 data + 0xc3a5c85c97cb3127) data;
+    let (x, y, z, v, u, w, t) := blocks_103 (steps data) 16 state data;
+    let k := 0xc3a5c85c97cb3127;
+    let x := x + u64.rotate_left 15 (v + z) * k;
+    let y := y * k + u64.rotate_left 27 t;
+    let z := z * k + u64.rotate_left 37 w;
+    tail_103 (rows data) (slice.len data) k (x, y, z, v * k, u, w * 9, t) data
+  )
+  | data when 16 ≤ slice.len data  -> (
+    let a := word 0 data;
+    let b := word 8 data + 0xc3a5c85c97cb3127;
+    murmur_110 a b data[16..slice.len data]
+  )
+  | data -> murmur_110 0xc3a5c85c97cb3127 0xb492b66fbe98f273 data
+
+// Less than 144 bytes. The first 16 are the seed where there are so many.
+let short_103 : bytes -> (u64, u64) :=
+  | data when 16 ≤ slice.len data -> (
+    let a := word 0 data ^ 0xc949d7c7509e6557;
+    murmur_103 a (word 8 data) data[16..slice.len data]
+  )
+  | data when 8 ≤ slice.len data  -> (
+    let a := word 0 data ^ (u64 (slice.len data) * 0xc3a5c85c97cb3127);
+    let b := word (slice.len data - 8) data ^ 0xb492b66fbe98f273;
+    murmur_103 a b data[0..0]
+  )
+  | data -> murmur_103 0xc3a5c85c97cb3127 0xb492b66fbe98f273 data
+
+let murmur_103 : u64 -> u64 -> bytes -> (u64, u64) :=
+  | a b data when 16 < slice.len data -> murmur a b data
+  | a b data -> few a b (few_103 data) data
+
+let murmur_110 : u64 -> u64 -> bytes -> (u64, u64) :=
+  | a b data when 16 < slice.len data -> murmur a b data
+  | a b data -> few a b (few_110 data) data
+
+let few : u64 -> u64 -> u64 -> bytes -> (u64, u64) :=
+  | a b hash data -> (
+    let a    := shift_mix (a * 0xb492b66fbe98f273) * 0xb492b66fbe98f273;
+    let c    := b * 0xb492b66fbe98f273 + hash;
+    let more := match slice.len data < 8 with
+      | true  -> c
+      | false -> word 0 data;
+    closed a b c (shift_mix (a + more))
+  )
+
+let murmur : u64 -> u64 -> bytes -> (u64, u64) :=
+  | a b data when 16 < slice.len data -> (
+    let size := slice.len data;
+    let c    := mixed (word (size - 8) data + 0xb492b66fbe98f273) a;
+    let d    := mixed (b + u64 size) (c + word (size - 16) data);
+    pairs size 0 (a + d) b c d data
+  )
+  | a b _ -> (a, b)
+
+// left only shrinks to show that the loop ends. The last 1 to 16 bytes are not for it.
+let pairs : u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> (u64, u64) :=
+  | left at a b c d data
+    when 0 < left ∧ 16 < slice.len data ∧ at < slice.len data - 16 -> (
+      let a := (a ^ scrambled (word at data)) * 0xb492b66fbe98f273;
+      let c := (c ^ scrambled (word (at + 8) data)) * 0xb492b66fbe98f273;
+      pairs (left - 1) (at + 16) a (b ^ a) c (d ^ c) data
+    )
+  | _ _ a b c d _ -> closed a b c d
+
+let scrambled : u64 -> u64 :=
+  | x -> shift_mix (x * 0xb492b66fbe98f273) * 0xb492b66fbe98f273
+
+let closed : u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
+  | a b c d -> (
+    let a := mixed a c;
+    let b := mixed d b;
+    (a ^ b, mixed b a)
+  )
+
+// The hashes of 0 to 16 bytes.
+let few_103 : bytes -> u64 :=
+  | data when 8 < slice.len data -> (
+    let size := slice.len data;
+    let b    := word (size - 8) data;
+    mixed (word 0 data) (u64.rotate_left (64 - size & 63) (b + u64 size)) ^ b
+  )
+  | data when 4 ≤ slice.len data -> (
+    let size := slice.len data;
+    mixed (u64 size + (half 0 data << 3)) (half (size - 4) data)
+  )
+  | data -> tiny 0xc949d7c7509e6557 data
+
+let few_110 : bytes -> u64 :=
+  | data when 8 ≤ slice.len data -> (
+    let size := slice.len data;
+    let k    := 0x9ae16a3b2f90404f + u64 size * 2;
+    let a    := word 0 data + 0x9ae16a3b2f90404f;
+    let b    := word (size - 8) data;
+    let c    := u64.rotate_left 27 b * k + a;
+    let d    := (u64.rotate_left 39 a + b) * k;
+    mixed_with k c d
+  )
+  | data when 4 ≤ slice.len data -> (
+    let size := slice.len data;
+    let k    := 0x9ae16a3b2f90404f + u64 size * 2;
+    mixed_with k (u64 size + (half 0 data << 3)) (half (size - 4) data)
+  )
+  | data -> tiny 0xc3a5c85c97cb3127 data
+
+let tiny : u64 -> bytes -> u64 :=
+  | k data when 0 < slice.len data -> (
+    let size := slice.len data;
+    let y    := u32 data[0] + (u32 data[size >> 1] << 8);
+    let z    := size + (u32 data[size - 1] << 2);
+    shift_mix ((u64 y * 0x9ae16a3b2f90404f) ^ (u64 z * k)) * 0x9ae16a3b2f90404f
+  )
+  | _ _ -> 0x9ae16a3b2f90404f
+
+let mixed : u64 -> u64 -> u64 :=
+  | u v -> mixed_with 0x9ddfea08eb382d69 u v
+
+let mixed_with : u64 -> u64 -> u64 -> u64 :=
+  | k u v -> (
+    let a := shift_mix ((u ^ v) * k);
+    shift_mix ((v ^ a) * k) * k
+  )
+
+let shift_mix : u64 -> u64 :=
+  | x -> x ^ (x >> 47)
+
+// The state for long data is x, y and z, and the pairs v and w of the crate, whose second
+// halves are u and t here.
+let start : u64 -> u64 -> bytes -> (u64, u64, u64, u64, u64, u64, u64) :=
+  | x y data -> (
+    let k := 0xb492b66fbe98f273;
+    let z := u64 (slice.len data - 16) * k;
+    let v := u64.rotate_left 15 (y ^ k) * k + word 16 data;
+    let u := u64.rotate_left 22 v * k + word 24 data;
+    let w := u64.rotate_left 29 (y + z) * k + x;
+    let t := u64.rotate_left 11 (x + word 104 data) * k;
+    (x, y, z, v, u, w, t)
+  )
+
+// The crate takes 128 bytes at a time, which are two steps here.
+let steps : bytes -> u32 :=
+  | data -> (slice.len data - 16) >> 7 << 1
+
+// How many rows of 32 bytes cover what the steps leave. They go from the end to the front
+// and may reach into bytes that are done.
+let rows : bytes -> u32 :=
+  | data -> ((slice.len data - 16 & 127) + 31) >> 5
+
+let blocks_102 :
+  u32 -> u32 -> (u64, u64, u64, u64, u64, u64, u64) -> bytes ->
+    (u64, u64, u64, u64, u64, u64, u64) :=
+  | left at (x, y, z, v, u, w, t) data
+    when 0 < left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+      let d0   := joined low high;
+      let low  := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let high := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let d1   := joined low high;
+      let low  := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let high := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let d2   := joined low high;
+      let low  := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let high := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let d3   := joined low high;
+      let low  := four data[at + 32] data[at + 33] data[at + 34] data[at + 35];
+      let high := four data[at + 36] data[at + 37] data[at + 38] data[at + 39];
+      let d4   := joined low high;
+      let low  := four data[at + 40] data[at + 41] data[at + 42] data[at + 43];
+      let high := four data[at + 44] data[at + 45] data[at + 46] data[at + 47];
+      let d5   := joined low high;
+      let low  := four data[at + 48] data[at + 49] data[at + 50] data[at + 51];
+      let high := four data[at + 52] data[at + 53] data[at + 54] data[at + 55];
+      let d6   := joined low high;
+      let low  := four data[at + 56] data[at + 57] data[at + 58] data[at + 59];
+      let high := four data[at + 60] data[at + 61] data[at + 62] data[at + 63];
+      let d7   := joined low high;
+      let k    := 0xb492b66fbe98f273;
+      let x    := (u64.rotate_left 27 (x + y + v + d2) * k) ^ t;
+      let y    := (u64.rotate_left 22 (y + u + d6) * k) ^ v;
+      let z    := u64.rotate_left 31 (z ^ w);
+      let (v, u) := joined_four d0 d1 d2 d3 (u * k) (x + w);
+      let (w, t) := joined_four d4 d5 d6 d7 (z + t) y;
+      blocks_102 (left - 1) (at + 64) (z, y, x, v, u, w, t) data
+    )
+  | _ _ state _ -> state
+
+let blocks_103 :
+  u32 -> u32 -> (u64, u64, u64, u64, u64, u64, u64) -> bytes ->
+    (u64, u64, u64, u64, u64, u64, u64) :=
+  | left at (x, y, z, v, u, w, t) data
+    when 0 < left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+      let d0   := joined low high;
+      let low  := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let high := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let d1   := joined low high;
+      let low  := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let high := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let d2   := joined low high;
+      let low  := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let high := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let d3   := joined low high;
+      let low  := four data[at + 32] data[at + 33] data[at + 34] data[at + 35];
+      let high := four data[at + 36] data[at + 37] data[at + 38] data[at + 39];
+      let d4   := joined low high;
+      let low  := four data[at + 40] data[at + 41] data[at + 42] data[at + 43];
+      let high := four data[at + 44] data[at + 45] data[at + 46] data[at + 47];
+      let d5   := joined low high;
+      let low  := four data[at + 48] data[at + 49] data[at + 50] data[at + 51];
+      let high := four data[at + 52] data[at + 53] data[at + 54] data[at + 55];
+      let d6   := joined low high;
+      let low  := four data[at + 56] data[at + 57] data[at + 58] data[at + 59];
+      let high := four data[at + 60] data[at + 61] data[at + 62] data[at + 63];
+      let d7   := joined low high;
+      let k    := 0xb492b66fbe98f273;
+      let x    := (u64.rotate_left 27 (x + y + v + d1) * k) ^ t;
+      let y    := u64.rotate_left 22 (y + u + d6) * k + (v + d5);
+      let z    := u64.rotate_left 31 (z + w) * k;
+      let (v, u) := joined_four d0 d1 d2 d3 (u * k) (x + w);
+      let (w, t) := joined_four d4 d5 d6 d7 (z + t) (y + d2);
+      blocks_103 (left - 1) (at + 64) (z, y, x, v, u, w, t) data
+    )
+  | _ _ state _ -> state
+
+// Two numbers after 32 bytes and two seeds.
+let weak : u32 -> u64 -> u64 -> bytes -> (u64, u64) :=
+  | at a b data -> (
+    let (c, d) := (word at data, word (at + 8) data);
+    joined_four c d (word (at + 16) data) (word (at + 24) data) a b
+  )
+
+let joined_four : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
+  | c d e f a b -> (
+    let a := a + c;
+    let b := u64.rotate_left 43 (b + (a + f));
+    let g := a + (d + e);
+    (g + f, b + (u64.rotate_left 20 g + a))
+  )
+
+let ended_102 : (u64, u64, u64, u64, u64, u64, u64) -> bytes -> (u64, u64) :=
+  | (x, y, z, v, u, w, t) data -> (
+    let k := 0xc3a5c85c97cb3127;
+    let y := y + u64.rotate_left 27 w * k + z;
+    let x := x + u64.rotate_left 15 (v + z) * k;
+    tail_102 (rows data) (slice.len data) (x, y, v, u, w, t) data
+  )
+
+let tail_102 : u32 -> u32 -> (u64, u64, u64, u64, u64, u64) -> bytes -> (u64, u64) :=
+  | left end (x, y, v, u, w, t) data when 0 < left ∧ 32 ≤ end -> (
+    let at := end - 32;
+    let k  := 0xc3a5c85c97cb3127;
+    let y  := u64.rotate_left 22 (y - x) * k + u;
+    let w  := w + word (at + 16) data;
+    let x  := u64.rotate_left 15 x * k + w;
+    let w  := w + v;
+    let (v, u) := weak at v u data;
+    tail_102 (left - 1) at (x, y, v, u, w, t) data
+  )
+  | _ _ (x, y, v, u, w, t) _ -> last (mixed x v) (mixed y w) u t
+
+// last_v is 1 for version 1.0.3.
+let tail_103 :
+  u32 -> u32 -> u64 -> (u64, u64, u64, u64, u64, u64, u64) -> bytes -> (u64, u64) :=
+  | left end last_v (x, y, z, v, u, w, t) data when 0 < left ∧ 32 ≤ end -> (
+    let at := end - 32;
+    let k  := 0xc3a5c85c97cb3127;
+    let y  := u64.rotate_left 22 (x + y) * k + u;
+    let w  := w + word (at + 16) data;
+    let x  := x * k + w;
+    let z  := z + t + word at data;
+    let t  := t + v;
+    let (v, u) := weak at (v + z) u data;
+    tail_103 (left - 1) at last_v (x, y, z, v * last_v, u, w, t) data
+  )
+  | _ _ _ (x, y, z, v, u, w, t) _ -> last (mixed x v) (mixed (y + z) w) u t
+
+let last : u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
+  | x y u t -> (mixed (x + u) t + y, mixed (x + t) (y + u))
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    joined low high
+  )
+  | _ _ -> 0
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let half : u32 -> bytes -> u64 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    u64 (four data[at] data[at + 1] data[at + 2] data[at + 3])
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

@@ -1,0 +1,311 @@
+// The block ciphers DES and triple DES, a port of the crate des 0.9.0. They are here for
+// data that has them already. New data deserves a newer cipher.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(num.u32, num.u64, vec)
+let env.package.tables
+
+// des takes a key of 8 bytes, and the others take 16 or 24. This says how many there were.
+let {pub} bad_key := new u32
+
+// What a key gives, to be passed to the functions below: the boxes, two numbers for each
+// round, and the same rounds from the last to the first, which decrypts.
+let {pub} des : bytes -> vec u32 / alloc, fail oom, fail bad_key, state, diverge :=
+  | key when slice.len key = 8 -> (
+    let keys := mut (stack.array u32 192);
+    scheduled 0 0 (word 0 key) keys;
+    turn 16 16 keys;
+    whole keys[0..64]
+  )
+  | key -> fail (bad_key (slice.len key))
+
+// Encrypt, decrypt with the second key and encrypt. With 16 bytes the first key is also
+// the third.
+let {pub} ede : bytes -> vec u32 / alloc, fail oom, fail bad_key, state, diverge :=
+  | key -> triple 1 key
+
+// Encrypt three times.
+let {pub} eee : bytes -> vec u32 / alloc, fail oom, fail bad_key, state, diverge :=
+  | key -> triple 0 key
+
+let triple : u32 -> bytes -> vec u32 / alloc, fail oom, fail bad_key, state, diverge :=
+  | middle key when (slice.len key = 16) ∨ (slice.len key = 24) -> (
+    let keys := mut (stack.array u32 192);
+    scheduled 0 0 (word 0 key) keys;
+    scheduled 32 middle (word 8 key) keys;
+    scheduled 64 0 (word (slice.len key - 8 & 16) key) keys;
+    turn 48 48 keys;
+    whole keys[0..192]
+  )
+  | _ key -> fail (bad_key (slice.len key))
+
+let whole : slice u32 -> vec u32 / alloc, fail oom, state :=
+  | keys -> (
+    let out := mut (vec.empty ());
+    append tables.boxes[0..512] out;
+    append keys out;
+    out
+  )
+
+let append : slice u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The numbers of one pass, from from on. reversed is 1 for a pass that decrypts.
+let scheduled : u32 -> u32 -> u64 -> mut {r} (array u32 192) -> () / state r :=
+  | from reversed key out -> (
+    let key := chosen key >> 8;
+    subkeys 0 from reversed (u32 (key >> 28)) (u32 (key & 0xfffffff)) out
+  )
+
+// The rounds 0, 1, 8 and 15 move the key by one bit and the others by two.
+let slow : u32 := 0x8103
+
+let subkeys :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (array u32 192) -> () / state r :=
+  | i from reversed a b out when i < 16 -> (
+    let by  := 2 - (slow >> i & 1);
+    let a   := ((a << by) | (a >> (28 - by & 31))) & 0xfffffff;
+    let b   := ((b << by) | (b >> (28 - by & 31))) & 0xfffffff;
+    let key := packed ((u64 a << 36) | (u64 b << 8));
+    let at  := match reversed with
+      | 0 -> from + 2 * i
+      | _ -> from + 2 * (15 - i);
+    store at (evens key) (evens (key << 6)) out;
+    subkeys (i + 1) from reversed a b out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let store : u32 -> u32 -> u32 -> mut {r} (array u32 192) -> () / state r :=
+  | at a b out when at < 191 -> (
+    out[at] := a;
+    out[at + 1] := b;
+  )
+  | _ _ _ _ -> ()
+
+// Six bits for the boxes 0, 2, 4 and 6, each at the top of a byte.
+let evens : u64 -> u32 :=
+  | key -> (
+    let a := u32 (key >> 58 & 63) << 26;
+    let b := u32 (key >> 46 & 63) << 18;
+    let c := u32 (key >> 34 & 63) << 10;
+    let d := u32 (key >> 22 & 63) << 2;
+    a | b | c | d
+  )
+
+// Put the rounds behind themselves in the other order.
+let turn : u32 -> u32 -> mut {r} (array u32 192) -> () / state r :=
+  | left rounds out when 0 < left ∧ left ≤ rounds ∧ rounds ≤ 48 -> (
+    let to := 4 * rounds - 2 * left;
+    out[to] := out[2 * left - 2];
+    out[to + 1] := out[2 * left - 1];
+    turn (left - 1) rounds out
+  )
+  | _ _ _ -> ()
+
+// Swap the bits of mask with those delta above them.
+let swapped : u64 -> u64 -> u64 -> u64 :=
+  | delta mask x -> (
+    let b := (x ^ (x >> (delta & 63))) & mask;
+    x ^ b ^ (b << (delta & 63))
+  )
+
+// The 56 bits of a key that count, in the order of PC-1.
+let chosen : u64 -> u64 :=
+  | key -> (
+    let key := swapped 2  0x3333000033330000 key;
+    let key := swapped 4  0x0f0f0f0f00000000 key;
+    let key := swapped 8  0x009a000a00a200a8 key;
+    let key := swapped 16 0x00006c6c0000cccc key;
+    let key := swapped 1  0x1045500500550550 key;
+    let key := swapped 32 0x00000000f0f0f5fa key;
+    let key := swapped 8  0x00550055006a00aa key;
+    swapped 2 0x0000333330000300 key
+  )
+
+// The 48 bits of a round, in the order of PC-2. The products move several bits at once.
+let packed : u64 -> u64 :=
+  | key -> (
+    let key := u64.rotate_left 61 key;
+    let far := u64.rotate_left 54 key & 0x0005312400000011;
+    let a   := (key & 0x0021000002000000) >> 7;
+    let a   := a | ((key & 0x0008020010080000) << 1);
+    let a   := a | (key & 0x0002200000000000);
+    let a   := a | ((key & 0x0000000000100020) << 19);
+    let a   := a | (far * 0x0000000094200201 & 0xea40100880000000);
+    let far := u64.rotate_left 7 key & 0x0022110000012001;
+    let a   := a | (far * 0x0001000000610006 & 0x1185004400000000);
+    let far := u64.rotate_left 6 key & 0x0000520040200002;
+    let a   := a | (far * 0x00000080000000c1 & 0x0028811000200000);
+    let far := key & 0x01000004c0011100;
+    let a   := a | (far * 0x0000000000004284 & 0x0400082244400000);
+    let far := u64.rotate_left 60 key & 0x0000000000820280;
+    let a   := a | (far * 0x0000000000089001 & 0x0000000110880000);
+    let far := u64.rotate_left 49 key & 0x0000000000024084;
+    a | (far * 0x0000000002040005 & 0x000000000a030000)
+  )
+
+// The permutations around the rounds.
+let entered : u64 -> u64 :=
+  | x -> (
+    let x := swapped 9  0x0055005500550055 x;
+    let x := swapped 18 0x0000333300003333 x;
+    let x := swapped 36 0x000000000f0f0f0f x;
+    let x := swapped 24 0x00000000ff00ff00 x;
+    swapped 24 0x000000ff000000ff x
+  )
+
+let left_again : u64 -> u64 :=
+  | x -> (
+    let x := swapped 24 0x000000ff000000ff x;
+    let x := swapped 24 0x00000000ff00ff00 x;
+    let x := swapped 36 0x000000000f0f0f0f x;
+    let x := swapped 18 0x0000333300003333 x;
+    swapped 9 0x0055005500550055 x
+  )
+
+// One block as a number, whose highest byte is the first.
+let {pub} encrypt : u64 -> slice u32 -> u64 :=
+  | block cipher when 512 ≤ slice.len cipher -> (
+    let passes := slice.len cipher - 512 >> 6;
+    single block passes cipher[512..slice.len cipher] cipher[0..512]
+  )
+  | block _ -> block
+
+let {pub} decrypt : u64 -> slice u32 -> u64 :=
+  | block cipher when 704 ≤ slice.len cipher ->
+    single block 3 cipher[608..704] cipher[0..512]
+  | block cipher when 576 ≤ slice.len cipher ->
+    single block 1 cipher[544..576] cipher[0..512]
+  | block _ -> block
+
+let single : u64 -> u32 -> slice u32 -> slice u32 -> u64 :=
+  | block passes keys boxes -> (
+    let x := entered block;
+    let (l, r) := passed passes 0 (u32 (x >> 32)) (u32 (x & 0xffffffff)) keys boxes;
+    left_again ((u64 l << 32) | u64 r)
+  )
+
+// Each pass ends with its halves swapped.
+let passed : u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 -> (u32, u32) :=
+  | left from l r keys boxes when 0 < left ∧ from ≤ slice.len keys -> (
+    let (l, r) := rounds 0 l r keys[from..slice.len keys] boxes;
+    passed (left - 1) (from + 32) r l keys boxes
+  )
+  | _ _ l r _ _ -> (l, r)
+
+let rounds : u32 -> u32 -> u32 -> slice u32 -> slice u32 -> (u32, u32) :=
+  | i l r keys boxes when i ≤ 28 ∧ 32 ≤ slice.len keys ∧ 512 ≤ slice.len boxes -> (
+    let l := l ^ mixed r keys[i] keys[i + 1] boxes;
+    let r := r ^ mixed l keys[i + 2] keys[i + 3] boxes;
+    rounds (i + 4) l r keys boxes
+  )
+  | _ l r _ _ -> (l, r)
+
+let mixed : u32 -> u32 -> u32 -> slice u32 -> u32 :=
+  | r even odd boxes when 512 ≤ slice.len boxes -> (
+    let a := u32.rotate_left 31 r ^ even;
+    let b := u32.rotate_left 3  r ^ odd;
+    let c := boxes[a >> 26 & 63] ^ boxes[64 + (b >> 26 & 63)];
+    let d := boxes[128 + (a >> 18 & 63)] ^ boxes[192 + (b >> 18 & 63)];
+    let e := boxes[256 + (a >> 10 & 63)] ^ boxes[320 + (b >> 10 & 63)];
+    let f := boxes[384 + (a >> 2  & 63)] ^ boxes[448 + (b >> 2  & 63)];
+    c ^ d ^ e ^ f
+  )
+  | _ _ _ _ -> 0
+
+// Encrypt each block of 8 bytes in place and on its own. Bytes behind the last whole
+// block stay as they are.
+let {pub} encrypt_blocks : slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | cipher data when 512 ≤ slice.len cipher -> (
+    let passes := slice.len cipher - 512 >> 6;
+    blocks 0 passes cipher[512..slice.len cipher] cipher[0..512] data
+  )
+  | _ _ -> ()
+
+let {pub} decrypt_blocks : slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | cipher data when 704 ≤ slice.len cipher ->
+    blocks 0 3 cipher[608..704] cipher[0..512] data
+  | cipher data when 576 ≤ slice.len cipher ->
+    blocks 0 1 cipher[544..576] cipher[0..512] data
+  | _ _ -> ()
+
+let blocks :
+  u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at passes keys boxes data when 8 ≤ vec.len data ∧ at ≤ vec.len data - 8 -> (
+    let high := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let low  := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let x    := single ((u64 high << 32) | u64 low) passes keys boxes;
+    let high := u32 (x >> 32);
+    let low  := u32 (x & 0xffffffff);
+    data[at] := u8 (high >> 24);
+    data[at + 1] := u8 (high >> 16 & 255);
+    data[at + 2] := u8 (high >> 8 & 255);
+    data[at + 3] := u8 (high & 255);
+    data[at + 4] := u8 (low >> 24);
+    data[at + 5] := u8 (low >> 16 & 255);
+    data[at + 6] := u8 (low >> 8 & 255);
+    data[at + 7] := u8 (low & 255);
+    blocks (at + 8) passes keys boxes data
+  )
+  | _ _ _ _ _ -> ()
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let high := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let low  := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    (u64 high << 32) | u64 low
+  )
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> u32.reverse_bytes (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// Whether a key of 8, 16 or 24 bytes has a part that is known to be weak, or the same
+// part twice. No step depends on the key.
+let {pub} is_weak : bytes -> bool / fail bad_key :=
+  | key when slice.len key = 8  -> none_left (strength (word 0 key))
+  | key when slice.len key = 16 -> (
+    let (a, b) := (word 0 key, word 8 key);
+    none_left (strength a * strength b * apart a b)
+  )
+  | key when slice.len key = 24 -> (
+    let (a, b, c) := (word 0 key, word 8 key, word 16 key);
+    let strong := strength a * strength b * strength c;
+    none_left (strong * apart a b * apart a c * apart b c)
+  )
+  | key -> fail (bad_key (slice.len key))
+
+let none_left : u32 -> bool :=
+  | 0 -> true
+  | _ -> false
+
+let apart : u64 -> u64 -> u32 :=
+  | a b -> not_zero (a ^ b)
+
+// 0 for 0, and 1 for any other number.
+let not_zero : u64 -> u32 :=
+  | x -> u32 ((x | (0 - x)) >> 63)
+
+// 0 for the 64 weak keys. The first four bytes of each are 01, 1f, e0 or fe and give 0 with
+// xor. The others follow from them, as 01, 0e, f1 or fe.
+let strength : u64 -> u32 :=
+  | key -> (
+    let high   := key >> 32;
+    let x      := (high >> 7) & 0x01010101;
+    let y      := (high >> 4) & 0x01010101;
+    let first  := x * 0xe0 + y * 0x1e + (x ^ 0x01010101);
+    let second := x * 0xf0 + y * 0x0e + (y ^ 0x01010101);
+    let halves := high ^ (high >> 16);
+    let sum    := (halves ^ (halves >> 8)) & 255;
+    not_zero (((first << 32) | second) ^ key | (sum << 32))
+  )

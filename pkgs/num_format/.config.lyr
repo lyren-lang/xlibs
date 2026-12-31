@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} num_format := package (targets := [lib (name := "num_format")],)

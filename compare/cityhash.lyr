@@ -1,0 +1,63 @@
+// The operations and cases of cityhash.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(bytes, str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  cityhash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes city name runs input
+
+let city : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "hash_102" runs data -> (
+    let (x, y) := cityhash.hash_102 (vec.view data);
+    timed runs (value "${x} ${y}") (x ^ y) (
+      | (_ : u32) -> joined (cityhash.hash_102 (vec.view data))
+    )
+  )
+  | "hash_103" runs data -> (
+    let (x, y) := cityhash.hash_103 (vec.view data);
+    timed runs (value "${x} ${y}") (x ^ y) (
+      | (_ : u32) -> joined (cityhash.hash_103 (vec.view data))
+    )
+  )
+  | "hash_110" runs data -> (
+    let (x, y) := cityhash.hash_110 (vec.view data);
+    timed runs (value "${x} ${y}") (x ^ y) (
+      | (_ : u32) -> joined (cityhash.hash_110 (vec.view data))
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation cityhash.${name}"
+
+let joined : (u64, u64) -> u64 :=
+  | (x, y) -> x ^ y
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let most := 20 + (i & 3) * 180;
+    let data := dice.octets (dice.below most d) 256 d;
+    harness.add "cityhash.hash_102" i "${data}" out;
+    harness.add "cityhash.hash_103" i "${data}" out;
+    harness.add "cityhash.hash_110" i data      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let long := dice.octets 4096 256 d;
+    harness.add "cityhash.hash_102" 4096 "${long}" out;
+    harness.add "cityhash.hash_103" 4096 "${long}" out;
+    harness.add "cityhash.hash_110" 4096 long      out;
+    harness.add "cityhash.hash_110" 64 (dice.octets 64 256 d) out
+  )

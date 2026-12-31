@@ -1,0 +1,186 @@
+// The operations and cases of des.
+let env.core.(
+  bool.(false, true),
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  des, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a byte for the cipher, one for the size of the key, the key and the data.
+// Only is_weak takes the key alone.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "is_weak" runs data ->
+    harness.numbers runs (| (_ : u32) -> weakness (vec.view data))
+  | name runs data -> (
+    let mode := octet 0 (vec.view data);
+    let size := octet 1 (vec.view data);
+    let key  := part 2 (2 + size) (vec.view data);
+    let rest := part (2 + size) (vec.len data) (vec.view data);
+    match keyed mode key with
+      | none      -> harness.numbers runs (| (_ : u32) -> 1)
+      | some made -> act_with (vec.view made) mode name key rest runs
+  )
+
+let act_with :
+  slice u32 -> u32 -> str -> bytes -> bytes -> u32 ->
+    reading / clock, alloc, fail oom, state, diverge :=
+  | cipher mode name key rest runs -> match name with
+    | "keyed"   -> harness.numbers runs (| (_ : u32) -> first_of mode key)
+    | "encrypt" ->
+      harness.maybe_bytes runs (| (_ : u32) -> some (encrypted cipher rest))
+    | _ -> harness.maybe_bytes runs (| (_ : u32) -> some (decrypted cipher rest))
+
+let weakness : bytes -> u64 / diverge :=
+  | key -> (
+    let done := with attempt des.bad_key
+      des.is_weak key;
+    match done with
+      | ok true  -> 1
+      | ok false -> 0
+      | err _    -> 2
+  )
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let keyed : u32 -> bytes -> option (vec u32) / alloc, fail oom, state, diverge :=
+  | mode key -> (
+    let done := with attempt des.bad_key
+      made mode key;
+    match done with
+      | ok cipher -> some cipher
+      | err _     -> none
+  )
+
+let made :
+  u32 -> bytes -> vec u32 / alloc, fail oom, fail des.bad_key, state, diverge :=
+  | 0 key -> des.des key
+  | 1 key -> des.ede key
+  | _ key -> des.eee key
+
+let first_of : u32 -> bytes -> u64 / alloc, fail oom, state, diverge :=
+  | mode key -> match keyed mode key with
+    | none        -> 1
+    | some cipher -> des.encrypt 0 (vec.view cipher)
+
+let copied : bytes -> vec u8 / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let encrypted : slice u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    des.encrypt_blocks cipher out;
+    out
+  )
+
+let decrypted : slice u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    des.decrypt_blocks cipher out;
+    out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let kind  := dice.below 11 d;
+    let head  := head_of kind;
+    let key   := dice.octets (size_of kind) 256 d;
+    let more  := dice.octets (dice.below 40 d) 256 d;
+    let whole := "${head}${key}${more}";
+    harness.add "des.keyed"   i "${whole}" out;
+    harness.add "des.encrypt" i "${whole}" out;
+    harness.add "des.decrypt" i whole      out;
+    // Half of the parts are weak or the same.
+    let a   := weak_or_not d;
+    let b   := weak_or_not d;
+    let c   := weak_or_not d;
+    let key := match dice.below 8 d with
+      | 0 -> "${a}"
+      | 1 -> "${a}${b}"
+      | 2 -> "${a}${a}"
+      | 3 -> "${a}${b}${a}"
+      | 4 -> "${a}${b}${b}"
+      | 5 -> "${a}${a}${b}"
+      | 6 -> "${a}${b}${c}"
+      | _ -> dice.octets (dice.below 26 d) 256 d;
+    harness.add "des.is_weak" i key out
+  )
+
+// The cipher and the size of the key. The last ones are no sizes for their ciphers.
+let head_of : u32 -> str :=
+  | 0 -> "0008"
+  | 1 -> "0008"
+  | 2 -> "0110"
+  | 3 -> "0110"
+  | 4 -> "0118"
+  | 5 -> "0118"
+  | 6 -> "0210"
+  | 7 -> "0218"
+  | 8 -> "0010"
+  | 9 -> "0108"
+  | _ -> "0200"
+
+let size_of : u32 -> u32 :=
+  | 0 -> 8
+  | 1 -> 8
+  | 2 -> 16
+  | 3 -> 16
+  | 4 -> 24
+  | 5 -> 24
+  | 6 -> 16
+  | 7 -> 24
+  | 8 -> 16
+  | 9 -> 8
+  | _ -> 0
+
+let weak_or_not : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 14 d with
+    | 0 -> "0101010101010101"
+    | 1 -> "fefefefefefefefe"
+    | 2 -> "e0fefee0f1fefef1"
+    | 3 -> "e0011ffef1010efe"
+    | 4 -> "fefee0e0fefef1f1"
+    | 5 -> "0101010101010102"
+    | _ -> dice.octets 8 256 d
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let key  := dice.octets 24   256 d;
+    let data := dice.octets 1024 256 d;
+    let one  := dice.octets 8    256 d;
+    harness.add "des.keyed"       8    "0008${one}"        out;
+    harness.add "des.encrypt/des" 1024 "0008${one}${data}" out;
+    harness.add "des.keyed"       24   "0118${key}"        out;
+    harness.add "des.encrypt/ede" 1024 "0118${key}${data}" out;
+    harness.add "des.decrypt/ede" 1024 "0118${key}${data}" out;
+    harness.add "des.is_weak" 24 key out
+  )

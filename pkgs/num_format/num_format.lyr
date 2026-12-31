@@ -1,0 +1,137 @@
+// Whole numbers with separators between groups of digits, a port of the crate num-format
+// 0.4.4.
+let env.core.(
+  arith.(div),
+  array.(array, slice),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.num.i64
+
+// standard has groups of three digits. indian has three in the last group and two in all
+// others. posix has none.
+let {pub} grouping := (
+  | standard
+  | indian
+  | posix
+)
+
+// The separator or the sign has more than 8 bytes, as many as the crate allows.
+let {pub} too_long := new ()
+
+// A number with a separator between its groups.
+let {pub} unsigned :
+  grouping -> str -> u64 -> string / alloc, fail oom, fail too_long :=
+  | kind between n -> spelled kind (str.bytes between) (str.bytes "") n
+
+// The sign stands in front of a number below zero.
+let {pub} signed :
+  grouping -> str -> str -> i64 -> string / alloc, fail oom, fail too_long :=
+  | kind between minus n when n < 0 ->
+    spelled kind (str.bytes between) (str.bytes minus) (i64.size n)
+  | kind between _ n -> spelled kind (str.bytes between) (str.bytes "") (i64.size n)
+
+// 20 digits, 9 separators and a sign need up to 100 bytes. They are written from the end.
+let spelled :
+  grouping -> bytes -> bytes -> u64 -> string / alloc, fail oom, fail too_long :=
+  | kind between minus n when slice.len between ≤ 8 ∧ slice.len minus ≤ 8 -> (
+    let out := mut (stack.array u8 128);
+    let at  := match (kind, slice.len between) with
+      | (posix, _)    -> plain 20 128 n out
+      | (_, 0)        -> plain 20 128 n out
+      | (standard, _) -> threes 7 128 n between out
+      | (indian, _)   -> last_three n between out;
+    let at := put at minus out;
+    text_from at out[0..128]
+  )
+  | _ _ _ _ -> fail (too_long ())
+
+let text_from : u32 -> bytes -> string / alloc, fail oom :=
+  | at out when at ≤ slice.len out -> (
+    match str.from_utf8 out[at..slice.len out] with
+      | ok made -> "${made}"
+      | err _   -> ""
+  )
+  | _ _ -> ""
+
+// All of these answer where the text starts so far. left only shows that they end.
+let threes : u32 -> u32 -> u64 -> bytes -> mut {r} (array u8 128) -> u32 / state r :=
+  | left at n between out when 0 < left ∧ 999 < n -> (
+    let more  := div n 1000;
+    let group := u32 (n - more * 1000 & 1023);
+    let tens  := div group 10;
+    let at    := digit at (group - tens * 10) out;
+    let at    := two at tens out;
+    threes (left - 1) (put at between out) more between out
+  )
+  | _ at n _ out -> front at (u32 (n & 1023)) out
+
+let last_three : u64 -> bytes -> mut {r} (array u8 128) -> u32 / state r :=
+  | n between out when 999 < n -> (
+    let more  := div n 1000;
+    let group := u32 (n - more * 1000 & 1023);
+    let tens  := div group 10;
+    let at    := digit 128 (group - tens * 10) out;
+    let at    := two at tens out;
+    pairs 10 (put at between out) more between out
+  )
+  | n _ out -> front 128 (u32 (n & 1023)) out
+
+let pairs : u32 -> u32 -> u64 -> bytes -> mut {r} (array u8 128) -> u32 / state r :=
+  | left at n between out when 0 < left ∧ 99 < n -> (
+    let more := div n 100;
+    let at   := two at (u32 (n - more * 100 & 127)) out;
+    pairs (left - 1) (put at between out) more between out
+  )
+  | _ at n _ out -> front at (u32 (n & 127)) out
+
+let plain : u32 -> u32 -> u64 -> mut {r} (array u8 128) -> u32 / state r :=
+  | left at n out when 0 < left ∧ 99 < n -> (
+    let more := div n 100;
+    plain (left - 1) (two at (u32 (n - more * 100 & 127)) out) more out
+  )
+  | _ at n out -> front at (u32 (n & 127)) out
+
+// The first group, without zeros in front.
+let front : u32 -> u32 -> mut {r} (array u8 128) -> u32 / state r :=
+  | at n out when n < 10  -> digit at n out
+  | at n out when n < 100 -> two at n out
+  | at n out -> (
+    let tens := div n 10;
+    two (digit at (n - tens * 10) out) tens out
+  )
+
+let two : u32 -> u32 -> mut {r} (array u8 128) -> u32 / state r :=
+  | at n out when 2 ≤ at ∧ at ≤ 128 -> (
+    let tens := div n 10;
+    out[at - 2] := u8 (48 + tens & 255);
+    out[at - 1] := u8 (48 + n - tens * 10 & 255);
+    at - 2
+  )
+  | at _ _ -> at
+
+let digit : u32 -> u32 -> mut {r} (array u8 128) -> u32 / state r :=
+  | at n out when 1 ≤ at ∧ at ≤ 128 -> (
+    out[at - 1] := u8 (48 + n & 255);
+    at - 1
+  )
+  | at _ _ -> at
+
+let put : u32 -> bytes -> mut {r} (array u8 128) -> u32 / state r :=
+  | at part out when (slice.len part = 1) ∧ 1 ≤ at ∧ at ≤ 128 -> (
+    out[at - 1] := part[0];
+    at - 1
+  )
+  | at part out when slice.len part ≤ 8 -> put_all (slice.len part) at part out
+  | at _ _ -> at
+
+let put_all : u32 -> u32 -> bytes -> mut {r} (array u8 128) -> u32 / state r :=
+  | left at part out when 0 < left ∧ left ≤ slice.len part ∧ 1 ≤ at ∧ at ≤ 128 -> (
+    out[at - 1] := part[left - 1];
+    put_all (left - 1) (at - 1) part out
+  )
+  | _ at _ _ -> at

@@ -53,5 +53,8 @@ let {pub} compare := package (
     binary (name := "base62", deps := [core, dice, harness, external (package := "base62", name := "base62")]),
     binary (name := "version_compare", deps := [core, dice, harness, external (package := "version_compare", name := "version_compare")]),
     binary (name := "pretty_hex", deps := [core, dice, harness, external (package := "pretty_hex", name := "pretty_hex")]),
+    binary (name := "cityhash", deps := [core, dice, harness, external (package := "cityhash", name := "cityhash")]),
+    binary (name := "num_format", deps := [core, dice, harness, external (package := "num_format", name := "num_format")]),
+    binary (name := "des", deps := [core, dice, harness, external (package := "des", name := "des")]),
   ],
 )

@@ -1,0 +1,116 @@
+// The operations and cases of num_format.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  num_format, oracle.dice, oracle.harness,
+  num_format.(grouping),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes formatted name runs input
+
+// The input has the number, a byte for the groups and one for the separator.
+let formatted :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let n       := harness.key_at 0 (vec.view data);
+    let kind    := kind_of (octet 8 (vec.view data));
+    let between := between_of (octet 9 (vec.view data));
+    let minus   := minus_of (octet 9 (vec.view data));
+    match name with
+      | "unsigned" -> harness.texts runs (| (_ : u32) -> unsigned kind between n)
+      | "signed"   -> (
+        let n := signed_of n;
+        harness.texts runs (| (_ : u32) -> signed kind between minus n)
+      )
+      | _          -> harness.wrong runs "unknown operation num_format.${name}"
+  )
+
+let unsigned : grouping -> str -> u64 -> string / alloc, fail oom :=
+  | kind between n -> (
+    let done := with attempt num_format.too_long
+      num_format.unsigned kind between n;
+    match done with
+      | ok text -> text
+      | err _   -> "too long"
+  )
+
+let signed : grouping -> str -> str -> i64 -> string / alloc, fail oom :=
+  | kind between minus n -> (
+    let done := with attempt num_format.too_long
+      num_format.signed kind between minus n;
+    match done with
+      | ok text -> text
+      | err _   -> "too long"
+  )
+
+let signed_of : u64 -> i64 :=
+  | n when n ≤ 0x7fffffffffffffff -> i64 n
+  | n -> i64 (n & 0x7fffffffffffffff) - 0x7fffffffffffffff - 1
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let kind_of : u32 -> grouping :=
+  | 0 -> num_format.standard
+  | 1 -> num_format.indian
+  | _ -> num_format.posix
+
+let between_of : u32 -> str :=
+  | 0 -> ","
+  | 1 -> "."
+  | 2 -> "\u{202f}"
+  | 3 -> ""
+  | 4 -> "12345678"
+  | _ -> "123456789"
+
+let minus_of : u32 -> str :=
+  | 2 -> "\u{2212}"
+  | 4 -> "minus - "
+  | _ -> "-"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    // Half of the numbers are short, and half of the signed ones are below zero.
+    let count   := dice.below 9 d;
+    let low     := dice.octets count 256 d;
+    let zeros   := dice.octets (8 - count) 1 d;
+    let groups  := "0${dice.below 3 d}";
+    let between := "0${dice.below 6 d}";
+    let input   := "${low}${zeros}${groups}${between}";
+    harness.add "num_format.unsigned" i "${input}" out;
+    let high := dice.octets 8 256 d;
+    harness.add "num_format.signed" i "${high}${groups}${between}" out;
+    match i & 7 with
+      | 0 ->
+        harness.add "num_format.signed" (
+          i + 1000
+        ) "ffffffffffffffff${groups}${between}" out
+      | 1 ->
+        harness.add "num_format.signed" (
+          i + 1000
+        ) "0000000000000080${groups}${between}" out
+      | _ -> harness.add "num_format.signed" (i + 1000) input out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "num_format.unsigned/standard" 20 "ffffffffffffffff0000" out;
+    harness.add "num_format.unsigned/standard" 7  "87d61200000000000000" out;
+    harness.add "num_format.unsigned/indian"   20 "ffffffffffffffff0100" out;
+    harness.add "num_format.signed/standard"   19 "00000000000000800000" out
+  )

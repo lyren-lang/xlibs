@@ -13,8 +13,10 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [blowfish](pkgs/blowfish) | [blowfish](https://crates.io/crates/blowfish) 0.10.0 | the block cipher Blowfish | 0.80 to 0.81 |
 | [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.33 to 10.43 |
 | [cesu8](pkgs/cesu8) | [cesu8](https://crates.io/crates/cesu8) 1.1.0 | CESU-8 and the modified UTF-8 of Java | 1.04 to 4.41 |
+| [cityhash](pkgs/cityhash) | [cityhash-rs](https://crates.io/crates/cityhash-rs) 1.0.1 | CityHash with 128 bits in the versions 1.0.2, 1.0.3 and 1.1.0 | 0.85 to 0.91 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 1.21 to 1.97 |
+| [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.94 to 1.67 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
@@ -23,6 +25,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
+| [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |

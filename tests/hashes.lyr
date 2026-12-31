@@ -1,0 +1,124 @@
+// Values from outside the comparison, and edges, of cityhash, des and num_format.
+let env.core.(
+  array.(array, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(i64, u8, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(cityhash, des, num_format, num_format.(grouping, indian, posix, standard))
+
+let main :=
+  | () -> with suite
+    with it "cityhash"
+      expect (
+        pair (cityhash.hash_103 (str.bytes ""))
+      ) "4463240938071824939 4374473821787594281"
+    with it "des"
+      expect (example ()) "9648983453391827973"
+      expect (block "\u{13}4Wy") "bad key"
+      expect (block "12345678")  "same"
+      expect (triple "1234567812345678" "12345678") "same"
+      expect (triple "123456781234567812345678" "12345678") "same"
+      expect (weak "12345678") "no"
+      expect (weak "1234567812345678") "yes"
+      expect (weak "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}") "yes"
+      expect (weak "") "bad key"
+    with it "num_format"
+      expect (unsigned standard ","         1000000) "1,000,000"
+      expect (unsigned indian   ","         1000000) "10,00,000"
+      expect (unsigned posix    ","         1000000) "1000000"
+      expect (unsigned standard ","         0)       "0"
+      expect (unsigned standard ","         999)     "999"
+      expect (unsigned standard ","         1000)    "1,000"
+      expect (unsigned standard "123456789" 1000)    "too long"
+      expect (signed "-" (0 - 1000)) "-1.000"
+      expect (signed "-" 1000) "1.000"
+
+let pair : (u64, u64) -> string / alloc, fail oom :=
+  | (high, low) -> "${high} ${low}"
+
+// Whether a block comes back.
+let block : str -> string / alloc, fail oom, state, diverge :=
+  | key -> (
+    let done := with attempt des.bad_key
+      des.des (str.bytes key);
+    match done with
+      | err _     -> "bad key"
+      | ok cipher ->
+        back (
+          des.decrypt (
+            des.encrypt 81985529216486895 (vec.view cipher)
+          ) (vec.view cipher)
+        )
+  )
+
+let back : u64 -> string / alloc, fail oom :=
+  | 81985529216486895 -> "same"
+  | n                 -> "${n}"
+
+// Triple DES with equal keys is DES.
+let triple : str -> str -> string / alloc, fail oom, state, diverge :=
+  | long key -> (
+    let done := with attempt des.bad_key
+      des.ede (str.bytes long);
+    let once := with attempt des.bad_key
+      des.des (str.bytes key);
+    match (done, once) with
+      | (ok three, ok one) -> (
+        let a := des.encrypt 5 (vec.view three);
+        let b := des.encrypt 5 (vec.view one);
+        same (a ^ b)
+      )
+      | _                  -> "bad key"
+  )
+
+// The worked example that many texts about DES share.
+let example : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let key : array u8 8 := [0x13, 0x34, 0x57, 0x79, 0x9b, 0xbc, 0xdf, 0xf1];
+    let done := with attempt des.bad_key
+      des.des key[0..8];
+    match done with
+      | err _     -> "bad key"
+      | ok cipher -> (
+        let block := des.encrypt 0x0123456789abcdef (vec.view cipher);
+        "${block}"
+      )
+  )
+
+let same : u64 -> string / alloc, fail oom :=
+  | 0 -> "same"
+  | n -> "differs by ${n}"
+
+let weak : str -> string / alloc, fail oom, state, diverge :=
+  | key -> (
+    let done := with attempt des.bad_key
+      des.is_weak (str.bytes key);
+    match done with
+      | err _    -> "bad key"
+      | ok true  -> "yes"
+      | ok false -> "no"
+  )
+
+let unsigned : grouping -> str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | kind between n -> (
+    let done := with attempt num_format.too_long
+      num_format.unsigned kind between n;
+    match done with
+      | err _   -> "too long"
+      | ok text -> text
+  )
+
+let signed : str -> i64 -> string / alloc, fail oom, state, diverge :=
+  | minus n -> (
+    let done := with attempt num_format.too_long
+      num_format.signed standard "." minus n;
+    match done with
+      | err _   -> "too long"
+      | ok text -> text
+  )

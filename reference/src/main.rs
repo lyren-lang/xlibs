@@ -140,6 +140,37 @@ fn rlp_flat(item: &rlp::Rlp, out: &mut Vec<u8>) -> Result<(), rlp::DecoderError>
     Ok(())
 }
 
+fn des_run<C>(op: &str, runs: u32, key: &[u8], data: &[u8]) -> Reading
+where
+    C: des::cipher::KeyInit
+        + des::cipher::BlockCipherEncrypt
+        + des::cipher::BlockCipherDecrypt
+        + des::cipher::BlockSizeUser<BlockSize = des::cipher::consts::U8>,
+{
+    use des::cipher::Array;
+    let made = |key| C::new_from_slice(key).expect("the size fits");
+    if op == "des.keyed" {
+        let first = || {
+            let mut block = Array::from([0u8; 8]);
+            made(black_box(key)).encrypt_block(&mut block);
+            u64::from_be_bytes(block.into())
+        };
+        return timed(runs, first, |n| n.to_string());
+    }
+    let cipher = made(key);
+    let changed = || {
+        let mut out = black_box(data).to_vec();
+        let (blocks, _) = Array::slice_as_chunks_mut(&mut out);
+        if op == "des.encrypt" {
+            cipher.encrypt_blocks(blocks);
+        } else {
+            cipher.decrypt_blocks(blocks);
+        }
+        out
+    };
+    timed(runs, changed, hex)
+}
+
 fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
     let pair = || input.split_once('\n').ok_or("expected two lines".to_string());
     Ok(match op {
@@ -615,6 +646,65 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                     out
                 };
                 timed(runs, changed, hex)
+            }
+        }
+        "des.is_weak" => {
+            let key = unhex(input)?;
+            if !matches!(key.len(), 8 | 16 | 24) {
+                return Ok(timed(runs, || (), |()| "2".into()));
+            }
+            timed(runs, || des::weak_key_test(black_box(&key)).is_err(), |weak| u8::from(weak).to_string())
+        }
+        "des.keyed" | "des.encrypt" | "des.decrypt" => {
+            let all = unhex(input)?;
+            let [mode, size, rest @ ..] = &all[..] else { return Err("expected a key".into()) };
+            let (key, data) = rest.split_at(usize::from(*size));
+            match (mode, size) {
+                (0, 8) => des_run::<des::Des>(op, runs, key, data),
+                (1, 16) => des_run::<des::TdesEde2>(op, runs, key, data),
+                (1, 24) => des_run::<des::TdesEde3>(op, runs, key, data),
+                (2, 16) => des_run::<des::TdesEee2>(op, runs, key, data),
+                (2, 24) => des_run::<des::TdesEee3>(op, runs, key, data),
+                _ => timed(runs, || (), |()| "1".into()),
+            }
+        }
+        "cityhash.hash_102" | "cityhash.hash_103" | "cityhash.hash_110" => {
+            let data = unhex(input)?;
+            let hash = match op {
+                "cityhash.hash_102" => cityhash_rs::cityhash_102_128,
+                "cityhash.hash_103" => cityhash_rs::cityhash_103_128,
+                _ => cityhash_rs::cityhash_110_128,
+            };
+            timed(runs, || hash(black_box(&data)), |h| format!("{} {}", h >> 64, h as u64))
+        }
+        "num_format.unsigned" | "num_format.signed" => {
+            use num_format::{CustomFormat, Grouping, ToFormattedString};
+            let data = unhex(input)?;
+            let (&number, rest) = data.split_first_chunk().ok_or("expected a number")?;
+            let &[groups, between] = rest else { return Err("expected two bytes".into()) };
+            let (between, minus) = match between {
+                0 => (",", "-"),
+                1 => (".", "-"),
+                2 => ("\u{202f}", "\u{2212}"),
+                3 => ("", "-"),
+                4 => ("12345678", "minus - "),
+                _ => ("123456789", "-"),
+            };
+            let groups = [Grouping::Standard, Grouping::Indian, Grouping::Posix][usize::from(groups)];
+            let format = CustomFormat::builder()
+                .grouping(groups)
+                .separator(between)
+                .minus_sign(minus)
+                .build();
+            let Ok(format) = format else {
+                return Ok(timed(runs, || (), |()| "too long".into()));
+            };
+            if op == "num_format.signed" {
+                let n = i64::from_le_bytes(number);
+                timed(runs, || black_box(n).to_formatted_string(&format), |text| text)
+            } else {
+                let n = u64::from_le_bytes(number);
+                timed(runs, || black_box(n).to_formatted_string(&format), |text| text)
             }
         }
         "base62.encode" | "base62.encode_alternative" => {

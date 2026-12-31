@@ -52,6 +52,7 @@ fn main() {
     write_pairs();
     write_pi();
     write_folds();
+    write_des();
 }
 
 /// All pairs of z85 letters, so that one look finds two of them.
@@ -199,4 +200,40 @@ fn sparse(width: u32, poly: u64, count: usize) -> Option<Vec<u32>> {
         }
     }
     None
+}
+
+/// The boxes of DES as the crate des 0.9.0 orders them, with the permutation behind them
+/// already done, so that a round is eight looks and no moves of single bits.
+fn write_des() {
+    const BOXES: [&str; 8] = [
+        "e04fd7142ef2bd813aa66ccb599503784f1ce882d46921b7f5cb937e3aa0560d",
+        "f31d84e76fb2384e9c7021dac6095ba50de87ab1a34fd4125b86c76c90352ef9",
+        "ad0790e96334f65a12d8c57ebc4b2f81d16a4d9086f93807b41f2ec35ba5e27c",
+        "7dd8eb35066f90a31427825cb1ca4ef9a36f9006cab17dd8f91435eb5c27824e",
+        "2ecb421c74a7bd6185503ffad309e8964b281cb7a1de728df69fc0596a3405e3",
+        "ca1fa4f2972c698506d13d4ee07b53b894e3f25c2985cf3a7b0e41a716d0b86d",
+        "4db02be7f40981da3ec3957c52af6816164bbdd8c1347ae7a9f5608f0e52932c",
+        "d12f8d486af3b714ac9536eb500ec97272b14e1794cae82d0f6ca9d0f335568b",
+    ];
+    // For each bit of the answer, from the highest on, the bit it comes from.
+    const MOVED: [u32; 32] = [
+        16, 7, 20, 21, 29, 12, 28, 17, 1, 15, 23, 26, 5, 18, 31, 10, //
+        2, 8, 24, 14, 32, 27, 3, 9, 19, 13, 30, 6, 22, 11, 4, 25,
+    ];
+    let mut out = String::from(
+        "// The boxes of DES with the permutation behind them, written by\n\
+         // reference/src/bin/tables.rs.\n\
+         let env.core.(array.(array), num.(u32))\n\n\
+         // 64 numbers for each of the eight boxes.\n\
+         let {pub} boxes : array u32 512 := [\n",
+    );
+    for (i, row) in BOXES.iter().enumerate() {
+        for digit in row.chars() {
+            let four = digit.to_digit(16).unwrap() << (28 - 4 * i);
+            let moved = MOVED.iter().fold(0, |n, from| n << 1 | four >> (32 - from) & 1);
+            write!(out, "{moved:#010x}, ").unwrap();
+        }
+    }
+    out.push_str("\n]\n");
+    std::fs::write("pkgs/des/tables.lyr", out).unwrap();
 }
