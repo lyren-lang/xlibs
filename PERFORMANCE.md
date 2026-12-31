@@ -51,7 +51,7 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 ## Out of reach
 
 - Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind. This is the case for `sha2`.
-- A vector of bytes cannot turn into one of words. A way round is to write the words to a `stack.array` and load them again. For `xxh32` with 64 bytes this took 13.5 ns instead of 7.9. Without vectors these 64 bytes need more than 32 products one by one, where the crate does four at a time.
+- A vector of bytes cannot turn into one of words. `simd.shuffle` of `simd.splat` puts single words into a vector, but each word costs two instructions or more. For `xxh32` with 64 bytes this took 5.2 ns instead of 6.1, and 4.6 with two lanes as numbers and two in a vector, which keeps the units for both kinds of products busy. The crate loads whole vectors and needs 3.0.
 
 ## Limits
 

@@ -3,6 +3,7 @@ let env.core.(
   array.(slice),
   bool.(false, true),
   num.(u8, u32, u64),
+  simd.(simd),
   text.(bytes),
 )
 let env.std.(num.u32, num.u64)
@@ -12,8 +13,48 @@ let {pub} xxh32 : u32 -> bytes -> u32 :=
   | seed data -> (
     let a := seed + 0x24234428;
     let b := seed + 0x85ebca77;
-    stripes32 (slice.len data) 0 a b seed (seed + 0x61c8864f) data
+    match slice.len data < 64 with
+      | true  -> stripes32 (slice.len data) 0 a b seed (seed + 0x61c8864f) data
+      | false -> rows32 a b seed (seed + 0x61c8864f) data
   )
+
+// Four stripes, with two lanes as numbers and two in a vector. The processor has separate
+// units for the products of each kind, so it can use both at once.
+let rows32 : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | a b c d data when 64 ≤ slice.len data -> (
+    let first  := simd.splat 2 (u32 0x85ebca77);
+    let second := simd.splat 2 (u32 0x9e3779b1);
+    let v      := simd.shuffle (0, 1) (simd.splat 1 c) (simd.splat 1 d);
+    let a      := round32 a (four data[0] data[1] data[2] data[3]);
+    let b      := round32 b (four data[4] data[5] data[6] data[7]);
+    let x      := simd.splat 1 (four data[8]  data[9]  data[10] data[11]);
+    let y      := simd.splat 1 (four data[12] data[13] data[14] data[15]);
+    let v      := v + simd.shuffle (0, 1) x y * first;
+    let v      := ((v << 13) | (v >> 19)) * second;
+    let a      := round32 a (four data[16] data[17] data[18] data[19]);
+    let b      := round32 b (four data[20] data[21] data[22] data[23]);
+    let x      := simd.splat 1 (four data[24] data[25] data[26] data[27]);
+    let y      := simd.splat 1 (four data[28] data[29] data[30] data[31]);
+    let v      := v + simd.shuffle (0, 1) x y * first;
+    let v      := ((v << 13) | (v >> 19)) * second;
+    let a      := round32 a (four data[32] data[33] data[34] data[35]);
+    let b      := round32 b (four data[36] data[37] data[38] data[39]);
+    let x      := simd.splat 1 (four data[40] data[41] data[42] data[43]);
+    let y      := simd.splat 1 (four data[44] data[45] data[46] data[47]);
+    let v      := v + simd.shuffle (0, 1) x y * first;
+    let v      := ((v << 13) | (v >> 19)) * second;
+    let a      := round32 a (four data[48] data[49] data[50] data[51]);
+    let b      := round32 b (four data[52] data[53] data[54] data[55]);
+    let x      := simd.splat 1 (four data[56] data[57] data[58] data[59]);
+    let y      := simd.splat 1 (four data[60] data[61] data[62] data[63]);
+    let v      := v + simd.shuffle (0, 1) x y * first;
+    let v      := ((v << 13) | (v >> 19)) * second;
+    let (c, d) := (simd.lane 0 v, simd.lane 1 v);
+    match slice.len data - 64 with
+      | 0 -> mixed32 (joined32 a b c d + 64)
+      | _ -> stripes32 (slice.len data) 64 a b c d data
+  )
+  | a b c d data -> stripes32 (slice.len data) 0 a b c d data
 
 // left only shrinks to show that the loop ends.
 let stripes32 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
@@ -25,10 +66,13 @@ let stripes32 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
       let d := round32 d (four data[at + 12] data[at + 13] data[at + 14] data[at + 15]);
       stripes32 (left - 1) (at + 16) a b c d data
     )
-  | _ at a b c d data -> (
+  | _ at a b c d data -> (finish32 (joined32 a b c d) at data)
+
+let joined32 : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> (
     let low  := u32.rotate_left 1  a + u32.rotate_left 7  b;
     let high := u32.rotate_left 12 c + u32.rotate_left 18 d;
-    finish32 (low + high) at data
+    low + high
   )
 
 let round32 : u32 -> u32 -> u32 :=
@@ -39,6 +83,11 @@ let finish32 : u32 -> u32 -> bytes -> u32 :=
     let h := match at < slice.len data with
       | true  -> rest32 (slice.len data) at (h + slice.len data) data
       | false -> h + slice.len data;
+    mixed32 h
+  )
+
+let mixed32 : u32 -> u32 :=
+  | h -> (
     let h := (h ^ (h >> 15)) * 0x85ebca77;
     let h := (h ^ (h >> 13)) * 0xc2b2ae3d;
     h ^ (h >> 16)
