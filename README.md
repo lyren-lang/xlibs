@@ -35,6 +35,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [primal_check](pkgs/primal_check) | [primal-check](https://crates.io/crates/primal-check) 0.3.4 | whether a number of 64 bits is prime, or a power | 0.98 to 11.55 |
+| [punycode](pkgs/punycode) | [punycode](https://crates.io/crates/punycode) 0.4.1 | Punycode of RFC 3492, for a label of a host name in other letters than ASCII | 0.87 to 1.37 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
 | [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |
@@ -55,8 +56,10 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [twofish](pkgs/twofish) | [twofish](https://crates.io/crates/twofish) 0.8.0 | the block cipher Twofish | 1.11 to 69.94 |
 | [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.90 to 1.18 |
 | [unescaper](pkgs/unescaper) | [unescaper](https://crates.io/crates/unescaper) 0.2.0 | texts with escapes behind a backslash | 2.30 to 26.14 |
+| [unindent](pkgs/unindent) | [unindent](https://crates.io/crates/unindent) 0.2.5 | the common indentation off a text of several lines | 0.98 to 1.24 |
 | [unsigned_varint](pkgs/unsigned_varint) | [unsigned-varint](https://crates.io/crates/unsigned-varint) 0.8.0 | numbers in groups of 7 bits, as Multiformats has them | 0.85 to 1.20 |
 | [version_compare](pkgs/version_compare) | [version-compare](https://crates.io/crates/version-compare) 0.2.2 | the order of version numbers | 2.73 to 3.24 |
+| [vlq](pkgs/vlq) | [vlq](https://crates.io/crates/vlq) 0.5.1 | numbers in the letters of Base64, as source maps have them | 0.80 to 1.14 |
 | [wildmatch](pkgs/wildmatch) | [wildmatch](https://crates.io/crates/wildmatch) 2.7.0 | `*` and `?` in UTF-8 text | 1.42 to 1.67 |
 | [wyhash](pkgs/wyhash) | [wyhash](https://crates.io/crates/wyhash) 0.6.0 | the hash in its version final3, its secrets and its random numbers | 0.84 to 1.36 |
 | [xxhash](pkgs/xxhash) | [xxhash-rust](https://crates.io/crates/xxhash-rust) 0.8.21 | `xxh32` and `xxh64` over bytes | 0.65 to 1.31 |

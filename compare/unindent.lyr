@@ -1,0 +1,44 @@
+// The operations and cases of unindent.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(some),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  oracle.dice, oracle.harness, unindent,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | _ runs input ->
+    harness.maybe_text runs (| (_ : u32) -> some (unindent.unindented input))
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "unindent.text" i "${dice.text " \t\n\ra" 40 d}" out;
+    harness.add "unindent.text" (i + 10000) "${dice.text " \n" 12 d}" out;
+    let front  := dice.text "\r\n" 2  d;
+    let first  := dice.text " ab"  30 d;
+    let second := dice.text " é\n" 30 d;
+    harness.add "unindent.text" (
+      i + 20000
+    ) "${front}    ${first}\n      ${second}\n    ${first}\n" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    let four :=
+      "\n    fn main() {\n        println!(\"Hello, world, for the first time\");\n\n        done();\n    }\n";
+    harness.add "unindent.text" 84 "${four}" out;
+    let more := "${four}${four}${four}${four}${four}${four}";
+    harness.add "unindent.text" 2016 "${more}${more}${more}${more}" out
+  )

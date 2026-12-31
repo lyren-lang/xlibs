@@ -1,0 +1,180 @@
+// The operations and cases of vlq.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u8, u32, u64),
+  option.(some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder), vec)
+let env.deps.(
+  oracle.dice, oracle.harness, vlq,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+  vlq.(bad_letter, overflow, problem, too_short),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "write" runs input -> harness.on_bytes write_runs "write" runs input
+  | _ runs input       -> harness.numbers runs (| (_ : u32) -> total (str.bytes input))
+
+let write_runs :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | _ runs data -> (
+    let ns := mut (vec.empty ());
+    gathered 0 (vec.view data) ns;
+    harness.maybe_bytes runs (| (_ : u32) -> some (written ns))
+  )
+
+let gathered : u32 -> bytes -> mut (vec i64) -> () / alloc, fail oom, state, diverge :=
+  | at data ns when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    match vec.push (signed_of (u64 low | (u64 high << 32))) ns with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gathered (at + 8) data ns
+  )
+  | _ _ _ -> ()
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let signed_of : u64 -> i64 :=
+  | word when word < 0x8000000000000000 -> i64 word
+  | word -> -1 - i64 (~word & 0x7fffffffffffffff)
+
+// The sign is in the highest of these bits.
+let word_of : i64 -> u64 :=
+  | n -> u64 (n & 0x7fffffffffffffff)
+
+let written : ref (vec i64) -> vec u8 / alloc, fail oom, state, diverge :=
+  | ns -> (
+    let out := mut (vec.empty ());
+    each 0 ns out;
+    out
+  )
+
+let each :
+  u32 -> ref (vec i64) -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | i ns out when i < vec.len ns -> (
+    vlq.write ns[i] out;
+    each (i + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let total : bytes -> u64 / diverge :=
+  | data -> (
+    let done := with attempt problem
+      sound 0 0 data;
+    match done with
+      | ok sum -> sum
+      | err _  -> all 0 0 data
+  )
+
+let sound : u32 -> u64 -> bytes -> u64 / fail problem, diverge :=
+  | at sum data when at < slice.len data -> (
+    let (n, next) := vlq.read at data;
+    sound next (sum * 31 + word_of n) data
+  )
+  | _ sum _ -> sum
+
+// The sum up to the first fault, with its kind.
+let all : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when at < slice.len data -> (
+    let done := with attempt problem
+      vlq.read at data;
+    match done with
+      | ok (n, next)         -> all next (sum * 31 + word_of n) data
+      | err too_short        -> sum * 31 + 1000
+      | err (bad_letter one) -> sum * 31 + u64 one
+      | err overflow         -> sum * 31 + 1001
+  )
+  | _ sum _ -> sum
+
+let letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "vlq.write" i "${numbers (1 + dice.below 8 d) 9 d}" out;
+    harness.add "vlq.read" i "${dice.text letters 40 d}" out;
+    harness.add "vlq.read" (i + 10000) "${dice.text "ghz9+/" 16 d}/B" out;
+    harness.add "vlq.read" (i + 20000) "${dice.text "ABgz-é~" 10 d}"  out
+  )
+
+// Eight bytes for each number, of which the last are often all zeros or all ones.
+let numbers : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count widths d -> (
+    let out := mut (builder (octets := vec.empty (),));
+    add_numbers count widths d out;
+    builder.text out
+  )
+
+let add_numbers :
+  u32 -> u32 -> mut dice -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | left widths d out when 0 < left -> (
+    let size := dice.below widths d;
+    let bits := dice.octets size 256 d;
+    let fill := match dice.below 2 d with
+      | 0 -> "0000000000000000"
+      | _ -> "ffffffffffffffff";
+    builder.add (string.view bits) out;
+    match str.slice (2 * size) 16 fill with
+      | ok more -> builder.add more out
+      | err _   -> ();
+    add_numbers (left - 1) widths d out
+  )
+  | _ _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "vlq.write/short" 256  "${numbers 256 2 d}" out;
+    harness.add "vlq.write/long"  256  "${numbers 256 9 d}" out;
+    harness.add "vlq.read/map"    1200 "${text_of 300 d}"   out;
+    harness.add "vlq.read/long"   256  "${long_of 256 d}"   out
+  )
+
+// As in a source map, where most numbers are small.
+let text_of : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let out := mut (builder (octets := vec.empty (),));
+    add_parts count d out;
+    builder.text out
+  )
+
+let add_parts :
+  u32 -> mut dice -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | left d out when 0 < left -> (
+    let part := dice.exactly "ACDEGIKMOQSUWY" 3 d;
+    builder.add (string.view part) out;
+    let part := dice.exactly "ghijklmnopqrstuvwxyz" 1 d;
+    builder.add (string.view part) out;
+    let part := dice.exactly "BCDEF" 1 d;
+    builder.add (string.view part) out;
+    add_parts (left - 1) d out
+  )
+  | _ _ _ -> ()
+
+let long_of : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let out := mut (builder (octets := vec.empty (),));
+    add_long count d out;
+    builder.text out
+  )
+
+let add_long : u32 -> mut dice -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | left d out when 0 < left -> (
+    let part := dice.text "ghijklmnopqrstuvwxyz" 9 d;
+    builder.add (string.view part) out;
+    let part := dice.exactly "BCDEF" 1 d;
+    builder.add (string.view part) out;
+    add_long (left - 1) d out
+  )
+  | _ _ _ -> ()

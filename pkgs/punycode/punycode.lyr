@@ -1,0 +1,265 @@
+// Punycode of RFC 3492, a port of the crate punycode 0.4.1.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder), text.utf8, vec)
+
+// The text to read is not Punycode, or a number on the way does not fit in 32 bits.
+let {pub} malformed := new ()
+
+let {pub} decode : str -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    let dash := last_dash (slice.len data) data;
+    let made := mut (vec.empty ());
+    room (slice.len data) made;
+    let from := match dash with
+      | 0xffffffff -> 0
+      | _          -> dash + 1;
+    let basic := match dash with
+      | 0xffffffff -> 0
+      | n          -> n;
+    copied 0 basic data made;
+    ascii_only from data;
+    inserted from 0 128 72 data made;
+    let out := mut (builder (octets := vec.empty (),));
+    room (4 * vec.len made) out.octets;
+    spelled 0 (vec.view made) out;
+    builder.text out
+  )
+
+let last_dash : u32 -> bytes -> u32 / diverge :=
+  | left data when 0 < left ∧ left ≤ slice.len data -> (
+    match u32 data[left - 1] with
+      | 45 -> left - 1
+      | _  -> last_dash (left - 1) data
+  )
+  | _ _ -> 0xffffffff
+
+let ascii_only : u32 -> bytes -> () / fail malformed, diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] < 128 with
+      | true  -> ascii_only (at + 1) data
+      | false -> fail (malformed ())
+  )
+  | _ _ -> ()
+
+let copied :
+  u32 -> u32 -> bytes -> mut {r} (vec u32) ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | at end data made when at < end ∧ at < slice.len data -> (
+    match data[at] < 128 with
+      | true  -> (
+        push (u32 data[at]) made;
+        copied (at + 1) end data made
+      )
+      | false -> fail (malformed ())
+  )
+  | _ _ _ _ -> ()
+
+let inserted :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (vec u32) ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | at i n bias data made when at < slice.len data -> (
+    let (next, at) := number 36 1 i bias at data;
+    let count := vec.len made + 1;
+    let bias  := adapted (next - i) count i;
+    let turns := quotient next count;
+    match turns ≤ 0xffffffff - n with
+      | false -> fail (malformed ())
+      | true  -> (
+        let n     := n + turns;
+        let place := next - turns * count;
+        match n < 0x110000 ∧ (n < 0xd800 ∨ 0xdfff < n) with
+          | false -> fail (malformed ())
+          | true  -> (
+            push n made;
+            shifted (vec.len made - 1) place n made;
+            inserted at (place + 1) n bias data made
+          )
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Bring the new one from the end to its place.
+let shifted : u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+  | at place n made when place < at ∧ at < vec.len made -> (
+    made[at] := made[at - 1];
+    shifted (at - 1) place n made
+  )
+  | at _ n made when at < vec.len made -> (
+    made[at] := n;
+  )
+  | _ _ _ _ -> ()
+
+// A number of digits whose worth depends on the digits in front, and the place behind it.
+let number :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) / fail malformed, diverge :=
+  | k w i bias at data when at < slice.len data -> (
+    let digit := digit_of (u32 data[at]);
+    match digit < 36 ∧ digit ≤ quotient (0xffffffff - i) w with
+      | false -> fail (malformed ())
+      | true  -> (
+        let i := i + digit * w;
+        let t := threshold k bias;
+        match digit < t with
+          | true  -> (i, at + 1)
+          | false -> match 36 ≤ quotient (0xffffffff - t) w with
+            | true  -> number (k + 36) (w * (36 - t)) i bias (at + 1) data
+            | false -> fail (malformed ())
+      )
+  )
+  | _ _ _ _ _ _ -> fail (malformed ())
+
+let quotient : u32 -> u32 -> u32 :=
+  | _ 0 -> 0
+  | a b -> div a b
+
+let threshold : u32 -> u32 -> u32 :=
+  | k bias when k ≤ bias + 1  -> 1
+  | k bias when bias + 26 ≤ k -> 26
+  | k bias -> k - bias
+
+// before is 0 the first time.
+let adapted : u32 -> u32 -> u32 -> u32 / diverge :=
+  | delta count before -> (
+    let delta := match before with
+      | 0 -> div delta 700
+      | _ -> delta >> 1;
+    settled 0 (delta + quotient delta count)
+  )
+
+let settled : u32 -> u32 -> u32 / diverge :=
+  | k delta when 455 < delta -> settled (k + 36) (div delta 35)
+  | k delta -> k + quotient (36 * delta) (delta + 38)
+
+let digit_of : u32 -> u32 :=
+  | c when c - 97 < 26 -> c - 97
+  | c when c - 48 < 10 -> c - 22
+  | c when c - 65 < 26 -> c - 65
+  | _                  -> 36
+
+let spelled :
+  u32 -> slice u32 -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | at made out when at < slice.len made -> (
+    builder.add_char made[at] out;
+    spelled (at + 1) made out
+  )
+  | _ _ _ -> ()
+
+let {pub} encode : str -> string / alloc, fail oom, fail malformed, state, diverge :=
+  | text -> (
+    let input := mut (vec.empty ());
+    let out   := mut (builder (octets := vec.empty (),));
+    characters text input out.octets;
+    let basic := builder.len out;
+    match basic with
+      | 0 -> ()
+      | _ -> push_octet 45 out.octets;
+    let input := vec.view input;
+    rounds basic basic (least_from 0 128 0xffffffff input) 128 0 72 input out.octets;
+    builder.text out
+  )
+
+let characters :
+  str -> mut {r} (vec u32) -> mut {s} (vec u8) ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | text input out -> match utf8.next text with
+    | none -> ()
+    | some (one, later) -> (
+      push one input;
+      match one < 128 with
+        | true  -> push_octet (u8 one) out
+        | false -> ();
+      characters later input out
+    )
+
+// Each round puts in one character, the next one by its number, at all its places. The
+// same walk finds the one after it.
+let rounds :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail malformed, state r, diverge :=
+  | done basic next n delta bias input out when done < slice.len input -> (
+    match next - n ≤ quotient (0xffffffff - delta) (done + 1) with
+      | false -> fail (malformed ())
+      | true  -> (
+        let delta := delta + (next - n) * (done + 1);
+        let (done, delta, bias, above) :=
+          each_place 0 done basic next delta bias 0xffffffff input out;
+        rounds done basic above (next + 1) (delta + 1) bias input out
+      )
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let least_from : u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | i n least input when i < slice.len input -> (
+    let one := input[i];
+    match n ≤ one ∧ one < least with
+      | true  -> least_from (i + 1) n one   input
+      | false -> least_from (i + 1) n least input
+  )
+  | _ _ least _ -> least
+
+let each_place :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (vec u8) ->
+    (u32, u32, u32, u32) / alloc, fail oom, state r, diverge :=
+  | i done basic n delta bias above input out when i < slice.len input -> (
+    let one := input[i];
+    match one ^ n with
+      | 0 -> (
+        digits 36 delta bias out;
+        let bias := adapted delta (done + 1) (done - basic);
+        each_place (i + 1) (done + 1) basic n 0 bias above input out
+      )
+      | _ -> (
+        let delta := match one < n with
+          | true  -> delta + 1
+          | false -> delta;
+        let above := match n < one ∧ one < above with
+          | true  -> one
+          | false -> above;
+        each_place (i + 1) done basic n delta bias above input out
+      )
+  )
+  | _ done _ _ delta bias above _ _ -> (done, delta, bias, above)
+
+let digits :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | k q bias out -> (
+    let t := threshold k bias;
+    match q < t with
+      | true  -> push_octet (letter q) out
+      | false -> (
+        let more := quotient (q - t) (36 - t);
+        push_octet (letter (q - more * (36 - t))) out;
+        digits (k + 36) more bias out
+      )
+  )
+
+let letter : u32 -> u8 :=
+  | d when d < 26 -> u8 (d + 97)
+  | d             -> u8 (d + 22 & 0xff)
+
+let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push_octet : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec a) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

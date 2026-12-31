@@ -756,6 +756,45 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, sum, |n| n.to_string())
         }
+        "vlq.write" => {
+            let data = unhex(input)?;
+            let ns: Vec<_> = data
+                .chunks_exact(8)
+                .map(|eight| i64::from_le_bytes(eight.try_into().unwrap()))
+                .collect();
+            let written = || {
+                let mut out = vec![];
+                for n in black_box(&ns) {
+                    vlq::encode(*n, &mut out).unwrap();
+                }
+                out
+            };
+            timed(runs, written, hex)
+        }
+        "vlq.read" => {
+            let sum = || {
+                let mut rest = black_box(input).bytes();
+                let mut sum = 0u64;
+                while rest.len() > 0 {
+                    match vlq::decode(&mut rest) {
+                        Ok(n) => sum = sum.wrapping_mul(31).wrapping_add((n & i64::MAX) as u64),
+                        Err(why) => {
+                            let kind = match why {
+                                vlq::Error::UnexpectedEof => 1000,
+                                vlq::Error::InvalidBase64(byte) => u64::from(byte),
+                                vlq::Error::Overflow => 1001,
+                            };
+                            return sum.wrapping_mul(31).wrapping_add(kind);
+                        }
+                    }
+                }
+                sum
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        "unindent.text" => timed(runs, || Some(unindent::unindent(black_box(input))), maybe_text),
+        "punycode.encode" => timed(runs, || punycode::encode(black_box(input)).ok(), maybe_text),
+        "punycode.decode" => timed(runs, || punycode::decode(black_box(input)).ok(), maybe_text),
         "roff.render" | "roff.to_roff" => {
             let lines: Vec<Vec<&str>> =
                 input.split('\u{1}').map(|line| line.split('\t').collect()).collect();

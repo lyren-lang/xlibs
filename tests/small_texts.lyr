@@ -1,0 +1,74 @@
+// What vlq, unindent and punycode give and what they turn down.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), text.builder, text.builder.(builder), vec)
+let env.deps.(punycode, unindent, vlq, vlq.(bad_letter, overflow, problem, too_short))
+
+let main :=
+  | () -> with suite
+    with it "small texts"
+      expect (written 0) "A"
+      expect (written (-7)) "P"
+      expect (written 16)   "gB"
+      expect (written 1000) "w+B"
+      expect (written (-9223372036854775808)) "hgggggggggggI"
+      expect (number "P")    "-7 1"
+      expect (number "gBA")  "16 2"
+      expect (number "w+BA") "1000 3"
+      expect (number "g")    "too short"
+      expect (number "g-")   "bad letter 45"
+      expect (number "gggggggggggggA") "overflow"
+      expect (
+        unindent.unindented "\n    one\n      two\n\n    three\n"
+      ) "one\n  two\n\nthree\n"
+      expect (unindent.unindented "one\r\n\ttwo\r\n \r\n") "one\r\ntwo\r\n\r\n"
+      expect (encoded "bücher") "bcher-kva"
+      expect (encoded "他们为什么不说中文") "ihqwcrb4cv8a8dqg056pqjye"
+      expect (encoded "abc") "abc-"
+      expect (decoded "bcher-kva") "bücher"
+      expect (decoded "ihqwcrb4cv8a8dqg056pqjye") "他们为什么不说中文"
+      expect (decoded "bcher-kv") "malformed"
+      expect (decoded "a-é") "malformed"
+
+let written : i64 -> string / alloc, fail oom, state, diverge :=
+  | n -> (
+    let out := mut (builder (octets := vec.empty (),));
+    vlq.write n out.octets;
+    builder.text out
+  )
+
+let number : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt problem
+      vlq.read 0 (str.bytes text);
+    match done with
+      | ok (n, next)         -> "${n} ${next}"
+      | err too_short        -> "too short"
+      | err (bad_letter one) -> "bad letter ${u32 one}"
+      | err overflow         -> "overflow"
+  )
+
+let encoded : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt punycode.malformed
+      punycode.encode text;
+    match done with
+      | ok text -> text
+      | err _   -> "malformed"
+  )
+
+let decoded : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt punycode.malformed
+      punycode.decode text;
+    match done with
+      | ok text -> text
+      | err _   -> "malformed"
+  )

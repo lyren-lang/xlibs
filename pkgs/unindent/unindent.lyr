@@ -1,0 +1,155 @@
+// Take the common indentation off a text, a port of the crate unindent 0.2.5.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder), vec)
+
+// The first line stays as it is and does not count for the indentation. An empty one goes.
+let {pub} unindented : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let out := mut (builder (octets := vec.empty (),));
+    write (str.bytes text) out.octets;
+    builder.text out
+  )
+
+let {pub} unindented_bytes : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    write data out;
+    out
+  )
+
+let write : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | data out -> (
+    let data := match (octet 0 data, octet 1 data) with
+      | (13, 10) -> behind 1 data
+      | _        -> data;
+    // All of it at first, so that there is room to put lines over it in wide steps.
+    append data out;
+    let end := line_end 0 data;
+    match end < slice.len data with
+      | true  -> (
+        let spaces := least_indent 0xffffffff (end + 1) data;
+        let spaces := match spaces with
+          | 0xffffffff -> 0
+          | n          -> n;
+        // An empty line in front goes with its end.
+        let to := match end with
+          | 0 -> 0
+          | _ -> end + 1;
+        let size := lines to spaces (end + 1) data (mut out[0..vec.len out]);
+        vec.truncate size out
+      )
+      | false -> ()
+  )
+
+let lines :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> u32 / state r, diverge :=
+  | to spaces from data out -> (
+    let end   := line_end from data;
+    let start := match spaces < end - from with
+      | true  -> from + spaces
+      | false -> without_return from end data;
+    match end < slice.len data with
+      | true  -> (
+        laid start (end + 1) to data out;
+        lines (to + (end + 1 - start)) spaces (end + 1) data out
+      )
+      | false -> (
+        laid start end to data out;
+        to + (end - start)
+      )
+  )
+
+// May write up to 15 bytes too many, which the next line or the end covers.
+let laid : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r, diverge :=
+  | from end to data out
+    when from < end
+      ∧ 16 ≤ slice.len data
+      ∧ from ≤ slice.len data - 16
+      ∧ 16 ≤ slice.len out
+      ∧ to ≤ slice.len out - 16 -> (
+        simd.store (simd.load data[from..from + 16]) out[to..to + 16];
+        laid (from + 16) end (to + 16) data out
+      )
+  | from end to data out
+    when from < end ∧ from < slice.len data ∧ to < slice.len out -> (
+      out[to] := data[from];
+      laid (from + 1) end (to + 1) data out
+    )
+  | _ _ _ _ _ -> ()
+
+// Lines of only spaces and tabs do not count.
+let least_indent : u32 -> u32 -> bytes -> u32 / diverge :=
+  | least from data -> (
+    let at    := blanks_end from data;
+    let least := match at - from < least with
+      | false -> least
+      | true  -> match is_end at data with
+        | true  -> least
+        | false -> at - from;
+    let end := line_end at data;
+    match end < slice.len data with
+      | true  -> least_indent least (end + 1) data
+      | false -> least
+  )
+
+let is_end : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 10 -> true
+      | 13 -> (
+        match at + 1 < slice.len data with
+          | true  -> octet (at + 1) data - 10 < 1
+          | false -> true
+      )
+      | _  -> false
+  )
+  | _ _ -> true
+
+let blanks_end : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 32 -> blanks_end (at + 1) data
+      | 9  -> blanks_end (at + 1) data
+      | _  -> at
+  )
+  | at _ -> at
+
+let without_return : u32 -> u32 -> bytes -> u32 :=
+  | from end data when from < end -> (
+    match octet (end - 1) data with
+      | 13 -> end - 1
+      | _  -> end
+  )
+  | _ end _ -> end
+
+// Byte by byte, since a mask of 16 bytes at a time was slower for lines of usual length.
+let line_end : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 10 -> at
+      | _  -> line_end (at + 1) data
+  )
+  | at _ -> at
+
+let behind : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | some_part out -> match vec.append some_part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

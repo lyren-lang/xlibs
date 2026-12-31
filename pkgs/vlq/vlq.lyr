@@ -1,0 +1,152 @@
+// Numbers in the letters of Base64, as source maps have them, a port of the crate vlq 0.5.1.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.vec
+
+let {pub} problem := (
+  | too_short
+  | bad_letter u8
+  | overflow
+)
+
+// Six bits always name a place here.
+let letters : str := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+// The value of each letter as the character 48 behind it. ~ is none.
+let values :
+  str :=
+  "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~n~~~odefghijklm~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~JKLMNOPQRSTUVWXYZ[\\]^_`abc~~~~~"
+
+// What a letter says when it comes first: 32 to 62 is a whole number, which is that less
+// 47, and 63 to 94 are the lowest bits of one that goes on, which are that less 63.
+let first_letters :
+  str :=
+  "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~]~~~^STUVWXYZ[\\~~~~~~~//0.1-2,3+4*5)6(7'8&9%:$;#~~~~~~<\"=!> ?@ABCDEFGHIJKLMNOPQR~~~~~"
+
+// Put a number behind the bytes of a vec. The least of all comes out as -2^62, as in the
+// crate, since its size does not fit beside the sign.
+let {pub} write : i64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | n out -> (
+    // Signs are hard to foresee, so there is no branch for them.
+    let sign := n >> 63;
+    let less := u64 (sign & 1);
+    let bits := n ^ sign;
+    let size := u64 (bits & 0x7fffffffffffffff) + less;
+    match (size << 1) | less with
+      | 1    -> groups 0x8000000000000001 out
+      | word -> groups word out
+  )
+
+let groups : u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | n out when n < 32   -> push (letter (u32 (n & 31))) out
+  | n out when n < 1024 -> (
+    let low  := u32 (n & 31) | 32;
+    let high := u32 (n >> 5 & 31);
+    push (letter low)  out;
+    push (letter high) out
+  )
+  | n out -> (
+    let row  := mut (stack.array u8 16);
+    let size := spelled 0 n row[0..16];
+    match size ≤ 16 with
+      | true  -> append row[0..size] out
+      | false -> ()
+  )
+
+let spelled : u32 -> u64 -> mut {s} (slice u8 16) -> u32 / state s, diverge :=
+  | at n row when at < 16 -> (
+    let low := u32 (n & 31);
+    match n >> 5 with
+      | 0    -> (
+        row[at] := letter low;
+        at + 1
+      )
+      | more -> (
+        row[at] := letter (low | 32);
+        spelled (at + 1) more row
+      )
+  )
+  | at _ _ -> at
+
+let letter : u32 -> u8 :=
+  | six -> (
+    let table := str.bytes letters;
+    match six & 63 < slice.len table with
+      | true  -> table[six & 63]
+      | false -> 0
+  )
+
+// The number that starts at a place, and the place behind it.
+let {pub} read : u32 -> bytes -> (i64, u32) / fail problem, diverge :=
+  | at data when at < slice.len data -> (
+    let table := str.bytes first_letters;
+    let n     := match u32 data[at] < slice.len table with
+      | true  -> u32 table[u32 data[at]]
+      | false -> 126;
+    match n < 63 with
+      | true  -> (i64 n - 47, at + 1)
+      | false -> second (n - 63) at data
+  )
+  | _ _ -> fail too_short
+
+// Two letters are common in source maps too, and take no call this way.
+let second : u32 -> u32 -> bytes -> (i64, u32) / fail problem, diverge :=
+  | low at data when low < 32 ∧ at + 1 < slice.len data -> (
+    let next := value data[at + 1];
+    match next < 32 with
+      | true  -> (
+        let sum := low | (next << 5);
+        (signed (u64 sum), at + 2)
+      )
+      | false -> rest 0 0 at data
+  )
+  | _ at data -> rest 0 0 at data
+
+let rest : u32 -> u64 -> u32 -> bytes -> (i64, u32) / fail problem, diverge :=
+  | shift sum at data when at < slice.len data -> (
+    let six := value data[at];
+    match six < 64 ∧ shift < 64 with
+      | true  -> (
+        let sum := sum | (u64 (six & 31) << (shift & 63));
+        match six & 32 with
+          | 0 -> (signed sum, at + 1)
+          | _ -> rest (shift + 5) sum (at + 1) data
+      )
+      | false -> match six < 64 with
+        | true  -> fail overflow
+        | false -> fail (bad_letter data[at])
+  )
+  | _ _ _ _ -> fail too_short
+
+let signed : u64 -> i64 :=
+  | sum -> (
+    let sign := i64 (sum & 1);
+    (i64 (sum >> 1) ^ (0 - sign)) + sign
+  )
+
+// At least 64 for a byte that is no letter.
+let value : u8 -> u32 :=
+  | one -> (
+    let table := str.bytes values;
+    match u32 one < slice.len table with
+      | true  -> u32 table[u32 one] - 48
+      | false -> 64
+  )
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

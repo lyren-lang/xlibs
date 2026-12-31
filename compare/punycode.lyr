@@ -1,0 +1,64 @@
+// The operations and cases of punycode.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  oracle.dice, oracle.harness, punycode,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs input -> harness.maybe_text runs (| (_ : u32) -> encoded input)
+  | _ runs input        -> harness.maybe_text runs (| (_ : u32) -> decoded input)
+
+let encoded : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt punycode.malformed
+      punycode.encode text;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let decoded : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt punycode.malformed
+      punycode.decode text;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := dice.text "abz-09Zéüßあ漢字🎉ท" 24 d;
+    harness.add "punycode.encode" i "${text}" out;
+    match encoded (string.view text) with
+      | some made -> harness.add "punycode.decode" i made out
+      | none      -> ();
+    harness.add "punycode.decode" (i + 10000) "${dice.text "abz-09Z" 12 d}" out;
+    harness.add "punycode.decode" (i + 20000) "${dice.text "a9-é!" 6 d}"    out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "punycode.encode" 6 "bücher"    out;
+    harness.add "punycode.decode" 9 "bcher-kva" out;
+    harness.add
+      "punycode.encode" 28 "なぜみんな日本語を話してくれないのかなぜ彼らは中国語" out;
+    match encoded "なぜみんな日本語を話してくれないのかなぜ彼らは中国語" with
+      | some made -> harness.add "punycode.decode" 28 made out
+      | none      -> ()
+  )

@@ -70,5 +70,8 @@ let {pub} compare := package (
     binary (name := "termtree", deps := [core, dice, harness, external (package := "termtree", name := "termtree")]),
     binary (name := "y4m", deps := [core, dice, harness, external (package := "y4m", name := "y4m")]),
     binary (name := "iso8601", deps := [core, dice, harness, external (package := "iso8601", name := "iso8601")]),
+    binary (name := "vlq", deps := [core, dice, harness, external (package := "vlq", name := "vlq")]),
+    binary (name := "unindent", deps := [core, dice, harness, external (package := "unindent", name := "unindent")]),
+    binary (name := "punycode", deps := [core, dice, harness, external (package := "punycode", name := "punycode")]),
   ],
 )
