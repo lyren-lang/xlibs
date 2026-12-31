@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} base16ct := package (targets := [lib (name := "base16ct")],)

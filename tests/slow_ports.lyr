@@ -1,0 +1,92 @@
+// Answers of the ports that are still slower than the goal.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(cmp.(equal, greater, less, ordering), testing.(expect, it, suite))
+let env.deps.(base16ct, color_quant, jumphash, permutation, unit_prefix)
+
+let main :=
+  | () -> with suite
+    // RFC 4648, section 10.
+    with it "base16ct"
+      expect (base16ct.encode_upper (str.bytes "foobar")) "666F6F626172"
+      expect (base16ct.encode_lower (str.bytes "foobar")) "666f6f626172"
+      expect (length "666F6f626172") "6"
+      expect (length "666") "bad length"
+      expect (length "6x")  "bad digit"
+    // What the loop in the paper of Lamping and Veach gives for these keys.
+    with it "jumphash"
+      expect "${jumphash.slot 11 10863919174838991}"   "6"
+      expect "${jumphash.slot 11 2016238256797177309}" "3"
+      expect "${jumphash.slot 11 1673758223894951030}" "5"
+    with it "unit_prefix"
+      expect (told (unit_prefix.decimal 999.0))  "999"
+      expect (told (unit_prefix.decimal 8500.0)) "8.5 k"
+      expect (told (unit_prefix.decimal (-2e6))) "-2 M"
+      expect (told (unit_prefix.binary 1536.0)) "1.5 Ki"
+      expect (read "7.5 MB") "7.5 M"
+      expect (read "4 GiB")  "4 Gi"
+      expect (read "4 Q")    "malformed"
+    with it "color_quant"
+      expect (sizes 10 16)  "64"
+      expect (sizes 0  16)  "bad size"
+      expect (sizes 10 257) "bad size"
+    with it "permutation"
+      expect (ordered ()) "1 2 0 true"
+
+let length : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt base16ct.problem
+      base16ct.decode_mixed text;
+    match done with
+      | ok out -> "${vec.len out}"
+      | err base16ct.bad_length -> "bad length"
+      | err _ -> "bad digit"
+  )
+
+let told : unit_prefix.number -> string / alloc, fail oom, state, diverge :=
+  | unit_prefix.standalone n    -> "${n}"
+  | unit_prefix.prefixed (p, n) -> "${n} ${unit_prefix.symbol p}"
+
+let read : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt unit_prefix.malformed
+      unit_prefix.parse text;
+    match done with
+      | ok n  -> told n
+      | err _ -> "malformed"
+  )
+
+let sizes : u32 -> u32 -> string / alloc, fail oom, state, diverge :=
+  | factor count -> (
+    let done := with attempt color_quant.bad_size
+      color_quant.made factor count (str.bytes "abcdefghijklmnop");
+    match done with
+      | ok palette -> "${vec.len (color_quant.rgba (vec.view palette))}"
+      | err _      -> "bad size"
+  )
+
+// Where the items of c, a, b come from in order, and whether twice the inverse is the same.
+let ordered : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let p    := permutation.sorted by_octet (str.bytes "cab");
+    let back := permutation.inverse (permutation.inverse (permutation.copied p));
+    "${place 0 p} ${place 1 p} ${place 2 p} ${permutation.same p back}"
+  )
+
+let place : u32 -> ref permutation.permutation -> u32 / diverge :=
+  | i p -> match permutation.apply_inverse_index i p with
+    | some n -> n
+    | none   -> 9
+
+let by_octet : ref u8 -> ref u8 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal

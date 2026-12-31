@@ -85,5 +85,10 @@ let {pub} compare := package (
     binary (name := "hamming", deps := [core, dice, harness, external (package := "hamming", name := "hamming")]),
     binary (name := "proquint", deps := [core, dice, harness, external (package := "proquint", name := "proquint")]),
     binary (name := "pathdiff", deps := [core, dice, harness, external (package := "pathdiff", name := "pathdiff")]),
+    binary (name := "base16ct", deps := [core, dice, harness, external (package := "base16ct", name := "base16ct")]),
+    binary (name := "color_quant", deps := [core, dice, harness, external (package := "color_quant", name := "color_quant")]),
+    binary (name := "jumphash", deps := [core, dice, harness, external (package := "jumphash", name := "jumphash")]),
+    binary (name := "permutation", deps := [core, dice, harness, external (package := "permutation", name := "permutation")]),
+    binary (name := "unit_prefix", deps := [core, dice, harness, external (package := "unit_prefix", name := "unit_prefix")]),
   ],
 )

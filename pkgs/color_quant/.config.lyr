@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} color_quant := package (targets := [lib (name := "color_quant")],)

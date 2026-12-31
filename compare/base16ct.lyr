@@ -1,0 +1,90 @@
+// The operations and cases of base16ct.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  base16ct, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode_lower" runs input -> harness.maybe_bytes runs (| (_ : u32) -> lower input)
+  | "decode_upper" runs input -> harness.maybe_bytes runs (| (_ : u32) -> upper input)
+  | "decode_mixed" runs input -> harness.maybe_bytes runs (| (_ : u32) -> mixed input)
+  | name runs input           -> harness.on_bytes spelled name runs input
+
+let spelled :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode_lower" runs data ->
+    harness.texts runs (| (_ : u32) -> base16ct.encode_lower (vec.view data))
+  | "encode_upper" runs data ->
+    harness.texts runs (| (_ : u32) -> base16ct.encode_upper (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation base16ct.${name}"
+
+let lower : str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt base16ct.problem
+      base16ct.decode_lower input;
+    match done with
+      | ok out -> some out
+      | err _  -> none
+  )
+
+let upper : str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt base16ct.problem
+      base16ct.decode_upper input;
+    match done with
+      | ok out -> some out
+      | err _  -> none
+  )
+
+let mixed : str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt base16ct.problem
+      base16ct.decode_mixed input;
+    match done with
+      | ok out -> some out
+      | err _  -> none
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 90 d) 256 d;
+    harness.add "base16ct.encode_lower" i "${data}" out;
+    harness.add "base16ct.encode_upper" i "${data}" out;
+    let front := dice.exactly "0123456789abcdef" (dice.below 80 d) d;
+    let input := match dice.below 6 d with
+      | 0 -> dice.text "09afAF/:`g@Gé" 6 d
+      | 1 -> dice.exactly "0123456789ABCDEF" (2 * dice.below 50 d) d
+      | 2 -> dice.exactly "0123456789abcdefABCDEF" (2 * dice.below 50 d) d
+      | 3 -> (
+        let bad := dice.exactly "/:`g@G0a" 1 d;
+        "${front}${bad}${data}"
+      )
+      | _ -> data;
+    harness.add "base16ct.decode_lower" i "${input}" out;
+    harness.add "base16ct.decode_upper" i "${input}" out;
+    harness.add "base16ct.decode_mixed" i input      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "base16ct.encode_lower" 32   (dice.octets 32   256 d) out;
+    harness.add "base16ct.encode_lower" 4096 (dice.octets 4096 256 d) out;
+    harness.add "base16ct.decode_lower" 64   (dice.octets 32   256 d) out;
+    harness.add "base16ct.decode_lower" 8192 (dice.octets 4096 256 d) out;
+    harness.add "base16ct.decode_mixed" 8192 (dice.octets 4096 256 d) out
+  )

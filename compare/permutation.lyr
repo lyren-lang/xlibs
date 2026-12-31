@@ -1,0 +1,189 @@
+// The operations and cases of permutation.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(cmp.(equal, greater, less, ordering), host.(exit), vec)
+let env.deps.(
+  oracle.dice, oracle.harness, permutation,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+  permutation.(permutation),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The first byte says how the orders are written. The rest are the items.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let ways  := octet 0 (vec.view data);
+    let items := behind 1 (vec.view data);
+    match name with
+      | "sort"  ->
+        harness.numbers runs (| (_ : u32) -> told (permutation.sorted by_octet items))
+      | "words" -> (
+        let words := mut (vec.empty ());
+        read_words 0 items words;
+        harness.numbers runs (
+          | (_ : u32) -> told (permutation.sorted by_word (vec.view words))
+        )
+      )
+      | "apply" -> (
+        let all := mut (vec.empty ());
+        push (written ways (permutation.sorted by_octet items)) all;
+        apply_runs ways runs items all
+      )
+      | _ -> (
+        let half := slice.len items >> 1;
+        let p    := written ways (permutation.sorted by_octet items[0..half]);
+        let q    := written (ways >> 1) (
+          permutation.sorted by_octet items[half..half + half]
+        );
+        let all := mut (vec.empty ());
+        push p all;
+        push q all;
+        join_runs runs all
+      )
+  )
+
+// A closure that holds an order itself keeps the fast compiler from taking the program, so
+// each of these holds a vec with its orders.
+let apply_runs :
+  u32 -> u32 -> bytes -> ref (vec permutation) ->
+    reading / clock, alloc, fail oom, state, diverge :=
+  | ways runs items all -> harness.numbers runs (
+    | (_ : u32) -> match 0 < vec.len all with
+      | true  -> applied ways items all[0]
+      | false -> 0
+  )
+
+let join_runs :
+  u32 -> ref (vec permutation) -> reading / clock, alloc, fail oom, state, diverge :=
+  | runs all -> harness.numbers runs (
+    | (_ : u32) -> match 1 < vec.len all with
+      | true  -> joined all[0] all[1]
+      | false -> 0
+  )
+
+let push : permutation -> mut (vec permutation) -> () / alloc, fail oom, state :=
+  | p all -> match vec.push p all with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let by_octet : ref u8 -> ref u8 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let by_word : ref u32 -> ref u32 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let behind : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+let read_words :
+  u32 -> bytes -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | at data out when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let n := octet at data * 0x1000000
+      + octet (at + 1) data * 0x10000
+      + octet (at + 2) data * 256
+      + octet (at + 3) data;
+    match vec.push n out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    read_words (at + 4) data out
+  )
+  | _ _ _ -> ()
+
+let written : u32 -> permutation -> permutation / alloc, fail oom, state, diverge :=
+  | ways p -> match ways & 1 with
+    | 0 -> p
+    | _ -> permutation.normalized true p
+
+// Where each item comes from, in one number.
+let told : permutation -> u64 / diverge :=
+  | p -> each_place 0 0 p
+
+let each_place : u32 -> u64 -> ref permutation -> u64 / diverge :=
+  | i sum p when i < permutation.len p -> (
+    match p.scatters with
+      | true  -> each_place (i + 1) (more sum (permutation.apply_index i p)) p
+      | false -> each_place (i + 1) (more sum (permutation.apply_inverse_index i p)) p
+  )
+  | _ sum _ -> sum
+
+let more : u64 -> option u32 -> u64 :=
+  | sum (some n) -> sum * 31 + u64 n
+  | sum none     -> sum * 31 + 77
+
+let applied :
+  u32 -> bytes -> ref permutation -> u64 / alloc, fail oom, state, diverge :=
+  | ways items p -> (
+    let q   := mut (permutation.copied p);
+    let out := mut (vec.empty ());
+    match vec.append items out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let _ := match ways & 2 with
+      | 0 -> permutation.apply q out
+      | _ -> permutation.apply_inverse q out;
+    summed 0 0 (vec.view out)
+  )
+
+let summed : u32 -> u64 -> bytes -> u64 / diverge :=
+  | i sum data when i < slice.len data ->
+    summed (i + 1) (sum * 31 + u64 (u32 data[i])) data
+  | _ sum _ -> sum
+
+let joined :
+  ref permutation -> ref permutation -> u64 / alloc, fail oom, state, diverge :=
+  | p q -> match permutation.composed p q with
+    | none   -> 0
+    | some r -> (
+      let same := match permutation.same p q with
+        | true  -> 1
+        | false -> 0;
+      told r * 2 + same
+    )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (1 + dice.below 200 d) (2 + dice.below 255 d) d;
+    let ways := dice.octets 1 256 d;
+    harness.add "permutation.sort"    i "${ways}${data}" out;
+    harness.add "permutation.words"   i "${ways}${data}" out;
+    harness.add "permutation.apply"   i "${ways}${data}" out;
+    harness.add "permutation.compose" i "${ways}${data}" out;
+    let few := dice.octets (dice.below 7 d) 2 d;
+    harness.add "permutation.compose" (i + 10000) "${ways}${few}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data      := dice.octets 4096 256 d;
+    let some_data := dice.octets 1024 256 d;
+    harness.add "permutation.words"        1024 "00${data}"      out;
+    harness.add "permutation.sort"         1024 "00${some_data}" out;
+    harness.add "permutation.apply/gather" 1024 "00${some_data}" out;
+    harness.add "permutation.apply/scatter" 1024 "01${some_data}" out;
+    harness.add "permutation.compose" 512 "00${some_data}" out
+  )

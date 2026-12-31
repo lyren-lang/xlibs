@@ -1,0 +1,7 @@
+let env.std.build.(external, lib, package)
+
+let siphash := external (package := "siphash", name := "siphash")
+
+let {pub} jumphash := package (
+  targets := [lib (name := "jumphash", deps := [siphash])],
+)

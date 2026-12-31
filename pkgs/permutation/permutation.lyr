@@ -1,0 +1,445 @@
+// Orders of a list as values of their own, a port of the crate permutation 0.4.1.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.(cmp.(greater, ordering), vec)
+
+// Item i goes to places[i] when it scatters, and comes from places[i] when it does not.
+let {pub} permutation := (
+  scatters : bool,
+  places   : vec u32
+)
+
+let {pub} len : ref permutation -> u32 :=
+  | p -> vec.len p.places
+
+// The one that leaves all as it is.
+let {pub} one : u32 -> permutation / alloc, fail oom, state, diverge :=
+  | count -> (
+    let places := mut (vec.empty ());
+    count_up 0 count places;
+    permutation (scatters := false, places := places)
+  )
+
+let count_up :
+  u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | i count out when i < count -> (
+    push i out;
+    count_up (i + 1) count out
+  )
+  | _ _ _ -> ()
+
+let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Item i goes to places[i]. There is none if a place is missing, twice there or too great.
+let {pub} oneline : vec u32 -> option permutation / alloc, fail oom, state, diverge :=
+  | places -> match is_valid (vec.view places) with
+    | true  -> some (permutation (scatters := true, places := places))
+    | false -> none
+
+let is_valid : slice u32 -> bool / alloc, fail oom, state, diverge :=
+  | places -> (
+    let seen := mut (vec.empty ());
+    zeros (slice.len places) seen;
+    each_once 0 places seen
+  )
+
+let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | left out when 0 < left -> (
+    push 0 out;
+    zeros (left - 1) out
+  )
+  | _ _ -> ()
+
+let each_once : u32 -> slice u32 -> mut {r} (vec u32) -> bool / state r, diverge :=
+  | i places seen when i < slice.len places -> (
+    let place := places[i];
+    match place < vec.len seen with
+      | false -> false
+      | true  -> match seen[place] with
+        | 0 -> (
+          seen[place] := 1;
+          each_once (i + 1) places seen
+        )
+        | _ -> false
+  )
+  | _ _ _ -> true
+
+// One of its own to change, since apply needs one.
+let {pub} copied : ref permutation -> permutation / alloc, fail oom, state :=
+  | p -> (
+    let places := mut (vec.empty ());
+    match vec.append (vec.view p.places) places with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    permutation (scatters := p.scatters, places := places)
+  )
+
+let {pub} inverse : permutation -> permutation :=
+  | p -> match p.scatters with
+    | true  -> permutation (scatters := false, places := p.places)
+    | false -> permutation (scatters := true,  places := p.places)
+
+// The order that sorts the items. Those that are the same stay in their order.
+let {pub} sorted :
+  (ref a -> ref a -> ordering) -> slice a ->
+    permutation / alloc, fail oom, state, diverge :=
+  | order items -> (
+    let from := mut (vec.empty ());
+    let into := mut (vec.empty ());
+    let size := slice.len items;
+    count_up 0 size from;
+    zeros size into;
+    runs order items 0 (mut from[0..vec.len from]);
+    match merged order items 8 (mut from[0..vec.len from]) (
+      mut into[0..vec.len into]
+    ) with
+      | true  -> permutation (scatters := false, places := into)
+      | false -> permutation (scatters := false, places := from)
+  )
+
+// Runs of 8 are sorted by insertion.
+let runs :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> mut {r} (slice u32) ->
+    () / state r, diverge :=
+  | order items at places when at < slice.len places -> (
+    let end := least (at + 8) (slice.len places);
+    inserted order items at (at + 1) end places;
+    runs order items end places
+  )
+  | _ _ _ _ -> ()
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let inserted :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    () / state r, diverge :=
+  | order items from i end places when i < end ∧ i < slice.len places -> (
+    let place := places[i];
+    let at    := shifted order items from i place places;
+    match at < slice.len places with
+      | true  -> (
+        places[at] := place;
+      )
+      | false -> ();
+    inserted order items from (i + 1) end places
+  )
+  | _ _ _ _ _ _ -> ()
+
+let shifted :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | order items from i place places when from < i ∧ i < slice.len places -> (
+    let before := places[i - 1];
+    match is_behind order before place items with
+      | true  -> (
+        places[i] := before;
+        shifted order items from (i - 1) place places
+      )
+      | false -> i
+  )
+  | _ _ _ i _ _ -> i
+
+let is_behind : (ref a -> ref a -> ordering) -> u32 -> u32 -> slice a -> bool :=
+  | order i j items when i < slice.len items ∧ j < slice.len items -> (
+    match order items[i] items[j] with
+      | greater -> true
+      | _       -> false
+  )
+  | _ _ _ _ -> false
+
+// Turns runs into runs of twice the size, back and forth. True when they end up in into.
+let merged :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> mut {r} (slice u32) ->
+    mut {r} (slice u32) -> bool / state r, diverge :=
+  | order items width from into when width < slice.len from -> (
+    pairs order items 0 width from into;
+    match merged order items (width * 2) into from with
+      | true  -> false
+      | false -> true
+  )
+  | _ _ _ _ _ -> false
+
+let pairs :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> mut {r} (slice u32) ->
+    mut {r} (slice u32) -> () / state r, diverge :=
+  | order items at width from into when at < slice.len from -> (
+    let mid := least (at  + width) (slice.len from);
+    let end := least (mid + width) (slice.len from);
+    zipped order items at mid mid end at from into;
+    pairs order items end width from into
+  )
+  | _ _ _ _ _ _ -> ()
+
+let zipped :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> mut {r} (slice u32) -> () / state r, diverge :=
+  | order items i mid j end at from into
+    when i < mid
+      ∧ j < end
+      ∧ i < slice.len from
+      ∧ j < slice.len from
+      ∧ at < slice.len into -> (
+        let x := from[i];
+        let y := from[j];
+        let (n, i, j) := match is_behind order x y items with
+          | true  -> (y, i, j + 1)
+          | false -> (x, i + 1, j);
+        into[at] := n;
+        zipped order items i mid j end (at + 1) from into
+      )
+  | _ _ i mid j end at from into -> (
+    moved i mid at from into;
+    moved j end (at + (mid - i)) from into
+  )
+
+let moved :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {r} (slice u32) ->
+    () / state r, diverge :=
+  | i end at from into when i < end ∧ i < slice.len from ∧ at < slice.len into -> (
+    into[at] := from[i];
+    moved (i + 1) end (at + 1) from into
+  )
+  | _ _ _ _ _ -> ()
+
+// Where item i goes. It takes as long as the list for one that does not scatter.
+let {pub} apply_index : u32 -> ref permutation -> option u32 / diverge :=
+  | i p -> match p.scatters with
+    | true  -> at i (vec.view p.places)
+    | false -> found i 0 (vec.view p.places)
+
+let {pub} apply_inverse_index : u32 -> ref permutation -> option u32 / diverge :=
+  | i p -> match p.scatters with
+    | true  -> found i 0 (vec.view p.places)
+    | false -> at i (vec.view p.places)
+
+let at : u32 -> slice u32 -> option u32 :=
+  | i places when i < slice.len places -> some places[i]
+  | _ _ -> none
+
+let found : u32 -> u32 -> slice u32 -> option u32 / diverge :=
+  | n i places when i < slice.len places -> (
+    match places[i] ^ n with
+      | 0 -> some i
+      | _ -> found n (i + 1) places
+  )
+  | _ _ _ -> none
+
+// First q and then p, or none if they are for lists of different lengths.
+let {pub} composed :
+  ref permutation -> ref permutation ->
+    option permutation / alloc, fail oom, state, diverge :=
+  | p q -> match len p ^ len q with
+    | 0 -> some (joined p q)
+    | _ -> none
+
+let joined :
+  ref permutation -> ref permutation -> permutation / alloc, fail oom, state, diverge :=
+  | p q -> (
+    let ps := vec.view p.places;
+    let qs := vec.view q.places;
+    match (p.scatters, q.scatters) with
+      | (true,  true)  -> permutation (scatters := true,  places := gathered qs ps)
+      | (true,  false) -> permutation (scatters := false, places := scattered ps qs)
+      | (false, false) -> permutation (scatters := false, places := gathered ps qs)
+      | (false, true)  -> (
+        let back := mut (scattered_from qs);
+        permutation (scatters := false, places := gathered ps (vec.view back))
+      )
+  )
+
+// The items at the places, one after the other.
+let gathered : slice u32 -> slice u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | places items -> (
+    let out := mut (vec.empty ());
+    gather 0 places items out;
+    out
+  )
+
+let gather :
+  u32 -> slice u32 -> slice u32 -> mut {r} (vec u32) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i places items out when i < slice.len places -> (
+    let place := places[i];
+    match place < slice.len items with
+      | true  -> push items[place] out
+      | false -> push 0 out;
+    gather (i + 1) places items out
+  )
+  | _ _ _ _ -> ()
+
+let scattered : slice u32 -> slice u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | places items -> (
+    let out := mut (vec.empty ());
+    zeros (slice.len places) out;
+    scatter 0 places items (mut out[0..vec.len out]);
+    out
+  )
+
+let scatter :
+  u32 -> slice u32 -> slice u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i places items out when i < slice.len places ∧ i < slice.len items -> (
+    let place := places[i];
+    match place < slice.len out with
+      | true  -> (
+        out[place] := items[i];
+      )
+      | false -> ();
+    scatter (i + 1) places items out
+  )
+  | _ _ _ _ -> ()
+
+let scattered_from : slice u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | places -> (
+    let out := mut (vec.empty ());
+    zeros (slice.len places) out;
+    scatter_numbers 0 places (mut out[0..vec.len out]);
+    out
+  )
+
+let scatter_numbers :
+  u32 -> slice u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i places out when i < slice.len places -> (
+    let place := places[i];
+    match place < slice.len out with
+      | true  -> (
+        out[place] := i;
+      )
+      | false -> ();
+    scatter_numbers (i + 1) places out
+  )
+  | _ _ _ -> ()
+
+// The same order, written as one that scatters or as one that does not.
+let {pub} normalized :
+  bool -> permutation -> permutation / alloc, fail oom, state, diverge :=
+  | true p  -> (
+    match p.scatters with
+      | true  -> p
+      | false ->
+        permutation (scatters := true, places := scattered_from (vec.view p.places))
+  )
+  | false p -> match p.scatters with
+    | false -> p
+    | true  ->
+      permutation (scatters := false, places := scattered_from (vec.view p.places))
+
+// True for the same order, however it is written.
+let {pub} same : ref permutation -> ref permutation -> bool / diverge :=
+  | p q when len p < len q ∨ len q < len p -> false
+  | p q -> match (p.scatters, q.scatters) with
+    | (true, false) -> are_inverse 0 (vec.view p.places) (vec.view q.places)
+    | (false, true) -> are_inverse 0 (vec.view p.places) (vec.view q.places)
+    | _             -> are_equal   0 (vec.view p.places) (vec.view q.places)
+
+let are_equal : u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | i ps qs when i < slice.len ps ∧ i < slice.len qs -> (
+    match ps[i] ^ qs[i] with
+      | 0 -> are_equal (i + 1) ps qs
+      | _ -> false
+  )
+  | _ _ _ -> true
+
+let are_inverse : u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | i ps qs when i < slice.len ps -> (
+    let place := ps[i];
+    match place < slice.len qs with
+      | false -> false
+      | true  -> match qs[place] ^ i with
+        | 0 -> are_inverse (i + 1) ps qs
+        | _ -> false
+  )
+  | _ _ _ -> true
+
+// Puts the items in this order. False and no change if there are more or less of them. The
+// highest bit of a place marks what is done, and all marks are gone at the end.
+let {pub} apply : mut permutation -> mut (vec a) -> bool / state, diverge :=
+  | p items -> match len p ^ vec.len items with
+    | 0 -> (
+      match p.scatters with
+        | true  -> scatter_all 0 p.places items
+        | false -> gather_all 0 p.places items;
+      unmarked 0 p.places;
+      true
+    )
+    | _ -> false
+
+let {pub} apply_inverse : mut permutation -> mut (vec a) -> bool / state, diverge :=
+  | p items -> match len p ^ vec.len items with
+    | 0 -> (
+      match p.scatters with
+        | true  -> gather_all 0 p.places items
+        | false -> scatter_all 0 p.places items;
+      unmarked 0 p.places;
+      true
+    )
+    | _ -> false
+
+let gather_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
+  | i places items when i < vec.len places -> (
+    let next := places[i];
+    match next < 0x80000000 with
+      | true  -> gather_ring i i next places items
+      | false -> ();
+    gather_all (i + 1) places items
+  )
+  | _ _ _ -> ()
+
+let gather_ring :
+  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
+  | start at next places items when at < vec.len places -> (
+    places[at] := next | 0x80000000;
+    match next ^ start with
+      | 0 -> ()
+      | _ -> (
+        vec.swap at next items;
+        gather_ring start next (place_at next places) places items
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let place_at : u32 -> mut (vec u32) -> u32 / state :=
+  | i places when i < vec.len places -> places[i]
+  | i _ -> i
+
+let scatter_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
+  | i places items when i < vec.len places -> (
+    let next := places[i];
+    match next < 0x80000000 with
+      | true  -> scatter_ring i i next places items
+      | false -> ();
+    scatter_all (i + 1) places items
+  )
+  | _ _ _ -> ()
+
+let scatter_ring :
+  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
+  | start at next places items when at < vec.len places -> (
+    places[at] := next | 0x80000000;
+    match next ^ start with
+      | 0 -> ()
+      | _ -> (
+        vec.swap start next items;
+        scatter_ring start next (place_at next places) places items
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let unmarked : u32 -> mut (vec u32) -> () / state, diverge :=
+  | i places when i < vec.len places -> (
+    places[i] := places[i] & 0x7fffffff;
+    unmarked (i + 1) places
+  )
+  | _ _ -> ()

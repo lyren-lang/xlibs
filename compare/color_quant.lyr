@@ -1,0 +1,91 @@
+// The operations and cases of color_quant.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  color_quant, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has the factor, the number of colours less one and the pixels.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "indexes" runs data -> (
+    match made (vec.view data) with
+      | none   -> harness.numbers runs (| (_ : u32) -> 0)
+      | some p -> (
+        let pixels := behind 2 (vec.view data);
+        harness.numbers runs (| (_ : u32) -> summed 0 0 pixels (vec.view p))
+      )
+  )
+  | _ runs data -> harness.maybe_bytes runs (| (_ : u32) -> colours (vec.view data))
+
+let made : bytes -> option (vec u32) / alloc, fail oom, state, diverge :=
+  | data -> (
+    let done := with attempt color_quant.bad_size
+      color_quant.made (octet 0 data) (octet 1 data + 1) (behind 2 data);
+    match done with
+      | ok p  -> some p
+      | err _ -> none
+  )
+
+let colours : bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | data -> match made data with
+    | some p -> some (color_quant.rgba (vec.view p))
+    | none   -> none
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let behind : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+let summed : u32 -> u64 -> bytes -> slice u32 -> u64 / diverge :=
+  | at sum data p when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let i := color_quant.index_of data[at] data[at + 1] data[at + 2] data[at + 3] p;
+    summed (at + 4) (sum * 31 + u64 i) data p
+  )
+  | _ sum _ _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let factor := match dice.below 3 d with
+      | 0 -> "01"
+      | 1 -> "0a"
+      | _ -> "1e";
+    let count := match dice.below 5 d with
+      | 0 -> "00"
+      | 1 -> "07"
+      | 2 -> "0f"
+      | 3 -> "3f"
+      | _ -> "ff";
+    let pixels := dice.octets (4 * dice.below 300 d) 5 d;
+    let whole  := "${factor}${count}${pixels}";
+    harness.add "color_quant.colours" i "${whole}" out;
+    harness.add "color_quant.indexes" i whole out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let pixels := dice.octets 4096 256 d;
+    harness.add "color_quant.colours/256" 1024 "01ff${pixels}" out;
+    harness.add "color_quant.colours/16"  1024 "010f${pixels}" out;
+    harness.add "color_quant.indexes/256" 1024 "01ff${pixels}" out
+  )

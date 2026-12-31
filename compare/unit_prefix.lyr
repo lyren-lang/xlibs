@@ -1,0 +1,114 @@
+// The operations and cases of unit_prefix.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  unit_prefix, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "parse" runs input -> harness.numbers runs (| (_ : u32) -> parsed input)
+  | name runs input    -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decimal" runs data -> (
+    let n := bits.f64 (harness.key_at 0 (vec.view data));
+    harness.numbers runs (| (_ : u32) -> folded (unit_prefix.decimal n))
+  )
+  | "binary" runs data  -> (
+    let n := bits.f64 (harness.key_at 0 (vec.view data));
+    harness.numbers runs (| (_ : u32) -> folded (unit_prefix.binary n))
+  )
+  | "names" runs data   -> (
+    let n := bits.f64 (harness.key_at 0 (vec.view data));
+    harness.texts runs (| (_ : u32) -> named n)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation unit_prefix.${name}"
+
+let folded : unit_prefix.number -> u64 :=
+  | unit_prefix.standalone n    -> bits.u64 n
+  | unit_prefix.prefixed (p, n) -> (
+    let name := str.bytes (unit_prefix.symbol p);
+    bits.u64 n ^ (u64 (slice.len name) * 256 + u64 (first name))
+  )
+
+let first : bytes -> u32 :=
+  | data when 0 < slice.len data -> u32 data[0]
+  | _                            -> 0
+
+let named : f64 -> string / alloc, fail oom, diverge :=
+  | n -> match (unit_prefix.decimal n, unit_prefix.binary n) with
+    | (unit_prefix.prefixed (a, _), unit_prefix.prefixed (b, _)) -> (
+      let one := "${unit_prefix.symbol a} ${unit_prefix.lower a} ${unit_prefix.caps a}";
+      let other :=
+        "${unit_prefix.symbol b} ${unit_prefix.lower b} ${unit_prefix.caps b}";
+      "${one} ${unit_prefix.upper a} ${other} ${unit_prefix.upper b}"
+    )
+    | _                                                          -> "none"
+
+let parsed : str -> u64 / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt unit_prefix.malformed
+      unit_prefix.parse text;
+    match done with
+      | ok n  -> folded n
+      | err _ -> 7
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    // An exponent from 2^-64 to 2^127, and any bits now and then.
+    let high := 0x3bf + dice.below 192 d;
+    let sign := dice.below 2 d << 11;
+    let head := (high | sign) << 4 | dice.below 16 d;
+    let data := match i & 7 with
+      | 7 -> dice.octets 8 256 d
+      | _ -> "${dice.octets 6 256 d}${pair (head & 255)}${pair (head >> 8)}";
+    harness.add "unit_prefix.decimal" i "${data}" out;
+    harness.add "unit_prefix.binary"  i "${data}" out;
+    harness.add "unit_prefix.names"   i "${data}" out;
+    let n    := dice.below 5000 d;
+    let unit := dice.text "kKMGTPEZYibBm" 3 d;
+    let text := match dice.below 8 d with
+      | 0 -> dice.text "+-.1e5 infa" 6 d
+      | 1 -> "${n}.${unit}"
+      | 2 -> ".${n} ${unit}"
+      | 3 -> "-${n}.25e-3${unit}"
+      | 4 -> dice.exactly "INFinf" 3 d
+      | 5 -> "${n} ${dice.exactly "KMGTPEZY" 1 d}iB"
+      | 6 -> dice.exactly "NANnan" 3 d
+      | _ -> " ${n}.5 ${dice.exactly "kKMGTPEZY" 1 d}B";
+    harness.add "unit_prefix.parse" i text out
+  )
+
+let pair : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let one := mut (vec.empty ());
+    match vec.push (u8 (n & 255)) one with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    harness.digits_of (vec.view one)
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "unit_prefix.decimal" 2 "000000006065a341" out;
+    harness.add "unit_prefix.binary"  8 "000000000000f04a" out;
+    harness.add "unit_prefix.parse" 6 "7.5 MB"   out;
+    harness.add "unit_prefix.parse" 8 "1234 GiB" out
+  )

@@ -25,6 +25,29 @@ struct Reading {
     seen: Result<String, String>,
 }
 
+/// Gives a number back as its own hash.
+#[derive(Clone)]
+struct Known(u64);
+
+impl std::hash::Hasher for Known {
+    fn write(&mut self, _: &[u8]) {}
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Bytes that are hashed without their length.
+struct Plain<'a>(&'a [u8]);
+
+impl std::hash::Hash for Plain<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write(self.0);
+    }
+}
+
 /// Times only the calls. The answer of the last one is what gets compared.
 fn timed<T>(runs: u32, call: impl Fn() -> T, shown: impl Fn(T) -> String) -> Reading {
     let start = Instant::now();
@@ -1279,6 +1302,139 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             timed(runs, made, |made| {
                 made.map_or("malformed".into(), |path| format!(":{}", path.display()))
             })
+        }
+        "color_quant.colours" | "color_quant.indexes" => {
+            let all = unhex(input)?;
+            let [factor, last, pixels @ ..] = &all[..] else { return Err("expected sizes".into()) };
+            let made = || {
+                color_quant::NeuQuant::new(i32::from(*factor), usize::from(*last) + 1, black_box(pixels))
+            };
+            if op == "color_quant.colours" {
+                return Ok(timed(runs, || made().color_map_rgba(), hex));
+            }
+            let palette = made();
+            let sum = || {
+                black_box(pixels)
+                    .chunks_exact(4)
+                    .fold(0u64, |sum, p| sum.wrapping_mul(31).wrapping_add(palette.index_of(p) as u64))
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        "permutation.sort" | "permutation.words" | "permutation.apply" | "permutation.compose" => {
+            use permutation::Permutation;
+            let all = unhex(input)?;
+            let (ways, items) = (all[0], &all[1..]);
+            let told = |p: &Permutation, scatters: bool| {
+                (0..p.len()).fold(0u64, |sum, i| {
+                    let place = if scatters { p.apply_idx(i) } else { p.apply_inv_idx(i) };
+                    sum.wrapping_mul(31).wrapping_add(place as u64)
+                })
+            };
+            let written = |ways: u8, p: Permutation| if ways & 1 == 0 { p } else { p.normalize(false) };
+            let number = |n: u64| n.to_string();
+            match op {
+                "permutation.sort" => {
+                    timed(runs, || told(&permutation::sort(black_box(items)), false), number)
+                }
+                "permutation.words" => {
+                    let words: Vec<_> = items
+                        .chunks_exact(4)
+                        .map(|four| u32::from_be_bytes(four.try_into().unwrap()))
+                        .collect();
+                    timed(runs, || told(&permutation::sort(black_box(&words)), false), number)
+                }
+                "permutation.apply" => {
+                    let p = written(ways, permutation::sort(items));
+                    let sum = || {
+                        let (mut p, mut out) = (black_box(&p).clone(), items.to_vec());
+                        if ways & 2 == 0 {
+                            p.apply_slice_in_place(&mut out);
+                        } else {
+                            p.apply_inv_slice_in_place(&mut out);
+                        }
+                        out.iter().fold(0u64, |sum, b| sum.wrapping_mul(31).wrapping_add(u64::from(*b)))
+                    };
+                    timed(runs, sum, number)
+                }
+                _ => {
+                    let half = items.len() / 2;
+                    let p = written(ways, permutation::sort(&items[..half]));
+                    let q = written(ways >> 1, permutation::sort(&items[half..half + half]));
+                    let scatters = ways & 3 == 3;
+                    let sum = || {
+                        let (p, q) = (black_box(&p), black_box(&q));
+                        let same = u64::from(p == q);
+                        told(&(p * q), scatters).wrapping_mul(2).wrapping_add(same)
+                    };
+                    timed(runs, sum, number)
+                }
+            }
+        }
+        "jumphash.slot" | "jumphash.slot_of" => {
+            let data = unhex(input)?;
+            let (head, rest) = data.split_first_chunk::<16>().ok_or("expected two numbers")?;
+            let ns = u64s(head);
+            let count = ns[0] as u32;
+            if op == "jumphash.slot" {
+                let slot = || {
+                    jumphash::CustomJumpHasher::new(Known(0)).slot(&black_box(ns[1]), black_box(count))
+                };
+                timed(runs, slot, |n| n.to_string())
+            } else {
+                let (key, rest) = rest.split_first_chunk().ok_or("expected a key")?;
+                let hasher = jumphash::JumpHasher::new_with_keys(ns[1], u64::from_le_bytes(*key));
+                timed(runs, || hasher.slot(&Plain(black_box(rest)), black_box(count)), |n| n.to_string())
+            }
+        }
+        "base16ct.encode_lower" => {
+            let data = unhex(input)?;
+            timed(runs, || base16ct::lower::encode_string(black_box(&data)), |text| text)
+        }
+        "base16ct.encode_upper" => {
+            let data = unhex(input)?;
+            timed(runs, || base16ct::upper::encode_string(black_box(&data)), |text| text)
+        }
+        "base16ct.decode_lower" => timed(runs, || base16ct::lower::decode_vec(black_box(input)), |made| {
+            made.map_or("malformed".into(), hex)
+        }),
+        "base16ct.decode_upper" => timed(runs, || base16ct::upper::decode_vec(black_box(input)), |made| {
+            made.map_or("malformed".into(), hex)
+        }),
+        "base16ct.decode_mixed" => timed(runs, || base16ct::mixed::decode_vec(black_box(input)), |made| {
+            made.map_or("malformed".into(), hex)
+        }),
+        op if op.starts_with("unit_prefix.") => {
+            use unit_prefix::NumberPrefix::{self, *};
+            let folded = |n: NumberPrefix<f64>| match n {
+                Standalone(n) => n.to_bits(),
+                Prefixed(p, n) => {
+                    let name = p.symbol().as_bytes();
+                    n.to_bits() ^ (name.len() as u64 * 256 + name[0] as u64)
+                }
+            };
+            if op == "unit_prefix.parse" {
+                let read = || black_box(input).parse::<NumberPrefix<f64>>().map_or(7, folded);
+                return Ok(timed(runs, read, |n| n.to_string()));
+            }
+            let data = unhex(input)?;
+            let n = f64::from_bits(u64s(&data)[0]);
+            match op {
+                "unit_prefix.decimal" => {
+                    timed(runs, || folded(NumberPrefix::decimal(black_box(n))), |n| n.to_string())
+                }
+                "unit_prefix.binary" => {
+                    timed(runs, || folded(NumberPrefix::binary(black_box(n))), |n| n.to_string())
+                }
+                _ => {
+                    let names = || match (NumberPrefix::decimal(n), NumberPrefix::binary(n)) {
+                        (Prefixed(a, _), Prefixed(b, _)) => [a, b]
+                            .map(|p| format!("{} {} {} {}", p.symbol(), p.lower(), p.caps(), p.upper()))
+                            .join(" "),
+                        _ => "none".into(),
+                    };
+                    timed(runs, names, |text| text)
+                }
+            }
         }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;

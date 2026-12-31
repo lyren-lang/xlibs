@@ -1,0 +1,61 @@
+// The operations and cases of jumphash.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  jumphash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "slot" runs data    -> (
+    let count := u32 (harness.key_at 0 (vec.view data) & 0xffffffff);
+    let hash  := harness.key_at 8 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> u64 (jumphash.slot count hash))
+  )
+  | "slot_of" runs data -> (
+    let count := u32 (harness.key_at 0 (vec.view data) & 0xffffffff);
+    let key0  := harness.key_at 8  (vec.view data);
+    let key1  := harness.key_at 16 (vec.view data);
+    let rest  := harness.behind 24 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> u64 (jumphash.slot_of key0 key1 count rest))
+  )
+  | name runs _ -> harness.wrong runs "unknown operation jumphash.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let count := match i & 3 with
+      | 0 -> "${dice.octets 1 9 d}00000000000000"
+      | 1 -> "${dice.octets 2 256 d}000000000000"
+      | 2 -> "${dice.octets 4 256 d}00000000"
+      | _ -> "ffffffff00000000";
+    let hash := dice.octets 8 256 d;
+    let rest := dice.octets (16 + dice.below 30 d) 256 d;
+    harness.add "jumphash.slot"    i "${count}${hash}" out;
+    harness.add "jumphash.slot_of" i "${count}${rest}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let hash := dice.octets 8  256 d;
+    let rest := dice.octets 32 256 d;
+    harness.add "jumphash.slot"    10    "0a00000000000000${hash}" out;
+    harness.add "jumphash.slot"    65536 "0000010000000000${hash}" out;
+    harness.add "jumphash.slot_of" 1000  "e803000000000000${rest}" out
+  )

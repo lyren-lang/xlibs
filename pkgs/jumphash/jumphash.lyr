@@ -1,0 +1,39 @@
+// Jump consistent hashing, a port of the crate jumphash 0.1.10.
+let env.core.(
+  arith.(bits),
+  bool.(false, true),
+  effect.(diverge),
+  num.(f64, u32, u64),
+  text.(bytes),
+)
+let env.std.num.f64
+let env.deps.siphash
+
+// The slot below count for a hash. Few hashes get another slot when count grows. As in
+// the crate, a count of 0 gives 4294967295.
+let {pub} slot : u32 -> u64 -> u32 / diverge :=
+  | 0 _        -> 4294967295
+  | count hash -> jump (f64.round (u64 count)) 1 (after hash)
+
+// The slot for the bytes of a key, hashed with SipHash 1-3 and the two numbers.
+let {pub} slot_of : u64 -> u64 -> u32 -> bytes -> u32 / diverge :=
+  | key0 key1 count data -> slot count (siphash.sip13 key0 key1 data)
+
+let after : u64 -> u64 :=
+  | hash -> hash * 2862933555777941757 + 1
+
+// slot counts from 1 here, so that what it is scaled by never brings it below 1.
+let jump : f64 -> u64 -> u64 -> u32 / diverge :=
+  | count slot hash -> (
+    let at := f64.round slot * (0x1p31 / f64.round ((hash >> 33) + 1));
+    match at < count with
+      | true  -> jump count (whole at + 1) (after hash)
+      | false -> u32 (slot - 1 & 0xffffffff)
+  )
+
+// A number from 1 to 2^32 without its fraction.
+let whole : f64 -> u64 :=
+  | n -> (
+    let word := bits.u64 n;
+    ((word & 0xfffffffffffff) | 0x10000000000000) >> (1075 - (word >> 52) & 63)
+  )

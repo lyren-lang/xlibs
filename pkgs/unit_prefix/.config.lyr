@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} unit_prefix := package (targets := [lib (name := "unit_prefix")],)

@@ -9,6 +9,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
 | [ascii85](pkgs/ascii85) | [ascii85](https://crates.io/crates/ascii85) 0.2.1 | Ascii85 between `<~` and `~>` | 0.84 to 2.79 |
+| [base16ct](pkgs/base16ct) | [base16ct](https://crates.io/crates/base16ct) 1.0.0 | Base16 without tables or branches on the data | 0.42 to 2.51 |
 | [base32](pkgs/base32) | [base32](https://crates.io/crates/base32) 1.0.0 | Base32 of RFC 4648 with and without padding, of Crockford, z-base-32 and Nix | 1.06 to 2.57 |
 | [base45](pkgs/base45) | [base45](https://crates.io/crates/base45) 3.2.0 | Base45 of RFC 9285, as QR codes hold it | 0.83 to 11.71 |
 | [base62](pkgs/base62) | [base62](https://crates.io/crates/base62) 2.3.0 | numbers of up to 64 bits with 62 letters | 0.86 to 1.01 |
@@ -19,6 +20,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [cesu8](pkgs/cesu8) | [cesu8](https://crates.io/crates/cesu8) 1.1.0 | CESU-8 and the modified UTF-8 of Java | 1.04 to 4.41 |
 | [cityhash](pkgs/cityhash) | [cityhash-rs](https://crates.io/crates/cityhash-rs) 1.0.1 | CityHash with 128 bits in the versions 1.0.2, 1.0.3 and 1.1.0 | 0.85 to 0.91 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
+| [color_quant](pkgs/color_quant) | [color_quant](https://crates.io/crates/color_quant) 1.1.0 | fewer colours for an image with the network NeuQuant | 0.71 to 1.22 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 1.21 to 1.97 |
 | [data_url](pkgs/data_url) | [data-url](https://crates.io/crates/data-url) 0.3.2 | the type and the bytes of `data:` URLs, by the rules of browsers | 1.03 to 4.41 |
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
@@ -33,6 +35,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
 | [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |
+| [jumphash](pkgs/jumphash) | [jumphash](https://crates.io/crates/jumphash) 0.1.10 | jump consistent hashing | 0.66 to 0.71 |
 | [leb128](pkgs/leb128) | [leb128](https://crates.io/crates/leb128) 0.2.7 | numbers in groups of 7 bits, with a sign or without, as DWARF and WebAssembly have them | 0.84 to 2.77 |
 | [luhn](pkgs/luhn) | [luhn](https://crates.io/crates/luhn) 1.0.2 | the check digit of card numbers and ISIN codes | 2.12 to 4.23 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
@@ -41,6 +44,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
 | [pathdiff](pkgs/pathdiff) | [pathdiff](https://crates.io/crates/pathdiff) 0.2.3 | the way from one path to another | 1.48 to 1.83 |
+| [permutation](pkgs/permutation) | [permutation](https://crates.io/crates/permutation) 0.4.1 | orders of a list as values of their own | 0.47 to 0.70 |
 | [polyline](pkgs/polyline) | [polyline](https://crates.io/crates/polyline) 0.11.0 | encoded polylines as Google Maps has them | 0.83 to 0.89 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [primal_check](pkgs/primal_check) | [primal-check](https://crates.io/crates/primal-check) 0.3.4 | whether a number of 64 bits is prime, or a power | 0.98 to 11.55 |
@@ -69,6 +73,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.90 to 1.18 |
 | [unescaper](pkgs/unescaper) | [unescaper](https://crates.io/crates/unescaper) 0.2.0 | texts with escapes behind a backslash | 2.30 to 26.14 |
 | [unindent](pkgs/unindent) | [unindent](https://crates.io/crates/unindent) 0.2.5 | the common indentation off a text of several lines | 0.98 to 1.24 |
+| [unit_prefix](pkgs/unit_prefix) | [unit-prefix](https://crates.io/crates/unit-prefix) 0.5.2 | numbers with a prefix such as kilo or kibi | 0.21 to 0.72 |
 | [unsigned_varint](pkgs/unsigned_varint) | [unsigned-varint](https://crates.io/crates/unsigned-varint) 0.8.0 | numbers in groups of 7 bits, as Multiformats has them | 0.85 to 1.20 |
 | [version_compare](pkgs/version_compare) | [version-compare](https://crates.io/crates/version-compare) 0.2.2 | the order of version numbers | 2.73 to 3.24 |
 | [vlq](pkgs/vlq) | [vlq](https://crates.io/crates/vlq) 0.5.1 | numbers in the letters of Base64, as source maps have them | 0.80 to 1.14 |
@@ -78,6 +83,36 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [y4m](pkgs/y4m) | [y4m](https://crates.io/crates/y4m) 0.8.0 | uncompressed video in YUV4MPEG2 | 1.85 to 3.72 |
 | [z85](pkgs/z85) | [z85](https://crates.io/crates/z85) 3.0.7 | Base85 of ZeroMQ, with the padding of the crate | 0.84 to 1.30 |
 <!-- /speed -->
+
+## To be investigated
+
+These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFORMANCE.md) says what is known about them. `just speeds` keeps the list up to date.
+
+<!-- slow -->
+| Case | Speed |
+| --- | ---: |
+| [sha2.sha256/64](pkgs/sha2) | 0.09 |
+| [sha2.sha256/4096](pkgs/sha2) | 0.13 |
+| [unit_prefix.binary/8](pkgs/unit_prefix) | 0.21 |
+| [unit_prefix.decimal/2](pkgs/unit_prefix) | 0.27 |
+| [base16ct.encode_lower/4096](pkgs/base16ct) | 0.42 |
+| [permutation.sort/1024](pkgs/permutation) | 0.47 |
+| [permutation.words/1024](pkgs/permutation) | 0.47 |
+| [permutation.compose/512](pkgs/permutation) | 0.53 |
+| [base16ct.encode_lower/32](pkgs/base16ct) | 0.63 |
+| [unit_prefix.parse/6](pkgs/unit_prefix) | 0.65 |
+| [xxhash.xxh32/64](pkgs/xxhash) | 0.65 |
+| [jumphash.slot/10](pkgs/jumphash) | 0.66 |
+| [permutation.apply/scatter/1024](pkgs/permutation) | 0.67 |
+| [jumphash.slot/65536](pkgs/jumphash) | 0.68 |
+| [permutation.apply/gather/1024](pkgs/permutation) | 0.70 |
+| [color_quant.colours/16/1024](pkgs/color_quant) | 0.71 |
+| [jumphash.slot_of/1000](pkgs/jumphash) | 0.71 |
+| [snap.compress/echoes/16384](pkgs/snap) | 0.72 |
+| [unit_prefix.parse/8](pkgs/unit_prefix) | 0.72 |
+| [rustc_hash.hash/8](pkgs/rustc_hash) | 0.75 |
+| [fastrand.reshuffle/256](pkgs/fastrand) | 0.76 |
+<!-- /slow -->
 
 [oracle](pkgs/oracle/oracle.lyr) is the library that compares. It follows roracle of [idealis](https://github.com/mizchi/idealis).
 
@@ -90,7 +125,7 @@ just boot    # once: fetch the pinned Lyren and build its compiler
 just check   # equal answers
 just bench   # equal answers, then times
 just speeds  # bench, and write the times into the READMEs
-just ci      # layout, types, tests and check
+just ci      # layout, types, tests and check, as on GitHub
 ```
 
 To compare some packages only, name them: `just bench cobs heck`.
@@ -122,8 +157,8 @@ To compare some packages only, name them: `just bench cobs heck`.
 4. Add published values to `tests`.
 5. Run `just ci`, then `just speeds <name>`.
 
-The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.md) says what has helped.
+The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.md) says what has helped. A port that stays below it can go in if all answers are equal. Add what you know about the cause there.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint` and `snap` are BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint` and `snap` are BSD-3-Clause, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.

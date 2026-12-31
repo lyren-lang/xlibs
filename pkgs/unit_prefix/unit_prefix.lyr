@@ -1,0 +1,288 @@
+// Numbers with a prefix such as kilo or kibi, a port of the crate unit-prefix 0.5.2.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(num.f64, text, text.builder, text.builder.(builder), vec)
+
+let {pub} prefix := (
+  | kilo
+  | mega
+  | giga
+  | tera
+  | peta
+  | exa
+  | zetta
+  | yotta
+  | kibi
+  | mebi
+  | gibi
+  | tebi
+  | pebi
+  | exbi
+  | zebi
+  | yobi
+)
+
+let {pub} number := (
+  | standalone f64
+  | prefixed   (prefix, f64)
+)
+
+// The text is no number, or what stands behind it is no unit.
+let {pub} malformed := new ()
+
+// With steps of 1000, or as it is if it is below that.
+let {pub} decimal : f64 -> number / diverge :=
+  | n -> (
+    let (left, steps) := divided 0 1000.0 (bits.f64 (bits.u64 n & 0x7fffffffffffffff));
+    let left := bits.f64 (bits.u64 left | (bits.u64 n & 0x8000000000000000));
+    match steps with
+      | 0 -> standalone left
+      | 1 -> prefixed (kilo,  left)
+      | 2 -> prefixed (mega,  left)
+      | 3 -> prefixed (giga,  left)
+      | 4 -> prefixed (tera,  left)
+      | 5 -> prefixed (peta,  left)
+      | 6 -> prefixed (exa,   left)
+      | 7 -> prefixed (zetta, left)
+      | _ -> prefixed (yotta, left)
+  )
+
+// With steps of 1024.
+let {pub} binary : f64 -> number / diverge :=
+  | n -> (
+    let (left, steps) := divided 0 1024.0 (bits.f64 (bits.u64 n & 0x7fffffffffffffff));
+    let left := bits.f64 (bits.u64 left | (bits.u64 n & 0x8000000000000000));
+    match steps with
+      | 0 -> standalone left
+      | 1 -> prefixed (kibi, left)
+      | 2 -> prefixed (mebi, left)
+      | 3 -> prefixed (gibi, left)
+      | 4 -> prefixed (tebi, left)
+      | 5 -> prefixed (pebi, left)
+      | 6 -> prefixed (exbi, left)
+      | 7 -> prefixed (zebi, left)
+      | _ -> prefixed (yobi, left)
+  )
+
+let divided : u32 -> f64 -> f64 -> (f64, u32) / diverge :=
+  | steps unit n when steps < 8 ∧ unit ≤ n -> divided (steps + 1) unit (n / unit)
+  | steps _ n -> (n, steps)
+
+let {pub} symbol : prefix -> str :=
+  | kilo  -> "k"
+  | mega  -> "M"
+  | giga  -> "G"
+  | tera  -> "T"
+  | peta  -> "P"
+  | exa   -> "E"
+  | zetta -> "Z"
+  | yotta -> "Y"
+  | kibi  -> "Ki"
+  | mebi  -> "Mi"
+  | gibi  -> "Gi"
+  | tebi  -> "Ti"
+  | pebi  -> "Pi"
+  | exbi  -> "Ei"
+  | zebi  -> "Zi"
+  | yobi  -> "Yi"
+
+let {pub} lower : prefix -> str :=
+  | kilo  -> "kilo"
+  | mega  -> "mega"
+  | giga  -> "giga"
+  | tera  -> "tera"
+  | peta  -> "peta"
+  | exa   -> "exa"
+  | zetta -> "zetta"
+  | yotta -> "yotta"
+  | kibi  -> "kibi"
+  | mebi  -> "mebi"
+  | gibi  -> "gibi"
+  | tebi  -> "tebi"
+  | pebi  -> "pebi"
+  | exbi  -> "exbi"
+  | zebi  -> "zebi"
+  | yobi  -> "yobi"
+
+let {pub} caps : prefix -> str :=
+  | kilo  -> "Kilo"
+  | mega  -> "Mega"
+  | giga  -> "Giga"
+  | tera  -> "Tera"
+  | peta  -> "Peta"
+  | exa   -> "Exa"
+  | zetta -> "Zetta"
+  | yotta -> "Yotta"
+  | kibi  -> "Kibi"
+  | mebi  -> "Mebi"
+  | gibi  -> "Gibi"
+  | tebi  -> "Tebi"
+  | pebi  -> "Pebi"
+  | exbi  -> "Exbi"
+  | zebi  -> "Zebi"
+  | yobi  -> "Yobi"
+
+let {pub} upper : prefix -> str :=
+  | kilo  -> "KILO"
+  | mega  -> "MEGA"
+  | giga  -> "GIGA"
+  | tera  -> "TERA"
+  | peta  -> "PETA"
+  | exa   -> "EXA"
+  | zetta -> "ZETTA"
+  | yotta -> "YOTTA"
+  | kibi  -> "KIBI"
+  | mebi  -> "MEBI"
+  | gibi  -> "GIBI"
+  | tebi  -> "TEBI"
+  | pebi  -> "PEBI"
+  | exbi  -> "EXBI"
+  | zebi  -> "ZEBI"
+  | yobi  -> "YOBI"
+
+// A number and then a prefix with b, B or m behind it, such as 7 kB or 1.5GiB.
+let {pub} parse : str -> number / alloc, fail oom, fail malformed, state, diverge :=
+  | input -> (
+    let data := str.bytes input;
+    let at   := first_prefix 0 data;
+    let n    := real (text.trim (part 0 at input));
+    let end  := unit_end (slice.len data) at data;
+    match (end - at, byte at data, byte (at + 1) data) with
+      | (0, _, _)   -> standalone n
+      | (1, c, _)   -> (
+        match c with
+          | 107 -> prefixed (kilo,  n)
+          | 75  -> prefixed (kilo,  n)
+          | 77  -> prefixed (mega,  n)
+          | 71  -> prefixed (giga,  n)
+          | 84  -> prefixed (tera,  n)
+          | 80  -> prefixed (peta,  n)
+          | 69  -> prefixed (exa,   n)
+          | 90  -> prefixed (zetta, n)
+          | 89  -> prefixed (yotta, n)
+          | _   -> fail (malformed ())
+      )
+      | (2, c, 105) -> (
+        match c with
+          | 75 -> prefixed (kibi, n)
+          | 77 -> prefixed (mebi, n)
+          | 71 -> prefixed (gibi, n)
+          | 84 -> prefixed (tebi, n)
+          | 80 -> prefixed (pebi, n)
+          | 69 -> prefixed (exbi, n)
+          | 90 -> prefixed (zebi, n)
+          | 89 -> prefixed (yobi, n)
+          | _  -> fail (malformed ())
+      )
+      | _           -> fail (malformed ())
+  )
+
+let first_prefix : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 107 -> at
+      | 75  -> at
+      | 77  -> at
+      | 71  -> at
+      | 84  -> at
+      | 80  -> at
+      | 69  -> at
+      | 90  -> at
+      | 89  -> at
+      | _   -> first_prefix (at + 1) data
+  )
+  | at _ -> at
+
+// Without the b, B and m at the end.
+let unit_end : u32 -> u32 -> bytes -> u32 / diverge :=
+  | end from data when from < end ∧ 0 < end ∧ end ≤ slice.len data -> (
+    match u32 data[end - 1] with
+      | 98  -> unit_end (end - 1) from data
+      | 66  -> unit_end (end - 1) from data
+      | 109 -> unit_end (end - 1) from data
+      | _   -> end
+  )
+  | end _ _ -> end
+
+let part : u32 -> u32 -> str -> str :=
+  | from end text -> match str.slice from end text with
+    | ok one -> one
+    | err _  -> ""
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let real : str -> f64 / alloc, fail oom, fail malformed, state, diverge :=
+  | input -> match f64.parse input with
+    | ok n  -> n
+    | err _ -> unusual input
+
+// The crate takes .5 and 5. and the names of what is no number too.
+let unusual : str -> f64 / alloc, fail oom, fail malformed, state, diverge :=
+  | input -> (
+    let (sign, rest) := match byte 0 (str.bytes input) with
+      | 45 -> (0x8000000000000000, part 1 (str.len input) input)
+      | 43 -> (0, part 1 (str.len input) input)
+      | _  -> (0, input);
+    let size := match small rest with
+      | 1 -> bits.f64 0x7ff0000000000000
+      | 2 -> bits.f64 0x7ff8000000000000
+      | _ -> match text.cut "." rest with
+        | none                 -> fail (malformed ())
+        | some (whole, behind) -> pointed whole behind;
+    bits.f64 (bits.u64 size | sign)
+  )
+
+// The number with a point between two texts, of which one may be empty.
+let pointed : str -> str -> f64 / alloc, fail oom, fail malformed, state, diverge :=
+  | whole behind -> (
+    let front := byte 0 (str.bytes whole)  - 48;
+    let next  := byte 0 (str.bytes behind) - 48;
+    let fine  := front < 10 ∨ (str.len whole < 1 ∧ next < 10);
+    let out   := mut (builder (octets := vec.empty (),));
+    match fine with
+      | true  -> ()
+      | false -> fail (malformed ());
+    match str.len whole with
+      | 0 -> builder.add "0"   out
+      | _ -> builder.add whole out;
+    builder.add "." out;
+    match next < 10 with
+      | true  -> ()
+      | false -> builder.add "0" out;
+    builder.add behind out;
+    match f64.parse (builder.view out) with
+      | ok n  -> n
+      | err _ -> fail (malformed ())
+  )
+
+// 1 for inf and infinity, 2 for nan and 0 for others.
+let small : str -> u32 / diverge :=
+  | text -> (
+    let data := str.bytes text;
+    match (same 0 "inf" data, same 0 "infinity" data, same 0 "nan" data) with
+      | (false, false, false) -> 0
+      | (_, _, true)          -> 2
+      | _                     -> 1
+  )
+
+let same : u32 -> str -> bytes -> bool / diverge :=
+  | at name data -> match (at < str.len name, at < slice.len data) with
+    | (false, false) -> true
+    | (true, true)   -> (
+      match (byte at data | 32) ^ byte at (str.bytes name) with
+        | 0 -> same (at + 1) name data
+        | _ -> false
+    )
+    | _              -> false

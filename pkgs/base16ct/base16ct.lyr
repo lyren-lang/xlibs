@@ -1,0 +1,196 @@
+// Base16 without tables or branches on the data, a port of the crate base16ct 1.0.0.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder), vec)
+
+let {pub} problem := (
+  | bad_length
+  | bad_digit
+)
+
+let {pub} encode_lower : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> spelled 39 data
+
+let {pub} encode_upper : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> spelled 7 data
+
+// gap is what lies between 9 and the first letter.
+let spelled : u8 -> bytes -> string / alloc, fail oom, state, diverge :=
+  | gap data -> (
+    let out := mut (builder (octets := vec.empty (),));
+    room (slice.len data * 2) out.octets;
+    append data out.octets;
+    append data out.octets;
+    let at := rows 0 gap data out.octets;
+    ones at gap data out.octets;
+    builder.text out
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let rows : u32 -> u8 -> bytes -> mut {r} (vec u8) -> u32 / state r, diverge :=
+  | at gap data out
+    when 16 ≤ slice.len data
+      ∧ at ≤ slice.len data - 16
+      ∧ 32 ≤ vec.len out
+      ∧ at + at ≤ vec.len out - 32 -> (
+        let to   := at + at;
+        let row  := simd.load data[at..at + 16];
+        let high := letters gap (row >> 4);
+        let low  := letters gap (row & simd.splat 16 (u8 15));
+        let a    := simd.shuffle (
+          0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23
+        ) high low;
+        let b := simd.shuffle (
+          8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31
+        ) high low;
+        simd.store a out[to..to + 16];
+        let to := to + 16;
+        simd.store b out[to..to + 16];
+        rows (at + 16) gap data out
+      )
+  | at _ _ _ -> at
+
+let letters : u8 -> simd u8 16 -> simd u8 16 :=
+  | gap n -> (
+    let base := n + simd.splat 16 (u8 48);
+    select_lanes (simd.lt_u (simd.splat 16 (u8 9)) n) (base + simd.splat 16 gap) base
+  )
+
+let ones : u32 -> u8 -> bytes -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at gap data out
+    when at < slice.len data ∧ 2 ≤ vec.len out ∧ at + at ≤ vec.len out - 2 -> (
+      let n  := u32 data[at];
+      let to := at + at;
+      out[to] := letter gap (n >> 4);
+      out[to + 1] := letter gap (n & 15);
+      ones (at + 1) gap data out
+    )
+  | _ _ _ _ -> ()
+
+let letter : u8 -> u32 -> u8 :=
+  | gap n -> (
+    let more := (9 - n >> 31) * u32 gap;
+    u8 (n + 48 + more & 255)
+  )
+
+let {pub} decode_lower :
+  str -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | text -> read 97 97 (str.bytes text)
+
+let {pub} decode_upper :
+  str -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | text -> read 65 65 (str.bytes text)
+
+// Small and capital letters may be mixed.
+let {pub} decode_mixed :
+  str -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | text -> read 97 65 (str.bytes text)
+
+// a and b are the letters that stand for 10.
+let read :
+  u8 -> u8 -> bytes -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | a b data when slice.len data & 1 < 1 -> (
+    let size := slice.len data >> 1;
+    let out  := mut (vec.empty ());
+    append (front size data) out;
+    let none := simd.splat 16 (u8 0);
+    let (to, wrong) := pairs 0 a b none data out;
+    let bad := single to 0 a b data out;
+    match bad < 1 with
+      | true  -> (
+        match simd.any (simd.lt_u none wrong) with
+          | true  -> fail bad_digit
+          | false -> ()
+      )
+      | false -> fail bad_digit;
+    out
+  )
+  | _ _ _ -> fail bad_length
+
+let front : u32 -> bytes -> bytes :=
+  | n data when n ≤ slice.len data -> data[0..n]
+  | _ data -> data
+
+// What is wrong is only collected, so that the time does not tell where it is.
+let pairs :
+  u32 -> u8 -> u8 -> simd u8 16 -> bytes -> mut {r} (vec u8) ->
+    (u32, simd u8 16) / state r, diverge :=
+  | to a b wrong data out
+    when 32 ≤ slice.len data
+      ∧ to + to ≤ slice.len data - 32
+      ∧ 16 ≤ vec.len out
+      ∧ to ≤ vec.len out - 16 -> (
+        let at := to + to;
+        let (x, e) := digits a b (simd.load data[at..at + 16]);
+        let at := at + 16;
+        let (y, f) := digits a b (simd.load data[at..at + 16]);
+        let high := simd.shuffle (
+          0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30
+        ) x y;
+        let low := simd.shuffle (
+          1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31
+        ) x y;
+        simd.store ((high << 4) | low) out[to..to + 16];
+        pairs (to + 16) a b (wrong | e | f) data out
+      )
+  | to _ _ wrong _ _ -> (to, wrong)
+
+// The values, and 1 for each character that is no digit.
+let digits : u8 -> u8 -> simd u8 16 -> (simd u8 16, simd u8 16) :=
+  | a b row -> (
+    let zero  := simd.splat 16 (u8 0);
+    let six   := simd.splat 16 (u8 6);
+    let ten   := simd.splat 16 (u8 10);
+    let n     := row - simd.splat 16 (u8 48);
+    let small := row - simd.splat 16 a;
+    let big   := row - simd.splat 16 b;
+    let isn   := simd.lt_u n     ten;
+    let is_a  := simd.lt_u small six;
+    let is_b  := simd.lt_u big   six;
+    let v     := select_lanes is_b (big   + ten) zero;
+    let v     := select_lanes is_a (small + ten) v;
+    let v     := select_lanes isn n v;
+    let any   := simd.or (simd.or isn is_a) is_b;
+    (v, select_lanes any zero (simd.splat 16 (u8 1)))
+  )
+
+let single :
+  u32 -> u32 -> u8 -> u8 -> bytes -> mut {r} (vec u8) -> u32 / state r, diverge :=
+  | to bad a b data out
+    when to < vec.len out ∧ 2 ≤ slice.len data ∧ to + to ≤ slice.len data - 2 -> (
+      let at   := to + to;
+      let high := digit (u32 a) (u32 b) (u32 data[at]);
+      let low  := digit (u32 a) (u32 b) (u32 data[at + 1]);
+      out[to] := u8 (((high << 4) | low) & 255);
+      single (to + 1) (bad | ((high | low) >> 8)) a b data out
+    )
+  | _ bad _ _ _ _ -> bad
+
+// All bits are set for what is no digit.
+let digit : u32 -> u32 -> u32 -> u32 :=
+  | a b c -> (
+    let isn  := 0 - ((c - 48) - 10 >> 31 & (47 - c >> 31));
+    let is_a := 0 - ((c - a) - 6 >> 31 & (a - 1 - c >> 31));
+    let is_b := 0 - ((c - b) - 6 >> 31 & (b - 1 - c >> 31));
+    let none := ~(isn | is_a | is_b);
+    let v    := (isn & c - 48) | (is_a & c - a + 10) | (is_b & c - b + 10);
+    v | none
+  )

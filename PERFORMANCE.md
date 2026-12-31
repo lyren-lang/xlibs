@@ -63,3 +63,13 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 ## Limits
 
 The checker has one budget for the proofs of a whole program. This is why each package has a program of its own in [compare](compare).
+
+## To be investigated
+
+The README lists every case below 0.8 with its speed. For the ones that are not under "Out of reach", this is what is known.
+
+- `base16ct` encodes 16 bytes at a time, but the letters lie in a `vec u8`, and turning them into a `string` copies and tests them again. The crate skips the test. Nobody has measured yet how much of the time this is.
+- `jumphash` turns a float into an integer in each step. The operations for that test the range twice, see [lyren#10051](https://github.com/lyren-lang/lyren/issues/10051), so the port takes the bits apart itself, which still costs more than the one instruction of the crate.
+- `permutation` sorts by insertion in runs of 8 and then merges, and calls the comparison as a function value for each pair. The crate uses the stable sort of the Rust library. `apply` and `composed` are below the goal too, for reasons not known yet.
+- `color_quant` misses the goal only with 16 colours. The cause is not known.
+- `unit_prefix` is far behind in `decimal` and `binary`, which take 1 to 2 ns in the crate, and a little behind in `parse`. The cause is not known. A first step is to look at the machine code of `divided` and at how the answer, a sum of a number and a pair, is returned.

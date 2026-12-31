@@ -1,0 +1,557 @@
+// Fewer colours for an image with the network NeuQuant, a port of the crate
+// color_quant 1.1.0. The algorithm is by Anthony Dekker, 1994, and the changes for
+// transparent colours come from pngnq.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes),
+)
+let env.std.(num.f64, vec)
+
+// There have to be 1 to 256 colours, and the factor is from 1 to 30.
+let {pub} bad_size := new ()
+
+// What made gives, to be passed to the functions below: for each green the place where a
+// search starts, and then red, green, blue and opacity of each colour in the order of
+// green.
+//
+// The colours that stand best for pixels of four bytes each. With 1 as the factor all
+// pixels count, and with a higher one only a part of them, which is quicker.
+let {pub} made :
+  u32 -> u32 -> bytes -> vec u32 / alloc, fail oom, fail bad_size, state, diverge :=
+  | factor count pixels when 1 ≤ factor ∧ factor ≤ 30 ∧ 1 ≤ count ∧ count ≤ 256 -> (
+    let net  := mut (vec.empty ());
+    let freq := mut (vec.empty ());
+    let bias := mut (vec.empty ());
+    let all  := f64.round count;
+    start 0 count all net freq bias;
+    learn factor count pixels net freq bias;
+    let colours := mut (vec.empty ());
+    rounded 0 (4 * count) (vec.view net) colours;
+    let index := mut (vec.empty ());
+    zeros 256 index;
+    in_order 0 0 0 count colours index;
+    match vec.append (vec.view colours) index with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    index
+  )
+  | _ _ _ -> fail (bad_size ())
+
+// The network has four colours in 16 numbers, which are their four reds, greens, blues and
+// opacities, so that the distances of four colours are one calculation. The last colours
+// may only fill up a four.
+let start :
+  u32 -> u32 -> f64 -> mut {r} (vec f64) -> mut {r} (vec f64) -> mut {r} (vec f64) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i count all net freq bias when i < count -> (
+    greys i 0 count all net;
+    greys i 0 count all net;
+    greys i 0 count all net;
+    opacities i 0 net;
+    shares 0 (least 4 (count - i)) (1.0 / all) freq;
+    shares 0 4 0.0 bias;
+    start (i + 4) count all net freq bias
+  )
+  | _ _ _ _ _ _ -> ()
+
+// What only fills up is so far away that it never wins.
+let greys :
+  u32 -> u32 -> u32 -> f64 -> mut {r} (vec f64) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i k count all net when k < 4 -> (
+    push (
+      match i + k < count with
+        | true  -> f64.round (i + k) * 256.0 / all
+        | false -> 0x1p900
+    ) net;
+    greys i (k + 1) count all net
+  )
+  | _ _ _ _ _ -> ()
+
+let opacities :
+  u32 -> u32 -> mut {r} (vec f64) -> () / alloc, fail oom, state r, diverge :=
+  | i k net when k < 4 -> (
+    push (
+      match i + k < 16 with
+        | true  -> f64.round (i + k) * 16.0
+        | false -> 255.0
+    ) net;
+    opacities i (k + 1) net
+  )
+  | _ _ _ -> ()
+
+let shares :
+  u32 -> u32 -> f64 -> mut {r} (vec f64) -> () / alloc, fail oom, state r, diverge :=
+  | k end x out when k < end -> (
+    push x out;
+    shares (k + 1) end x out
+  )
+  | _ _ _ _ -> ()
+
+let push : a -> mut {r} (vec a) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | left out when 0 < left -> (
+    push 0 out;
+    zeros (left - 1) out
+  )
+  | _ _ -> ()
+
+let learn :
+  u32 -> u32 -> bytes -> mut {r} (vec f64) -> mut {r} (vec f64) -> mut {r} (vec f64) ->
+    () / state r, diverge :=
+  | factor count pixels net freq bias -> (
+    let size    := slice.len pixels >> 2;
+    let samples := match factor with
+      | 0 -> 0
+      | n -> div size n;
+    let cycles := match count >> 1 with
+      | n when n ≤ 100 -> 100
+      | n              -> n;
+    let every := match cycles with
+      | 0 -> 1
+      | n -> match div samples n with
+        | 0 -> 1
+        | k -> k;
+    let slower := 30 + div (factor - 1) 3;
+    let radius := (count >> 3) * 64;
+    sampled samples every every 0 (
+      step_of size
+    ) size 1024 slower radius pixels net freq bias
+  )
+
+// A step between samples that shares no factor with the size.
+let step_of : u32 -> u32 :=
+  | size -> match (mod size 499, mod size 491, mod size 478) with
+    | (0, 0, 0) -> 503
+    | (0, 0, _) -> 478
+    | (0, _, _) -> 491
+    | _         -> 499
+
+let sampled :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes ->
+    mut {r} (vec f64) -> mut {r} (vec f64) -> mut {r} (vec f64) ->
+    () / state r, diverge :=
+  | left wait every pos step size alpha slower radius pixels net freq bias
+    when 0 < left ∧ 4 ≤ slice.len pixels ∧ 4 * pos ≤ slice.len pixels - 4 -> (
+      let r    := f64.round (u32 pixels[4 * pos]);
+      let g    := f64.round (u32 pixels[4 * pos + 1]);
+      let b    := f64.round (u32 pixels[4 * pos + 2]);
+      let a    := f64.round (u32 pixels[4 * pos + 3]);
+      let won  := contest r g b a net freq bias;
+      let rate := f64.round alpha / 1024.0;
+      moved rate (place won) r g b a net;
+      match radius >> 6 with
+        | 0    -> ()
+        | 1    -> ()
+        | near -> around rate near won (vec.len freq) r g b a net;
+      let pos := wrapped (pos + step) size;
+      match wait with
+        | 1 -> (
+          let alpha  := alpha - divided alpha slower;
+          let radius := radius - div radius 30;
+          sampled (
+            left - 1
+          ) every every pos step size alpha slower radius pixels net freq bias
+        )
+        | _ ->
+          sampled (left - 1) (
+            wait - 1
+          ) every pos step size alpha slower radius pixels net freq bias
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let divided : u32 -> u32 -> u32 :=
+  | _ 0 -> 0
+  | a b -> div a b
+
+let wrapped : u32 -> u32 -> u32 / diverge :=
+  | pos size when size ≤ pos ∧ 0 < size -> wrapped (pos - size) size
+  | pos _ -> pos
+
+// Find the colour next to this one. One that wins often gets a bias, so that all of them
+// have their turn.
+let contest :
+  f64 -> f64 -> f64 -> f64 -> mut {r} (vec f64) -> mut {r} (vec f64) ->
+    mut {r} (vec f64) -> u32 / state r, diverge :=
+  | r g b a net freq bias -> (
+    let sixteen  : array f64 16 := [r, r, r, r, g, g, g, g, b, b, b, b, a, a, a, a];
+    let unsigned : u64          := 0x7fffffffffffffff;
+    let most     : f64          := 0x1.fffffffffffffp1023;
+    let far := simd.splat 4 most;
+    let first : array f64 4 := [
+      0x1p52, 0x1.0000000000001p52, 0x1.0000000000002p52, 0x1.0000000000003p52
+    ];
+    let i := simd.load first[0..4];
+    let (best, won) := compared 0 0 i (
+      simd.load sixteen[0..16]
+    ) (simd.splat 4 unsigned) far far i i (vec.view net) (vec.view bias);
+    let (best, won) := match apart won g a (vec.view net) with
+      | true  -> (best, won)
+      | false -> (
+        let (_, _, best, won) := checked 0 0 (vec.len freq) r g b a most most 0 0 (
+          vec.view net
+        ) (vec.view bias);
+        (best, won)
+      );
+    let part : f64 := 0x1p-10;
+    faded 0 (simd.splat 4 part) (mut freq[0..vec.len freq]) (mut bias[0..vec.len bias]);
+    match best < vec.len freq ∧ best < vec.len bias with
+      | true  -> (
+        freq[best] := freq[best] + 0x1p-10;
+        bias[best] := bias[best] - 1.0;
+        won
+      )
+      | false -> won
+  )
+
+// place has 2^52 in it, so that its lowest bits are the number.
+//
+// Keeps the best of each lane, so that nothing here depends on what a pixel is like.
+//
+// The crate leaves a colour out when red and blue alone are too far away. A colour that
+// wins here is one that the crate would leave out only if the sums are rounded unluckily,
+// for which green and opacity have to be next to nothing apart. contest asks for that.
+let compared :
+  u32 -> u32 -> simd f64 4 -> simd f64 16 -> simd u64 4 -> simd f64 4 -> simd f64 4 ->
+    simd f64 4 -> simd f64 4 -> slice f64 -> slice f64 -> (u32, u32) / diverge :=
+  | i at place pixel unsigned near low best won net bias
+    when 4 ≤ slice.len bias
+      ∧ i ≤ slice.len bias - 4
+      ∧ 16 ≤ slice.len net
+      ∧ at ≤ slice.len net - 16 -> (
+        let d      := simd.load net[at..at + 16] - pixel;
+        let red    := size4 unsigned (simd.shuffle (0,  1,  2,  3)  d d);
+        let green  := size4 unsigned (simd.shuffle (4,  5,  6,  7)  d d);
+        let blue   := size4 unsigned (simd.shuffle (8,  9,  10, 11) d d);
+        let clear  := size4 unsigned (simd.shuffle (12, 13, 14, 15) d d);
+        let far    := blue + red + green + clear;
+        let less   := far - simd.load bias[i..i + 4];
+        let nearer := simd.lt far  near;
+        let lower  := simd.lt less low;
+        let near   := select_lanes nearer far   near;
+        let best   := select_lanes nearer place best;
+        let low    := select_lanes lower  less  low;
+        let won    := select_lanes lower  place won;
+        let four : f64 := 4.0;
+        compared (i + 4) (at + 16) (
+          place + simd.splat 4 four
+        ) pixel unsigned near low best won net bias
+      )
+  | _ _ _ _ _ near low best won _ _ -> (first_of near best, first_of low won)
+
+// The place of the least. The one in front wins when two are the same.
+let first_of : simd f64 4 -> simd f64 4 -> u32 :=
+  | far at -> (
+    let (far, at) := sooner far at (
+      simd.shuffle (2, 3, 0, 1) far far
+    ) (simd.shuffle (2, 3, 0, 1) at at);
+    let (_, at) := sooner far at (
+      simd.shuffle (1, 0, 3, 2) far far
+    ) (simd.shuffle (1, 0, 3, 2) at at);
+    u32 (bits.u64 (simd.lane 0 at) & 0xffffffff)
+  )
+
+let sooner :
+  simd f64 4 -> simd f64 4 -> simd f64 4 -> simd f64 4 -> (simd f64 4, simd f64 4) :=
+  | x i y j -> (
+    let other := simd.or (simd.lt y x) (simd.and (simd.le y x) (simd.lt j i));
+    (select_lanes other y x, select_lanes other j i)
+  )
+
+let size4 : simd u64 4 -> simd f64 4 -> simd f64 4 :=
+  | unsigned d -> simd.from_bits (simd.bits d & unsigned)
+
+let apart : u32 -> f64 -> f64 -> slice f64 -> bool :=
+  | i g a net -> (
+    let at := place i;
+    0x1p-20 < size (part_at (at + 4) net - g) + size (part_at (at + 12) net - a)
+  )
+
+let checked :
+  u32 -> u32 -> u32 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> u32 -> u32 ->
+    slice f64 -> slice f64 -> (f64, f64, u32, u32) / diverge :=
+  | i at end r g b a near low best won net bias
+    when i < end
+      ∧ i < slice.len bias
+      ∧ 13 ≤ slice.len net
+      ∧ at < slice.len net - 12 -> (
+        let two   := size (net[at + 8] - b) + size (net[at] - r);
+        let extra := bias[i];
+        match two < near ∨ two < low + extra with
+          | false ->
+            checked (i + 1) (beside i at) end r g b a near low best won net bias
+          | true  -> (
+            let far := two + size (net[at + 4] - g) + size (net[at + 12] - a);
+            let (near, best) := match far < near with
+              | true  -> (far, i)
+              | false -> (near, best);
+            let (low, won) := match far - extra < low with
+              | true  -> (far - extra, i)
+              | false -> (low, won);
+            checked (i + 1) (beside i at) end r g b a near low best won net bias
+          )
+      )
+  | _ _ _ _ _ _ _ near low best won _ _ -> (near, low, best, won)
+
+let beside : u32 -> u32 -> u32 :=
+  | i at -> match i & 3 with
+    | 3 -> at + 13
+    | _ -> at + 1
+
+// Where the network has the red of a colour. The others are 4, 8 and 12 behind it.
+let place : u32 -> u32 :=
+  | i -> i + 3 * (i & 0xfffffffc)
+
+// Each colour loses a part of its share of the wins and gains as much bias.
+let faded :
+  u32 -> simd f64 4 -> mut {r} (slice f64) -> mut {r} (slice f64) ->
+    () / state r, diverge :=
+  | i part freq bias
+    when 4 ≤ slice.len freq
+      ∧ i ≤ slice.len freq - 4
+      ∧ 4 ≤ slice.len bias
+      ∧ i ≤ slice.len bias - 4 -> (
+        let f := simd.load freq[i..i + 4];
+        let f := f - part * f;
+        simd.store f freq[i..i + 4];
+        simd.store (simd.load bias[i..i + 4] + f) bias[i..i + 4];
+        faded (i + 4) part freq bias
+      )
+  | i part freq bias when i < slice.len freq ∧ i < slice.len bias -> (
+    let f := freq[i];
+    let f := f - 0x1p-10 * f;
+    freq[i] := f;
+    bias[i] := bias[i] + f;
+    faded (i + 1) part freq bias
+  )
+  | _ _ _ _ -> ()
+
+let size : f64 -> f64 :=
+  | x -> f64.signed f64.plus x
+
+let moved :
+  f64 -> u32 -> f64 -> f64 -> f64 -> f64 -> mut {r} (vec f64) -> () / state r :=
+  | rate at r g b a net when 13 ≤ vec.len net ∧ at < vec.len net - 12 -> (
+    net[at] := net[at] - rate * (net[at] - r);
+    net[at + 4] := net[at + 4] - rate * (net[at + 4] - g);
+    net[at + 8] := net[at + 8] - rate * (net[at + 8] - b);
+    net[at + 12] := net[at + 12] - rate * (net[at + 12] - a);
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// The colours around the one that won move less the further away they are.
+let around :
+  f64 -> u32 -> u32 -> u32 -> f64 -> f64 -> f64 -> f64 -> mut {r} (vec f64) ->
+    () / state r, diverge :=
+  | rate near won count r g b a net -> (
+    let end := least (won + near) count;
+    let low := match near < won with
+      | true  -> won - near
+      | false -> 0;
+    let square := f64.round near * f64.round near;
+    neighbours 0.0 (won + 1) end won low rate square r g b a net
+  )
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+// up goes to end, and down, which is one more than the place, to the one above low.
+let neighbours :
+  f64 -> u32 -> u32 -> u32 -> u32 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 ->
+    mut {r} (vec f64) -> () / state r, diverge :=
+  | q up end down low rate square r g b a net when up < end ∨ low + 1 < down -> (
+    let part := rate * (square - q * q) / square;
+    let next := match up < end with
+      | true  -> (
+        moved part (place up) r g b a net;
+        up + 1
+      )
+      | false -> up;
+    let below := match low + 1 < down with
+      | true  -> (
+        moved part (place (down - 1)) r g b a net;
+        down - 1
+      )
+      | false -> down;
+    neighbours (q + 1.0) next end below low rate square r g b a net
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let rounded :
+  u32 -> u32 -> slice f64 -> mut {r} (vec u32) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i end net out when i < end -> (
+    let at := place (i >> 2) + 4 * (i & 3);
+    push (near_byte (part_at at net)) out;
+    rounded (i + 1) end net out
+  )
+  | _ _ _ _ -> ()
+
+let part_at : u32 -> slice f64 -> f64 :=
+  | at net when at < slice.len net -> net[at]
+  | _ _ -> 0.0
+
+// The number next to x from 0 to 255. Halves go up, while the sum has the even one.
+let near_byte : f64 -> u32 :=
+  | x when x < 0.5   -> 0
+  | x when 254.5 ≤ x -> 255
+  | x -> (
+    let n := u32 (bits.u64 (x + 0x1p52) & 0xff);
+    match x - f64.round n < 0.5 with
+      | true  -> n
+      | false -> n + 1
+  )
+
+// Sort by green and note where each green starts, or the middle of those with a green.
+let in_order :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> mut {r} (vec u32) ->
+    () / state r, diverge :=
+  | i last from count colours index when i < count -> (
+    let (at, green) := least_green (i + 1) i (green_at i colours) count colours;
+    match at ^ i with
+      | 0 -> ()
+      | _ -> swap (4 * i) (4 * at) 4 colours;
+    match green ^ last with
+      | 0 -> in_order (i + 1) last from count colours index
+      | _ -> (
+        set last (from + i >> 1) index;
+        set_all (last + 1) green i index;
+        in_order (i + 1) green i count colours index
+      )
+  )
+  | _ last from count _ index -> (
+    set last (from + (count - 1) >> 1) index;
+    set_all (last + 1) 256 (count - 1) index
+  )
+
+let green_at : u32 -> mut {r} (vec u32) -> u32 / state r :=
+  | i colours when 4 * i + 1 < vec.len colours -> colours[4 * i + 1]
+  | _ _ -> 255
+
+let least_green :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> (u32, u32) / state r, diverge :=
+  | j at green count colours when j < count -> (
+    let other := green_at j colours;
+    match other < green with
+      | true  -> least_green (j + 1) j  other count colours
+      | false -> least_green (j + 1) at green count colours
+  )
+  | _ at green _ _ -> (at, green)
+
+let swap : u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | a b left all when 0 < left ∧ a < vec.len all ∧ b < vec.len all -> (
+    let x := all[a];
+    all[a] := all[b];
+    all[b] := x;
+    swap (a + 1) (b + 1) (left - 1) all
+  )
+  | _ _ _ _ -> ()
+
+let set : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | at n out when at < vec.len out -> (
+    out[at] := n;
+  )
+  | _ _ _ -> ()
+
+let set_all : u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+  | at end n out when at < end -> (
+    set at n out;
+    set_all (at + 1) end n out
+  )
+  | _ _ _ _ -> ()
+
+// The place of the colour next to this one.
+let {pub} index_of : u8 -> u8 -> u8 -> u8 -> slice u32 -> u32 / diverge :=
+  | r g b a p when 256 ≤ slice.len p -> (
+    let from := p[u32 g];
+    let down := match from with
+      | 0 -> 0
+      | n -> n - 1;
+    let all := p[256..slice.len p];
+    nearest from down 0x40000000 0 (u32 r) (u32 g) (u32 b) (u32 a) all
+  )
+  | _ _ _ _ _ -> 0
+
+// Go up and down from the start until green alone is too far away.
+let nearest :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | up down far best r g b a all
+    when 4 ≤ slice.len all ∧ 4 * up ≤ slice.len all - 4 -> (
+      let d := all[4 * up + 1] - g;
+      match d * d < far with
+        | false -> best
+        | true  -> (
+          let sum := distance (4 * up) r g b a all;
+          match sum < far with
+            | true  -> below (up + 1) down sum up   r g b a all
+            | false -> below (up + 1) down far best r g b a all
+        )
+    )
+  | up down far best r g b a all when 0 < down -> below up down far best r g b a all
+  | _ _ _ best _ _ _ _ _ -> best
+
+let below :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | up down far best r g b a all
+    when 0 < down ∧ 4 ≤ slice.len all ∧ 4 * down ≤ slice.len all - 4 -> (
+      let d := all[4 * down + 1] - g;
+      match d * d < far with
+        | false -> best
+        | true  -> (
+          let sum := distance (4 * down) r g b a all;
+          match sum < far with
+            | true  -> nearest up (down - 1) sum down r g b a all
+            | false -> nearest up (down - 1) far best r g b a all
+        )
+    )
+  | up _ far best r g b a all -> nearest up 0 far best r g b a all
+
+let distance : u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 :=
+  | at r g b a all when 4 ≤ slice.len all ∧ at ≤ slice.len all - 4 -> (
+    let r := all[at] - r;
+    let g := all[at + 1] - g;
+    let b := all[at + 2] - b;
+    let a := all[at + 3] - a;
+    r * r + g * g + b * b + a * a
+  )
+  | _ _ _ _ _ _ -> 0x40000000
+
+// Red, green, blue and opacity of all colours, one after the other.
+let {pub} rgba : slice u32 -> vec u8 / alloc, fail oom, state, diverge :=
+  | p -> (
+    let out := mut (vec.empty ());
+    listed 256 4 p out;
+    out
+  )
+
+let {pub} rgb : slice u32 -> vec u8 / alloc, fail oom, state, diverge :=
+  | p -> (
+    let out := mut (vec.empty ());
+    listed 256 3 p out;
+    out
+  )
+
+let listed :
+  u32 -> u32 -> slice u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i each all out when i < slice.len all -> (
+    match i & 3 < each with
+      | true  -> push (u8 (all[i] & 255)) out
+      | false -> ();
+    listed (i + 1) each all out
+  )
+  | _ _ _ _ -> ()
