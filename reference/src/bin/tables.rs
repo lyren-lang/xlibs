@@ -51,6 +51,7 @@ fn main() {
     std::fs::write("pkgs/heck/kinds.lyr", out).unwrap();
     write_pairs();
     write_pi();
+    write_folds();
 }
 
 /// All pairs of z85 letters, so that one look finds two of them.
@@ -119,4 +120,83 @@ fn write_pi() {
         out += "]\n";
     }
     std::fs::write("pkgs/blowfish/tables.lyr", out).unwrap();
+}
+
+/// Where the bytes of a CRC may be copied to so that the ones in front go away. For the
+/// polynomial P of a sum it looks for the smallest D with x^D = the sum of a few lower
+/// powers, modulo P. With all exponents times 8 this holds for whole bytes. The copies must
+/// be at least 64 bytes away, which leaves room for a vector.
+fn write_folds() {
+    let mut out = String::from(
+        "// How far the copies of folded go for the known polynomials, written by\n\
+         // reference/src/bin/tables.rs.\n\
+         let env.core.(array.(array), num.(u32))\n\n\
+         // A copy that is not there looks 576 bytes ahead, where there are still zeros.\n\
+         let ahead : u32 := 0xfffffdc0\n\n\
+         let {pub} distances : u32 -> u32 -> array u32 5 :=\n",
+    );
+    let known = [
+        (8, 0x07),
+        (8, 0x31),
+        (12, 0x80f),
+        (16, 0x8005),
+        (16, 0x1021),
+        (24, 0x864cfb),
+        (32, 0x04c11db7),
+        (32, 0x1edc6f41),
+    ];
+    for (width, poly) in known {
+        // A polynomial that x + 1 divides has only multiples with an even number of terms.
+        let far = [3, 4, 5].into_iter().find_map(|n| sparse(width, poly, n)).expect("no fold");
+        let ahead = std::iter::repeat_n("ahead".to_string(), 5 - far.len());
+        let row: Vec<_> = ahead.chain(far.iter().map(u32::to_string)).collect();
+        writeln!(out, "  | {width} 0x{poly:x} -> [{}]", row.join(", ")).unwrap();
+    }
+    out += "  | _ _ -> [0, 0, 0, 0, 0]\n";
+    std::fs::write("pkgs/crc/folds.lyr", out).unwrap();
+}
+
+/// The distances d with 1 = the sum of x^-d, the largest one as small as it can be. The
+/// largest stays 4 away from the others, since the sum of the data so far stands there.
+fn sparse(width: u32, poly: u64, count: usize) -> Option<Vec<u32>> {
+    const NEAR: u32 = 64;
+    const FAR: u32 = 576;
+    let whole = 1 << width | poly;
+    let mut powers = vec![1u64];
+    for _ in 0..FAR {
+        let last = powers[powers.len() - 1];
+        powers.push(if last & 1 == 1 { (last ^ whole) >> 1 } else { last >> 1 });
+    }
+    let power = |d: u32| powers[d as usize];
+    let mut one = HashMap::new();
+    let mut two = HashMap::new();
+    for top in NEAR + 4..=FAR {
+        let next = top - 4;
+        for a in NEAR..next {
+            two.entry(power(a) ^ power(next)).or_insert([a, next]);
+        }
+        one.entry(power(next)).or_insert([next]);
+        let rest = 1 ^ power(top);
+        for a in NEAR..=next {
+            let rest = rest ^ power(a);
+            let mut found = match count {
+                3 => one.get(&rest).map(|b| b.to_vec()),
+                4 => two.get(&rest).map(|b| b.to_vec()),
+                _ => (a + 1..=next).find_map(|b| {
+                    let more = two.get(&(rest ^ power(b)))?;
+                    (!more.contains(&b)).then(|| [&more[..], &[b]].concat())
+                }),
+            };
+            if let Some(all) = found.as_mut().filter(|all| !all.contains(&a)) {
+                all.extend([a, top]);
+                all.sort();
+                return Some(all.clone());
+            }
+        }
+        // Five are always there early, and looking for them takes the cube of the distance.
+        if count == 5 && top > 260 {
+            return None;
+        }
+    }
+    None
 }

@@ -35,17 +35,23 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 - Where the next hit is a few bytes away, look for it byte by byte. The processor guesses the branch and goes on, while a place counted from the bits of `simd.bitmask` makes all that follows wait. See [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr).
 - Let a small record be a value and not a `mut` one. Then it stays in registers. See [rand_xoshiro](pkgs/rand_xoshiro/rand_xoshiro.lyr).
-- Where two chains of steps do not need each other, let their steps take turns in one loop. The processor overlaps them by itself only if the code of a chain is short. Two blocks at once made [blowfish](pkgs/blowfish/blowfish.lyr) 1.6 times as fast, and the two lines of [ripemd](pkgs/ripemd/ripemd.lyr) 1.7 times. It does not help where the number of instructions is the limit, as in `crc`.
+- Where two chains of steps do not need each other, let their steps take turns in one loop. The processor overlaps them by itself only if the code of a chain is short. Two blocks at once made [blowfish](pkgs/blowfish/blowfish.lyr) 1.6 times as fast, and the two lines of [ripemd](pkgs/ripemd/ripemd.lyr) 1.7 times.
 - Where one kind of byte mostly follows another, test for it at once and do not go through the general search. See `after` in [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr).
 - In a chain of sums, add what comes last last. The compiler moves constants behind the other terms, so split an expression with `+` where no bit is in both parts.
 - Sums of bytes fit four to a word: mask every second byte and add the words. See [adler2](pkgs/adler2/adler2.lyr).
 - Divide by the square of a base first and split the two halves then, so that no quotient waits for all others.
 
+- An index into a table takes two instructions more than in Rust, so look for a way without the table. For `crc` a multiple of the polynomial with few terms turns most of the work into `xor` of 64 bytes at once, which took 0.39 µs instead of 1.09. See `folded` in [crc](pkgs/crc/crc.lyr).
+- The range of a `simd.load` is tested again, even behind a guard. One load of 64 bytes costs as many tests as one of 16.
+
+## The two compilers
+
+`lyr build` says how it made a program. `through Coda` is the one for vectors and `through the generator` the one that takes all else, without `simd`. A function value that holds a record of another package sends the whole program to the generator. Give it a slice instead, as [compare/crc.lyr](compare/crc.lyr) does.
+
 ## Out of reach
 
 - Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind. This is the case for `sha2`.
 - A vector of bytes cannot turn into one of words. A way round is to write the words to a `stack.array` and load them again. For `xxh32` with 64 bytes this took 13.5 ns instead of 7.9. Without vectors these 64 bytes need more than 32 products one by one, where the crate does four at a time.
-- An index into a table takes two instructions more than in Rust. In `crc` nearly all the work is such indices. Two halves at once were slower too.
 
 ## Limits
 

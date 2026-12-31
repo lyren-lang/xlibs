@@ -48,7 +48,7 @@ let main :=
 let check : crc.algorithm -> string / alloc, fail oom, state :=
   | kind -> (
     let kind := crc.prepared kind;
-    let sum  := crc.checksum kind (str.bytes "123456789");
+    let sum  := crc.checksum (vec.view kind) (str.bytes "123456789");
     "${sum}"
   )
 

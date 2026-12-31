@@ -2,6 +2,7 @@
 let env.core.(
   arith.(mod),
   array.(slice, vec),
+  bool.(false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
@@ -27,8 +28,12 @@ let summed :
   str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
   | name runs data -> (
     let kind := crc.prepared (kind_of name);
-    harness.numbers runs (| (_ : u32) -> u64 (crc.checksum kind (vec.view data)))
+    checked runs (vec.view kind) (vec.view data)
   )
+
+let checked :
+  u32 -> slice u32 -> bytes -> reading / clock, alloc, fail oom, state, diverge :=
+  | runs kind data -> harness.numbers runs (| (_ : u32) -> u64 (crc.checksum kind data))
 
 let kind_of : str -> crc.algorithm :=
   | "smbus_8"     -> crc.smbus_8
@@ -57,7 +62,14 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
       | 8 -> "crc.iscsi_32"
       | 9 -> "crc.bzip2_32"
       | _ -> "crc.iso_hdlc_32";
-    harness.add label i (dice.octets (dice.below 100 d) 6 d) out
+    // The long ones are for the fold, which starts at 1024 bytes and takes 4096 at once.
+    let size := match i >> 5 with
+      | 0 -> dice.below 9000 d
+      | 1 -> 960 + dice.below 130 d
+      | 2 -> 4030 + dice.below 130 d
+      | 3 -> 5050 + dice.below 130 d
+      | _ -> dice.below 100 d;
+    harness.add label i (dice.octets size 256 d) out
   )
 
 let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=

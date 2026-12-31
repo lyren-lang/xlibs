@@ -1,0 +1,17 @@
+// How far the copies of folded go for the known polynomials, written by
+// reference/src/bin/tables.rs.
+let env.core.(array.(array), num.(u32))
+
+// A copy that is not there looks 576 bytes ahead, where there are still zeros.
+let ahead : u32 := 0xfffffdc0
+
+let {pub} distances : u32 -> u32 -> array u32 5 :=
+  | 8 0x7         -> [ahead, ahead, 68, 69, 75]
+  | 8 0x31        -> [ahead, ahead, 64, 65, 70]
+  | 12 0x80f      -> [ahead, ahead, 66, 72, 84]
+  | 16 0x8005     -> [ahead, ahead, 90, 112, 118]
+  | 16 0x1021     -> [ahead, ahead, 74, 94, 146]
+  | 24 0x864cfb   -> [ahead, ahead, 131, 375, 541]
+  | 32 0x4c11db7  -> [ahead, 145, 183, 211, 300]
+  | 32 0x1edc6f41 -> [65, 155, 170, 195, 209]
+  | _ _           -> [0, 0, 0, 0, 0]

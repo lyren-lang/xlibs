@@ -10,9 +10,8 @@ let env.core.(
   simd.(simd),
   text.(bytes, str, string),
 )
-let env.std.vec
-
-let env.std.num.u32
+let env.std.(num.u32, vec)
+let env.package.folds
 
 // The parameters as the catalogue of Greg Cook has them, for 1 to 32 bits.
 let {pub} algorithm := (
@@ -123,18 +122,14 @@ let {pub} bzip2_32 : algorithm := algorithm (
   xorout := 0xffffffff
 )
 
-// An algorithm with its 16 tables of 256 numbers. For an algorithm that starts with the
+// An algorithm with its 16 tables of 256 numbers, one behind the other. For an algorithm that starts with the
 // highest bit, the register and the tables stand with their bytes turned round, so that
 // one loop does for both kinds.
-let {pub} crc := (
-  algorithm : algorithm,
-  one       : array u32 1024,
-  two       : array u32 1024,
-  three     : array u32 1024,
-  four      : array u32 1024
-)
-
-let {pub} prepared : algorithm -> crc :=
+//
+// Behind them stand the width, the first sum, the last xor, how to turn the sum round and
+// the five distances of folded. It is a vec and not a record, since
+// the compiler takes no record from here into a function value.
+let {pub} prepared : algorithm -> vec u32 / alloc, fail oom, state :=
   | algorithm -> (
     let one   := mut (stack.array u32 1024);
     let two   := mut (stack.array u32 1024);
@@ -149,8 +144,31 @@ let {pub} prepared : algorithm -> crc :=
     others 768 0 base three[0..1024];
     behind 256 0 base three four[0..1024];
     others 768 0 base four[0..1024];
-    crc (algorithm := algorithm, one := one, two := two, three := three, four := four)
+    let tables := mut (vec.empty ());
+    append one[0..1024]   tables;
+    append two[0..1024]   tables;
+    append three[0..1024] tables;
+    append four[0..1024]  tables;
+    let spare := (32 - algorithm.width) & 31;
+    let sum   := match algorithm.refin with
+      | true  -> u32.reverse_bits algorithm.init >> spare
+      | false -> u32.reverse_bytes (algorithm.init << spare);
+    let turn := match (algorithm.refin, algorithm.refout) with
+      | (true, true)   -> 0
+      | (false, false) -> 1
+      | (true,  false) -> 2
+      | (false, true)  -> 3;
+    let rest := [algorithm.width, sum, algorithm.xorout, turn];
+    let far  := folds.distances algorithm.width algorithm.poly;
+    append rest[0..4] tables;
+    append far[0..5]  tables;
+    tables
   )
+
+let append : slice u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let first : u32 -> u32 -> algorithm -> mut {r} (slice u32 1024) -> () / state r :=
   | left i algorithm tables when 0 < left ∧ i < 1024 -> (
@@ -191,55 +209,141 @@ let behind :
   )
   | _ _ _ _ _ -> ()
 
-let {pub} checksum : ref crc -> bytes -> u32 :=
-  | crc data -> (
-    let algorithm := crc.algorithm;
-    let spare     := (32 - algorithm.width) & 31;
-    let sum       := match algorithm.refin with
-      | true  -> u32.reverse_bits algorithm.init >> spare
-      | false -> u32.reverse_bytes (algorithm.init << spare);
-    let sum := blocks (slice.len data) 0 sum crc data;
-    let sum := match algorithm.refin with
-      | true  -> sum
-      | false -> u32.reverse_bytes sum;
-    let sum := match (algorithm.refin, algorithm.refout) with
-      | (true, true)   -> sum
-      | (false, false) -> sum >> spare
-      | (true,  false) -> u32.reverse_bits sum >> spare
-      | (false, true)  -> u32.reverse_bits sum;
-    sum ^ algorithm.xorout
+// The checksum with a view of what prepared made. It is 0 for a view of anything else.
+let {pub} checksum : slice u32 -> bytes -> u32 :=
+  | all data when 4105 ≤ slice.len all -> (
+    let sum := match all[4104] with
+      | 0 -> blocks (slice.len data) 0 all[4097] all data
+      | _ -> parts (slice.len data) all[4097] all data;
+    let spare := (32 - all[4096]) & 31;
+    let sum   := match all[4099] with
+      | 0 -> sum
+      | 1 -> u32.reverse_bytes sum >> spare
+      | 2 -> u32.reverse_bits  sum >> spare
+      | _ -> u32.reverse_bits (u32.reverse_bytes sum);
+    sum ^ all[4098]
   )
+  | _ _ -> 0
 
-let blocks : u32 -> u32 -> u32 -> ref crc -> bytes -> u32 :=
-  | left at sum all data
+// Long data in parts of up to 4096 bytes.
+let parts : u32 -> u32 -> slice u32 -> bytes -> u32 :=
+  | left sum all data when 0 < left ∧ 4096 ≤ slice.len data ->
+    parts (left - 1) (folded sum all data[0..4096]) all data[4096..slice.len data]
+  | _ sum all data when 1024 ≤ slice.len data -> (
+    let size := slice.len data & 0xffffffc0;
+    match size ≤ slice.len data with
+      | true  ->
+        blocks 64 0 (folded sum all data[0..size]) all data[size..slice.len data]
+      | false -> sum
+  )
+  | _ sum all data -> blocks (slice.len data) 0 sum all data
+
+// Some power of x is the sum of three to five lower ones, modulo the polynomial, and this
+// stays true with all exponents times 8. So bytes may go away if they are added, as they
+// are, at a few places behind them. Only the last bytes, up to 576, then need the tables.
+let folded : u32 -> slice u32 -> bytes -> u32 :=
+  | sum all data
+    when 1024 ≤ slice.len data ∧ slice.len data ≤ 4096 ∧ 4105 ≤ slice.len all -> (
+      // The data stands behind 576 zeros, where the first bytes look for earlier ones, and
+      // in front of 576 more. The sum stands where only the first bytes find it.
+      let rows  := mut (stack.array u8 5248);
+      let start := 576 - all[4104] & 511;
+      rows[start] := u8 (sum & 255);
+      rows[start + 1] := u8 (sum >> 8 & 255);
+      rows[start + 2] := u8 (sum >> 16 & 255);
+      rows[start + 3] := u8 (sum >> 24);
+      let gone := slice.len data - (all[4104] + 63 & 0xffffffc0);
+      down 64 0 gone all[4100..4105] data rows;
+      // From the end to the front, so that none of these finds another one.
+      up 9 (slice.len data) gone all[4100..4105] data rows;
+      match gone ≤ slice.len data with
+        | true  -> blocks 576 0 0 all rows[576 + gone..576 + slice.len data]
+        | false -> 0
+    )
+  | sum _ _ -> sum
+
+let down :
+  u32 -> u32 -> u32 -> slice u32 5 -> bytes -> mut {r} (array u8 5248) ->
+    () / state r :=
+  | left at gone far data rows when 0 < left ∧ at < gone -> (
+    add at (at + 576 - far[0]) (at + 576 - far[1]) (at + 576 - far[2]) (
+      at + 576 - far[3]
+    ) (at + 576 - far[4]) data rows;
+    down (left - 1) (at + 64) gone far data rows
+  )
+  | _ _ _ _ _ _ -> ()
+
+let up :
+  u32 -> u32 -> u32 -> slice u32 5 -> bytes -> mut {r} (array u8 5248) ->
+    () / state r :=
+  | left at gone far data rows when 0 < left ∧ 64 ≤ at ∧ gone < at -> (
+    add (at - 64) ((at - 64) + 576 - far[0]) ((at - 64) + 576 - far[1]) (
+      (at - 64) + 576 - far[2]
+    ) ((at - 64) + 576 - far[3]) ((at - 64) + 576 - far[4]) data rows;
+    up (left - 1) (at - 64) gone far data rows
+  )
+  | _ _ _ _ _ _ -> ()
+
+let add :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (array u8 5248) ->
+    () / state r :=
+  | at p0 p1 p2 p3 p4 data rows
+    when 64 ≤ slice.len data
+      ∧ at ≤ slice.len data - 64
+      ∧ at ≤ 4032
+      ∧ p0 ≤ 5184
+      ∧ p1 ≤ 5184
+      ∧ p2 ≤ 5184
+      ∧ p3 ≤ 5184
+      ∧ p4 ≤ 5184 -> (
+        let to := at + 576;
+        let x  := simd.load data[at..at + 64];
+        let x  := x ^ simd.load rows[p0..p0 + 64];
+        let x  := x ^ simd.load rows[p1..p1 + 64];
+        let x  := x ^ simd.load rows[p2..p2 + 64];
+        let x  := x ^ simd.load rows[p3..p3 + 64];
+        let x  := x ^ simd.load rows[p4..p4 + 64];
+        simd.store x rows[to..to + 64]
+      )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let blocks : u32 -> u32 -> u32 -> slice u32 -> bytes -> u32 :=
+  | left at sum all data when 4096 ≤ slice.len all ->
+    steps left at sum all[0..1024] all[1024..2048] all[2048..3072] all[3072..4096] data
+  | _ _ sum _ _ -> sum
+
+let steps :
+  u32 -> u32 -> u32 -> slice u32 1024 -> slice u32 1024 -> slice u32 1024 ->
+    slice u32 1024 -> bytes -> u32 :=
+  | left at sum one two three last data
     when 0 < left ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
       let a := four data[at] data[at + 1] data[at + 2] data[at + 3] ^ sum;
       let b := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
       let c := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
       let d := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
-      let b := all.three[768 + (b & 255)]
-        ^ all.three[512 + (b >> 8 & 255)]
-        ^ all.three[256 + (b >> 16 & 255)]
-        ^ all.three[b >> 24];
-      let c := all.two[768 + (c & 255)]
-        ^ all.two[512 + (c >> 8 & 255)]
-        ^ all.two[256 + (c >> 16 & 255)]
-        ^ all.two[c >> 24];
-      let d := all.one[768 + (d & 255)]
-        ^ all.one[512 + (d >> 8 & 255)]
-        ^ all.one[256 + (d >> 16 & 255)]
-        ^ all.one[d >> 24];
+      let b := three[768 + (b & 255)]
+        ^ three[512 + (b >> 8 & 255)]
+        ^ three[256 + (b >> 16 & 255)]
+        ^ three[b >> 24];
+      let c := two[768 + (c & 255)]
+        ^ two[512 + (c >> 8 & 255)]
+        ^ two[256 + (c >> 16 & 255)]
+        ^ two[c >> 24];
+      let d := one[768 + (d & 255)]
+        ^ one[512 + (d >> 8 & 255)]
+        ^ one[256 + (d >> 16 & 255)]
+        ^ one[d >> 24];
       // The next step waits for these four only, so the others are added up before.
       let rest := b ^ c ^ d;
-      let sum  := (all.four[768 + (a & 255)] ^ all.four[512 + (a >> 8 & 255)])
-        ^ (all.four[256 + (a >> 16 & 255)] ^ (all.four[a >> 24] ^ rest));
-      blocks (left - 1) (at + 16) sum all data
+      let sum  := (last[768 + (a & 255)] ^ last[512 + (a >> 8 & 255)])
+        ^ (last[256 + (a >> 16 & 255)] ^ (last[a >> 24] ^ rest));
+      steps (left - 1) (at + 16) sum one two three last data
     )
-  | left at sum all data when 0 < left ∧ at < slice.len data ->
-    blocks (left - 1) (at + 1) (
-      (sum >> 8) ^ all.one[(sum ^ u32 data[at]) & 255]
-    ) all data
-  | _ _ sum _ _ -> sum
+  | left at sum one two three last data when 0 < left ∧ at < slice.len data ->
+    steps (left - 1) (at + 1) (
+      (sum >> 8) ^ one[(sum ^ u32 data[at]) & 255]
+    ) one two three last data
+  | _ _ sum _ _ _ _ _ -> sum
 
 let four : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
