@@ -76,3 +76,7 @@ The README lists every case below 0.8 with its speed. For the ones that are not 
 - `integer_encoding` reads up to eight bytes as one number and has a branch for each size. The crate goes byte by byte, and the processor guesses its loop well for the numbers of the benchmark. Writing meets the goal.
 - `rc4` swaps two bytes of a table and reads a third for each byte of data. The indices need no test in either program. The cause is not known.
 - `tiny_keccak` takes about 220 ns for the permutation and the crate 165 ns, although both keep the state in names. Short inputs also pay for a block and a `vec` that are filled byte by byte.
+- `qoi` misses the goal in `encode`. A version that read four bytes as one number and had the step for a pixel in a function of its own took half as long again. The cause is not known.
+- `fast_glob` hands ten arguments from step to step where the crate changes a record in place. Nobody has measured yet what this costs. Letters that stand for themselves have a loop of their own and meet the goal. Patterns with `**` and braces do not.
+- `isbn2` misses the goal only in `hyphenate`, which writes its text byte by byte. The cause is not known.
+- `content_inspector` looks for a zero byte. `simd.any` takes nine instructions for every 16 bytes, see [lyren#10100](https://github.com/lyren-lang/lyren/issues/10100), so the port joins 128 bytes before it asks once. The loads test their ranges again, and the crate has `memchr`.

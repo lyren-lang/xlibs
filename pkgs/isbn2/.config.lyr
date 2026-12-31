@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} isbn2 := package (targets := [lib (name := "isbn2")],)

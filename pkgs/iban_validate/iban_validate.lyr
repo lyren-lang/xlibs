@@ -1,0 +1,421 @@
+// International bank account numbers, a port of the crate iban_validate 5.0.1.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The number without spaces and in capitals. None if the country is not known, its numbers
+// look different or the two check digits are wrong. The number has no spaces at all, or
+// one behind each four characters.
+let {pub} parse : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let row  := mut (stack.array u8 34);
+    let size := read_any (str.bytes text) row;
+    match 4 ≤ size ∧ size ≤ 34 with
+      | false -> none
+      | true  -> (
+        let pattern := str.bytes (pattern_of ((u32 row[0] << 8) | u32 row[1]));
+        match checked size row ∧ decide_bool (
+          slice.len pattern + 4 = size
+        ) ∧ fits 0 pattern row with
+          | true  -> text_of row[0..size]
+          | false -> none
+      )
+  )
+
+// The same for any two letters in place of the country.
+let {pub} parse_base : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let row  := mut (stack.array u8 34);
+    let size := read_any (str.bytes text) row;
+    match 4 ≤ size ∧ size ≤ 34 with
+      | false -> none
+      | true  -> (
+        match checked size row with
+          | true  -> text_of row[0..size]
+          | false -> none
+      )
+  )
+
+let text_of : bytes -> option string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> some "${text}"
+    | err _   -> none
+
+// The size, or 99 if the text is not such a number.
+let read_any : bytes -> mut {r} (array u8 34) -> u32 / state r, diverge :=
+  | data row -> match read 0 0 data row with
+    | 99   -> read_groups 0 0 0 data row
+    | size -> size
+
+let read : u32 -> u32 -> bytes -> mut {r} (array u8 34) -> u32 / state r, diverge :=
+  | at to data row when at < slice.len data ∧ to < 34 -> (
+    match capital to data[at] with
+      | 0 -> 99
+      | c -> (
+        row[to] := c;
+        read (at + 1) (to + 1) data row
+      )
+  )
+  | at to data _ when 4 ≤ to ∧ slice.len data ≤ at    -> to
+  | _ _ _ _ -> 99
+
+// gap counts the characters behind the last space. The text must not end with one.
+let read_groups :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (array u8 34) -> u32 / state r, diverge :=
+  | at gap to data row when at < slice.len data ∧ to < 34 -> (
+    match (gap, data[at]) with
+      | (4, 32) -> read_groups (at + 1) 0 to data row
+      | (4, _)  -> 99
+      | (_, c)  -> (
+        match capital to c with
+          | 0 -> 99
+          | c -> (
+            row[to] := c;
+            let next := at + 1;
+            let gap  := gap + 1;
+            let to   := to + 1;
+            read_groups next gap to data row
+          )
+      )
+  )
+  | at gap to data _ when 1 ≤ gap ∧ 4 ≤ to ∧ slice.len data ≤ at -> to
+  | _ _ _ _ _ -> 99
+
+// Two capitals and two digits come first. 0 for what must not stand there.
+let capital : u32 -> u8 -> u8 :=
+  | to c when 48 ≤ c ∧ c ≤ 57  -> (
+    match to < 2 with
+      | true  -> 0
+      | false -> c
+  )
+  | to c when 65 ≤ c ∧ c ≤ 90  -> (
+    match to - 2 < 2 with
+      | true  -> 0
+      | false -> c
+  )
+  | to c when 97 ≤ c ∧ c ≤ 122 -> (
+    match to < 4 with
+      | true  -> 0
+      | false -> c - 32
+  )
+  | _ _ -> 0
+
+let checked : u32 -> ref (array u8 34) -> bool / diverge :=
+  | size row -> (
+    let sum := rest_of 4 size 0   row;
+    let sum := rest_of 0 4    sum row;
+    match (mod sum 97, u32 row[2] * 10 + u32 row[3] - 528) with
+      | (1, 0) -> false
+      | (1, 1) -> false
+      | (1, _) -> true
+      | _      -> false
+  )
+
+// A letter stands for two digits. The sum is divided only when it becomes too large.
+let rest_of : u32 -> u32 -> u64 -> ref (array u8 34) -> u64 / diverge :=
+  | at end sum row when at < end ∧ at < 34 -> (
+    let c   := u64 row[at];
+    let sum := match sum < 100000000000000000 with
+      | true  -> sum
+      | false -> mod sum 97;
+    let sum := match c < 58 with
+      | true  -> sum * 10  + c - 48
+      | false -> sum * 100 + c - 55;
+    rest_of (at + 1) end sum row
+  )
+  | _ _ sum _ -> sum
+
+// n stands for a digit, a for a letter and c for both.
+let fits : u32 -> bytes -> ref (array u8 34) -> bool / diverge :=
+  | i pattern row when i < slice.len pattern ∧ i < 30 -> (
+    match (pattern[i], row[i + 4] < 58) with
+      | (110, false) -> false
+      | (97, true)   -> false
+      | _            -> fits (i + 1) pattern row
+  )
+  | _ _ _ -> true
+
+// Four characters at a time, as on paper. The number comes from parse.
+let {pub} grouped : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let out := mut (vec.empty ());
+    room 44 out;
+    groups 0 (str.bytes text) out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let groups :
+  u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at data out when at < slice.len data -> (
+    match (at, at & 3) with
+      | (0, _) -> ()
+      | (_, 0) -> push 32 out
+      | _      -> ();
+    push (u32 data[at]) out;
+    groups (at + 1) data out
+  )
+  | _ _ _ -> ()
+
+// The part of a number from parse that names the bank, or the branch of the bank.
+let {pub} bank_identifier : str -> option str :=
+  | text -> cut (bank_of (code_of text)) text
+
+let {pub} branch_identifier : str -> option str :=
+  | text -> cut (branch_of (code_of text)) text
+
+let code_of : str -> u32 :=
+  | text -> (
+    let data := str.bytes text;
+    (byte 0 data << 8) | byte 1 data
+  )
+
+let cut : (u32, u32) -> str -> option str :=
+  | (_, 0) _ -> none
+  | (from, to) text -> (
+    match str.slice (from + 4) (to + 4) text with
+      | ok part -> some part
+      | err _   -> none
+  )
+
+let bank_of : u32 -> (u32, u32) :=
+  | 0x4144 -> (0, 4)
+  | 0x4145 -> (0, 3)
+  | 0x414c -> (0, 3)
+  | 0x4154 -> (0, 5)
+  | 0x415a -> (0, 4)
+  | 0x4241 -> (0, 3)
+  | 0x4245 -> (0, 3)
+  | 0x4247 -> (0, 4)
+  | 0x4248 -> (0, 4)
+  | 0x4249 -> (0, 5)
+  | 0x4252 -> (0, 8)
+  | 0x4259 -> (0, 4)
+  | 0x4348 -> (0, 5)
+  | 0x4352 -> (0, 4)
+  | 0x4359 -> (0, 3)
+  | 0x435a -> (0, 4)
+  | 0x4445 -> (0, 8)
+  | 0x444a -> (0, 5)
+  | 0x444b -> (0, 4)
+  | 0x444f -> (0, 4)
+  | 0x4545 -> (0, 2)
+  | 0x4547 -> (0, 4)
+  | 0x4553 -> (0, 4)
+  | 0x4649 -> (0, 3)
+  | 0x464b -> (0, 2)
+  | 0x464f -> (0, 4)
+  | 0x4652 -> (0, 5)
+  | 0x4742 -> (0, 4)
+  | 0x4745 -> (0, 2)
+  | 0x4749 -> (0, 4)
+  | 0x474c -> (0, 4)
+  | 0x4752 -> (0, 3)
+  | 0x4754 -> (0, 4)
+  | 0x4852 -> (0, 7)
+  | 0x4855 -> (0, 3)
+  | 0x4945 -> (0, 4)
+  | 0x494c -> (0, 3)
+  | 0x4951 -> (0, 4)
+  | 0x4953 -> (0, 2)
+  | 0x4954 -> (1, 6)
+  | 0x4a4f -> (0, 4)
+  | 0x4b57 -> (0, 4)
+  | 0x4b5a -> (0, 3)
+  | 0x4c42 -> (0, 4)
+  | 0x4c43 -> (0, 4)
+  | 0x4c49 -> (0, 5)
+  | 0x4c54 -> (0, 5)
+  | 0x4c55 -> (0, 3)
+  | 0x4c56 -> (0, 4)
+  | 0x4c59 -> (0, 3)
+  | 0x4d43 -> (0, 5)
+  | 0x4d44 -> (0, 2)
+  | 0x4d45 -> (0, 3)
+  | 0x4d4b -> (0, 3)
+  | 0x4d4e -> (0, 4)
+  | 0x4d52 -> (0, 5)
+  | 0x4d54 -> (0, 4)
+  | 0x4d55 -> (0, 6)
+  | 0x4e49 -> (0, 4)
+  | 0x4e4c -> (0, 4)
+  | 0x4e4f -> (0, 4)
+  | 0x4f4d -> (0, 3)
+  | 0x5053 -> (0, 4)
+  | 0x5054 -> (0, 4)
+  | 0x5141 -> (0, 4)
+  | 0x524f -> (0, 4)
+  | 0x5253 -> (0, 3)
+  | 0x5255 -> (0, 9)
+  | 0x5341 -> (0, 2)
+  | 0x5343 -> (0, 6)
+  | 0x5344 -> (0, 2)
+  | 0x5345 -> (0, 3)
+  | 0x5349 -> (0, 5)
+  | 0x534b -> (0, 4)
+  | 0x534d -> (1, 6)
+  | 0x534f -> (0, 4)
+  | 0x5354 -> (0, 4)
+  | 0x5356 -> (0, 4)
+  | 0x544c -> (0, 3)
+  | 0x544e -> (0, 2)
+  | 0x5452 -> (0, 5)
+  | 0x5541 -> (0, 6)
+  | 0x5641 -> (0, 3)
+  | 0x5647 -> (0, 4)
+  | 0x584b -> (0, 2)
+  | 0x5945 -> (0, 4)
+  | _      -> (0, 0)
+
+let branch_of : u32 -> (u32, u32) :=
+  | 0x4144 -> (4, 8)
+  | 0x414c -> (3, 7)
+  | 0x4241 -> (3, 6)
+  | 0x4247 -> (4, 8)
+  | 0x4249 -> (5, 10)
+  | 0x4252 -> (8, 13)
+  | 0x4359 -> (3, 8)
+  | 0x444a -> (5, 10)
+  | 0x4547 -> (4, 8)
+  | 0x4553 -> (4, 8)
+  | 0x4742 -> (4, 10)
+  | 0x4752 -> (3, 7)
+  | 0x4855 -> (3, 7)
+  | 0x4945 -> (4, 10)
+  | 0x494c -> (3, 6)
+  | 0x4951 -> (4, 7)
+  | 0x4953 -> (2, 4)
+  | 0x4954 -> (6, 11)
+  | 0x4a4f -> (4, 8)
+  | 0x4c59 -> (3, 6)
+  | 0x4d43 -> (5, 10)
+  | 0x4d52 -> (5, 10)
+  | 0x4d54 -> (4, 9)
+  | 0x4d55 -> (6, 8)
+  | 0x504c -> (0, 8)
+  | 0x5054 -> (4, 8)
+  | 0x5255 -> (9, 14)
+  | 0x5343 -> (6, 8)
+  | 0x534d -> (6, 11)
+  | 0x534f -> (4, 7)
+  | 0x5354 -> (4, 8)
+  | 0x544e -> (2, 5)
+  | 0x584b -> (2, 4)
+  | 0x5945 -> (4, 8)
+  | _      -> (0, 0)
+
+let pattern_of : u32 -> str :=
+  | 0x4144 -> "nnnnnnnncccccccccccc"
+  | 0x4145 -> "nnnnnnnnnnnnnnnnnnn"
+  | 0x414c -> "nnnnnnnncccccccccccccccc"
+  | 0x4154 -> "nnnnnnnnnnnnnnnn"
+  | 0x415a -> "aaaacccccccccccccccccccc"
+  | 0x4241 -> "nnnnnnnnnnnnnnnn"
+  | 0x4245 -> "nnnnnnnnnnnn"
+  | 0x4247 -> "aaaannnnnncccccccc"
+  | 0x4248 -> "aaaacccccccccccccc"
+  | 0x4249 -> "nnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x4252 -> "nnnnnnnnnnnnnnnnnnnnnnnac"
+  | 0x4259 -> "ccccnnnncccccccccccccccc"
+  | 0x4348 -> "nnnnncccccccccccc"
+  | 0x4352 -> "nnnnnnnnnnnnnnnnnn"
+  | 0x4359 -> "nnnnnnnncccccccccccccccc"
+  | 0x435a -> "nnnnnnnnnnnnnnnnnnnn"
+  | 0x4445 -> "nnnnnnnnnnnnnnnnnn"
+  | 0x444a -> "nnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x444b -> "nnnnnnnnnnnnnn"
+  | 0x444f -> "ccccnnnnnnnnnnnnnnnnnnnn"
+  | 0x4545 -> "nnnnnnnnnnnnnnnn"
+  | 0x4547 -> "nnnnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x4553 -> "nnnnnnnnnnnnnnnnnnnn"
+  | 0x4649 -> "nnnnnnnnnnnnnn"
+  | 0x464b -> "aannnnnnnnnnnn"
+  | 0x464f -> "nnnnnnnnnnnnnn"
+  | 0x4652 -> "nnnnnnnnnncccccccccccnn"
+  | 0x4742 -> "aaaannnnnnnnnnnnnn"
+  | 0x4745 -> "aannnnnnnnnnnnnnnn"
+  | 0x4749 -> "aaaaccccccccccccccc"
+  | 0x474c -> "nnnnnnnnnnnnnn"
+  | 0x4752 -> "nnnnnnncccccccccccccccc"
+  | 0x4754 -> "cccccccccccccccccccccccc"
+  | 0x4852 -> "nnnnnnnnnnnnnnnnn"
+  | 0x4855 -> "nnnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x4945 -> "aaaannnnnnnnnnnnnn"
+  | 0x494c -> "nnnnnnnnnnnnnnnnnnn"
+  | 0x4951 -> "aaaannnnnnnnnnnnnnn"
+  | 0x4953 -> "nnnnnnnnnnnnnnnnnnnnnn"
+  | 0x4954 -> "annnnnnnnnncccccccccccc"
+  | 0x4a4f -> "aaaannnncccccccccccccccccc"
+  | 0x4b57 -> "aaaacccccccccccccccccccccc"
+  | 0x4b5a -> "nnnccccccccccccc"
+  | 0x4c42 -> "nnnncccccccccccccccccccc"
+  | 0x4c43 -> "aaaacccccccccccccccccccccccc"
+  | 0x4c49 -> "nnnnncccccccccccc"
+  | 0x4c54 -> "nnnnnnnnnnnnnnnn"
+  | 0x4c55 -> "nnnccccccccccccc"
+  | 0x4c56 -> "aaaaccccccccccccc"
+  | 0x4c59 -> "nnnnnnnnnnnnnnnnnnnnn"
+  | 0x4d43 -> "nnnnnnnnnncccccccccccnn"
+  | 0x4d44 -> "cccccccccccccccccccc"
+  | 0x4d45 -> "nnnnnnnnnnnnnnnnnn"
+  | 0x4d4b -> "nnnccccccccccnn"
+  | 0x4d4e -> "nnnnnnnnnnnnnnnn"
+  | 0x4d52 -> "nnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x4d54 -> "aaaannnnncccccccccccccccccc"
+  | 0x4d55 -> "aaaannnnnnnnnnnnnnnnnnnaaa"
+  | 0x4e49 -> "aaaannnnnnnnnnnnnnnnnnnn"
+  | 0x4e4c -> "aaaannnnnnnnnn"
+  | 0x4e4f -> "nnnnnnnnnnn"
+  | 0x4f4d -> "nnncccccccccccccccc"
+  | 0x504c -> "nnnnnnnnnnnnnnnnnnnnnnnn"
+  | 0x5053 -> "aaaaccccccccccccccccccccc"
+  | 0x5054 -> "nnnnnnnnnnnnnnnnnnnnn"
+  | 0x5141 -> "aaaaccccccccccccccccccccc"
+  | 0x524f -> "aaaacccccccccccccccc"
+  | 0x5253 -> "nnnnnnnnnnnnnnnnnn"
+  | 0x5255 -> "nnnnnnnnnnnnnnccccccccccccccc"
+  | 0x5341 -> "nncccccccccccccccccc"
+  | 0x5343 -> "aaaannnnnnnnnnnnnnnnnnnnaaa"
+  | 0x5344 -> "nnnnnnnnnnnnnn"
+  | 0x5345 -> "nnnnnnnnnnnnnnnnnnnn"
+  | 0x5349 -> "nnnnnnnnnnnnnnn"
+  | 0x534b -> "nnnnnnnnnnnnnnnnnnnn"
+  | 0x534d -> "annnnnnnnnncccccccccccc"
+  | 0x534f -> "nnnnnnnnnnnnnnnnnnn"
+  | 0x5354 -> "nnnnnnnnnnnnnnnnnnnnn"
+  | 0x5356 -> "aaaannnnnnnnnnnnnnnnnnnn"
+  | 0x544c -> "nnnnnnnnnnnnnnnnnnn"
+  | 0x544e -> "nnnnnnnnnnnnnnnnnnnn"
+  | 0x5452 -> "nnnnnncccccccccccccccc"
+  | 0x5541 -> "nnnnnnccccccccccccccccccc"
+  | 0x5641 -> "nnnnnnnnnnnnnnnnnn"
+  | 0x5647 -> "aaaannnnnnnnnnnnnnnn"
+  | 0x584b -> "nnnnnnnnnnnnnnnn"
+  | 0x5945 -> "aaaannnncccccccccccccccccc"
+  | _      -> ""
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

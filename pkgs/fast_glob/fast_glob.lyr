@@ -1,0 +1,393 @@
+// Paths that fit a pattern with *, **, ?, [...] and {...}. A port of the crate fast-glob
+// 1.1.2, which goes back to glob-match by Devon Govett.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+
+// * stands for anything but a /, and ** as a whole part for any number of directories. A !
+// in front turns the answer around. A pattern that is broken fits nothing.
+let {pub} glob_match : str -> str -> bool / state, diverge :=
+  | pattern path -> glob_match_bytes (str.bytes pattern) (str.bytes path)
+
+let {pub} glob_match_bytes : bytes -> bytes -> bool / state, diverge :=
+  | g p -> (
+    let start   := marks 0 g;
+    let open    := mut (stack.array u32 20);
+    let nowhere := place (glob := 0, path := 0, depth := 0);
+    let fits    := walk start 0 0 nowhere nowhere start 0 open g p;
+    match (fits, start & 1) with
+      | (yes, 0) -> true
+      | (no, 1)  -> valid g
+      | _        -> false
+  )
+
+let marks : u32 -> bytes -> u32 / diverge :=
+  | at g -> match is 33 at g with
+    | true  -> marks (at + 1) g
+    | false -> at
+
+let answer := (
+  | no
+  | yes
+  | broken
+)
+
+// Where to go on when the rest does not fit, unless path is 0.
+let place := (
+  glob  : u32,
+  path  : u32,
+  depth : u32
+)
+
+let is : u8 -> u32 -> bytes -> bool :=
+  | want at data when at < slice.len data -> decide_bool (data[at] = want)
+  | _ _ _ -> false
+
+let separates : u8 -> bool :=
+  | 44  -> true
+  | 125 -> true
+  | _   -> false
+
+// i goes through the pattern and j through the path. star and stars are the places for the
+// last * and the last **. open has the braces around i with the branch taken in each.
+let walk :
+  u32 -> u32 -> u32 -> place -> place -> u32 -> u32 -> mut {r} (array u32 20) ->
+    bytes -> bytes -> answer / state r, diverge :=
+  | i j depth star stars start count open g p when i < slice.len g -> (
+    match g[i] with
+      | 42 -> starred i j depth stars start count open g p
+      | 63 when j < slice.len p -> (
+        match p[j] with
+          | 47 -> again star stars start count open g p
+          | _  -> walk (i + 1) (j + 1) depth star stars start count open g p
+      )
+      | 91 when j < slice.len p -> (
+        let c       := p[j];
+        let negated := is 94 (i + 1) g ∨ is 33 (i + 1) g;
+        let from    := match negated with
+          | true  -> i + 2
+          | false -> i + 1;
+        let (found, next) := class from true false c g;
+        match (found, c, negated) with
+          | (broken, _, _)  -> broken
+          | (_, 47, _)      -> again star stars start count open g p
+          | (yes, _, false) -> walk next (j + 1) depth star stars start count open g p
+          | (no, _, true)   -> walk next (j + 1) depth star stars start count open g p
+          | _               -> again star stars start count open g p
+      )
+      | 123 -> (
+        match branch_of 0 count i open with
+          | 0      -> brace i i 0 0 false j depth star stars count open g p
+          | branch -> walk branch j (depth + 1) star stars start count open g p
+      )
+      | c when 0 < depth ∧ separates c -> (
+        let (i, depth) := skip_branch i depth (depth - 1) g;
+        walk i j depth star stars start count open g p
+      )
+      | c when j < slice.len p -> (
+        let (i, c) := match c with
+          | 92 -> (i + 1, unescaped (i + 1) g)
+          | _  -> (i, u32 c);
+        match (c ^ u32 p[j], c) with
+          | (_, 256) -> broken
+          | (0, 47)  -> walk (i + 1) (j + 1) depth stars stars start count open g p
+          | (0, _)   -> (
+            let more := alike (i + 1) (j + 1) g p - j;
+            walk (i + more) (j + more) depth star stars start count open g p
+          )
+          | _        -> again star stars start count open g p
+      )
+      | _                      -> again star stars start count open g p
+  )
+  | _ j _ star stars start count open g p when j < slice.len p     ->
+    again star stars start count open g p
+  | _ _ _ _ _ _ _ _ _ _ -> yes
+
+// How far the path has the same letters as the pattern. A / ends them too, since the walk
+// has to forget the last * there.
+let alike : u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | i j g p when i < slice.len g ∧ j < slice.len p -> (
+    match u32 kinds[g[i]] | u32 (g[i] ^ p[j]) with
+      | 0 -> alike (i + 1) (j + 1) g p
+      | _ -> j
+  )
+  | _ j _ _ -> j
+
+// 1 has a meaning in patterns, 2 is a / and 0 any other byte.
+let kinds : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+let again :
+  place -> place -> u32 -> u32 -> mut {r} (array u32 20) -> bytes -> bytes ->
+    answer / state r, diverge :=
+  | star stars start count open g p when 0 < star.path ∧ star.path ≤ slice.len p ->
+    walk star.glob star.path star.depth star stars start count open g p
+  | _ _ _ _ _ _ _ -> no
+
+let starred :
+  u32 -> u32 -> u32 -> place -> u32 -> u32 -> mut {r} (array u32 20) -> bytes ->
+    bytes -> answer / state r, diverge :=
+  | i j depth stars start count open g p -> (
+    match (is 42 (i + 1) g, is 47 j p) with
+      | (true, _)     -> two_stars i j depth stars start count open g p
+      | (false, true) -> walk (i + 1) j depth stars stars start count open g p
+      | _ -> (
+        let j    := ahead (i + 1) j g p;
+        let star := match is 47 j p with
+          | true -> place (glob := stars.glob, path := stars.path, depth := stars.depth)
+          | false -> place (glob := i, path := j + 1, depth := depth);
+        walk (i + 1) j depth star stars start count open g p
+      )
+  )
+
+// A letter behind the * can only be at its next place, unless a / comes first.
+let ahead : u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | i j g p when i < slice.len g -> (
+    match kinds[g[i]] with
+      | 0 -> seek g[i] j p
+      | _ -> j
+  )
+  | _ j _ _ -> j
+
+let seek : u8 -> u32 -> bytes -> u32 / diverge :=
+  | c j p when j < slice.len p -> (
+    match (p[j] ^ c, p[j]) with
+      | (0, _)  -> j
+      | (_, 47) -> j
+      | _       -> seek c (j + 1) p
+  )
+  | _ j _ -> j
+
+let two_stars :
+  u32 -> u32 -> u32 -> place -> u32 -> u32 -> mut {r} (array u32 20) -> bytes ->
+    bytes -> answer / state r, diverge :=
+  | i j depth stars start count open g p -> (
+    let next := last_stars (i + 2) g;
+    let i    := next - 2;
+    let (after, under) := skip_ends next depth g;
+    let more   := after < slice.len g;
+    let begins := next < start + 3 ∨ is 47 (next - 3) g;
+    let ends   := slice.len g ≤ after ∨ is 47 after g;
+    let behind := match more with
+      | true  -> after + 1
+      | false -> after;
+    match (begins ∧ ends, slice.len p ≤ j) with
+      | (true, true)  -> (
+        let star := place (glob := i, path := j + 2, depth := depth);
+        walk behind j under star stars start count open g p
+      )
+      | (true, false) -> (
+        let end := slash_at j p;
+        let to  := match more ∨ end < slice.len p with
+          | true  -> end + 1
+          | false -> end;
+        let star := place (glob := i, path := to, depth := depth);
+        walk behind j under star star start count open g p
+      )
+      | _ -> (
+        let star := match is 47 j p with
+          | true -> place (glob := stars.glob, path := stars.path, depth := stars.depth)
+          | false -> place (glob := i, path := j + 1, depth := depth);
+        walk next j depth star stars start count open g p
+      )
+  )
+
+// Several **/ in a row are as good as one.
+let last_stars : u32 -> bytes -> u32 / diverge :=
+  | at g -> (
+    let stars := is 47 at g ∧ is 42 (at + 1) g ∧ is 42 (at + 2) g;
+    match (stars, is 47 (at + 3) g, slice.len g ≤ at + 3) with
+      | (true, true, _)    -> last_stars (at + 3) g
+      | (true, _,    true) -> at + 3
+      | _                  -> at
+  )
+
+let slash_at : u32 -> bytes -> u32 / diverge :=
+  | at p when at < slice.len p -> (
+    match p[at] with
+      | 47 -> at
+      | _  -> slash_at (at + 1) p
+  )
+  | at _ -> at
+
+// Whether a character is in a class, and where the pattern goes on.
+let class : u32 -> bool -> bool -> u8 -> bytes -> (answer, u32) / diverge :=
+  | i first seen c g when i < slice.len g -> (
+    match (g[i], first, seen) with
+      | (93, false, true)  -> (yes, i + 1)
+      | (93, false, false) -> (no,  i + 1)
+      | _ -> (
+        let (i, low) := one_of i g;
+        let to     := i + 2;
+        let ranged := match is 93 to g with
+          | true  -> false
+          | false -> is 45 (i + 1) g ∧ to < slice.len g;
+        let (i, high) := match ranged with
+          | true  -> one_of to g
+          | false -> (i, low);
+        let c1 := u32 c;
+        match low < 256 ∧ high < 256 with
+          | true  -> class (i + 1) false (seen ∨ (low ≤ c1 ∧ c1 ≤ high)) c g
+          | false -> (broken, i)
+      )
+  )
+  | i _ _ _ _ -> (broken, i)
+
+let one_of : u32 -> bytes -> (u32, u32) :=
+  | i g when i < slice.len g -> (
+    match g[i] with
+      | 92 -> (i + 1, unescaped (i + 1) g)
+      | c  -> (i, u32 c)
+  )
+  | i _ -> (i, 256)
+
+// 256 if nothing follows.
+let unescaped : u32 -> bytes -> u32 :=
+  | at g when at < slice.len g -> (
+    match g[at] with
+      | 98  -> 8
+      | 110 -> 10
+      | 114 -> 13
+      | 116 -> 9
+      | c   -> u32 c
+  )
+  | _ _ -> 256
+
+// Behind the brace that closes the one around this place.
+let skip_branch : u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | i depth end g when i < slice.len g -> (
+    match g[i] with
+      | 123 -> skip_branch (i + 1) (depth + 1) end g
+      | 125 -> (
+        match depth - 1 ^ end with
+          | 0 -> (i + 1, end)
+          | _ -> skip_branch (i + 1) (depth - 1) end g
+      )
+      | 91  -> skip_branch (behind_class i g) depth end g
+      | 92  -> skip_branch (i + 2) depth end g
+      | _   -> skip_branch (i + 1) depth end g
+  )
+  | i depth _ _ -> (i, depth)
+
+let skip_ends : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | i depth g when 0 < depth ∧ (is 44 i g ∨ is 125 i g) -> (
+    let (i, depth) := skip_branch i depth (depth - 1) g;
+    skip_ends i depth g
+  )
+  | i depth _ -> (i, depth)
+
+// The end of the pattern if nothing closes the class.
+let behind_class : u32 -> bytes -> u32 / diverge :=
+  | i g -> match skip_class i g with
+    | 0    -> slice.len g
+    | next -> next
+
+// 0 if nothing closes the class.
+let skip_class : u32 -> bytes -> u32 / diverge :=
+  | i g -> match is 94 (i + 1) g ∨ is 33 (i + 1) g with
+    | true  -> class_end (i + 2) true g
+    | false -> class_end (i + 1) true g
+
+let class_end : u32 -> bool -> bytes -> u32 / diverge :=
+  | i first g when i < slice.len g -> (
+    match (g[i], first) with
+      | (93, false) -> i + 1
+      | (92, _)     -> class_end (i + 2) false g
+      | _           -> class_end (i + 1) false g
+  )
+  | _ _ _ -> 0
+
+let branch_of : u32 -> u32 -> u32 -> ref (array u32 20) -> u32 / diverge :=
+  | at count i open when at < count ∧ at < 10 -> (
+    match open[2 * at] ^ i with
+      | 0 -> open[2 * at + 1]
+      | _ -> branch_of (at + 1) count i open
+  )
+  | _ _ _ _ -> 0
+
+// Try the branches of a brace one after another. Each of them goes on behind the brace.
+let brace :
+  u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> place -> place -> u32 ->
+    mut {r} (array u32 20) -> bytes -> bytes -> answer / state r, diverge :=
+  | from i inside branch seen j depth star stars count open g p
+    when i < slice.len g -> (
+      match (g[i], inside) with
+        | (123, 0) ->
+          brace from (i + 1) 1 (i + 1) seen j depth star stars count open g p
+        | (123, _) ->
+          brace from (i + 1) (inside + 1) branch seen j depth star stars count open g p
+        | (125, 1) -> (
+          match (taken from branch j depth star stars count open g p, seen) with
+            | (broken, _) -> broken
+            | (no, false) -> no
+            | _           -> yes
+        )
+        | (125, _) ->
+          brace from (i + 1) (inside - 1) branch seen j depth star stars count open g p
+        | (44, 1)  -> (
+          match taken from branch j depth star stars count open g p with
+            | broken -> broken
+            | yes -> brace from (i + 1) 1 (i + 1) true j depth star stars count open g p
+            | no  -> brace from (i + 1) 1 (i + 1) seen j depth star stars count open g p
+        )
+        | (91, _)  -> (
+          let next := behind_class i g;
+          brace from next inside branch seen j depth star stars count open g p
+        )
+        | (92, _)  ->
+          brace from (i + 2) inside branch seen j depth star stars count open g p
+        | _ -> brace from (i + 1) inside branch seen j depth star stars count open g p
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ _ _ -> broken
+
+let taken :
+  u32 -> u32 -> u32 -> u32 -> place -> place -> u32 -> mut {r} (array u32 20) ->
+    bytes -> bytes -> answer / state r, diverge :=
+  | from branch j depth star stars count open g p when count < 10 -> (
+    open[2 * count] := from;
+    open[2 * count + 1] := branch;
+    walk branch j (depth + 1) star stars branch (count + 1) open g p
+  )
+  | _ _ _ _ _ _ _ _ _ _ -> broken
+
+// Whether all brackets close, with at most ten braces.
+let {pub} valid : bytes -> bool / diverge :=
+  | g -> checked (marks 0 g) 0 0 g
+
+let checked : u32 -> u32 -> u32 -> bytes -> bool / diverge :=
+  | i depth groups g when i < slice.len g -> (
+    match g[i] with
+      | 92  -> i + 1 < slice.len g ∧ checked (i + 2) depth groups g
+      | 91  -> (
+        match skip_class i g with
+          | 0    -> false
+          | next -> checked next depth groups g
+      )
+      | 123 -> groups < 10 ∧ checked (i + 1) (depth + 1) (groups + 1) g
+      | 125 -> (
+        match depth with
+          | 0 -> checked (i + 1) 0 groups g
+          | _ -> checked (i + 1) (depth - 1) groups g
+      )
+      | _   -> checked (i + 1) depth groups g
+  )
+  | _ depth _ _ -> depth < 1

@@ -1,0 +1,149 @@
+// The operations and cases of qoi.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  qoi, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  // Two bytes for the width and two for the height, then the pixels.
+  | "encode" runs data -> (
+    let sizes := harness.key_at 0 (vec.view data);
+    let rest  := harness.behind 4 (vec.view data);
+    let width := u32 (sizes & 0xffff);
+    let high  := u32 (sizes >> 16 & 0xffff);
+    harness.maybe_bytes runs (| (_ : u32) -> qoi.encode width high rest)
+  )
+  | "decode" runs data ->
+    harness.maybe_bytes runs (| (_ : u32) -> decoded (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation qoi.${name}"
+
+let decoded : bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | data -> match qoi.decode data with
+    | some picture -> some picture.data
+    | none         -> none
+
+let two : u32 -> u32 -> string / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let all := [u8 (a & 255), u8 (a >> 8 & 255), u8 (b & 255), u8 (b >> 8 & 255)];
+    harness.digits_of all[0..4]
+  )
+
+// Pixels that are often the same as before, or near to it.
+let picture : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | channels count d -> (
+    let out := mut (vec.empty ());
+    painted count channels 100 150 200 255 d out;
+    harness.digits_of (vec.view out)
+  )
+
+let painted :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut dice -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _ _ _ _ _ _ -> ()
+  | left channels red green blue alpha d out -> (
+    let (red, green, blue, alpha) := match dice.below 12 d with
+      | 0 -> (dice.below 256 d, dice.below 256 d, dice.below 256 d, alpha)
+      | 1 -> (
+        red + dice.below 4 d,
+        green + dice.below 4 d,
+        blue + dice.below 4 d,
+        alpha
+      )
+      | 2 -> (
+        red + dice.below 4 d,
+        green + dice.below 4 d,
+        blue + dice.below 4 d,
+        alpha
+      )
+      | 3 -> (
+        red + dice.below 40 d,
+        green + dice.below 40 d,
+        blue + dice.below 40 d,
+        alpha
+      )
+      | 4 -> (red + 20 + dice.below 8 d, green + 20 + dice.below 8 d, blue + 20, alpha)
+      | 5 -> (100, 150, 200, 255)
+      | 6 -> (dice.below 2 d, 0, 0, 0)
+      | 7 -> (red, green, blue, dice.below 256 d)
+      | _ -> (red, green, blue, alpha);
+    let all := [u8 (red & 255), u8 (green & 255), u8 (blue & 255), u8 (alpha & 255)];
+    match channels with
+      | 3 -> put all[0..3] out
+      | _ -> put all[0..4] out;
+    painted (left - 1) channels red green blue alpha d out
+  )
+
+let put : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let packed : u32 -> u32 -> str -> string / alloc, fail oom, state, diverge :=
+  | width height digits -> (
+    let data := harness.octets digits;
+    match qoi.encode width height (vec.view data) with
+      | some out -> harness.digits_of (vec.view out)
+      | none     -> ""
+  )
+
+let hurt : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | whole d -> (
+    let half := str.len whole >> 1;
+    let at   := 28 + dice.below (half - 14) d * 2;
+    let one  := dice.octets 1 256 d;
+    match (str.slice 0 at whole, str.slice (at + 2) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${one}${after}"
+      | _                     -> "${whole}"
+  )
+
+let cut : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | whole d -> match str.slice 0 (dice.below (str.len whole >> 1) d * 2) whole with
+    | ok part -> "${part}"
+    | err _   -> "${whole}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let channels := 3 + (i & 1);
+    let width    := 1 + dice.below 20 d;
+    let height   := 1 + dice.below 20 d;
+    let pixels   := picture channels (width * height) d;
+    let size     := two width height;
+    let made     := packed width height (string.view pixels);
+    harness.add "qoi.encode" i "${size}${pixels}" out;
+    harness.add "qoi.decode/hurt" i (hurt (string.view made) d) out;
+    harness.add "qoi.decode/cut"  i (cut  (string.view made) d) out;
+    harness.add "qoi.decode" i made out;
+    harness.add "qoi.encode/wrong" i "${size}${dice.octets (dice.below 9 d) 256 d}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let size := two 64 64;
+    let rgb  := picture 3 4096 d;
+    let rgba := picture 4 4096 d;
+    harness.add "qoi.encode/rgb"  4096 "${size}${rgb}"  out;
+    harness.add "qoi.encode/rgba" 4096 "${size}${rgba}" out;
+    harness.add "qoi.decode/rgb"  4096 (packed 64 64 (string.view rgb))  out;
+    harness.add "qoi.decode/rgba" 4096 (packed 64 64 (string.view rgba)) out
+  )

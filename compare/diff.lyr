@@ -1,0 +1,92 @@
+// The operations and cases of diff.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  diff, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "chars" runs input -> harness.texts runs (
+    | (_ : u32) -> (
+      let steps := diff.chars (left_of input) (right_of input);
+      drawn (vec.view steps)
+    )
+  )
+  | "lines" runs input -> harness.texts runs (
+    | (_ : u32) -> (
+      let steps := diff.lines (left_of input) (right_of input);
+      drawn (vec.view steps)
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation diff.${name}"
+
+// Two texts with a | between them.
+let left_of : str -> str :=
+  | input -> match text.cut "|" input with
+    | some (left, _) -> left
+    | none           -> input
+
+let right_of : str -> str :=
+  | input -> match text.cut "|" input with
+    | some (_, right) -> right
+    | none            -> ""
+
+let drawn : slice diff.step -> string / alloc, fail oom, state, diverge :=
+  | steps -> (
+    let out := mut (vec.empty ());
+    let sum := signs 0 7 steps out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text} ${sum}"
+      | err _   -> ""
+  )
+
+let signs :
+  u32 -> u64 -> slice diff.step -> mut {r} (vec u8) ->
+    u64 / alloc, fail oom, state r, diverge :=
+  | at sum steps out when at < slice.len steps -> (
+    let (sign, n) := match steps[at] with
+      | diff.left  i     -> (45, u64 i)
+      | diff.right j     -> (43, u64 j)
+      | diff.both (i, j) -> (61, u64 i * 1000 + u64 j);
+    match vec.push (u8 sign) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    signs (at + 1) (sum * 31 + n) steps out
+  )
+  | _ sum _ _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "diff.chars" i "${dice.text "abcé" 14 d}|${dice.text "abcé" 14 d}" out;
+    harness.add
+      "diff.lines" i "${dice.text "ab\n\r\n" 24 d}|${dice.text "ab\n\r\n" 24 d}" out;
+    harness.add
+      "diff.chars/long" i "${dice.text "abcd" 200 d}|${dice.text "abcd" 200 d}" out;
+    harness.add "diff.lines/one" i "${dice.text "ab\n" 3 d}|${dice.text "ab\n" 3 d}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let some_text   := dice.exactly "abcdefgh" 200 d;
+    let other_text  := dice.exactly "abcdefgh" 200 d;
+    let some_lines  := dice.exactly "abc\n"    400 d;
+    let other_lines := dice.exactly "abc\n"    400 d;
+    harness.add "diff.chars" 200 "${some_text}|${other_text}"   out;
+    harness.add "diff.lines" 400 "${some_lines}|${other_lines}" out
+  )

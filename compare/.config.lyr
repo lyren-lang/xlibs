@@ -113,5 +113,12 @@ let {pub} compare := package (
     binary (name := "rle_decode_fast", deps := [core, dice, harness, external (package := "rle_decode_fast", name := "rle_decode_fast")]),
     binary (name := "urlencoding", deps := [core, dice, harness, external (package := "urlencoding", name := "urlencoding")]),
     binary (name := "zorder", deps := [core, dice, harness, external (package := "zorder", name := "zorder")]),
+    binary (name := "diff", deps := [core, dice, harness, external (package := "diff", name := "diff")]),
+    binary (name := "qoi", deps := [core, dice, harness, external (package := "qoi", name := "qoi")]),
+    binary (name := "fast_glob", deps := [core, dice, harness, external (package := "fast_glob", name := "fast_glob")]),
+    binary (name := "isbn2", deps := [core, dice, harness, external (package := "isbn2", name := "isbn2")]),
+    binary (name := "iban_validate", deps := [core, dice, harness, external (package := "iban_validate", name := "iban_validate")]),
+    binary (name := "csv_core", deps := [core, dice, harness, external (package := "csv_core", name := "csv_core")]),
+    binary (name := "content_inspector", deps := [core, dice, harness, external (package := "content_inspector", name := "content_inspector")]),
   ],
 )

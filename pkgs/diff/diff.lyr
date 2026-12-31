@@ -1,0 +1,414 @@
+// What changed between two texts or rows of numbers, a port of the crate diff 0.1.13.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.u32, vec)
+
+// Places in the left and in the right row.
+let {pub} step := (
+  | left  u32
+  | both  (u32, u32)
+  | right u32
+)
+
+// The steps that lead from one row to the other and keep as much as they can.
+let {pub} numbers :
+  slice u32 -> slice u32 -> vec step / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let out   := mut (vec.empty ());
+    let least := u32.least (slice.len a) (slice.len b);
+    let front := same 0 least a b;
+    let end   := same_behind 0 (least - front) a b;
+    let n     := slice.len a - front - end;
+    let m     := slice.len b - front - end;
+    kept 0 0 front out;
+    match (n, m) with
+      | (0, 0) -> ()
+      | _      -> middle front n m a b out;
+    kept (front + n) (front + m) end out;
+    out
+  )
+
+// The characters of two texts.
+let {pub} chars : str -> str -> vec step / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let a := characters (str.bytes a);
+    let b := characters (str.bytes b);
+    numbers (vec.view a) (vec.view b)
+  )
+
+// The lines of two texts. If a text ends with a line break, an empty line follows at the
+// end.
+let {pub} lines : str -> str -> vec step / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let a     := str.bytes a;
+    let b     := str.bytes b;
+    let names := mut (vec.empty ());
+    let rows  := mut (vec.empty ());
+    let cols  := mut (vec.empty ());
+    each_line 0 0 0x811c9dc5 0 a names a b rows;
+    each_line 0 0 0x811c9dc5 1 b names a b cols;
+    let out := mut (numbers (vec.view rows) (vec.view cols));
+    match (ended a, ended b) with
+      | (true, true)  -> add (both (vec.len rows, vec.len cols)) out
+      | (true, false) -> add (left  (vec.len rows)) out
+      | (false, true) -> add (right (vec.len cols)) out
+      | _             -> ();
+    out
+  )
+
+let ended : bytes -> bool :=
+  | data when 1 ≤ slice.len data -> decide_bool (data[slice.len data - 1] = 10)
+  | _                            -> false
+
+let add : step -> mut {r} (vec step) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let same : u32 -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | i end a b when i < end ∧ i < slice.len a ∧ i < slice.len b -> (
+    match a[i] ^ b[i] with
+      | 0 -> same (i + 1) end a b
+      | _ -> i
+  )
+  | i _ _ _ -> i
+
+let same_behind : u32 -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | i end a b when i < end ∧ i < slice.len a ∧ i < slice.len b -> (
+    match a[slice.len a - 1 - i] ^ b[slice.len b - 1 - i] with
+      | 0 -> same_behind (i + 1) end a b
+      | _ -> i
+  )
+  | i _ _ _ -> i
+
+let kept :
+  u32 -> u32 -> u32 -> mut {r} (vec step) -> () / alloc, fail oom, state r, diverge :=
+  | _ _ 0 _   -> ()
+  | i j n out -> (
+    add (both (i, j)) out;
+    kept (i + 1) (j + 1) (n - 1) out
+  )
+
+// The length of the longest common part for all beginnings is a table in which each step
+// to the right adds 0 or 1. A row is kept as the bits of these steps, and 64 of them come
+// out of the row above at once, as Hyyrö has shown.
+let middle :
+  u32 -> u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec step) ->
+    () / alloc, fail oom, state, state r, diverge :=
+  | front n m a b out -> (
+    let words := (m >> 6) + 1;
+    match u64 n * u64 words < 0x20000000 with
+      | true  -> ()
+      | false -> fail (oom ());
+    let size  := buckets 16 m;
+    let heads := mut (vec.empty ());
+    let nexts := mut (vec.empty ());
+    zeros size heads;
+    let columns := part front m b;
+    chain 0 (size - 1) columns heads nexts;
+    let above := mut (vec.empty ());
+    let hits  := mut (vec.empty ());
+    let bits  := mut (vec.empty ());
+    let steps := mut (vec.empty ());
+    wide 0xffffffffffffffff words above;
+    wide 0 words hits;
+    many (n * words) bits;
+    fill_rows 0 n front (size - 1) a columns (vec.view heads) (
+      vec.view nexts
+    ) above hits bits;
+    back n m words front (vec.view bits) steps;
+    turned (vec.len steps) steps out
+  )
+
+let part : u32 -> u32 -> slice u32 -> slice u32 :=
+  | from size b when from ≤ slice.len b ∧ size ≤ slice.len b - from ->
+    b[from..from + size]
+  | _ _ b -> b
+
+let buckets : u32 -> u32 -> u32 / diverge :=
+  | size m when size < m ∧ size < 0x40000000 -> buckets (size * 2) m
+  | size _ -> size
+
+let bucket_of : u32 -> u32 :=
+  | n -> (
+    let n := n * 0x9e3779b1;
+    n ^ (n >> 15)
+  )
+
+let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _   -> ()
+  | n out -> (
+    match vec.push (u32 0) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    zeros (n - 1) out
+  )
+
+let wide : u64 -> u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
+  | _ 0 _     -> ()
+  | one n out -> (
+    match vec.push one out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    wide one (n - 1) out
+  )
+
+let many : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Link the columns whose numbers fall into the same bucket. 0 ends a chain.
+let chain :
+  u32 -> u32 -> slice u32 -> mut {r} (vec u32) -> mut {s} (vec u32) ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | j rest b heads nexts when j < slice.len b -> (
+    let at := bucket_of b[j] & rest;
+    match at < vec.len heads with
+      | true  -> (
+        let old := heads[at];
+        heads[at] := j + 1;
+        match vec.push old nexts with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+      )
+      | false -> ();
+    chain (j + 1) rest b heads nexts
+  )
+  | _ _ _ _ _ -> ()
+
+let fill_rows :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 ->
+    mut {r} (vec u64) -> mut {s} (vec u64) -> mut {t} (vec u64) ->
+    () / alloc, fail oom, state r, state s, state t, diverge :=
+  | i n front rest a b heads nexts above hits bits
+    when i < n ∧ front + i < slice.len a -> (
+      let one := a[front + i];
+      let at  := bucket_of one & rest;
+      match at < slice.len heads with
+        | true  -> mark heads[at] one b nexts hits
+        | false -> ();
+      fill_row 0 0 above hits bits;
+      fill_rows (i + 1) n front rest a b heads nexts above hits bits
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let mark :
+  u32 -> u32 -> slice u32 -> slice u32 -> mut {r} (vec u64) -> () / state r, diverge :=
+  | next one b nexts hits
+    when 1 ≤ next
+      ∧ next ≤ slice.len b
+      ∧ next ≤ slice.len nexts
+      ∧ (next - 1) >> 6 < vec.len hits -> (
+        let j := next - 1;
+        match b[j] ^ one with
+          | 0 -> (
+            hits[j >> 6] := hits[j >> 6] | (u64 1 << u64 (j & 63));
+          )
+          | _ -> ();
+        mark nexts[j] one b nexts hits
+      )
+  | _ _ _ _ _ -> ()
+
+let fill_row :
+  u32 -> u64 -> mut {r} (vec u64) -> mut {s} (vec u64) -> mut {t} (vec u64) ->
+    () / alloc, fail oom, state r, state s, state t, diverge :=
+  | at carry above hits bits when at < vec.len above ∧ at < vec.len hits -> (
+    let old  := above[at];
+    let hit  := hits[at];
+    let both := old & hit;
+    let sum  := old + both + carry;
+    let new_ := sum | (old & (hit ^ 0xffffffffffffffff));
+    above[at] := new_;
+    hits[at] := 0;
+    match vec.push (new_ ^ 0xffffffffffffffff) bits with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let gone := old & (sum ^ 0xffffffffffffffff);
+    fill_row (at + 1) ((both | gone) >> 63) above hits bits
+  )
+  | _ _ _ _ _ -> ()
+
+let back :
+  u32 -> u32 -> u32 -> u32 -> slice u64 -> mut {r} (vec step) ->
+    () / alloc, fail oom, state r, diverge :=
+  | 0 0 _ _ _ _ -> ()
+  | i j words front bits out -> (
+    match way_of i j words bits with
+      | 1 -> (
+        let to := front + j - 1;
+        add (right to) out;
+        back i (j - 1) words front bits out
+      )
+      | 2 -> (
+        let from := front + i - 1;
+        add (left from) out;
+        back (i - 1) j words front bits out
+      )
+      | _ -> (
+        let from := front + i - 1;
+        let to   := front + j - 1;
+        add (both (from, to)) out;
+        back (i - 1) (j - 1) words front bits out
+      )
+  )
+
+// 1 goes back in the right row, 2 in the left one and 0 in both. A step that is there in
+// the row above too does not need the element of the left row.
+let way_of : u32 -> u32 -> u32 -> slice u64 -> u64 :=
+  | 0 _ _ _ -> 1
+  | _ 0 _ _ -> 2
+  | i j words bits -> (
+    match step_at (i - 1) (j - 1) words bits with
+      | 0 -> 1
+      | _ -> match i with
+        | 1 -> 0
+        | _ -> step_at (i - 2) (j - 1) words bits * 2
+  )
+
+let step_at : u32 -> u32 -> u32 -> slice u64 -> u64 :=
+  | i j words bits -> (
+    let at := i * words + (j >> 6);
+    match at < slice.len bits with
+      | true  -> bits[at] >> u64 (j & 63) & 1
+      | false -> 0
+  )
+
+let turned :
+  u32 -> ref (vec step) -> mut {r} (vec step) ->
+    () / alloc, fail oom, state r, diverge :=
+  | n steps out when 1 ≤ n ∧ n ≤ vec.len steps -> (
+    let one := match steps[n - 1] with
+      | left i      -> left i
+      | right j     -> right j
+      | both (i, j) -> both (i, j);
+    add one out;
+    turned (n - 1) steps out
+  )
+  | _ _ _ -> ()
+
+let characters : bytes -> vec u32 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    wide_room (slice.len data) out;
+    read 0 data out;
+    out
+  )
+
+// A character by its bytes, which is enough to tell two of them apart.
+let read :
+  u32 -> bytes -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | at data out when at < slice.len data -> (
+    let first := u32 data[at];
+    let size  := match (first < 192, first < 224, first < 240) with
+      | (true, _, _) -> 1
+      | (_, true, _) -> 2
+      | (_, _, true) -> 3
+      | _            -> 4;
+    match vec.push (gathered (size - 1) (at + 1) first data) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    read (at + size) data out
+  )
+  | _ _ _ -> ()
+
+let gathered : u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | n at sum data when 0 < n ∧ at < slice.len data ->
+    gathered (n - 1) (at + 1) ((sum << 8) | u32 data[at]) data
+  | _ _ sum _ -> sum
+
+// The first line of its kind, on side 0 in the left text or on side 1 in the right one.
+let line := (
+  hash : u32,
+  from : u32,
+  end  : u32,
+  side : u32
+)
+
+// Give each line the number of its kind.
+let each_line :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (vec line) -> bytes -> bytes ->
+    mut {s} (vec u32) -> () / alloc, fail oom, state r, state s, diverge :=
+  | from at hash side data names a b out when at < slice.len data -> (
+    match (data[at], broken at data) with
+      | (10, _)    -> (
+        one_line from at hash side data names a b out;
+        each_line (at + 1) (at + 1) 0x811c9dc5 side data names a b out
+      )
+      | (13, true) -> (
+        one_line from at hash side data names a b out;
+        each_line (at + 2) (at + 2) 0x811c9dc5 side data names a b out
+      )
+      | (c, _)     ->
+        each_line from (at + 1) ((hash ^ u32 c) * 0x01000193) side data names a b out
+  )
+  | from at hash side data names a b out when from < at ->
+    one_line from at hash side data names a b out
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let broken : u32 -> bytes -> bool :=
+  | at data when at + 1 < slice.len data -> decide_bool (data[at + 1] = 10)
+  | _ _ -> false
+
+let one_line :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (vec line) -> bytes -> bytes ->
+    mut {s} (vec u32) -> () / alloc, fail oom, state r, state s, diverge :=
+  | from end hash side data names a b out -> (
+    let place := found 0 from end hash data names a b;
+    match place < vec.len names with
+      | true  -> ()
+      | false -> (
+        match vec.push (
+          line (hash := hash, from := from, end := end, side := side)
+        ) names with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+      );
+    match vec.push place out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+let found :
+  u32 -> u32 -> u32 -> u32 -> bytes -> ref (vec line) -> bytes -> bytes ->
+    u32 / diverge :=
+  | i from end hash data names a b when i < vec.len names -> (
+    let one  := names[i];
+    let size := end - from;
+    let rest := one.end - one.from;
+    match (one.hash ^ hash) | (rest ^ size) with
+      | 0 -> (
+        let alike := match one.side with
+          | 0 -> equal one.from from size a data
+          | _ -> equal one.from from size b data;
+        match alike with
+          | true  -> i
+          | false -> found (i + 1) from end hash data names a b
+      )
+      | _ -> found (i + 1) from end hash data names a b
+  )
+  | i _ _ _ _ _ _ _ -> i
+
+let equal : u32 -> u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | i j n a b when 0 < n ∧ i < slice.len a ∧ j < slice.len b -> (
+    match a[i] ^ b[j] with
+      | 0 -> equal (i + 1) (j + 1) (n - 1) a b
+      | _ -> false
+  )
+  | _ _ n _ _ -> n < 1
+
+let wide_room : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

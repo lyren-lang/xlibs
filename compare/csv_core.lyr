@@ -1,0 +1,152 @@
+// The operations and cases of csv_core.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  csv_core, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  // Two bytes that choose the dialect, then the text.
+  | "read" runs data  -> (
+    let set  := u32 (harness.key_at 0 (vec.view data) & 0xffff);
+    let text := harness.behind 2 (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> some (all_of set text))
+  )
+  | "write" runs data -> (
+    let set  := u32 (harness.key_at 0 (vec.view data) & 0xffff);
+    let text := harness.behind 2 (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> some (written set text))
+  )
+  | "read_only" runs data ->
+    harness.numbers runs (| (_ : u32) -> sum_of (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation csv_core.${name}"
+
+let chosen : bool -> u32 -> csv_core.dialect :=
+  | writes set -> (
+    let delimiter := match set & 1 with
+      | 0 -> 44
+      | _ -> 59;
+    let terminator := match set & 6 with
+      | 0 -> csv_core.any 10
+      | 2 -> csv_core.any 124
+      | _ -> csv_core.crlf;
+    let quote := match set & 64 with
+      | 0 -> 34
+      | _ -> 39;
+    let escape := match (writes, set & 256) with
+      | (false, 0) -> none
+      | _          -> some (u8 92);
+    let comment := match set & 512 with
+      | 0 -> none
+      | _ -> some (u8 35);
+    csv_core.dialect (
+      delimiter    := delimiter,
+      terminator   := terminator,
+      quoting      := writes ∨ 0 < set & 56,
+      quote        := quote,
+      double_quote := 0 < set & 128,
+      escape       := escape,
+      comment      := comment,
+    )
+  )
+
+let all_of : u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | set input -> (
+    let d   := chosen false set;
+    let t   := csv_core.read d input;
+    let out := mut (vec.empty ());
+    append (vec.view t.data) out;
+    numbers_out 0 (vec.view t.ends)    out;
+    numbers_out 0 (vec.view t.records) out;
+    out
+  )
+
+let numbers_out :
+  u32 -> slice u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at ns out when at < slice.len ns -> (
+    let row := [u8 (ns[at] & 255), u8 (ns[at] >> 8 & 255)];
+    append row[0..2] out;
+    numbers_out (at + 1) ns out
+  )
+  | _ _ _ -> ()
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let written : u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | set input -> (
+    let t   := csv_core.read csv_core.reading input;
+    let d   := chosen true set;
+    let how := match set >> 10 & 3 with
+      | 0 -> csv_core.always
+      | 1 -> csv_core.never
+      | _ -> csv_core.necessary;
+    csv_core.write d how t
+  )
+
+let sum_of : bytes -> u64 / alloc, fail oom, state, diverge :=
+  | input -> (
+    let t := csv_core.read csv_core.reading input;
+    u64 (vec.len t.data)
+      + u64 (vec.len t.ends) * 1000
+      + u64 (vec.len t.records) * 1000000
+  )
+
+let rows : u32 -> str -> string / alloc, fail oom, state, diverge :=
+  | count row -> (
+    let out := mut (vec.empty ());
+    add_rows count row out;
+    harness.digits_of (vec.view out)
+  )
+
+let add_rows :
+  u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _ _ -> ()
+  | left row out -> (
+    append (str.bytes row) out;
+    add_rows (left - 1) row out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := dice.text "ab,,;\"\"'\\\r\n\n|# é" 24 d;
+    let set  := dice.octets 2 256 d;
+    let data := harness.digits_of (str.bytes (string.view text));
+    let bom  := match i & 31 with
+      | 0 -> "efbbbf"
+      | _ -> "";
+    harness.add "csv_core.read"  i "${set}${bom}${data}" out;
+    harness.add "csv_core.write" i "${set}${bom}${data}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    let numbers := rows 40 "1203,Boston,United States,4628910,42.3583333,-71.0602778\n";
+    let quotes := rows 40 "\"1203\",\"Boston, MA\",\"a \"\"big\"\" town\",42.3583333\n";
+    let writes := "0000${numbers}";
+    harness.add "csv_core.read_only/plain"  40 numbers out;
+    harness.add "csv_core.read_only/quoted" 40 quotes  out;
+    harness.add "csv_core.write" 40 writes out
+  )

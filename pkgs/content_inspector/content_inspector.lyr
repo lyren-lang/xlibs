@@ -1,0 +1,136 @@
+// Whether data is text, judged by its first bytes. A port of the crate content_inspector
+// 0.2.4.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+
+let {pub} kind := (
+  | binary
+  | utf8
+  | utf8_bom
+  | utf16le
+  | utf16be
+  | utf32le
+  | utf32be
+)
+
+// A byte order mark decides. Without one, a zero among the first 1024 bytes means binary,
+// and so do the beginnings of PDF and PNG.
+let {pub} inspect : bytes -> kind / diverge :=
+  | data -> (
+    let first := four data;
+    match (first & 0xffffff, first & 0xffff, first) with
+      | (0xbfbbef, _, _)   -> utf8_bom
+      | (_, _, 0xfffe0000) -> utf32be
+      | (_, _, 0xfeff)     -> (
+        // Zeros may also stand for bytes that are not there.
+        match 4 ≤ slice.len data with
+          | true  -> utf32le
+          | false -> utf16le
+      )
+      | (_, 0xfffe, _)     -> utf16be
+      | (_, 0xfeff, _)     -> utf16le
+      | (_, _, 0x46445025) -> binary
+      | (_, _, 0x474e5089) -> binary
+      | _                  -> scanned data
+  )
+
+let four : bytes -> u32 :=
+  | data when 4 ≤ slice.len data -> (
+    u32 data[0] | (u32 data[1] << 8) | (u32 data[2] << 16) | (u32 data[3] << 24)
+  )
+  | data when 3 ≤ slice.len data -> (
+    u32 data[0] | (u32 data[1] << 8) | (u32 data[2] << 16)
+  )
+  | data when 2 ≤ slice.len data -> (u32 data[0] | (u32 data[1] << 8))
+  | _                            -> 0
+
+let scanned : bytes -> kind / diverge :=
+  | data -> match wide 0 (front data) with
+    | true  -> binary
+    | false -> utf8
+
+let front : bytes -> bytes :=
+  | data when 1024 ≤ slice.len data -> data[0..1024]
+  | data -> data
+
+// simd.any takes several steps for every 16 bytes, so there is only one for all of them.
+let wide : u32 -> bytes -> bool / diverge :=
+  | at data when 128 ≤ slice.len data ∧ at ≤ slice.len data - 128 -> (
+    let none_ := simd.splat 16 (u8 0);
+    let r0    := simd.eq (simd.load data[at..at + 16]) none_;
+    let a1    := at + 16;
+    let r1    := simd.eq (simd.load data[a1..a1 + 16]) none_;
+    let a2    := at + 32;
+    let r2    := simd.eq (simd.load data[a2..a2 + 16]) none_;
+    let a3    := at + 48;
+    let r3    := simd.eq (simd.load data[a3..a3 + 16]) none_;
+    let a4    := at + 64;
+    let r4    := simd.eq (simd.load data[a4..a4 + 16]) none_;
+    let a5    := at + 80;
+    let r5    := simd.eq (simd.load data[a5..a5 + 16]) none_;
+    let a6    := at + 96;
+    let r6    := simd.eq (simd.load data[a6..a6 + 16]) none_;
+    let a7    := at + 112;
+    let r7    := simd.eq (simd.load data[a7..a7 + 16]) none_;
+    let low   := simd.or (simd.or r0 r1) (simd.or r2 r3);
+    let high  := simd.or (simd.or r4 r5) (simd.or r6 r7);
+    match simd.any (simd.or low high) with
+      | true  -> true
+      | false -> wide (at + 128) data
+  )
+  | at data when slice.len data ≤ at -> false
+  | at data when 32 ≤ slice.len data -> narrow at data
+  | at data -> single at data
+
+// The last 32 bytes may reach back over some that are known.
+let narrow : u32 -> bytes -> bool / diverge :=
+  | at data when 32 ≤ slice.len data ∧ at < slice.len data -> (
+    let last := slice.len data - 32;
+    let from := match at < last with
+      | true  -> at
+      | false -> last;
+    match from ≤ slice.len data - 32 with
+      | true  -> (
+        let none_ := simd.splat 16 (u8 0);
+        let r0    := simd.eq (simd.load data[from..from + 16]) none_;
+        let next  := from + 16;
+        let r1    := simd.eq (simd.load data[next..next + 16]) none_;
+        match simd.any (simd.or r0 r1) with
+          | true  -> true
+          | false -> narrow (at + 32) data
+      )
+      | false -> false
+  )
+  | _ _ -> false
+
+let single : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0 -> true
+      | _ -> single (at + 1) data
+  )
+  | _ _ -> false
+
+let {pub} is_text : kind -> bool :=
+  | binary -> false
+  | _      -> true
+
+let {pub} name_of : kind -> str :=
+  | binary   -> "binary"
+  | utf8     -> "UTF-8"
+  | utf8_bom -> "UTF-8-BOM"
+  | utf16le  -> "UTF-16LE"
+  | utf16be  -> "UTF-16BE"
+  | utf32le  -> "UTF-32LE"
+  | utf32be  -> "UTF-32BE"

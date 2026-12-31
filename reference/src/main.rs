@@ -1862,6 +1862,199 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 timed(runs, || format_size(black_box(size), options), shown)
             }
         }
+        "diff.chars" | "diff.lines" => {
+            let (left, right) = input.split_once('|').ok_or("expected two texts")?;
+            fn drawn<T>(steps: Vec<diff::Result<T>>) -> (String, u64) {
+                let (mut i, mut j, mut sum) = (0u64, 0u64, 7u64);
+                let mut signs = String::with_capacity(steps.len());
+                for step in steps {
+                    let (sign, n) = match step {
+                        diff::Result::Left(_) => { i += 1; ('-', i - 1) }
+                        diff::Result::Right(_) => { j += 1; ('+', j - 1) }
+                        diff::Result::Both(..) => { i += 1; j += 1; ('=', (i - 1) * 1000 + j - 1) }
+                    };
+                    signs.push(sign);
+                    sum = sum.wrapping_mul(31).wrapping_add(n);
+                }
+                (signs, sum)
+            }
+            let shown = |(signs, sum): (String, u64)| format!("{signs} {sum}");
+            if op == "diff.chars" {
+                timed(runs, || drawn(diff::chars(black_box(left), black_box(right))), shown)
+            } else {
+                timed(runs, || drawn(diff::lines(black_box(left), black_box(right))), shown)
+            }
+        }
+        "qoi.encode" => {
+            let data = unhex(input)?;
+            let [a, b, c, d, pixels @ ..] = &data[..] else { return Err("expected two sizes".into()) };
+            let (width, height) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
+            let encode = || qoi::encode_to_vec(black_box(pixels), width.into(), height.into()).ok();
+            timed(runs, encode, |out| out.map_or("malformed".into(), hex))
+        }
+        "qoi.decode" => {
+            let data = unhex(input)?;
+            timed(runs, || qoi::decode_to_vec(black_box(&data)).ok().map(|(_, out)| out), |out| {
+                out.map_or("malformed".into(), hex)
+            })
+        }
+        "fast_glob.glob_match" => {
+            let (glob, path) = input.split_once('|').ok_or("expected a pattern and a path")?;
+            timed(runs, || fast_glob::glob_match(black_box(glob), black_box(path)), |yes| u8::from(yes).to_string())
+        }
+        "fast_glob.valid" => {
+            timed(runs, || fast_glob::validate(black_box(input)).is_ok(), |yes| u8::from(yes).to_string())
+        }
+        op if op.starts_with("isbn2.") => {
+            use isbn2::{Isbn, Isbn10, Isbn13};
+            let parse = || black_box(input).parse::<Isbn>().ok();
+            let shown = |text: Option<String>| text.map_or("malformed".into(), |text| format!(":{text}"));
+            match op {
+                "isbn2.hyphenate" => timed(runs, || Some(parse()?.hyphenate().ok()?.to_string()), shown),
+                "isbn2.group" => timed(runs, || Some(parse()?.registration_group().ok()?.to_string()), shown),
+                "isbn2.text" => timed(runs, || Some(parse()?.to_string()), shown),
+                "isbn2.to_isbn13" => {
+                    let newer = || Some(match parse()? {
+                        Isbn::_10(n) => Isbn13::from(n).to_string(),
+                        Isbn::_13(n) => n.to_string(),
+                    });
+                    timed(runs, newer, shown)
+                }
+                _ => {
+                    let older = || Some(match parse()? {
+                        Isbn::_10(n) => n.to_string(),
+                        Isbn::_13(n) => Isbn10::try_from(n).ok()?.to_string(),
+                    });
+                    timed(runs, older, shown)
+                }
+            }
+        }
+        op if op.starts_with("iban_validate.") => {
+            use iban::{BaseIban, Iban, IbanLike};
+            let shown = |text: Option<String>| text.map_or("malformed".into(), |text| format!(":{text}"));
+            match op {
+                "iban_validate.parse" => {
+                    let parse = || Some(black_box(input).parse::<Iban>().ok()?.electronic_str().to_string());
+                    timed(runs, parse, shown)
+                }
+                "iban_validate.parse_base" => {
+                    let parse = || Some(black_box(input).parse::<BaseIban>().ok()?.electronic_str().to_string());
+                    timed(runs, parse, shown)
+                }
+                _ => {
+                    let parts = || {
+                        let iban = black_box(input).parse::<Iban>().ok()?;
+                        let bank = iban.bank_identifier().unwrap_or("-");
+                        let branch = iban.branch_identifier().unwrap_or("-");
+                        Some(format!("{iban} {bank} {branch}"))
+                    };
+                    timed(runs, parts, shown)
+                }
+            }
+        }
+        op if op.starts_with("csv_core.") => {
+            use csv_core::{QuoteStyle, ReadRecordResult, Reader, ReaderBuilder, Terminator, WriterBuilder};
+            let data = unhex(input)?;
+            fn read(reader: &mut Reader, mut input: &[u8]) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
+                let (mut text, mut ends, mut records) = (vec![0; input.len() + 1], vec![0; input.len() + 2], vec![]);
+                let (mut size, mut start, mut fields) = (0, 0, 0);
+                loop {
+                    let (result, nin, nout, nend) = reader.read_record(input, &mut text[size..], &mut ends[fields..]);
+                    input = &input[nin..];
+                    ends[fields..fields + nend].iter_mut().for_each(|end| *end += start);
+                    size += nout;
+                    fields += nend;
+                    match result {
+                        ReadRecordResult::Record => {
+                            records.push(fields);
+                            start = size;
+                        }
+                        ReadRecordResult::End => break,
+                        ReadRecordResult::InputEmpty => {}
+                        _ => unreachable!(),
+                    }
+                }
+                text.truncate(size);
+                ends.truncate(fields);
+                (text, ends, records)
+            }
+            if op == "csv_core.read_only" {
+                let sum = || {
+                    let (text, ends, records) = read(&mut Reader::new(), black_box(&data));
+                    text.len() + ends.len() * 1000 + records.len() * 1000000
+                };
+                return Ok(timed(runs, sum, |sum| sum.to_string()));
+            }
+            let [low, high, text @ ..] = &data[..] else { return Err("expected a dialect".into()) };
+            let set = u16::from_le_bytes([*low, *high]);
+            let delimiter = if set & 1 == 0 { b',' } else { b';' };
+            let terminator = match set & 6 {
+                0 => Terminator::Any(b'\n'),
+                2 => Terminator::Any(b'|'),
+                _ => Terminator::CRLF,
+            };
+            let quote = if set & 64 == 0 { b'"' } else { b'\'' };
+            let comment = (set & 512 != 0).then_some(b'#');
+            if op == "csv_core.read" {
+                let all = || {
+                    let mut reader = ReaderBuilder::new()
+                        .delimiter(delimiter)
+                        .terminator(terminator)
+                        .quoting(set & 56 != 0)
+                        .quote(quote)
+                        .double_quote(set & 128 != 0)
+                        .escape((set & 256 != 0).then_some(b'\\'))
+                        .comment(comment)
+                        .build();
+                    let (mut out, ends, records) = read(&mut reader, black_box(text));
+                    out.extend(ends.iter().chain(&records).flat_map(|n| (*n as u16).to_le_bytes()));
+                    out
+                };
+                return Ok(timed(runs, all, hex));
+            }
+            let style = match set >> 10 & 3 {
+                0 => QuoteStyle::Always,
+                1 => QuoteStyle::Never,
+                _ => QuoteStyle::Necessary,
+            };
+            let all = || {
+                let (text, ends, records) = read(&mut Reader::new(), black_box(text));
+                let mut writer = WriterBuilder::new()
+                    .delimiter(delimiter)
+                    .terminator(terminator)
+                    .quote(quote)
+                    .double_quote(set & 128 != 0)
+                    .escape(b'\\')
+                    .comment(comment)
+                    .quote_style(style)
+                    .build();
+                let mut out = vec![0; text.len() * 2 + ends.len() * 4 + records.len() * 4 + 8];
+                let (mut size, mut from, mut field) = (0, 0, 0);
+                for &record in &records {
+                    let first = field;
+                    while field < record {
+                        if field > first {
+                            size += writer.delimiter(&mut out[size..]).1;
+                        }
+                        size += writer.field(&text[from..ends[field]], &mut out[size..]).2;
+                        from = ends[field];
+                        field += 1;
+                    }
+                    size += writer.terminator(&mut out[size..]).1;
+                }
+                out.truncate(size);
+                out
+            };
+            timed(runs, all, hex)
+        }
+        "content_inspector.inspect" => {
+            let data = unhex(input)?;
+            timed(runs, || content_inspector::inspect(black_box(&data)).to_string(), |name| name)
+        }
+        "content_inspector.is_text" => {
+            let data = unhex(input)?;
+            timed(runs, || content_inspector::inspect(black_box(&data)).is_text(), |yes| u8::from(yes).to_string())
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

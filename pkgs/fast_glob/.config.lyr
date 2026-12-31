@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} fast_glob := package (targets := [lib (name := "fast_glob")],)

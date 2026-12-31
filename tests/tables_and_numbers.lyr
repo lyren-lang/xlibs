@@ -1,0 +1,157 @@
+// Published answers, and answers that follow from the definitions, for seven ports.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(
+  content_inspector, csv_core, diff, fast_glob, iban_validate, isbn2, oracle.harness,
+  qoi
+)
+
+let main :=
+  | () -> with suite
+    with it "content_inspector"
+      expect (kind_of "")         "UTF-8"
+      expect (kind_of "efbbbf61") "UTF-8-BOM"
+      expect (kind_of "fffe6100") "UTF-16LE"
+      expect (kind_of "0000feff") "UTF-32BE"
+      expect (kind_of "610062")   "binary"
+      expect (kind_of "255044462d31") "binary"
+    with it "csv_core"
+      expect (
+        copied "a,\"b,c\"\r\n\r\n\"d \"\"e\"\"\","
+      ) "a,\"b,c\"\n\"d \"\"e\"\"\",\n"
+      expect (copied "\"\"\n") "\"\"\n"
+    with it "diff"
+      expect (chars "abc"    "axc")    "=0,0 -1 +1 =2,2 "
+      expect (chars ""       "é")      "+0 "
+      expect (lines "a\nb\n" "a\r\nb") "=0,0 =1,1 -2 "
+      expect (lines ""       "x")      "+0 "
+    // The first is the example of the crate.
+    with it "fast_glob"
+      expect (
+        told (
+          fast_glob.glob_match
+            "some/**/n*d[k-m]e?txt" "some/a/bigger/path/to/the/crazy/needle.txt"
+        )
+      ) "true"
+      expect (told (fast_glob.glob_match "src/*.ts"   "src/a/b.ts")) "false"
+      expect (told (fast_glob.glob_match "!*.{js,ts}" "b.rs"))       "true"
+      expect (told (fast_glob.glob_match "!*.{js,ts"  "b.rs"))       "false"
+      expect (told (fast_glob.valid (str.bytes "a[]"))) "false"
+    // The numbers of the articles in Wikipedia.
+    with it "iban_validate"
+      expect (
+        shown (iban_validate.parse "GB82 WEST 1234 5698 7654 32")
+      ) "GB82WEST12345698765432"
+      expect (shown (iban_validate.parse "GB82 WEST 1234 5698 7654 33")) "none"
+      expect (shown (iban_validate.parse "GB82WEST1234569876543")) "none"
+      expect (
+        iban_validate.grouped "GB82WEST12345698765432"
+      ) "GB82 WEST 1234 5698 7654 32"
+      expect (part (iban_validate.bank_identifier "GB82WEST12345698765432")) "WEST"
+    with it "isbn2"
+      expect (hyphenated "9783161484100") "978-3-16-148410-0 German language"
+      expect (hyphenated "9783161484101") "none"
+      expect (turned     "0-306-40615-2") "9780306406157 0306406152"
+    // By hand from the specification. The first pixel is like the one before all others.
+    with it "qoi"
+      expect (packed "000000") "716f696600000001000000010300c00000000000000001"
+      expect (packed "ff0000") "716f6966000000010000000103005a0000000000000001"
+      expect (pixels "716f6966000000010000000103005a5a0000000000000001") "none"
+      expect (pixels "716f6966000000010000000103005a0000000000000001")   "ff0000"
+
+let kind_of : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    let name := content_inspector.name_of (content_inspector.inspect (vec.view data));
+    "${name}"
+  )
+
+let copied : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let table := csv_core.read csv_core.reading (str.bytes text);
+    let out   := csv_core.write csv_core.writing csv_core.necessary table;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let chars : str -> str -> string / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let steps := diff.chars a b;
+    drawn 0 (vec.view steps) ""
+  )
+
+let lines : str -> str -> string / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let steps := diff.lines a b;
+    drawn 0 (vec.view steps) ""
+  )
+
+let drawn : u32 -> slice diff.step -> str -> string / alloc, fail oom, state, diverge :=
+  | at steps text when at < slice.len steps -> (
+    let text := match steps[at] with
+      | diff.left  i     -> "${text}-${i} "
+      | diff.right j     -> "${text}+${j} "
+      | diff.both (i, j) -> "${text}=${i},${j} ";
+    drawn (at + 1) steps (string.view text)
+  )
+  | _ _ text -> "${text}"
+
+let told : bool -> string / alloc, fail oom :=
+  | true  -> "true"
+  | false -> "false"
+
+let shown : option string -> string / alloc, fail oom :=
+  | some text -> text
+  | none      -> "none"
+
+let part : option str -> string / alloc, fail oom :=
+  | some text -> "${text}"
+  | none      -> "none"
+
+let hyphenated : str -> string / alloc, fail oom, state, diverge :=
+  | text -> match isbn2.parse text with
+    | none   -> "none"
+    | some n -> (
+      let whole := shown (isbn2.hyphenate n);
+      let group := part (isbn2.registration_group n);
+      "${whole} ${group}"
+    )
+
+let turned : str -> string / alloc, fail oom, state, diverge :=
+  | text -> match isbn2.parse text with
+    | none   -> "none"
+    | some n -> (
+      let long  := isbn2.to_isbn13 n;
+      let new_  := isbn2.text_of   long;
+      let short := match isbn2.to_isbn10 long with
+        | some old -> isbn2.text_of old
+        | none     -> "none";
+      "${new_} ${short}"
+    )
+
+let packed : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    match qoi.encode 1 1 (vec.view data) with
+      | some out -> harness.digits_of (vec.view out)
+      | none     -> "none"
+  )
+
+let pixels : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data := harness.octets digits;
+    match qoi.decode (vec.view data) with
+      | some picture -> harness.digits_of (vec.view picture.data)
+      | none         -> "none"
+  )

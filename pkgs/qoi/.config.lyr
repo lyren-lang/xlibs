@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} qoi := package (targets := [lib (name := "qoi")],)

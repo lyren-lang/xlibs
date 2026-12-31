@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} csv_core := package (targets := [lib (name := "csv_core")],)

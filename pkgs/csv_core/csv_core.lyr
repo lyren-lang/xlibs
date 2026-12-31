@@ -1,0 +1,362 @@
+// Tables as comma-separated values, a port of the crate csv-core 0.1.13.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// crlf takes \r, \n or both together for the end of a record, and writes both.
+let {pub} ending := (
+  | crlf
+  | any u8
+)
+
+let {pub} dialect := (
+  delimiter    : u8,
+  terminator   : ending,
+  quoting      : bool,
+  quote        : u8,
+  double_quote : bool,
+  escape       : option u8,
+  comment      : option u8
+)
+
+let {pub} reading : dialect := dialect (
+  delimiter    := 44,
+  terminator   := crlf,
+  quoting      := true,
+  quote        := 34,
+  double_quote := true,
+  escape       := none,
+  comment      := none,
+)
+
+let {pub} writing : dialect := dialect (
+  delimiter    := 44,
+  terminator   := any 10,
+  quoting      := true,
+  quote        := 34,
+  double_quote := true,
+  escape       := none,
+  comment      := none,
+)
+
+// The bytes of all fields side by side, the end of each field in them, and for each record
+// the number of fields up to its end.
+let {pub} table := (
+  data    : vec u8,
+  ends    : vec u32,
+  records : vec u32
+)
+
+// The bytes with a meaning as numbers. 256 is no byte.
+let marks := (
+  delimiter : u32,
+  end       : u32,
+  other_end : u32,
+  quote     : u32,
+  again     : u32,
+  escape    : u32,
+  comment   : u32,
+  // A line break, if it has a meaning in the dialect.
+  line : u32
+)
+
+let marks_of : ref dialect -> marks :=
+  | d -> (
+    let (end, other) := match d.terminator with
+      | crlf  -> (10, 13)
+      | any b -> (u32 b, u32 b);
+    let (quote, escape) := match d.quoting with
+      | true  -> (u32 d.quote, given d.escape)
+      | false -> (256, 256);
+    let again := match d.double_quote with
+      | true  -> quote
+      | false -> 256;
+    let line := match (end ^ 10, u32 d.delimiter ^ 10, quote ^ 10, escape ^ 10) with
+      | (0, _, _, _) -> 10
+      | (_, 0, _, _) -> 10
+      | (_, _, 0, _) -> 10
+      | (_, _, _, 0) -> 10
+      | _            -> 256;
+    marks (
+      delimiter := u32 d.delimiter,
+      end       := end,
+      other_end := other,
+      quote     := quote,
+      again     := again,
+      escape    := escape,
+      comment   := given d.comment,
+      line      := line,
+    )
+  )
+
+let given : ref (option u8) -> u32 :=
+  | some b -> u32 b
+  | none   -> 256
+
+// Every input is a table. Empty lines are no records.
+let {pub} read : ref dialect -> bytes -> table / alloc, fail oom, state, diverge :=
+  | d input -> (
+    let data    := mut (vec.empty ());
+    let ends    := mut (vec.empty ());
+    let records := mut (vec.empty ());
+    room (slice.len input) data;
+    let from := match (byte 0 input, byte 1 input, byte 2 input) with
+      | (0xef, 0xbb, 0xbf) -> 3
+      | _                  -> 0;
+    let m := marks_of d;
+    record from m input data ends records;
+    table (data := data, ends := ends, records := records)
+  )
+
+let record :
+  u32 -> ref marks -> bytes -> mut {r} (vec u8) -> mut {s} (vec u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state s, state t, diverge :=
+  | at m input data ends records when at < slice.len input -> (
+    let c := u32 input[at];
+    match (c ^ m.end, c ^ m.other_end, c ^ m.comment) with
+      | (0, _, _) -> record (at + 1) m input data ends records
+      | (_, 0, _) -> record (at + 1) m input data ends records
+      | (_, _, 0) ->
+        remark (next_mark at m.line m.line m.line input) m input data ends records
+      | _         -> field at m input data ends records
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The crate counts a comment without a line break at its end as a record with one empty
+// field, and so does the port.
+let remark :
+  u32 -> ref marks -> bytes -> mut {r} (vec u8) -> mut {s} (vec u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state s, state t, diverge :=
+  | at m input data ends records -> (
+    match at < slice.len input with
+      | true  -> record (at + 1) m input data ends records
+      | false -> (
+        number (vec.len data) ends;
+        number (vec.len ends) records
+      )
+  )
+
+let field :
+  u32 -> ref marks -> bytes -> mut {r} (vec u8) -> mut {s} (vec u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state s, state t, diverge :=
+  | at m input data ends records -> (
+    match byte_or_end at input ^ m.quote with
+      | 0 -> quoted (at + 1) (at + 1) m input data ends records
+      | _ -> plain at at m input data ends records
+  )
+
+let byte_or_end : u32 -> bytes -> u32 :=
+  | at input when at < slice.len input -> u32 input[at]
+  | _ _ -> 257
+
+let plain :
+  u32 -> u32 -> ref marks -> bytes -> mut {r} (vec u8) -> mut {s} (vec u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state s, state t, diverge :=
+  | from at m input data ends records -> (
+    let at := next_mark at m.delimiter m.end m.other_end input;
+    piece from at input data;
+    number (vec.len data) ends;
+    match byte_or_end at input ^ m.delimiter with
+      | 0 -> field (at + 1) m input data ends records
+      | _ -> (
+        // A \n behind this \r counts as an empty line.
+        number (vec.len ends) records;
+        record (at + 1) m input data ends records
+      )
+  )
+
+let next_mark : u32 -> u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | at a b c input when at < slice.len input -> (
+    let one := u32 input[at];
+    match (one ^ a, one ^ b, one ^ c) with
+      | (0, _, _) -> at
+      | (_, 0, _) -> at
+      | (_, _, 0) -> at
+      | _         -> next_mark (at + 1) a b c input
+  )
+  | _ _ _ _ input -> slice.len input
+
+let quoted :
+  u32 -> u32 -> ref marks -> bytes -> mut {r} (vec u8) -> mut {s} (vec u32) ->
+    mut {t} (vec u32) -> () / alloc, fail oom, state r, state s, state t, diverge :=
+  | from at m input data ends records -> (
+    let at := next_mark at m.quote m.escape m.escape input;
+    piece from at input data;
+    let next := byte_or_end (at + 1) input;
+    match (byte_or_end at input ^ m.quote, next ^ m.again, at < slice.len input) with
+      | (_, _, false) -> (
+        number (vec.len data) ends;
+        number (vec.len ends) records
+      )
+      | (0, 0, _)     -> quoted (at + 1) (at + 2) m input data ends records
+      | (0, _, _)     -> plain (at + 1) (at + 1) m input data ends records
+      | _             -> quoted (at + 1) (at + 2) m input data ends records
+  )
+
+let number : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let piece : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end data out when from < end ∧ end ≤ slice.len data ->
+    append data[from..end] out
+  | _ _ _ _ -> ()
+
+let {pub} style := (
+  | necessary
+  | always
+  | never
+)
+
+// Quotes stand around the fields that need them, around all or around none. Without an
+// escape in the dialect it is a \\.
+let {pub} write :
+  ref dialect -> style -> ref table -> vec u8 / alloc, fail oom, state, diverge :=
+  | d how t -> (
+    let out     := mut (vec.empty ());
+    let special := mut (stack.array u8 256);
+    special[d.delimiter] := 1;
+    special[d.quote] := 1;
+    let escape := match d.escape with
+      | some b -> b
+      | none   -> 92;
+    let before := match d.double_quote with
+      | true  -> d.quote
+      | false -> escape;
+    special[before] := 1;
+    let (first, second) := match d.terminator with
+      | crlf  -> (13, 10)
+      | any b -> (256, u32 b);
+    special[u8 (second & 255)] := 1;
+    match second with
+      | 10 -> (
+        special[13] := 1;
+      )
+      | 13 -> (
+        special[10] := 1;
+      )
+      | _  -> ();
+    match d.comment with
+      | some b -> (
+        special[b] := 1;
+      )
+      | none   -> ();
+    room (vec.len t.data + vec.len t.ends * 3) out;
+    let p := pen (
+      delimiter := u32 d.delimiter,
+      quote     := u32 d.quote,
+      before    := u32 before,
+      first     := first,
+      second    := second,
+    );
+    records_out 0 0 0 p how special (vec.view t.data) (vec.view t.ends) (
+      vec.view t.records
+    ) out;
+    out
+  )
+
+// first is 256 if only one byte ends a record.
+let pen := (
+  delimiter : u32,
+  quote     : u32,
+  before    : u32,
+  first     : u32,
+  second    : u32
+)
+
+let records_out :
+  u32 -> u32 -> u32 -> ref pen -> style -> ref (array u8 256) -> bytes -> slice u32 ->
+    slice u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at from i p how special data ends records out when at < slice.len records -> (
+    let begun := vec.len out;
+    let from  := fields_out i i records[at] from p how special data ends out;
+    match vec.len out ^ begun with
+      | 0 -> (
+        // Without them the record would look like an empty line.
+        push p.quote out;
+        push p.quote out
+      )
+      | _ -> ();
+    match p.first with
+      | 256 -> ()
+      | c   -> push c out;
+    push p.second out;
+    records_out (at + 1) from records[at] p how special data ends records out
+  )
+  | _ _ _ _ _ _ _ _ _ _ -> ()
+
+let fields_out :
+  u32 -> u32 -> u32 -> u32 -> ref pen -> style -> ref (array u8 256) -> bytes ->
+    slice u32 -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r, diverge :=
+  | first i end from p how special data ends out when i < end ∧ i < slice.len ends -> (
+    match i ^ first with
+      | 0 -> ()
+      | _ -> push p.delimiter out;
+    let to     := ends[i];
+    let inside := match how with
+      | always    -> true
+      | never     -> false
+      | necessary -> needs from to special data;
+    match inside with
+      | true  -> (
+        push p.quote out;
+        quoted_out from from to p data out;
+        push p.quote out
+      )
+      | false -> piece from to data out;
+    fields_out first (i + 1) end to p how special data ends out
+  )
+  | _ _ _ from _ _ _ _ _ _ -> from
+
+let needs : u32 -> u32 -> ref (array u8 256) -> bytes -> bool / diverge :=
+  | at end special data when at < end ∧ at < slice.len data -> (
+    match special[data[at]] with
+      | 0 -> needs (at + 1) end special data
+      | _ -> true
+  )
+  | _ _ _ _ -> false
+
+let quoted_out :
+  u32 -> u32 -> u32 -> ref pen -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | from at end p data out when at < end ∧ at < slice.len data -> (
+    match u32 data[at] ^ p.quote with
+      | 0 -> (
+        piece from at data out;
+        push p.before out;
+        quoted_out at (at + 1) end p data out
+      )
+      | _ -> quoted_out from (at + 1) end p data out
+  )
+  | from _ end _ data out -> piece from end data out
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

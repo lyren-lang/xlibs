@@ -1,0 +1,130 @@
+// The operations and cases of fast_glob.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  fast_glob, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "glob_match" runs input ->
+    harness.numbers runs (
+      | (_ : u32) -> number (fast_glob.glob_match (left_of input) (right_of input))
+    )
+  | "valid" runs input ->
+    harness.numbers runs (| (_ : u32) -> number (fast_glob.valid (str.bytes input)))
+  | name runs _ -> harness.wrong runs "unknown operation fast_glob.${name}"
+
+// A pattern and a path with a | between them.
+let left_of : str -> str :=
+  | input -> match text.cut "|" input with
+    | some (left, _) -> left
+    | none           -> input
+
+let right_of : str -> str :=
+  | input -> match text.cut "|" input with
+    | some (_, right) -> right
+    | none            -> ""
+
+let number : bool -> u64 :=
+  | true  -> 1
+  | false -> 0
+
+let pieces : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let out := mut (vec.empty ());
+    joined count d out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let joined :
+  u32 -> mut dice -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state, state r, diverge :=
+  | 0 _ _ -> ()
+  | left d out -> (
+    let one := piece (dice.below 35 d);
+    match vec.append (str.bytes one) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    joined (left - 1) d out
+  )
+
+let piece : u32 -> str :=
+  | 0  -> "*"
+  | 1  -> "*"
+  | 2  -> "**"
+  | 3  -> "**/"
+  | 4  -> "/**"
+  | 5  -> "/"
+  | 6  -> "/"
+  | 7  -> "a"
+  | 8  -> "b"
+  | 9  -> "a"
+  | 10 -> "b"
+  | 11 -> "?"
+  | 12 -> "{a,b}"
+  | 13 -> "{a/b,b}"
+  | 14 -> "{*,b}"
+  | 15 -> "{**/a,b}"
+  | 16 -> "[ab]"
+  | 17 -> "[!a]"
+  | 18 -> "[^b]"
+  | 19 -> "[a-b]"
+  | 20 -> "[]a]"
+  | 21 -> "[a"
+  | 22 -> "{"
+  | 23 -> "}"
+  | 24 -> ","
+  | 25 -> "\\"
+  | 26 -> "\\*"
+  | 27 -> "\\a"
+  | 28 -> "!"
+  | 29 -> "-"
+  | 30 -> "{a,{b,/}}"
+  | 31 -> "{,a}"
+  | 32 -> "a.b"
+  | 33 -> "{"
+  | 34 -> "\\n"
+  | _  -> ""
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let glob := pieces (1 + dice.below 7 d) d;
+    harness.add "fast_glob.glob_match" i "${glob}|${dice.text "aabb//.*" 8 d}" out;
+    harness.add
+      "fast_glob.glob_match/three" i "${pieces 3 d}|${dice.text "ab/" 4 d}" out;
+    harness.add "fast_glob.glob_match/two" i "${pieces 2 d}|${dice.text "ab" 3 d}" out;
+    harness.add
+      "fast_glob.glob_match/long" i "${pieces 14 d}|${dice.text "ab/" 9 d}" out;
+    harness.add "fast_glob.valid" i glob out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add
+      "fast_glob.glob_match/stars" 1
+      "some/**/n*d[k-m]e?txt|some/a/bigger/path/to/the/crazy/needle.txt" out;
+    harness.add
+      "fast_glob.glob_match/braces" 1
+      "some/**/{the,crazy}/?*.{png,txt}|some/a/bigger/path/to/the/crazy/needle.txt" out;
+    harness.add
+      "fast_glob.glob_match/plain" 1
+      "packages/core/src/index.ts|packages/core/src/index.ts" out
+  )

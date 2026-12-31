@@ -1,0 +1,348 @@
+// Pictures in the format QOI, a port of the crate qoi 0.4.1.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// Rows from the top, with 3 or 4 bytes for each pixel: red, green, blue and maybe alpha.
+let {pub} image := (
+  width    : u32,
+  height   : u32,
+  channels : u32,
+  linear   : bool,
+  data     : vec u8
+)
+
+// None if the number of bytes fits neither 3 nor 4 for each pixel.
+let {pub} encode :
+  u32 -> u32 -> bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | width height data -> (
+    let count := u64 width * u64 height;
+    let size  := u64 (slice.len data);
+    match (count - 1 < 400000000, size ^ count * 3, size ^ count * 4) with
+      | (true, 0, _) -> some (packed width height 3 data)
+      | (true, _, 0) -> some (packed width height 4 data)
+      | _            -> none
+  )
+
+let packed : u32 -> u32 -> u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | width height channels data -> (
+    let out := mut (vec.empty ());
+    append (str.bytes "qoif") out;
+    big width  out;
+    big height out;
+    push channels out;
+    push 0 out;
+    let seen := mut (stack.array u32 64);
+    let row  := mut (stack.array u8  1024);
+    match channels with
+      | 3 -> pixels 3 0 0xff000000 0 0 false data seen row 0 out
+      | _ -> pixels 4 0 0xff000000 0 0 false data seen row 0 out;
+    append ending[0..8] out;
+    out
+  )
+
+let ending : array u8 8 := [0, 0, 0, 0, 0, 0, 0, 1]
+
+let big : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    push (n >> 24) out;
+    push (n >> 16) out;
+    push (n >> 8)  out;
+    push n out
+  )
+
+// The place of a pixel among the 64 that came last: red * 3 + green * 5 + blue * 7 +
+// alpha * 11. One product adds them all up in its highest byte.
+let place_of : u32 -> u32 :=
+  | p -> (
+    let p := u64 p;
+    let p := (p & 0x00ff00ff) | ((p & 0xff00ff00) << 32);
+    u32 (p * 0x030007000005000b >> 56) & 63
+  )
+
+// The bytes wait in a row, which is cheaper than asking the vec for each of them.
+let pixels :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bytes -> mut {r} (array u32 64) ->
+    mut {s} (array u8 1024) -> u32 -> mut {t} (vec u8) ->
+    () / alloc, fail oom, state r, state s, state t, diverge :=
+  | n at before place run known data seen row to out
+    when to ≤ 1000 ∧ at < slice.len data -> (
+      let pixel := pixel_at n at data;
+      match pixel ^ before with
+        | 0 -> (
+          match run ≥ 61 ∨ at + n ≥ slice.len data with
+            | true  -> (
+              put to (192 + run) row;
+              pixels n (at + n) before place 0 known data seen row (to + 1) out
+            )
+            | false ->
+              pixels n (at + n) before place (run + 1) known data seen row to out
+        )
+        | _ -> (
+          let to    := waited run place known to row;
+          let place := place_of pixel & 63;
+          match seen[place & 63] ^ pixel with
+            | 0 -> (
+              put to place row;
+              pixels n (at + n) pixel place 0 true data seen row (to + 1) out
+            )
+            | _ -> (
+              seen[place & 63] := pixel;
+              let to := changed pixel before to row;
+              pixels n (at + n) pixel place 0 true data seen row to out
+            )
+        )
+    )
+  | n at before place run known data seen row to out
+    when at < slice.len data ∧ to ≤ 1024 -> (
+      append row[0..to] out;
+      pixels n at before place run known data seen row 0 out
+    )
+  | _ _ _ _ _ _ _ _ row to out when to ≤ 1024 -> append row[0..to] out
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let pixel_at : u32 -> u32 -> bytes -> u32 :=
+  | 3 at data when 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
+    u32 data[at] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | 0xff000000
+  )
+  | _ at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    u32 data[
+      at
+    ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24)
+  )
+  | _ _ _ -> 0
+
+// Write the pixels that were the same. For a single one the crate gives its place, but not
+// if it is like the pixel that all pictures begin with.
+let waited : u32 -> u32 -> bool -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
+  | 0 _ _ to _ -> to
+  | 1 place true to row -> (
+    put to place row;
+    to + 1
+  )
+  | run _ _ to row -> (
+    put to (191 + run) row;
+    to + 1
+  )
+
+let put : u32 -> u32 -> mut {r} (array u8 1024) -> () / state r :=
+  | at n row when at < 1024 -> (
+    row[at] := u8 (n & 255);
+  )
+  | _ _ _ -> ()
+
+// A small change of the colours takes one or two bytes, any other four or five.
+let changed : u32 -> u32 -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
+  | pixel before to row when to ≤ 1010 -> (
+    match (pixel ^ before) >> 24 with
+      | 0 -> (
+        let red   := pixel - before;
+        let green := (pixel >> 8)  - (before >> 8);
+        let blue  := (pixel >> 16) - (before >> 16);
+        let r2    := red + 2 & 255;
+        let g2    := green + 2 & 255;
+        let b2    := blue + 2 & 255;
+        let g32   := green + 32 & 255;
+        let r8    := red - green + 8 & 255;
+        let b8    := blue - green + 8 & 255;
+        match ((r2 | g2 | b2) < 4, g32 < 64 ∧ (r8 | b8) < 16) with
+          | (true, _) -> (
+            let all := 64 | (r2 << 4) | (g2 << 2) | b2;
+            row[to] := u8 (all & 255);
+            to + 1
+          )
+          | (_, true) -> (
+            row[to] := u8 ((128 | g32) & 255);
+            let rest := (r8 << 4) | b8;
+            row[to + 1] := u8 (rest & 255);
+            to + 2
+          )
+          | _ -> (
+            row[to] := 254;
+            row[to + 1] := u8 (pixel & 255);
+            row[to + 2] := u8 (pixel >> 8 & 255);
+            row[to + 3] := u8 (pixel >> 16 & 255);
+            to + 4
+          )
+      )
+      | _ -> (
+        row[to] := 255;
+        row[to + 1] := u8 (pixel & 255);
+        row[to + 2] := u8 (pixel >> 8 & 255);
+        row[to + 3] := u8 (pixel >> 16 & 255);
+        row[to + 4] := u8 (pixel >> 24);
+        to + 5
+      )
+  )
+  | _ _ to _ -> to
+
+// None if the data is broken or ends too early.
+let {pub} decode : bytes -> option image / alloc, fail oom, state, diverge :=
+  | data when 14 ≤ slice.len data -> (
+    let magic    := big_at 0 data ^ 0x716f6966;
+    let width    := big_at 4 data;
+    let height   := big_at 8 data;
+    let channels := u32 data[12];
+    let space    := u32 data[13];
+    let count    := u64 width * u64 height;
+    match (magic, channels - 3 < 2 ∧ space < 2, count - 1 < 400000000) with
+      | (0, true, true) -> (
+        let out  := mut (vec.empty ());
+        let seen := mut (stack.array u32 64);
+        let row  := mut (stack.array u8  1024);
+        let left := u32 (count & 0xffffffff);
+        let done := match channels with
+          | 3 -> unpacked 3 left 14 0xff000000 data seen row 0 out
+          | _ -> unpacked 4 left 14 0xff000000 data seen row 0 out;
+        match done with
+          | true  ->
+            some (
+              image (
+                width    := width,
+                height   := height,
+                channels := channels,
+                linear   := 0 < space,
+                data     := out,
+              )
+            )
+          | false -> none
+      )
+      | _               -> none
+  )
+  | _                             -> none
+
+let big_at : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    (
+      u32 data[at] << 24
+    ) | (u32 data[at + 1] << 16) | (u32 data[at + 2] << 8) | u32 data[at + 3]
+  )
+  | _ _ -> 0
+
+// Behind the last pixel the ending follows, so eight bytes have to be left at each one.
+let unpacked :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (array u32 64) ->
+    mut {s} (array u8 1024) -> u32 -> mut {t} (vec u8) ->
+    bool / alloc, fail oom, state r, state s, state t, diverge :=
+  | n left at pixel data seen row to out
+    when 0 < left ∧ to ≤ 760 ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+      let op := u32 data[at];
+      match op >> 6 with
+        | 0 -> (
+          let next := match n with
+            | 3 -> (seen[op & 63] | 0xff000000)
+            | _ -> seen[op & 63];
+          let to := written n next to row;
+          unpacked n (left - 1) (at + 1) next data seen row to out
+        )
+        | 1 -> (
+          let next := added pixel ((op >> 4 & 3) - 2) (
+            (op >> 2 & 3) - 2
+          ) ((op & 3) - 2);
+          seen[place_of next & 63] := next;
+          let to := written n next to row;
+          unpacked n (left - 1) (at + 1) next data seen row to out
+        )
+        | 2 -> (
+          let more  := u32 data[at + 1];
+          let green := (op & 63) - 32;
+          let next  := added pixel (green - 8 + (more >> 4)) green (
+            green - 8 + (more & 15)
+          );
+          seen[place_of next & 63] := next;
+          let to := written n next to row;
+          unpacked n (left - 1) (at + 2) next data seen row to out
+        )
+        | _ when op < 254 -> (
+          let run := match (op & 63) + 1 < left with
+            | true  -> (op & 63) + 1
+            | false -> left;
+          let to := repeated run n pixel to row;
+          unpacked n (left - run) (at + 1) pixel data seen row to out
+        )
+        | _ when op < 255 -> (
+          let rest := u32 data[
+            at + 1
+          ] | (u32 data[at + 2] << 8) | (u32 data[at + 3] << 16);
+          let next := rest | (pixel & 0xff000000);
+          seen[place_of next & 63] := next;
+          let to := written n next to row;
+          unpacked n (left - 1) (at + 4) next data seen row to out
+        )
+        | _ when 3 < n    -> (
+          let rest := u32 data[
+            at + 1
+          ] | (u32 data[at + 2] << 8) | (u32 data[at + 3] << 16);
+          let next := rest | (u32 data[at + 4] << 24);
+          seen[place_of next & 63] := next;
+          let to := written n next to row;
+          unpacked n (left - 1) (at + 5) next data seen row to out
+        )
+        | _               -> false
+    )
+  | n left at pixel data seen row to out when 0 < left ∧ 760 < to ∧ to ≤ 1024 -> (
+    append row[0..to] out;
+    unpacked n left at pixel data seen row 0 out
+  )
+  | _ 0 at _ data _ row to out when to ≤ 1024 -> (
+    append row[0..to] out;
+    ends at data
+  )
+  | _ _ _ _ _ _ _ _ _ -> false
+
+let ends : u32 -> bytes -> bool :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    match (big_at at data, big_at (at + 4) data) with
+      | (0, 1) -> true
+      | _      -> false
+  )
+  | _ _ -> false
+
+// Each colour goes around by itself.
+let added : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p red green blue -> (
+    let red   := p + red & 255;
+    let green := (p >> 8)  + green & 255;
+    let blue  := (p >> 16) + blue  & 255;
+    (p & 0xff000000) | red | (green << 8) | (blue << 16)
+  )
+
+// The fourth byte is overwritten if a pixel has only three.
+let written : u32 -> u32 -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
+  | n pixel to row when to ≤ 1020 -> (
+    row[to] := u8 (pixel & 255);
+    row[to + 1] := u8 (pixel >> 8 & 255);
+    row[to + 2] := u8 (pixel >> 16 & 255);
+    row[to + 3] := u8 (pixel >> 24);
+    to + n
+  )
+  | _ _ to _ -> to
+
+let repeated :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (array u8 1024) -> u32 / state r, diverge :=
+  | 0 _ _ to _ -> to
+  | left n pixel to row -> (
+    let to := written n pixel to row;
+    repeated (left - 1) n pixel to row
+  )
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

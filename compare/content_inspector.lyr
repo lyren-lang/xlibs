@@ -1,0 +1,90 @@
+// The operations and cases of content_inspector.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  content_inspector, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "inspect" runs data -> harness.texts runs (
+    | (_ : u32) -> (
+      let name := content_inspector.name_of (content_inspector.inspect (vec.view data));
+      "${name}"
+    )
+  )
+  // Without the name, which costs more than small inputs.
+  | "is_text" runs data -> harness.numbers runs (
+    | (_ : u32) ->
+      match content_inspector.is_text (content_inspector.inspect (vec.view data)) with
+        | true  -> 1
+        | false -> 0
+  )
+  | name runs _ -> harness.wrong runs "unknown operation content_inspector.${name}"
+
+let head : u32 -> str :=
+  | 0  -> ""
+  | 1  -> "efbbbf"
+  | 2  -> "efbb"
+  | 3  -> "0000feff"
+  | 4  -> "0000fe"
+  | 5  -> "fffe0000"
+  | 6  -> "fffe00"
+  | 7  -> "feff"
+  | 8  -> "fffe"
+  | 9  -> "ff"
+  | 10 -> "fe"
+  | 11 -> "25504446"
+  | 12 -> "255044"
+  | 13 -> "89504e47"
+  | 14 -> "89504e"
+  | 15 -> "00"
+  | 16 -> "6100"
+  | 17 -> "fffe000061"
+  | 18 -> "fffe0100"
+  | _  -> ""
+
+// Bytes that are not zero.
+let filled : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | count d -> (
+    let text := dice.exactly "abc é" count d;
+    harness.digits_of (str.bytes (string.view text))
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let begin := head (mod i 19);
+    let some_ := filled (dice.below 80 d) d;
+    let long  := filled (1000 + dice.below 40 d) d;
+    harness.add "content_inspector.inspect" i "${begin}${some_}" out;
+    harness.add "content_inspector.inspect/head" i "${begin}" out;
+    harness.add "content_inspector.inspect/zero" i "${some_}00${some_}" out;
+    harness.add "content_inspector.inspect/bound" i "${long}00" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let long  := filled 1500 d;
+    let short := filled 40   d;
+    harness.add "content_inspector.is_text/long"  1500 long  out;
+    harness.add "content_inspector.is_text/short" 40   short out
+  )
