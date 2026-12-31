@@ -120,7 +120,7 @@ let read_short : bytes -> u64 -> u64 -> u64 / fail malformed, fail too_large, di
     let few  := (low << (64 - bits & 63)) | (zeros >> bits);
     let (a, right) := digits few first second;
     let (b, fine) := digits high first second;
-    match right & fine with
+    match right & fine & ((few | high) ^ 0xffffffffffffffff) & 0x8080808080808080 with
       | 0x8080808080808080 -> joined (quads a >> 32) (whole (quads b))
       | _                  -> fail (malformed ())
   )
@@ -129,15 +129,16 @@ let read_short : bytes -> u64 -> u64 -> u64 / fail malformed, fail too_large, di
     match left with
       | 0 -> fail (malformed ())
       | 8 -> (
-        let (each, plain) := digits (word 0 data) first second;
-        match plain with
+        let text := word 0 data;
+        let (each, plain) := digits text first second;
+        match plain & (text ^ 0xffffffffffffffff) & 0x8080808080808080 with
           | 0x8080808080808080 -> whole (quads each)
           | _                  -> fail (malformed ())
       )
       | _ -> (
         let text := (zeros >> (left * 8 & 63)) | (short data << (64 - left * 8 & 63));
         let (each, plain) := digits text first second;
-        match plain with
+        match plain & (text ^ 0xffffffffffffffff) & 0x8080808080808080 with
           | 0x8080808080808080 -> whole (quads each)
           | _                  -> fail (malformed ())
       )
@@ -177,20 +178,17 @@ let short : bytes -> u64 :=
   | _                            -> 0
 
 // The values of eight letters, and the highest bit of each byte for whether it is one.
-// That bit changes at each end of the three ranges, and the starts of the last two also
-// give the value.
+// That bit changes at each end of the two ranges, one for digits and one for letters of
+// either case. The other bits mean nothing, and a byte from 128 on is up to the caller.
 let digits : u64 -> u64 -> u64 -> (u64, u64) :=
   | text first second -> (
     let low   := text & 0x7f7f7f7f7f7f7f7f;
-    let large := low + 0x3f3f3f3f3f3f3f3f;
-    let small := low + 0x1f1f1f1f1f1f1f1f;
+    let any   := low | 0x2020202020202020;
     let a     := (low + 0x5050505050505050) ^ (low + 0x4646464646464646);
-    let b     := large ^ (low + 0x2525252525252525);
-    let c     := small ^ (low + 0x0505050505050505);
-    let past  := (large >> 7 & 0x0101010101010101) * first;
-    let far   := (small >> 7 & 0x0101010101010101) * second;
-    let plain := (a ^ b ^ c) & (text ^ 0xffffffffffffffff) & 0x8080808080808080;
-    (low - 0x3030303030303030 - past - far, plain)
+    let b     := (any + 0x1f1f1f1f1f1f1f1f) ^ (any + 0x0505050505050505);
+    let large := low >> 6 & 0x0101010101010101;
+    let small := low >> 5 & large;
+    (low - 0x3030303030303030 - large * first - small * second, a ^ b)
   )
 
 // Neighbours join, first in four pairs and then in two.
@@ -220,8 +218,9 @@ let long :
 
 let no_number : u32 -> bytes -> u64 / fail malformed, fail too_large, diverge :=
   | at data when at < slice.len data -> (
-    let (_, plain) := digits (u64 data[at] | 0x3030303030303000) 7 6;
-    match plain with
+    let text := u64 data[at] | 0x3030303030303000;
+    let (_, plain) := digits text 7 6;
+    match plain & (text ^ 0xffffffffffffffff) & 0x8080808080808080 with
       | 0x8080808080808080 -> no_number (at + 1) data
       | _                  -> fail (malformed ())
   )

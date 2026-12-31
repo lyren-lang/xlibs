@@ -32,65 +32,71 @@ let {pub} strip : str -> string / alloc, fail oom, fail malformed, state, diverg
 let {pub} strip_in_place : mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
   | out -> top 0 out
 
+// Go from one place that needs spaces to the next. The search between them only reads, so
+// it can keep the address and the length of the bytes at hand.
 let top : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
   | at out -> (
-    let at := special at (vec.view out);
-    match byte at (vec.view out) with
-      | 256 -> ()
-      | 34  -> (
-        let end := string_end (at + 1) (vec.view out);
-        after end out
-      )
-      | 44  -> comma at (at + 1) out
-      | _   -> (
-        let end := comment at out;
-        top end out
-      )
+    let (at, from) := search at (vec.view out);
+    fill at from out
+  )
+
+// from is the place of a comma that waits for what comes behind it, or none.
+let fill : u32 -> u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
+  | at from out -> match byte at (vec.view out) with
+    | 256 -> ()
+    | 125 -> (
+      blank from (from + 1) out;
+      top (at + 1) out
+    )
+    | 93  -> (
+      blank from (from + 1) out;
+      top (at + 1) out
+    )
+    | _   -> (
+      let end := comment at out;
+      match from with
+        | 0xffffffff -> top end out
+        | _ -> (
+          let (at, from) := comma from end (vec.view out);
+          fill at from out
+        )
+    )
+
+let none : u32 := 0xffffffff
+
+let search : u32 -> bytes -> (u32, u32) / diverge :=
+  | at data -> (
+    let at := special at data;
+    match byte at data with
+      | 34 -> after (string_end (at + 1) data) data
+      | 44 -> comma at (at + 1) data
+      | _  -> (at, none)
   )
 
 // Behind a string there is mostly a comma or a colon.
-let after : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
-  | at out -> match byte at (vec.view out) with
-    | 44 -> comma at (at + 1) out
-    | 58 -> value (at + 1) out
-    | _  -> top at out
+let after : u32 -> bytes -> (u32, u32) / diverge :=
+  | at data -> match byte at data with
+    | 44 -> comma at (at + 1) data
+    | 58 -> value (at + 1) data
+    | _  -> search at data
 
-let value : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
-  | at out -> match byte at (vec.view out) with
-    | 32 -> value (at + 1) out
-    | 34 -> (
-      let end := string_end (at + 1) (vec.view out);
-      after end out
-    )
-    | _  -> top at out
+let value : u32 -> bytes -> (u32, u32) / diverge :=
+  | at data -> match byte at data with
+    | 32 -> value (at + 1) data
+    | 34 -> after (string_end (at + 1) data) data
+    | _  -> search at data
 
-// A comma waits for what comes behind it.
-let comma : u32 -> u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
-  | from at out -> (
-    let at := skip at (vec.view out);
-    match byte at (vec.view out) with
-      | 125 -> (
-        blank from (from + 1) out;
-        top (at + 1) out
-      )
-      | 93  -> (
-        blank from (from + 1) out;
-        top (at + 1) out
-      )
-      | 47  -> (
-        let end := comment at out;
-        comma from end out
-      )
-      | 35  -> (
-        let end := comment at out;
-        comma from end out
-      )
-      | 44  -> top (at + 1) out
-      | 34  -> (
-        let end := string_end (at + 1) (vec.view out);
-        after end out
-      )
-      | _   -> top at out
+let comma : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | from at data -> (
+    let at := skip at data;
+    match byte at data with
+      | 125 -> (at, from)
+      | 93  -> (at, from)
+      | 47  -> (at, from)
+      | 35  -> (at, from)
+      | 44  -> search (at + 1) data
+      | 34  -> after (string_end (at + 1) data) data
+      | _   -> search at data
   )
 
 // White space is a space, or the 9th, 10th, 12th or 13th character.

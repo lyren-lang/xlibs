@@ -26,6 +26,9 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 ## Loops
 
+- Search with functions that only read a `bytes`, and go back to the `mut` vec for the writes. Each function that gets the vec loads its address and length again. For [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr) this took 2.0 µs instead of 2.1.
+- Do not add a branch that sorts letters by size before the real test. It saves comparisons, but in text the processor cannot guess it. The same port went from 2.3 µs to 2.9 with one.
+
 - A loop with many inputs keeps some of them on the stack. Move an inner loop into a function that takes only what it needs.
 - Where a branch cannot be foreseen, compute both sides and choose with a mask.
 - A search with `simd.eq` and `simd.any` looks at 16 bytes at a time.
