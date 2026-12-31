@@ -68,6 +68,20 @@ fn u64s(data: &[u8]) -> Vec<u64> {
     data.chunks(8).map(|row| row.iter().rev().fold(0, |n, &b| n << 8 | u64::from(b))).collect()
 }
 
+fn ranges(
+    header: &str,
+    size: u64,
+) -> Result<Vec<std::ops::RangeInclusive<u64>>, &'static str> {
+    use http_range_header::RangeUnsatisfiableError::{Invalid, Rejected};
+    http_range_header::parse_range_header(header)
+        .and_then(|all| all.validate(size))
+        .map_err(|why| match why {
+            Invalid(_) => "malformed",
+            Rejected(_) => "rejected",
+            _ => "unsatisfiable",
+        })
+}
+
 /// The steps are those of `made` in `compare/rlp.lyr`.
 fn rlp_made(steps: &[u8]) -> Vec<u8> {
     let mut out = rlp::RlpStream::new();
@@ -514,6 +528,88 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                     };
                     timed(runs, jumped, |n| n.to_string())
                 }
+            }
+        }
+        "http_range_header.parse" => {
+            let (size, header) = pair()?;
+            let size = u64s(&unhex(size)?)[0];
+            timed(runs, || ranges(black_box(header), size), |all| match all {
+                Ok(all) => all.iter().map(|r| format!("{}-{} ", r.start(), r.end())).collect(),
+                Err(why) => why.to_string(),
+            })
+        }
+        "http_range_header.parse_only" => {
+            let sum_of = || match ranges(black_box(input), 100000) {
+                Ok(all) => all.iter().fold(0u64, |sum, r| {
+                    sum.wrapping_mul(3).wrapping_add(r.start().wrapping_mul(2)).wrapping_add(*r.end())
+                }),
+                Err("malformed") => 1,
+                Err("rejected") => 3,
+                Err(_) => 2,
+            };
+            timed(runs, sum_of, |sum| sum.to_string())
+        }
+        "rand_xorshift.next" => {
+            use rand_xorshift::XorShiftRng;
+            use rand_xoshiro::rand_core::{Rng, SeedableRng};
+            let seed = unhex(input)?.try_into().map_err(|_| "expected 16 bytes")?;
+            let start = XorShiftRng::from_seed(seed);
+            let sum = || {
+                let mut rng = black_box(&start).clone();
+                let sum = (0..1000).fold(0u64, |s, _| s.rotate_left(1) ^ u64::from(rng.next_u32()));
+                sum.rotate_left(1) ^ rng.next_u64()
+            };
+            timed(runs, sum, |sum| sum.to_string())
+        }
+        "rand_pcg.next" => {
+            use rand_pcg::{Pcg32, rand_core::{Rng, SeedableRng}};
+            let seed = unhex(input)?.try_into().map_err(|_| "expected 16 bytes")?;
+            let start = Pcg32::from_seed(seed);
+            let sum = || {
+                let mut rng = black_box(&start).clone();
+                (0..1000).fold(0u64, |s, _| s.rotate_left(1) ^ u64::from(rng.next_u32()))
+            };
+            timed(runs, sum, |sum| sum.to_string())
+        }
+        "rand_pcg.advance" => {
+            use rand_pcg::{Pcg32, rand_core::Rng};
+            let seed = u64s(&unhex(input)?);
+            let moved = || {
+                let mut rng = Pcg32::new(black_box(seed[0]), black_box(seed[1]));
+                rng.advance(black_box(seed[1]));
+                rng.next_u64()
+            };
+            timed(runs, moved, |n| n.to_string())
+        }
+        "blowfish.keyed" | "blowfish.encrypt" | "blowfish.decrypt" => {
+            use blowfish::{Blowfish, cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit}};
+            let all = unhex(input)?;
+            let (&size, rest) = all.split_first().ok_or("expected a key")?;
+            let (key, data) = rest.split_at(usize::from(size));
+            let Ok(cipher) = <Blowfish>::new_from_slice(key) else {
+                return Ok(timed(runs, || (), |()| "1".into()));
+            };
+            if op == "blowfish.keyed" {
+                let first = || {
+                    let cipher = <Blowfish>::new_from_slice(black_box(key)).unwrap();
+                    let mut block = Array::from([0u8; 8]);
+                    cipher.encrypt_block(&mut block);
+                    u64::from_be_bytes(block.into())
+                };
+                timed(runs, first, |n| n.to_string())
+            } else {
+                let forward = op == "blowfish.encrypt";
+                let changed = || {
+                    let mut out = black_box(data).to_vec();
+                    let (blocks, _) = Array::slice_as_chunks_mut(&mut out);
+                    if forward {
+                        cipher.encrypt_blocks(blocks);
+                    } else {
+                        cipher.decrypt_blocks(blocks);
+                    }
+                    out
+                };
+                timed(runs, changed, hex)
             }
         }
         "rlp.encode" => {

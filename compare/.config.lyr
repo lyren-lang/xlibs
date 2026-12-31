@@ -46,5 +46,9 @@ let {pub} compare := package (
     binary (name := "rand_xoshiro", deps := [core, dice, harness, external (package := "rand_xoshiro", name := "rand_xoshiro")]),
     binary (name := "json_strip_comments", deps := [core, dice, harness, external (package := "json_strip_comments", name := "json_strip_comments")]),
     binary (name := "humantime", deps := [core, dice, harness, external (package := "humantime", name := "humantime")]),
+    binary (name := "rand_xorshift", deps := [core, dice, harness, external (package := "rand_xorshift", name := "rand_xorshift")]),
+    binary (name := "rand_pcg", deps := [core, dice, harness, external (package := "rand_pcg", name := "rand_pcg")]),
+    binary (name := "blowfish", deps := [core, dice, harness, external (package := "blowfish", name := "blowfish")]),
+    binary (name := "http_range_header", deps := [core, dice, harness, external (package := "http_range_header", name := "http_range_header")]),
   ],
 )

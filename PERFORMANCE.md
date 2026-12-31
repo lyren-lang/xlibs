@@ -30,6 +30,7 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 - Where the next hit is a few bytes away, look for it byte by byte. The processor guesses the branch and goes on, while a place counted from the bits of `simd.bitmask` makes all that follows wait. See [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr).
 - Let a small record be a value and not a `mut` one. Then it stays in registers. See [rand_xoshiro](pkgs/rand_xoshiro/rand_xoshiro.lyr).
+- Where one block does not need the one before, work on two in one loop. The processor overlaps them by itself only if the code of a block is short. This made [blowfish](pkgs/blowfish/blowfish.lyr) 1.6 times as fast.
 - In a chain of sums, add what comes last last. The compiler moves constants behind the other terms, so split an expression with `+` where no bit is in both parts.
 - Sums of bytes fit four to a word: mask every second byte and add the words. See [adler2](pkgs/adler2/adler2.lyr).
 - Divide by the square of a base first and split the two halves then, so that no quotient waits for all others.

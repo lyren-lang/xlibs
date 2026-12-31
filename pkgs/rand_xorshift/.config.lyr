@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} rand_xorshift := package (targets := [lib (name := "rand_xorshift")],)

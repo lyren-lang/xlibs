@@ -50,6 +50,7 @@ fn main() {
     text(&mut out, "Two bits for each scalar, two scalars to a digit.", "kinds", halves);
     std::fs::write("pkgs/heck/kinds.lyr", out).unwrap();
     write_pairs();
+    write_pi();
 }
 
 /// All pairs of z85 letters, so that one look finds two of them.
@@ -66,4 +67,56 @@ fn write_pairs() {
          let env.core.text.(str)\n\nlet {{pub}} pairs : str :=\n  \"{pairs}\"\n"
     );
     std::fs::write("pkgs/z85/pairs.lyr", out).unwrap();
+}
+
+/// The digits of pi behind the point, which are the tables of Blowfish before it has a key.
+fn write_pi() {
+    const WORDS: usize = 18 + 4 * 256;
+    // One word in front of the point, and some behind for the errors of the divisions.
+    let size = 1 + WORDS + 4;
+    let divide = |a: &mut [u32], by: u64| {
+        let mut rest = 0;
+        for word in a.iter_mut() {
+            let all = rest << 32 | u64::from(*word);
+            *word = (all / by) as u32;
+            rest = all % by;
+        }
+    };
+    let add = |sum: &mut [u32], a: &[u32], minus: bool| {
+        let mut carry = i64::from(0);
+        for (s, &a) in sum.iter_mut().zip(a).rev() {
+            let a = i64::from(a);
+            carry += i64::from(*s) + if minus { -a } else { a };
+            *s = carry as u32;
+            carry >>= 32;
+        }
+    };
+    // Machin: pi = 16 atan(1/5) - 4 atan(1/239).
+    let mut pi = vec![0u32; size];
+    for (factor, x, minus) in [(16, 5u64, false), (4, 239, true)] {
+        let mut power = vec![0u32; size];
+        power[0] = factor;
+        divide(&mut power, x);
+        let mut n = 1;
+        while power.iter().any(|&word| word != 0) {
+            let mut term = power.clone();
+            divide(&mut term, n);
+            add(&mut pi, &term, minus != (n % 4 == 3));
+            divide(&mut power, x * x);
+            n += 2;
+        }
+    }
+    let mut out = String::from(
+        "// The digits of pi behind the point, written by reference/src/bin/tables.rs.\n\
+         let env.core.(array.(array), num.(u32))\n",
+    );
+    let mut words = pi[1..].iter();
+    for (name, count) in [("p", 18), ("s0", 256), ("s1", 256), ("s2", 256), ("s3", 256)] {
+        out += &format!("\nlet {{pub}} {name} : array u32 {count} := [\n");
+        for word in words.by_ref().take(count) {
+            out += &format!("  0x{word:08x},\n");
+        }
+        out += "]\n";
+    }
+    std::fs::write("pkgs/blowfish/tables.lyr", out).unwrap();
 }

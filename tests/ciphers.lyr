@@ -1,0 +1,143 @@
+// Published values and edges of blowfish, http_range_header, rand_pcg and rand_xorshift.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(num.u32, testing.(expect, it, suite), vec)
+let env.deps.(blowfish, http_range_header, rand_pcg, rand_xorshift)
+
+let main :=
+  | () -> with suite
+    with it "blowfish"
+      // The test vectors of Eric Young.
+      expect (block "\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}" 0 0) "4ef99745 6198dd78"
+      // A key that is too short for the tables starts again.
+      expect (block "\u{1}#Eg" 0x01234567 0x89abcdef) (
+        block "\u{1}#Eg\u{1}#Eg" 0x01234567 0x89abcdef
+      )
+      expect (
+        there_and_back "0123456789abcdefghijklmnopq"
+      ) "0123456789abcdefghijklmnopq"
+      expect (block "abc" 0 0) "3 bytes"
+    with it "http_range_header"
+      expect (ranges "bytes=0-499, -200"  1000) "0-499 800-999 "
+      expect (ranges "Bytes=5-,2000-"     1000) "5-999 "
+      expect (ranges "bytes=0-9,5-19,7-8" 1000) "rejected"
+      expect (ranges "bytes=2000-"        1000) "unsatisfiable"
+      expect (ranges "bytes=9-5" 1000) "malformed"
+      expect (ranges "bytes=-5"  0)    ""
+    with it "rand_pcg"
+      // The first numbers of the demo that comes with the reference code.
+      expect (pcg_numbers ()) "2707161783 2068313097 3122475824"
+    with it "rand_xorshift"
+      // The state and the first numbers are those of Marsaglia.
+      expect (xorshift_numbers ()) "3701687786 458299110 2500872618"
+
+let hex : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let out := mut (vec.empty ());
+    hex_from 8 n out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> "no text"
+  )
+
+let hex_from : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left n out -> (
+    let digit := u32.rotate_left 4 n & 15;
+    match vec.push (digit_of digit) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    hex_from (left - 1) (n << 4) out
+  )
+
+let digit_of : u32 -> u8 :=
+  | d when d < 10 -> u8 (48 + d)
+  | d             -> u8 (87 + d & 255)
+
+let block : str -> u32 -> u32 -> string / alloc, fail oom, state, diverge :=
+  | key l r -> (
+    let done := with attempt blowfish.bad_key
+      blowfish.keyed (str.bytes key);
+    match done with
+      | err _     -> (
+        let size := str.len key;
+        "${size} bytes"
+      )
+      | ok cipher -> (
+        let (l, r) := blowfish.encrypt l r cipher;
+        let l := hex l;
+        let r := hex r;
+        "${l} ${r}"
+      )
+  )
+
+let there_and_back : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let data := mut (vec.empty ());
+    match vec.append (str.bytes text) data with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let done := with attempt blowfish.bad_key
+      blowfish.keyed (str.bytes "a key");
+    match done with
+      | err _     -> "bad key"
+      | ok cipher -> (
+        blowfish.encrypt_blocks cipher data;
+        match str.from_utf8 (vec.view data) with
+          | ok _  -> "still text"
+          | err _ -> (
+            blowfish.decrypt_blocks cipher data;
+            match str.from_utf8 (vec.view data) with
+              | ok back -> "${back}"
+              | err _   -> "no text"
+          )
+      )
+  )
+
+let ranges : str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | header size -> (
+    let done := with attempt http_range_header.malformed
+      with attempt http_range_header.rejected
+        with attempt http_range_header.unsatisfiable
+          http_range_header.parse header size;
+    match done with
+      | err _             -> "malformed"
+      | ok (err _)        -> "rejected"
+      | ok (ok (err _))   -> "unsatisfiable"
+      | ok (ok (ok  all)) -> listed 0 "" all
+  )
+
+let listed :
+  u32 -> string -> ref (vec http_range_header.range) ->
+    string / alloc, fail oom, diverge :=
+  | i text all when i < vec.len all -> (
+    let first := all[i].first;
+    let last  := all[i].last;
+    listed (i + 1) "${text}${first}-${last} " all
+  )
+  | _ text _ -> text
+
+let pcg_numbers : () -> string / alloc, fail oom :=
+  | () -> (
+    let g := rand_pcg.made 42 54;
+    let (a, g) := rand_pcg.next g;
+    let (b, g) := rand_pcg.next g;
+    let (c, _) := rand_pcg.next g;
+    "${a} ${b} ${c}"
+  )
+
+let xorshift_numbers : () -> string / alloc, fail oom :=
+  | () -> (
+    let g := rand_xorshift.of_state 123456789 362436069 521288629 88675123;
+    let (a, g) := rand_xorshift.next g;
+    let (b, g) := rand_xorshift.next g;
+    let (c, _) := rand_xorshift.next g;
+    "${a} ${b} ${c}"
+  )

@@ -1,0 +1,179 @@
+// The operations and cases of http_range_header.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  http_range_header, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "parse" runs input -> (
+    match text.cut "\n" input with
+      | some (size, header) -> (
+        let data := harness.octets size;
+        let size := harness.key_at 0 (vec.view data);
+        harness.texts runs (| (_ : u32) -> shown header size)
+      )
+      | none -> harness.wrong runs "expected two lines"
+  )
+  | "parse_only" runs input -> harness.numbers runs (| (_ : u32) -> summed input)
+  | name runs _             -> harness.wrong runs "unknown operation ${name}"
+
+let shown : str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | header size -> (
+    let done := with attempt http_range_header.malformed
+      with attempt http_range_header.rejected
+        with attempt http_range_header.unsatisfiable
+          http_range_header.parse header size;
+    match done with
+      | err _           -> "malformed"
+      | ok (err _)      -> "rejected"
+      | ok (ok (err _)) -> "unsatisfiable"
+      | ok (ok (ok  all)) -> (
+        let room := arena 4294967295;
+        let out  := mut (builder.empty_in room);
+        list 0 all out;
+        builder.text out
+      )
+  )
+
+let list :
+  u32 -> ref (vec http_range_header.range) -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | i all out when i < vec.len all -> (
+    let first := all[i].first;
+    let last  := all[i].last;
+    let one   := "${first}-${last} ";
+    builder.add (string.view one) out;
+    list (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let summed : str -> u64 / alloc, fail oom, state, diverge :=
+  | header -> (
+    let done := with attempt http_range_header.malformed
+      with attempt http_range_header.rejected
+        with attempt http_range_header.unsatisfiable
+          http_range_header.parse header 100000;
+    match done with
+      | err _             -> 1
+      | ok (err _)        -> 3
+      | ok (ok (err _))   -> 2
+      | ok (ok (ok  all)) -> sum_from 0 0 all
+  )
+
+let sum_from : u32 -> u64 -> ref (vec http_range_header.range) -> u64 / diverge :=
+  | i sum all when i < vec.len all ->
+    sum_from (i + 1) (sum * 3 + all[i].first * 2 + all[i].last) all
+  | _ sum _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := match i & 7 with
+      | 0 -> "0000000000000000"
+      | _ -> (
+        let two := dice.octets 2 256 d;
+        "${two}000000000000"
+      );
+    let count := dice.below 4 d;
+    let room  := arena 4294967295;
+    let made  := mut (builder.empty_in room);
+    builder.add (
+      match i & 15 with
+        | 1 -> "bytes= "
+        | 4 -> "Bytes="
+        | 2 -> "xbytes="
+        | 3 -> "bytes"
+        | _ -> "bytes="
+    ) made;
+    one_range d made;
+    more_ranges count d made;
+    match i & 31 with
+      | 5  -> more_ranges 40 d made
+      | 6  -> builder.add " "  made
+      | 7  -> builder.add ", " made
+      | 8  -> many 97 made
+      | 9  -> many 99 made
+      | 10 -> builder.add ",,,,,,,,,,,,,," made
+      | 11 -> builder.add ",,,,,,,,,,,,,,,,0-1" made
+      | _  -> ();
+    let header := builder.text made;
+    harness.add "http_range_header.parse" i "${size}\n${header}" out
+  )
+
+let many : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _   -> ()
+  | n out -> (
+    let one := ",${100000 + n * 10}-${100005 + n * 10}";
+    builder.add (string.view one) out;
+    many (n - 1) out
+  )
+
+let more_ranges :
+  u32 -> mut dice -> mut {r} builder -> () / alloc, fail oom, state, state r :=
+  | 0 _ _   -> ()
+  | n d out -> (
+    builder.add (
+      match dice.below 8 d with
+        | 0 -> ","
+        | 1 -> ",  "
+        | 2 -> ",\u{3000}"
+        | 3 -> " , "
+        | _ -> ", "
+    ) out;
+    one_range d out;
+    more_ranges (n - 1) d out
+  )
+
+let one_range : mut dice -> mut {r} builder -> () / alloc, fail oom, state, state r :=
+  | d out -> match dice.below 40 d with
+    | 0  -> builder.add "0-"   out
+    | 1  -> builder.add "-0"   out
+    | 2  -> builder.add "-"    out
+    | 3  -> builder.add "01-2" out
+    | 4  -> builder.add "18446744073709551615-"  out
+    | 5  -> builder.add "1-18446744073709551616" out
+    | 6  -> builder.add "1--2" out
+    | 7  -> builder.add "+1-2" out
+    | 8  -> builder.add ""     out
+    | 9  -> builder.add "5"    out
+    | 10 -> builder.add "0-0"  out
+    | 11 -> builder.add "0000000000000000000000000000007-"  out
+    | 12 -> builder.add "000000000000000000000000000007-9"  out
+    | 13 -> builder.add "9-1111111111111111111111111111111" out
+    | 14 -> builder.add "9-5" out
+    | 15 -> builder.add "\u{a0}1111111111111111111111111111111-"   out
+    | 16 -> builder.add "-1111111111111111111111111111111\u{2003}" out
+    | 17 -> builder.add "x-1111111111111111111111111111111"        out
+    | 18 -> builder.add "-\t" out
+    | n when n < 22 -> (
+      let count := dice.below 300 d;
+      let one   := "-${count}";
+      builder.add (string.view one) out
+    )
+    | _ -> (
+      let from := dice.below 60000 d;
+      let end  := from + dice.below 9000 d;
+      let one  := "${from}-${end}";
+      builder.add (string.view one) out
+    )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "http_range_header.parse_only" 1 "bytes=0-1023" out;
+    harness.add
+      "http_range_header.parse_only" 4 "bytes=0-499, 1000-1499, 5000-5999, -200" out
+  )

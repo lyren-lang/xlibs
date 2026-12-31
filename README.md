@@ -9,18 +9,22 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
 | [bech32](pkgs/bech32) | [bech32](https://crates.io/crates/bech32) 0.12.0 | Bech32 and Bech32m | 1.22 to 1.41 |
+| [blowfish](pkgs/blowfish) | [blowfish](https://crates.io/crates/blowfish) 0.10.0 | the block cipher Blowfish | 0.80 to 0.81 |
 | [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.33 to 10.43 |
 | [cesu8](pkgs/cesu8) | [cesu8](https://crates.io/crates/cesu8) 1.1.0 | CESU-8 and the modified UTF-8 of Java | 1.04 to 4.41 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 0.69 to 1.06 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.94 to 1.67 |
+| [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.72 to 0.78 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
+| [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
+| [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |
 | [rand_xoshiro](pkgs/rand_xoshiro) | [rand_xoshiro](https://crates.io/crates/rand_xoshiro) 0.8.2 | the generators xoshiro256++, xoshiro256** and xoshiro256+ | 1.01 to 1.04 |
 | [ripemd](pkgs/ripemd) | [ripemd](https://crates.io/crates/ripemd) 0.2.0 | RIPEMD-160 over bytes | 0.79 to 0.80 |
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
@@ -87,4 +91,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `bech32`, `natord`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `json_strip_comments` is Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `bech32`, `http_range_header`, `natord`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `json_strip_comments` is Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

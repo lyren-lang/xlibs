@@ -1,0 +1,235 @@
+// The block cipher Blowfish, a port of the crate blowfish 0.10.0. It is here for data
+// that has it already. New data deserves a newer cipher.
+let env.core.(
+  array.(array, slice, vec),
+  effect.(diverge, fail, state),
+  mem.(mut, ref, stack),
+  num.(u8, u32),
+  text.(bytes),
+)
+let env.std.(num.u32, vec)
+let env.package.tables
+
+let {pub} blowfish := (
+  p    : array u32 18,
+  back : array u32 18,
+  s0   : array u32 256,
+  s1   : array u32 256,
+  s2   : array u32 256,
+  s3   : array u32 256
+)
+
+// A key has 4 to 56 bytes. This says how many there were.
+let {pub} bad_key := new u32
+
+let {pub} keyed : bytes -> blowfish / fail bad_key, state, diverge :=
+  | key when 4 ≤ slice.len key ∧ slice.len key ≤ 56 -> (
+    let c := mut (
+      blowfish (
+        p    := tables.p,
+        back := tables.p,
+        s0   := tables.s0,
+        s1   := tables.s1,
+        s2   := tables.s2,
+        s3   := tables.s3
+      )
+    );
+    key_in 0 0 key c;
+    let (l, r) := fill_p 0 0 0 c;
+    let (l, r) := fill_0 0 l r c;
+    let (l, r) := fill_1 0 l r c;
+    let (l, r) := fill_2 0 l r c;
+    let done := fill_3 0 l r c;
+    turn 0 c;
+    c
+  )
+  | key -> fail (bad_key (slice.len key))
+
+// With the numbers of p in the other order, the same steps decrypt.
+let turn : u32 -> mut {r} blowfish -> () / state r :=
+  | i c when i < 18 -> (
+    c.back[i] := c.p[17 - i];
+    turn (i + 1) c
+  )
+  | _ _ -> ()
+
+let key_in : u32 -> u32 -> bytes -> mut {r} blowfish -> () / state r :=
+  | i at key c when i < 18 -> (
+    let (a, at) := key_byte at key;
+    let (b, at) := key_byte at key;
+    let (d, at) := key_byte at key;
+    let (e, at) := key_byte at key;
+    c.p[i] := c.p[i] ^ ((a << 24) | (b << 16) | (d << 8) | e);
+    key_in (i + 1) at key c
+  )
+  | _ _ _ _ -> ()
+
+// The key starts again behind its end.
+let key_byte : u32 -> bytes -> (u32, u32) :=
+  | at key when at < slice.len key -> (u32 key[at], at + 1)
+  | _ key when 0 < slice.len key   -> (u32 key[0], 1)
+  | _ _ -> (0, 0)
+
+let fill_p : u32 -> u32 -> u32 -> mut {r} blowfish -> (u32, u32) / state r :=
+  | i l r c when i < 9 -> (
+    let (l, r) := encrypt l r c;
+    c.p[2 * i] := l;
+    c.p[2 * i + 1] := r;
+    fill_p (i + 1) l r c
+  )
+  | _ l r _ -> (l, r)
+
+let fill_0 : u32 -> u32 -> u32 -> mut {r} blowfish -> (u32, u32) / state r :=
+  | i l r c when i < 128 -> (
+    let (l, r) := encrypt l r c;
+    c.s0[2 * i] := l;
+    c.s0[2 * i + 1] := r;
+    fill_0 (i + 1) l r c
+  )
+  | _ l r _ -> (l, r)
+
+let fill_1 : u32 -> u32 -> u32 -> mut {r} blowfish -> (u32, u32) / state r :=
+  | i l r c when i < 128 -> (
+    let (l, r) := encrypt l r c;
+    c.s1[2 * i] := l;
+    c.s1[2 * i + 1] := r;
+    fill_1 (i + 1) l r c
+  )
+  | _ l r _ -> (l, r)
+
+let fill_2 : u32 -> u32 -> u32 -> mut {r} blowfish -> (u32, u32) / state r :=
+  | i l r c when i < 128 -> (
+    let (l, r) := encrypt l r c;
+    c.s2[2 * i] := l;
+    c.s2[2 * i + 1] := r;
+    fill_2 (i + 1) l r c
+  )
+  | _ l r _ -> (l, r)
+
+let fill_3 : u32 -> u32 -> u32 -> mut {r} blowfish -> (u32, u32) / state r :=
+  | i l r c when i < 128 -> (
+    let (l, r) := encrypt l r c;
+    c.s3[2 * i] := l;
+    c.s3[2 * i + 1] := r;
+    fill_3 (i + 1) l r c
+  )
+  | _ l r _ -> (l, r)
+
+// One block as two numbers, of which the first holds the first four bytes, the highest
+// in front.
+let {pub} encrypt : u32 -> u32 -> ref blowfish -> (u32, u32) :=
+  | l r c -> rounds 0 l r c.p[0..18] c.s0[0..256] c.s1[0..256] c.s2[0..256] c.s3[0..256]
+
+let {pub} decrypt : u32 -> u32 -> ref blowfish -> (u32, u32) :=
+  | l r c ->
+    rounds 0 l r c.back[0..18] c.s0[0..256] c.s1[0..256] c.s2[0..256] c.s3[0..256]
+
+let rounds :
+  u32 -> u32 -> u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 ->
+    (u32, u32) :=
+  | i l r p s0 s1 s2 s3
+    when i < 16
+      ∧ 18 ≤ slice.len p
+      ∧ 256 ≤ slice.len s0
+      ∧ 256 ≤ slice.len s1
+      ∧ 256 ≤ slice.len s2
+      ∧ 256 ≤ slice.len s3 -> (
+        let l := l ^ p[i];
+        let f := ((s0[l >> 24 & 255] + s1[l >> 16 & 255]) ^ s2[l >> 8 & 255])
+          + s3[l & 255];
+        let r := r ^ f ^ p[i + 1];
+        let f := ((s0[r >> 24 & 255] + s1[r >> 16 & 255]) ^ s2[r >> 8 & 255])
+          + s3[r & 255];
+        rounds (i + 2) (l ^ f) r p s0 s1 s2 s3
+      )
+  | _ l r p _ _ _ _ when 18 ≤ slice.len p -> (r ^ p[17], l ^ p[16])
+  | _ l r _ _ _ _ _ -> (l, r)
+
+// The same for two blocks at once, since the processor has time for both.
+let double_rounds :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 ->
+    slice u32 -> (u32, u32, u32, u32) :=
+  | i l r m q p s0 s1 s2 s3
+    when i < 16
+      ∧ 18 ≤ slice.len p
+      ∧ 256 ≤ slice.len s0
+      ∧ 256 ≤ slice.len s1
+      ∧ 256 ≤ slice.len s2
+      ∧ 256 ≤ slice.len s3 -> (
+        let l := l ^ p[i];
+        let m := m ^ p[i];
+        let f := ((s0[l >> 24 & 255] + s1[l >> 16 & 255]) ^ s2[l >> 8 & 255])
+          + s3[l & 255];
+        let g := ((s0[m >> 24 & 255] + s1[m >> 16 & 255]) ^ s2[m >> 8 & 255])
+          + s3[m & 255];
+        let r := r ^ f ^ p[i + 1];
+        let q := q ^ g ^ p[i + 1];
+        let f := ((s0[r >> 24 & 255] + s1[r >> 16 & 255]) ^ s2[r >> 8 & 255])
+          + s3[r & 255];
+        let g := ((s0[q >> 24 & 255] + s1[q >> 16 & 255]) ^ s2[q >> 8 & 255])
+          + s3[q & 255];
+        double_rounds (i + 2) (l ^ f) r (m ^ g) q p s0 s1 s2 s3
+      )
+  | _ l r m q p _ _ _ _ when 18 ≤ slice.len p -> (
+    r ^ p[17],
+    l ^ p[16],
+    q ^ p[17],
+    m ^ p[16]
+  )
+  | _ l r m q _ _ _ _ _ -> (l, r, m, q)
+
+// Encrypt each block of 8 bytes in place and on its own. Bytes behind the last whole
+// block stay as they are.
+let {pub} encrypt_blocks : ref blowfish -> mut {r} (vec u8) -> () / state r, diverge :=
+  | c data ->
+    blocks 0 c.p[0..18] c.s0[0..256] c.s1[0..256] c.s2[0..256] c.s3[0..256] data
+
+let {pub} decrypt_blocks : ref blowfish -> mut {r} (vec u8) -> () / state r, diverge :=
+  | c data ->
+    blocks 0 c.back[0..18] c.s0[0..256] c.s1[0..256] c.s2[0..256] c.s3[0..256] data
+
+let blocks :
+  u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 -> slice u32 ->
+    mut {r} (vec u8) -> () / state r, diverge :=
+  | at p s0 s1 s2 s3 data when 16 ≤ vec.len data ∧ at ≤ vec.len data - 16 -> (
+    let l := word data[at] data[at + 1] data[at + 2] data[at + 3];
+    let r := word data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+    let m := word data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+    let q := word data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+    let (l, r, m, q) := double_rounds 0 l r m q p s0 s1 s2 s3;
+    data[at] := u8 (l >> 24);
+    data[at + 1] := u8 (l >> 16 & 255);
+    data[at + 2] := u8 (l >> 8 & 255);
+    data[at + 3] := u8 (l >> 0 & 255);
+    data[at + 4] := u8 (r >> 24);
+    data[at + 5] := u8 (r >> 16 & 255);
+    data[at + 6] := u8 (r >> 8 & 255);
+    data[at + 7] := u8 (r >> 0 & 255);
+    data[at + 8] := u8 (m >> 24);
+    data[at + 9] := u8 (m >> 16 & 255);
+    data[at + 10] := u8 (m >> 8 & 255);
+    data[at + 11] := u8 (m >> 0 & 255);
+    data[at + 12] := u8 (q >> 24);
+    data[at + 13] := u8 (q >> 16 & 255);
+    data[at + 14] := u8 (q >> 8 & 255);
+    data[at + 15] := u8 (q >> 0 & 255);
+    blocks (at + 16) p s0 s1 s2 s3 data
+  )
+  | at p s0 s1 s2 s3 data when 8 ≤ vec.len data ∧ at ≤ vec.len data - 8   -> (
+    let l := word data[at] data[at + 1] data[at + 2] data[at + 3];
+    let r := word data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let (l, r) := rounds 0 l r p s0 s1 s2 s3;
+    data[at] := u8 (l >> 24);
+    data[at + 1] := u8 (l >> 16 & 255);
+    data[at + 2] := u8 (l >> 8 & 255);
+    data[at + 3] := u8 (l >> 0 & 255);
+    data[at + 4] := u8 (r >> 24);
+    data[at + 5] := u8 (r >> 16 & 255);
+    data[at + 6] := u8 (r >> 8 & 255);
+    data[at + 7] := u8 (r >> 0 & 255);
+    blocks (at + 8) p s0 s1 s2 s3 data
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let word : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> u32.reverse_bytes (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

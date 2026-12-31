@@ -1,0 +1,51 @@
+// The operations and cases of rand_xorshift.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  rand_xorshift, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | _ runs data -> (
+    let a := harness.key_at 0 (vec.view data);
+    let b := harness.key_at 8 (vec.view data);
+    let g := rand_xorshift.of_state (u32 (a & 0xffffffff)) (u32 (a >> 32)) (
+      u32 (b & 0xffffffff)
+    ) (u32 (b >> 32));
+    harness.numbers runs (| (_ : u32) -> many 1000 0 g)
+  )
+
+let many : u32 -> u64 -> rand_xorshift.xorshift -> u64 :=
+  | 0 sum g    -> (
+    let (n, _) := rand_xorshift.next_u64 g;
+    u64.rotate_left 1 sum ^ n
+  )
+  | left sum g -> (
+    let (n, g) := rand_xorshift.next g;
+    many (left - 1) (u64.rotate_left 1 sum ^ u64 n) g
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ out -> harness.add "rand_xorshift.next" 0 "00000000000000000000000000000000" out
+  | i d out -> harness.add "rand_xorshift.next" i (dice.octets 16 9 d) out
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> harness.add "rand_xorshift.next" 1000 (dice.octets 16 256 d) out

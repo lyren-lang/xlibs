@@ -1,0 +1,336 @@
+// The Range header of HTTP, a port of the crate http-range-header 1.1.0.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.vec
+
+// The first and the last byte, both of them in the range.
+let {pub} range := (
+  first : u64,
+  last  : u64
+)
+
+// The header does not follow the grammar.
+let {pub} malformed := new ()
+
+// The header asks for too much: more than 100 ranges, more than one overlap, more than
+// 30 digits or too many empty places.
+let {pub} rejected := new ()
+
+// No range has a byte in the file.
+let {pub} unsatisfiable := new ()
+
+// The ranges of a header value for a file with so many bytes. Those behind its end are
+// left out. An empty file gives no ranges.
+let {pub} parse :
+  str -> u64 ->
+    vec range / alloc, fail oom, fail malformed, fail rejected, fail unsatisfiable, state, diverge :=
+  | text size -> (
+    let data := str.bytes text;
+    match (
+      lower 0 data,
+      lower 1 data,
+      lower 2 data,
+      lower 3 data,
+      lower 4 data,
+      byte 5 data
+    ) with
+      | (98, 121, 116, 101, 115, 61) -> ()
+      | _                            -> fail (malformed ());
+    let out  := mut (vec.empty ());
+    let last := each 6 0 0 0 size false data out;
+    match (size, last) with
+      | (0, false) -> fail (unsatisfiable ())
+      | (0, true)  -> ()
+      | _ -> match vec.len out with
+        | 0 -> fail (unsatisfiable ())
+        | 1 -> ()
+        | _ -> match overlaps 1 0 (last_at 0 out) out with
+          | true  -> fail (rejected ())
+          | false -> ();
+    out
+  )
+
+// Go through the places between commas. The first fault is not the one that counts but
+// the last, and why is 0 for none, 1 for malformed and 2 for rejected. This says
+// whether a range counts from the end of the file.
+let each :
+  u32 -> u32 -> u32 -> u32 -> u64 -> bool -> bytes -> mut {r} (vec range) ->
+    bool / alloc, fail oom, fail malformed, fail rejected, state r, diverge :=
+  | _ _ empty _ _ _ _ _ when 15 ≤ empty     -> fail (rejected ())
+  | from found empty why size last data out -> (
+    let at := blanks from data;
+    match byte at data with
+      | 256 -> done found why last
+      | 44  -> each (at + 1) found (empty + 1) why size last data out
+      | c   -> (
+        let one := read_piece c at data;
+        match one.kind with
+          | 0 -> (
+            let end := end_of at data;
+            let why := fault at (back at end data) data;
+            match end < slice.len data with
+              | true  -> each (end + 1) found (empty + 1) why size last data out
+              | false -> done found why last
+          )
+          | _ -> (
+            match 100 ≤ found with
+              | true  -> fail (rejected ())
+              | false -> ();
+            keep one size out;
+            let last := last ∨ (1 < one.kind ∧ 0 < one.a);
+            let next := blanks one.at data;
+            match next < slice.len data with
+              | true  -> each (next + 1) (found + 1) empty why size last data out
+              | false -> done (found + 1) (after_blanks (one.at < next) why) last
+          )
+      )
+  )
+
+// Blanks at the end are only right behind a comma.
+let after_blanks : bool -> u32 -> u32 :=
+  | true 0 -> 1
+  | _ why  -> why
+
+let done : u32 -> u32 -> bool -> bool / fail malformed, fail rejected :=
+  | _ 2 _    -> fail (rejected  ())
+  | _ 1 _    -> fail (malformed ())
+  | 0 _ _    -> fail (malformed ())
+  | _ _ last -> last
+
+// Kind 1 goes from a to b, kind 2 has the last a bytes, and kind 0 is a fault.
+let piece := (
+  kind : u32,
+  a    : u64,
+  b    : u64,
+  at   : u32
+)
+
+let no_piece : () -> piece :=
+  | () -> piece (kind := 0, a := 0, b := 0, at := 0)
+
+let read_piece : u32 -> u32 -> bytes -> piece / diverge :=
+  | 45 at data -> (
+    let (a, end) := digits 0 (at + 1) data;
+    match at + 1 < end ∧ end - at < 32 with
+      | true  -> closed (piece (kind := 2, a := a, b := 0, at := end)) data
+      | false -> no_piece ()
+  )
+  | _ at data  -> (
+    let (a, dash) := digits 0 at data;
+    match at < dash ∧ dash - at < 31 with
+      | false -> no_piece ()
+      | true  -> match byte dash data with
+        | 45 -> with_end a dash data
+        | _  -> no_piece ()
+  )
+
+let with_end : u64 -> u32 -> bytes -> piece / diverge :=
+  | a dash data -> (
+    let (b, end) := digits 0 (dash + 1) data;
+    match (dash + 1 < end, end - dash < 32 ∧ a ≤ b) with
+      | (false, _)   ->
+        closed (piece (kind := 1, a := a, b := 18446744073709551615, at := end)) data
+      | (true, true) -> closed (piece (kind := 1, a := a, b := b, at := end)) data
+      | _            -> no_piece ()
+  )
+
+// Only blanks may stand between a range and the next comma.
+let closed : piece -> bytes -> piece / diverge :=
+  | one data -> match byte (blanks one.at data) data with
+    | 44  -> one
+    | 256 -> one
+    | _   -> no_piece ()
+
+let keep : piece -> u64 -> mut {r} (vec range) -> () / alloc, fail oom, state r :=
+  | _ 0 _ -> ()
+  | one size out when one.kind = 1 -> (
+    match one.a < size with
+      | true  -> add one.a (u64_least one.b (size - 1)) out
+      | false -> ()
+  )
+  | one size out -> match one.a with
+    | 0 -> ()
+    | a -> match a < size with
+      | true  -> add (size - a) (size - 1) out
+      | false -> add 0 (size - 1) out
+
+let add : u64 -> u64 -> mut {r} (vec range) -> () / alloc, fail oom, state r :=
+  | first last out -> match vec.push (range (first := first, last := last)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let u64_least : u64 -> u64 -> u64 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let last_at : u32 -> ref (vec range) -> u64 :=
+  | i all when i < vec.len all -> all[i].last
+  | _ _ -> 0
+
+// Whether more than one range starts inside of those that start before it. While they
+// are in order, the furthest end is enough to know.
+let overlaps : u32 -> u32 -> u64 -> ref (vec range) -> bool / diverge :=
+  | i seen far all when 0 < i ∧ i < vec.len all -> (
+    let first := all[i].first;
+    match first < all[i - 1].first with
+      | true  -> covered_from 0 0 all
+      | false -> (
+        let seen := match first ≤ far with
+          | true  -> seen + 1
+          | false -> seen;
+        let far := match far < all[i].last with
+          | true  -> all[i].last
+          | false -> far;
+        overlaps (i + 1) seen far all
+      )
+  )
+  | _ seen _ _ -> 1 < seen
+
+let covered_from : u32 -> u32 -> ref (vec range) -> bool / diverge :=
+  | i seen all when i < vec.len all -> (
+    match covered 0 i all[i].first all with
+      | true  -> covered_from (i + 1) (seen + 1) all
+      | false -> covered_from (i + 1) seen all
+  )
+  | _ seen _ -> 1 < seen
+
+let covered : u32 -> u32 -> u64 -> ref (vec range) -> bool / diverge :=
+  | j i first all when j < vec.len all -> (
+    let before := all[j].first < first ∨ (all[j].first ≤ first ∧ j < i);
+    match before ∧ first ≤ all[j].last with
+      | true  -> true
+      | false -> covered (j + 1) i first all
+  )
+  | _ _ _ _ -> false
+
+// The number that starts at a place and the place behind it. A number that is too
+// large stands for the largest.
+let digits : u64 -> u32 -> bytes -> (u64, u32) / diverge :=
+  | n at data when at < slice.len data ∧ data[at] - 48 < 10 -> (
+    let digit := u64 (data[at] - 48);
+    match n < 1844674407370955161 with
+      | true  -> digits (n * 10 + digit) (at + 1) data
+      | false -> digits (large n digit) (at + 1) data
+  )
+  | n at _ -> (n, at)
+
+let large : u64 -> u64 -> u64 :=
+  | 1844674407370955161 digit when digit < 6 -> 18446744073709551610 + digit
+  | _ _ -> 18446744073709551615
+
+// Why the text between two places is no range.
+let fault : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data when from < end ∧ end ≤ slice.len data -> (
+    match 0 < space from data ∨ space_before end data with
+      | true  -> 1
+      | false -> parts_fault from (dash_of from end data) end data
+  )
+  | _ _ _ -> 1
+
+let parts_fault : u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | from dash end data when dash < end -> (
+    let first := match from < dash with
+      | true  -> number_fault from dash data
+      | false -> 0;
+    match first with
+      | 0 -> or_malformed (number_fault (dash + 1) end data)
+      | w -> w
+  )
+  | _ _ _ _ -> 1
+
+let or_malformed : u32 -> u32 :=
+  | 2 -> 2
+  | _ -> 1
+
+let space_before : u32 -> bytes -> bool :=
+  | end data -> ends 1 end data ∨ ends 2 end data ∨ ends 3 end data
+
+let ends : u32 -> u32 -> bytes -> bool :=
+  | size end data when size ≤ end -> (
+    match space (end - size) data ^ size with
+      | 0 -> true
+      | _ -> false
+  )
+  | _ _ _ -> false
+
+let number_fault : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data -> match (byte from data, 30 < end - from ∧ from < end) with
+    | (43, _)   -> 1
+    | (_, true) -> 2
+    | _ -> (
+      let (_, stop) := digits 0 from data;
+      match from < end ∧ end ≤ stop with
+        | true  -> 0
+        | false -> 1
+    )
+
+let dash_of : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at end data when at < end -> (
+    match byte at data with
+      | 45 -> at
+      | _  -> dash_of (at + 1) end data
+  )
+  | _ end _ -> end
+
+let end_of : u32 -> bytes -> u32 / diverge :=
+  | at data -> match byte at data with
+    | 44  -> at
+    | 256 -> at
+    | _   -> end_of (at + 1) data
+
+let blanks : u32 -> bytes -> u32 / diverge :=
+  | at data -> match byte at data with
+    | 32 -> blanks (at + 1) data
+    | 9  -> blanks (at + 1) data
+    | _  -> at
+
+// The end without the blanks in front of it.
+let back : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data when from < end -> (
+    match byte (end - 1) data with
+      | 32 -> back from (end - 1) data
+      | 9  -> back from (end - 1) data
+      | _  -> end
+  )
+  | _ end _ -> end
+
+let lower : u32 -> bytes -> u32 :=
+  | at data -> (byte at data | 32)
+
+// The size of the white space character that starts at a place, and 0 for none.
+let space : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> space_of (u32 data[at]) at data
+  | _ _ -> 0
+
+let space_of : u32 -> u32 -> bytes -> u32 :=
+  | x _ _ when 32 < x ∧ x < 194 -> 0
+  | 32 _ _               -> 1
+  | x _ _ when x - 9 < 5 -> 1
+  | x _ _ when x < 194   -> 0
+  | x at data when x < 228 ∧ at + 1 < slice.len data ∧ at + 2 < slice.len data ->
+    wide x (u32 data[at + 1]) (u32 data[at + 2])
+  | x at data when (x = 194) ∧ at + 1 < slice.len data -> wide x (u32 data[at + 1]) 0
+  | _ _ _ -> 0
+
+let wide : u32 -> u32 -> u32 -> u32 :=
+  | 194 133 _              -> 2
+  | 194 160 _              -> 2
+  | 225 154 128            -> 3
+  | 226 128 c when c < 139 -> 3
+  | 226 128 c when (c = 168) ∨ (c = 169) ∨ (c = 175) -> 3
+  | 226 129 159 -> 3
+  | 227 128 128 -> 3
+  | _ _ _       -> 0
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256

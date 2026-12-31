@@ -1,0 +1,112 @@
+// The operations and cases of blowfish.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  blowfish, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a byte for the size of the key, the key and the data.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let size := key_size (vec.view data);
+    let key  := part 1 (1 + size) (vec.view data);
+    let rest := part (1 + size) (vec.len data) (vec.view data);
+    match keyed key with
+      | none -> harness.numbers runs (| (_ : u32) -> 1)
+      | some cipher -> match name with
+        | "keyed"   -> harness.numbers runs (| (_ : u32) -> first_of key)
+        | "encrypt" ->
+          harness.maybe_bytes runs (| (_ : u32) -> some (encrypted cipher rest))
+        | _ -> harness.maybe_bytes runs (| (_ : u32) -> some (decrypted cipher rest))
+  )
+
+let key_size : bytes -> u32 :=
+  | data when 0 < slice.len data -> u32 data[0]
+  | _                            -> 0
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let keyed : bytes -> option blowfish.blowfish / state, diverge :=
+  | key -> (
+    let done := with attempt blowfish.bad_key
+      blowfish.keyed key;
+    match done with
+      | ok cipher -> some cipher
+      | err _     -> none
+  )
+
+let first_of : bytes -> u64 / state, diverge :=
+  | key -> match keyed key with
+    | none -> 1
+    | some cipher -> (
+      let (l, r) := blowfish.encrypt 0 0 cipher;
+      (u64 l << 32) | u64 r
+    )
+
+let copied : bytes -> vec u8 / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let encrypted :
+  ref blowfish.blowfish -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    blowfish.encrypt_blocks cipher out;
+    out
+  )
+
+let decrypted :
+  ref blowfish.blowfish -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    blowfish.decrypt_blocks cipher out;
+    out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out when i < 100 -> (
+    let size  := dice.below 60 d;
+    let row   := [u8 (size & 255)];
+    let head  := harness.digits_of row[0..1];
+    let key   := dice.octets size 256 d;
+    let more  := dice.octets (dice.below 40 d) 256 d;
+    let whole := "${head}${key}${more}";
+    harness.add "blowfish.keyed"   i "${whole}" out;
+    harness.add "blowfish.encrypt" i "${whole}" out;
+    harness.add "blowfish.decrypt" i whole      out
+  )
+  | _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let key  := dice.octets 16   256 d;
+    let data := dice.octets 1024 256 d;
+    harness.add "blowfish.keyed"   16   "10${key}"        out;
+    harness.add "blowfish.encrypt" 1024 "10${key}${data}" out;
+    harness.add "blowfish.decrypt" 1024 "10${key}${data}" out
+  )

@@ -1,0 +1,32 @@
+// Random numbers of the generator Xorshift with 128 bits, a port of the crate
+// rand_xorshift 0.5.0. No secret may depend on them.
+let env.core.num.(u32, u64)
+
+let {pub} xorshift := (
+  x : u32,
+  y : u32,
+  z : u32,
+  w : u32
+)
+
+// From zeros only zeros would come, so they stand for a fixed state.
+let {pub} of_state : u32 -> u32 -> u32 -> u32 -> xorshift :=
+  | x y z w -> match x | y | z | w with
+    | 0 -> xorshift (x := 0xbad5eed, y := 0xbad5eed, z := 0xbad5eed, w := 0xbad5eed)
+    | _ -> xorshift (x := x,         y := y,         z := z,         w := w)
+
+// A number and the generator to go on with.
+let {pub} next : xorshift -> (u32, xorshift) :=
+  | g -> (
+    let t := g.x ^ (g.x << 11);
+    let w := g.w ^ (g.w >> 19) ^ (t ^ (t >> 8));
+    (w, xorshift (x := g.y, y := g.z, z := g.w, w := w))
+  )
+
+// The lower half comes first.
+let {pub} next_u64 : xorshift -> (u64, xorshift) :=
+  | g -> (
+    let (low, g) := next g;
+    let (high, g) := next g;
+    (u64 low | (u64 high << 32), g)
+  )
