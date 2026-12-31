@@ -1,0 +1,318 @@
+// Why a formula over differences of whole numbers cannot hold. Some variables of its
+// clauses stand for differences. Clauses that say that a cycle below zero does not hold
+// come to those of the formula, and then a refutation of all clauses is one of the formula.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(one, when_true)
+let env.smt_clauses.(absurd, and, inverse, or, together)
+let env.smt_cycles.(negative, no_step, not_below, sum, two_steps, whole, within)
+let env.sat_refutation.(clause, empty, holds, literal, name, one_holds, opposite, with_)
+let env.sat_refutation_law.(all_of, both, entails, fit, no_values, single)
+
+// The number at the second place is at most so much above the one at the first place.
+let {pub} limit : type 0 := ((nat, nat), whole)
+
+let {pub} keeps : (nat -> whole) -> limit -> type 0 :=
+  | x l -> within (x l.0.0) (x l.0.1) l.1
+
+// A variable of the clauses with what it says if it is true and if it is false.
+let {pub} limits : type 0 := (
+  | says ((name, (limit, limit)))
+  | more (limits, limits)
+)
+
+// Whether the values of the variables fit the numbers.
+let {pub} agrees : (nat -> whole) -> (name -> bool) -> limits -> type 0 :=
+  | x v g ->
+    elim (| (g : limits) -> type 0) (
+      | (p : (name, (limit, limit))) -> (
+        v p.0 = true  -> keeps x p.1.0,
+        v p.0 = false -> keeps x p.1.1
+      )
+    ) (| (p : (limits, limits)) (a b : type 0) -> (a, b)) g
+
+// The next ones are sums, so that nobody unfolds what they say.
+
+let {pub} inside : limits -> limits -> type 0 := (
+  | inner {
+    all g : limits
+  } (
+    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g
+  ) : inside all g
+)
+
+// If the literal holds, the second number is at most so much above the first one.
+let {pub} tells : limits -> literal -> limit -> type 0 := (
+  | told {
+    all : limits
+  } {
+    l : literal
+  } {
+    k : limit
+  } (
+    ∀ (x : nat -> whole) (v : name -> bool) ->
+      agrees x v all -> holds v l = true -> keeps x k
+  ) : tells all l k
+)
+
+// The same if no literal of the clause holds.
+let {pub} walk : limits -> clause -> limit -> type 1 := (
+  | walked {
+    all : limits
+  } {
+    f : clause
+  } {
+    k : limit
+  } (
+    ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
+      agrees x v all -> (one_holds v f = true -> claim) -> (keeps x k -> claim) -> claim
+  ) : walk all f k
+)
+
+// Clauses that hold for all numbers.
+let {pub} always : limits -> all_of -> type 0 := (
+  | ever {
+    all : limits
+  } {
+    g : all_of
+  } (
+    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true
+  ) : always all g
+)
+
+let use_inside :
+  ∀ {all g : limits} ->
+    inside all g ->
+    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g := opaque
+      | h ->
+        elim (
+          | (all g : limits) (h : inside all g) ->
+            ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g
+        ) (
+          | {all g : limits} (
+            h :
+              ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g
+          ) -> h
+        ) h
+
+let use_told :
+  ∀ {all : limits} {l : literal} {k : limit} ->
+    tells all l k ->
+    ∀ (x : nat -> whole) (v : name -> bool) ->
+    agrees x v all -> holds v l = true -> keeps x k := opaque
+      | h ->
+        elim (
+          | (all : limits) (l : literal) (k : limit) (h : tells all l k) ->
+            ∀ (x : nat -> whole) (
+              v : name -> bool
+            ) -> agrees x v all -> holds v l = true -> keeps x k
+        ) (
+          | {all : limits} {l : literal} {k : limit} (
+            h :
+              ∀ (x : nat -> whole) (v : name -> bool) ->
+                agrees x v all -> holds v l = true -> keeps x k
+          ) -> h
+        ) h
+
+let use_walk :
+  ∀ {all : limits} {f : clause} {k : limit} ->
+    walk all f k ->
+    ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
+    agrees x v all -> (one_holds v f = true -> claim) -> (keeps x k -> claim) ->
+    claim := opaque
+      | h ->
+        elim (
+          | (all : limits) (f : clause) (k : limit) (h : walk all f k) ->
+            ∀ (x : nat -> whole) (
+              v : name -> bool
+            ) (
+              claim : type 0
+            ) -> agrees x v all -> (
+              one_holds v f = true -> claim
+            ) -> (keeps x k -> claim) -> claim
+        ) (
+          | {all : limits} {f : clause} {k : limit} (
+            h :
+              ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
+                agrees x v all -> (one_holds v f = true -> claim) ->
+                (keeps x k -> claim) -> claim
+          ) -> h
+        ) h
+
+let use_always :
+  ∀ {all : limits} {g : all_of} ->
+    always all g ->
+    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true :=
+  opaque
+    | h ->
+      elim (
+        | (all : limits) (g : all_of) (h : always all g) ->
+          ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true
+      ) (
+        | {all : limits} {g : all_of} (
+          h :
+            ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true
+        ) -> h
+      ) h
+
+// What the variables say
+
+let {pub} all_limits : ∀ (all : limits) -> inside all all := opaque
+  | all ->
+    inner {all := all} {g := all} (
+      | (x : nat -> whole) (v : name -> bool) (a : agrees x v all) -> a
+    )
+
+let {pub} first_limits :
+  ∀ (all g h : limits) -> inside all (more (g, h)) -> inside all g := opaque
+    | all g h i ->
+      inner {all := all} {g := g} (
+        | (x : nat -> whole) (v : name -> bool) (a : agrees x v all) ->
+          (use_inside i x v a).0
+      )
+
+let {pub} other_limits :
+  ∀ (all g h : limits) -> inside all (more (g, h)) -> inside all h := opaque
+    | all g h i ->
+      inner {all := all} {g := h} (
+        | (x : nat -> whole) (v : name -> bool) (a : agrees x v all) ->
+          (use_inside i x v a).1
+      )
+
+let {pub} if_true :
+  ∀ (all : limits) (n : name) (k j : limit) ->
+    inside all (says (n, (k, j))) -> tells all (n, true) k := opaque
+      | all n k j i ->
+        told {all := all} {l := (n, true)} {k := k} (
+          | (x : nat -> whole) (v : name -> bool) (a : agrees x v all)
+            (h : v n = true) -> (use_inside i x v a).0 h
+        )
+
+let is_false : ∀ (b : bool) -> inverse b = true -> b = false := opaque
+  | b ->
+    elim (| (b : bool) -> inverse b = true -> b = false) (| (h : true = true) -> refl) (
+      | (h : false = true) -> absurd (true = false) h
+    ) b
+
+let {pub} if_false :
+  ∀ (all : limits) (n : name) (k j : limit) ->
+    inside all (says (n, (k, j))) -> tells all (n, false) j := opaque
+      | all n k j i ->
+        told {all := all} {l := (n, false)} {k := j} (
+          | (x : nat -> whole) (v : name -> bool) (a : agrees x v all)
+            (h : inverse (v n) = true) -> (use_inside i x v a).1 (is_false (v n) h)
+        )
+
+// Cycles
+
+let {pub} stand : ∀ (all : limits) (a : nat) -> walk all empty ((a, a), (0, 0)) :=
+  opaque
+    | all a ->
+      walked {all := all} {f := empty} {k := ((a, a), (0, 0))} (
+        | (x : nat -> whole) (v : name -> bool) (claim : type 0) (h : agrees x v all)
+          (p : false = true -> claim) (q : within (x a) (x a) (0, 0) -> claim) ->
+            q (no_step (x a))
+      )
+
+// A literal holds, or its opposite does.
+let one_way :
+  ∀ (v : name -> bool) (l : literal) (claim : type 0) ->
+    (holds v l = true -> claim) -> (holds v (opposite l) = true -> claim) -> claim :=
+  opaque
+    | v l claim ->
+      elim (
+        | (b : bool) ->
+          (
+            when_true b (v l.0) (inverse (v l.0)) = true -> claim
+          ) -> (
+            when_true (inverse b) (v l.0) (inverse (v l.0)) = true -> claim
+          ) -> claim
+      ) (
+        elim (
+          | (y : bool) -> (inverse y = true -> claim) -> (y = true -> claim) -> claim
+        ) (| (p : true = true -> claim) (q : false = true -> claim) -> p refl) (
+          | (p : false = true -> claim) (q : true = true -> claim) -> q refl
+        ) (v l.0)
+      ) (
+        elim (
+          | (y : bool) -> (y = true -> claim) -> (inverse y = true -> claim) -> claim
+        ) (| (p : false = true -> claim) (q : true = true -> claim) -> q refl) (
+          | (p : true = true -> claim) (q : false = true -> claim) -> p refl
+        ) (v l.0)
+      ) l.1
+
+let or_first : ∀ (a b : bool) -> a = true -> or a b = true := opaque
+  | a b ->
+    elim (| (a : bool) -> a = true -> or a b = true) (
+      | (h : false = true) -> absurd (b = true) h
+    ) (| (h : true = true) -> refl) a
+
+let or_second : ∀ (a b : bool) -> b = true -> or a b = true := opaque
+  | a b ->
+    elim (
+      | (a : bool) -> b = true -> or a b = true
+    ) (| (h : b = true) -> h) (| (h : b = true) -> refl) a
+
+let {pub} onward :
+  ∀ {all : limits} {f : clause} {a b c : nat} {w u : whole} (l : literal) ->
+    tells all l ((a, b), w) -> walk all f ((b, c), u) ->
+    walk all (with_ (opposite l, f)) ((a, c), sum w u) := opaque
+      | {all : limits} {f : clause} {a b c : nat} {w u : whole} (l : literal)
+        (t : tells all l ((a, b), w)) (r : walk all f ((b, c), u)) ->
+          walked {all := all} {f := with_ (opposite l, f)} {k := ((a, c), sum w u)} (
+            | (x : nat -> whole) (v : name -> bool) (claim : type 0)
+              (h : agrees x v all)
+              (p : or (holds v (opposite l)) (one_holds v f) = true -> claim)
+              (q : within (x a) (x c) (sum w u) -> claim) ->
+                one_way v l claim (
+                  | (y : holds v l = true) ->
+                    use_walk r x v claim h (
+                      | (z : one_holds v f = true) ->
+                        p (or_second (holds v (opposite l)) (one_holds v f) z)
+                    ) (
+                      | (z : within (x b) (x c) u) ->
+                        q (two_steps (use_told t x v h y) z)
+                    )
+                ) (
+                  | (y : holds v (opposite l) = true) ->
+                    p (or_first (holds v (opposite l)) (one_holds v f) y)
+                )
+          )
+
+let {pub} round :
+  ∀ {all : limits} (f : clause) (a : nat) (w : whole) ->
+    walk all f ((a, a), w) -> negative w -> always all (single f) := opaque
+      | {all : limits} (f : clause) (a : nat) (w : whole) (r : walk all f ((a, a), w))
+        (n : negative w) ->
+          ever {all := all} {g := single f} (
+            | (x : nat -> whole) (v : name -> bool) (h : agrees x v all) ->
+              use_walk r x v (one_holds v f = true) h (
+                | (y : one_holds v f = true) -> y
+              ) (
+                | (y : within (x a) (x a) w) ->
+                  not_below (one_holds v f = true) (x a) w y n
+              )
+          )
+
+let {pub} both_always :
+  ∀ {all : limits} (g h : all_of) ->
+    always all g -> always all h -> always all (both (g, h)) := opaque
+      | {all : limits} (g h : all_of) (p : always all g) (q : always all h) ->
+        ever {all := all} {g := both (g, h)} (
+          | (x : nat -> whole) (v : name -> bool) (a : agrees x v all) ->
+            together (fit v g) (fit v h) (use_always p x v a) (use_always q x v a)
+        )
+
+let {pub} no_numbers :
+  ∀ (all : limits) (given cycles : all_of) ->
+    always all cycles -> entails (both (given, cycles)) empty ->
+    ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
+    agrees x v all -> fit v given = true -> claim := opaque
+      | all given cycles c h x v claim a f ->
+        no_values (both (given, cycles)) h v claim (
+          together (fit v given) (fit v cycles) f (use_always c x v a)
+        )

@@ -32,9 +32,9 @@ proof.certificate 2 given[0..7] (vec.view learnt)    // some reasons, or none if
 
 `certificate` goes through the learnt clauses without trust in the solver. It gives those that are needed, each with the clauses that it follows from. `solve` itself does no more work than before.
 
-`refute` with the check took 2 to 3 times as long as `solve` on three formulas and 16 times on eight pigeonholes, as the check never forgets a clause.
+`learnt` also says which clauses the solver forgets, so that the check can do without them, too. `refute` with the check took 1.9 to 2.4 times as long as `solve` on five formulas.
 
-[proofs/sat_refutation.lyr](../../proofs/sat_refutation.lyr) checks these reasons once more with a proof that this is right. `just refute FILE` does so for a file in the format of DIMACS. It has room for small problems only: a random one with 40 variables and 220 clauses went through, and one with 60 and 320 did not.
+[proofs/sat_refutation.lyr](../../proofs/sat_refutation.lyr) checks these reasons once more with a proof that this is right. `just refute FILE` does so for a file in the format of DIMACS. It has room for small problems only: random ones with 80 variables and 440 clauses went through, and those with 90 and 480 did not.
 
 ## Speed
 

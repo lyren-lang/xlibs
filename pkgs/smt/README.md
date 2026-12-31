@@ -27,6 +27,10 @@ A comparison tests that both say the same, and that the formula still holds with
 
 A [SAT solver](../sat) guesses which comparisons hold. Differences of two variables go to a graph without cycles below zero, after [Cotton and Maler](https://doi.org/10.1007/11814948_19). Longer sums go to a simplex tableau of integers with one divisor for each row, and to a search for whole numbers. Either gives the comparisons that cannot hold together back as a clause.
 
+## Why there is no answer
+
+`just refute FILE.smt2` proves in Lyren that a formula over truth values and differences of two variables has no solution, without trust in this solver. It has room for small problems only: five jobs on one machine with 120 cycles went through. The [README](../../README.md) of the repository says what it relies on.
+
 ## Speed
 
 A speed above 1 is faster than the crate.

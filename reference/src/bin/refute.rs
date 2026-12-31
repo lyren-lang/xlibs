@@ -1,21 +1,35 @@
-//! Proves in Lyren that the clauses of a file cannot all hold.
+//! Proves in Lyren that the clauses or the formula of a file cannot hold.
 //!
-//! `refute LYR SAT FILE` takes a file in the format of DIMACS. The solver of `pkgs/sat` finds
-//! the reasons, and the dependent checker has to take each of them. They go into many files,
-//! since each file has one budget. The last declaration, `answer`, says that no values of
-//! the variables make all clauses hold. Neither the solver nor this program is trusted, but
-//! that the clauses in `given0.lyr` and so on are those of the file.
+//! `refute LYR SAT FILE` takes a file in the format of DIMACS, or one of SMT-LIB with the name
+//! `*.smt2`. The solver of `pkgs/sat` finds the reasons, and the dependent checker has to take
+//! each of them. They go into many files, since each file has one budget. The last
+//! declaration, `answer`, says that no values of the variables make all clauses hold that the
+//! refutation needs, and so none make all clauses hold.
+//!
+//! For a formula it says that no whole numbers and truth values that fit them do so. The
+//! clauses and what their variables say about the numbers come from `refute/formula.rs`.
+//!
+//! Neither the solver nor the search for cycles is trusted, but that the clauses and limits
+//! in the files are those of the problem.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
-use std::path::Path;
-use std::process::{Command, exit};
+use std::collections::BTreeMap;
+use std::process::exit;
 
 #[path = "../soundness/certificate.rs"]
 mod certificate;
-use certificate::{Clause, certificate, refuted, show_clause, show_literal};
+#[path = "../refute/cycles.rs"]
+mod cycles;
+#[path = "../refute/formula.rs"]
+mod formula;
+#[path = "../refute/proof.rs"]
+mod proof;
+use certificate::{Clause, Step, certificate, refuted};
+use cycles::{Cycle, cycles, values};
+use formula::{Formula, Limit};
+use proof::{Declarations, literals, name, node, refutation, tree};
 
-const PROOFS: [&str; 5] = ["smt_terms", "smt_folding", "smt_clauses", "sat_refutation", "sat_refutation_law"];
+/// How often to look for a shorter refutation.
+const TRIES: usize = 20;
 
 fn fail(why: &str) -> ! {
     eprintln!("{why}");
@@ -44,149 +58,230 @@ fn read(text: &str) -> Option<(usize, Vec<Clause>)> {
     clause.is_empty().then_some((n, all))
 }
 
-/// The name of the given clauses from one number to another.
-fn node(from: usize, to: usize) -> String {
-    format!("g{from}_{to}")
+fn reasons(steps: &[Step]) -> usize {
+    steps.iter().map(|s| s.1.len()).sum()
 }
 
-fn tree(all: &mut Declarations, given: &[Clause], from: usize, to: usize) {
-    let value = if to - from == 1 {
-        all.define(format!("c{from}"), "clause", show_clause(&given[from]));
-        format!("single c{from}")
-    } else {
-        let half = usize::midpoint(from, to);
-        tree(all, given, from, half);
-        tree(all, given, half, to);
-        format!("both ({}, {})", node(from, half), node(half, to))
-    };
-    all.define(node(from, to), "all_of", value);
-}
-
-/// That each of the clauses holds if all do.
-fn facts(all: &mut Declarations, root: &str, from: usize, to: usize) {
-    let here = node(from, to);
-    if to - from == 1 {
-        return all.add(format!("e{from}"), format!("entails {root} c{from}"), format!("one_of {root} c{from} w{here}"));
+/// A refutation, and the places of the given clauses that it needs.
+fn core(sat: &str, n: usize, given: &[Clause]) -> Option<(Vec<usize>, Vec<Step>)> {
+    let mut steps = certificate(sat, n, given);
+    if steps.is_empty() {
+        return None;
     }
-    let half = usize::midpoint(from, to);
-    let (a, b) = (node(from, half), node(half, to));
-    for (law, part) in [("left_of", &a), ("right_of", &b)] {
-        all.add(format!("w{part}"), format!("within {root} {part}"), format!("{law} {root} {a} {b} w{here}"));
+    let mut needed = BTreeMap::new();
+    for (k, (_, why)) in steps.iter().enumerate() {
+        needed.extend(why.iter().filter_map(|(at, _)| at.checked_sub(k)).map(|i| (i, 0)));
     }
-    facts(all, root, from, half);
-    facts(all, root, half, to);
-}
-
-/// Declarations one after the other, of which each may use those before it.
-#[derive(Default)]
-struct Declarations(Vec<(String, String)>);
-
-impl Declarations {
-    fn define(&mut self, name: String, of: &str, value: String) {
-        self.0.push((name.clone(), format!("let {{pub}} {name} : {of} := {value}\n")));
+    for (new, place) in needed.values_mut().enumerate() {
+        *place = new;
     }
-
-    fn add(&mut self, name: String, says: String, value: String) {
-        self.0.push((name.clone(), format!("let {{pub}} {name} : {says} :=\n  opaque {value}\n")));
-    }
-
-    /// Puts them into files, each with room for so many, and gives the name of the last one.
-    fn save(&self, save: &dyn Fn(&str, &str)) -> String {
-        const ROOM: usize = 128;
-        let place: BTreeMap<&str, usize> = self.0.iter().enumerate().map(|(i, (n, _))| (n.as_str(), i / ROOM)).collect();
-        let laws = [
-            "all_given", "all_of", "both", "by_conflict", "by_reason", "entails", "fit", "left_of", "no_values",
-            "one_of", "right_of", "single", "within",
-        ];
-        let words = ["clause", "empty", "even", "last", "name", "odd", "with_"];
-        let mut file = String::new();
-        for (i, part) in self.0.chunks(ROOM).enumerate() {
-            let body = part.iter().fold(String::new(), |all, (_, d)| all + "\n" + d);
-            let used: BTreeSet<&str> = body.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
-            let mut text = "let env.core.(bool.(bool, false, true), proof.(refl), universe.(type))\n".to_string();
-            let mut import = |from: &str, names: Vec<&str>| {
-                if !names.is_empty() {
-                    let _ = writeln!(text, "let env.{from}.({})", names.join(", "));
-                }
-            };
-            import("sat_refutation", words.into_iter().filter(|w| used.contains(w)).collect());
-            import("sat_refutation_law", laws.into_iter().filter(|w| used.contains(w)).collect());
-            for from in 0..i {
-                let names = used.iter().copied().filter(|n| place.get(n) == Some(&from)).collect();
-                import(&format!("part{from}"), names);
+    for (k, (_, why)) in steps.iter_mut().enumerate() {
+        for (at, _) in why {
+            if let Some(i) = at.checked_sub(k) {
+                *at = k + needed[&i];
             }
-            file = format!("part{i}");
-            save(&file, &(text + &body));
         }
-        file
     }
+    Some((needed.into_keys().collect(), steps))
+}
+
+/// As core, but it looks for a short one.
+fn short_core(sat: &str, n: usize, given: &[Clause]) -> Option<(Vec<usize>, Vec<Step>)> {
+    let (mut places, mut steps) = core(sat, n, given)?;
+    // Fewer clauses often need fewer reasons, but not always.
+    for _ in 0..TRIES {
+        let Some((kept, shorter)) = core(sat, n, &chosen(&places, given)) else {
+            break;
+        };
+        if reasons(&steps) <= reasons(&shorter) {
+            break;
+        }
+        (places, steps) = (chosen(&kept, &places), shorter);
+    }
+    Some((places, steps))
+}
+
+fn chosen<T: Clone>(places: &[usize], all: &[T]) -> Vec<T> {
+    places.iter().map(|i| all[*i].clone()).collect()
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, lyr, sat, file] = &args[..] else { fail("refute LYR SAT FILE") };
     let text = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-    let Some((n, given)) = read(&text) else { fail("this is not a file in the format of DIMACS") };
-    if n >= 1 << 15 || given.iter().any(|c| c.len() >= 1 << 16) {
+    let formula = if file.ends_with(".smt2") {
+        formula::read(&text).unwrap_or_else(|why| fail(&format!("this cannot be read: {why}")))
+    } else {
+        let Some((variables, clauses)) = read(&text) else { fail("this is not a file in the format of DIMACS") };
+        Formula { variables, clauses, limits: vec![] }
+    };
+    let n = formula.variables;
+    if n >= 1 << 15 || formula.clauses.iter().any(|c| c.len() >= 1 << 16) {
         fail("too many variables");
     }
-    let steps = certificate(sat, n, &given);
-    if steps.is_empty() {
-        fail("the solver has no refutation, so there may be values that fit");
-    }
+    let Some(found) = all_cycles(sat, &formula) else { fail("no refutation: there are values that fit") };
+    let mut all = formula.clauses.clone();
+    all.extend(found.iter().map(denied));
+    let Some((places, steps)) = short_core(sat, n, &all) else { fail("the solver contradicts itself") };
+    let given = chosen(&places, &all);
     if !refuted(&given, &steps) {
         fail("the refutation of the solver does not hold");
     }
+    let plain = places.iter().filter(|i| **i < formula.clauses.len()).count();
+    let used: Vec<&Cycle> = places[plain..].iter().map(|i| &found[i - formula.clauses.len()]).collect();
 
-    let dir = Path::new(".work/refutation");
-    std::fs::create_dir_all(dir).expect("a folder in .work");
-    let save = |name: &str, text: &str| std::fs::write(dir.join(format!("{name}.lyr")), text).expect("a file in .work");
-    for name in PROOFS {
-        save(name, &std::fs::read_to_string(format!("proofs/{name}.lyr")).expect("the proofs"));
+    let mut said = Declarations::default();
+    literals(&mut said, &given, &steps);
+    let (root, from) = (node(0, given.len()), format!("p{}", steps.len() - 1));
+    if used.is_empty() {
+        tree(&mut said, &given, 0, given.len());
+        refutation(&mut said, &given, (0, given.len(), given.len()), &steps);
+        said.add(
+            "answer".into(),
+            format!("∀ (v : name -> bool) (claim : type 0) -> fit v {root} = true -> claim"),
+            format!("no_values {root} {from}"),
+        );
+    } else {
+        tree(&mut said, &given, 0, plain);
+        tree(&mut said, &given, plain, given.len());
+        let (clauses, rest) = (node(0, plain), node(plain, given.len()));
+        said.define(root.clone(), "all_of", format!("both ({clauses}, {rest})"));
+        let limits = numbers(&mut said, &formula, &used, plain);
+        refutation(&mut said, &given, (0, plain, given.len()), &steps);
+        said.add(
+            "answer".into(),
+            format!(
+                "∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->\n    \
+                 agrees x v {limits} -> fit v {clauses} = true -> claim"
+            ),
+            format!("no_numbers {limits} {clauses} {rest} o{rest} {from}"),
+        );
     }
-    let mut all = Declarations::default();
-    tree(&mut all, &given, 0, given.len());
-    let root = node(0, given.len());
-    all.add(format!("w{root}"), format!("within {root} {root}"), format!("all_given {root}"));
-    facts(&mut all, &root, 0, given.len());
-    for (k, (clause, why)) in steps.iter().enumerate() {
-        all.define(format!("f{k}_0"), "clause", show_clause(clause));
-        for (j, l) in why.iter().filter_map(|(_, l)| *l).enumerate() {
-            all.define(format!("f{k}_{}", j + 1), "clause", format!("with_ ({}, f{k}_{j})", show_literal(l ^ 1)));
-        }
-        for (j, (at, left)) in why.iter().enumerate().rev() {
-            // The newest clause is number 0, and the given ones come last.
-            let (c, fact) = match at.checked_sub(k) {
-                None => (format!("f{}_0", k - 1 - at), format!("p{}_0", k - 1 - at)),
-                Some(i) => (format!("c{i}"), format!("e{i}")),
-            };
-            let value = match left {
-                None => format!("by_conflict {root} f{k}_{j} {c} {fact} refl"),
-                Some(l) => {
-                    format!("by_reason {root} {} f{k}_{j} {c} {fact} refl p{k}_{}", show_literal(*l), j + 1)
-                }
-            };
-            all.add(format!("p{k}_{j}"), format!("entails {root} f{k}_{j}"), value);
-        }
-    }
-    let k = steps.len();
-    all.add(
-        "answer".into(),
-        format!("∀ (v : name -> bool) (claim : type 0) -> fit v {root} = true -> claim"),
-        format!("no_values {root} p{}_0", k - 1),
+    said.check(lyr).unwrap_or_else(|why| fail(&why));
+    let cycles = if used.is_empty() { String::new() } else { format!(", {} cycles", used.len()) };
+    println!(
+        "proven: no values fit {} clauses ({plain} of them needed{cycles}, {} steps, {} reasons)",
+        formula.clauses.len(),
+        steps.len(),
+        reasons(&steps)
     );
-    let last = all.save(&save);
-    let out = Command::new(lyr)
-        .args(["check", "--dependent"])
-        .arg(dir.join(format!("{last}.lyr")))
-        .output()
-        .expect("lyr runs");
-    let said = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || !said.trim().is_empty() {
-        // Lyren says nothing if a file and its imports are too large together.
-        let why = if said.trim().is_empty() { "the refutation is too large for the checker" } else { said.trim() };
-        fail(&format!("no proof: {why}"));
+}
+
+/// Enough cycles that no values of the variables are left, or none if some fit.
+fn all_cycles(sat: &str, formula: &Formula) -> Option<Vec<Cycle>> {
+    let mut clauses = formula.clauses.clone();
+    let mut all = vec![];
+    while let Some(values) = values(sat, formula.variables, &clauses) {
+        let new = cycles(formula, &values);
+        if new.is_empty() {
+            return None;
+        }
+        clauses.extend(new.iter().map(denied));
+        all.extend(new);
     }
-    let reasons: usize = steps.iter().map(|s| s.1.len()).sum();
-    println!("proven: no values fit {} clauses ({k} steps, {reasons} reasons)", given.len());
+    Some(all)
+}
+
+/// That not all of a cycle hold.
+fn denied(cycle: &Cycle) -> Clause {
+    cycle.iter().map(|(l, _)| l ^ 1).collect()
+}
+
+/// Proves the clauses from a place on, one for each cycle, and names the limits it is for.
+fn numbers(said: &mut Declarations, formula: &Formula, used: &[&Cycle], place: usize) -> String {
+    let show = |w: i64| format!("({}, {})", w.max(0), (-w).max(0));
+    let limit = |(a, b, w): Limit| format!("(({a}, {b}), {})", show(w));
+    let known: Vec<_> =
+        formula.limits.iter().filter(|(v, ..)| used.iter().any(|c| c.iter().any(|(l, _)| l >> 1 == *v))).collect();
+    for (v, yes, no) in &known {
+        said.define(format!("v{v}"), "name", certificate::show_name(*v));
+        said.define(format!("yes{v}"), "limit", limit(*yes));
+        said.define(format!("no{v}"), "limit", limit(*no));
+    }
+    let known: Vec<usize> = known.iter().map(|k| k.0).collect();
+    let root = limits(said, &known, 0, known.len());
+    said.add(format!("i{root}"), format!("inside {root} {root}"), format!("all_limits {root}"));
+    told(said, &known, &root, 0, known.len());
+    for (k, cycle) in used.iter().enumerate() {
+        let start = cycle[0].1.0;
+        let c = format!("c{}", place + k);
+        let (mut value, mut clause, mut above) = (format!("(stand {root} {start})"), "empty".to_string(), (0, 0));
+        let mut to = start;
+        for (l, (a, b, w)) in cycle.iter().rev() {
+            assert_eq!(*b, to, "a cycle");
+            let sum = (above.0 + w.max(&0), above.1 + (-w).max(0));
+            value = format!(
+                "(onward {{all := {root}}} {{f := {clause}}} {{a := {a}}} {{b := {b}}} {{c := {start}}} \
+                 {{w := {}}} {{u := ({}, {})}} {} t{} {value})",
+                show(*w),
+                above.0,
+                above.1,
+                name(*l),
+                name(*l)
+            );
+            clause = format!("(with_ ({}, {clause}))", name(l ^ 1));
+            (above, to) = (sum, *a);
+        }
+        said.define(format!("h{k}"), "whole", format!("({}, {})", above.0, above.1));
+        said.weigh(format!("r{k}"), format!("walk {root} {c} (({start}, {start}), h{k})"), value, 1 + cycle.len());
+        let below = above.1 - above.0 - 1;
+        said.add(
+            format!("z{k}"),
+            format!("always {root} (single {c})"),
+            format!("round {c} {start} h{k} r{k} (short {{w := h{k}}} {{k := {below}}} refl)"),
+        );
+    }
+    hold(said, &root, place, place, place + used.len());
+    root
+}
+
+fn limits(said: &mut Declarations, known: &[usize], from: usize, to: usize) -> String {
+    let value = if to - from == 1 {
+        let v = known[from];
+        format!("says (v{v}, (yes{v}, no{v}))")
+    } else {
+        let half = usize::midpoint(from, to);
+        let (a, b) = (limits(said, known, from, half), limits(said, known, half, to));
+        format!("more ({a}, {b})")
+    };
+    let here = format!("s{from}_{to}");
+    said.define(here.clone(), "limits", value);
+    here
+}
+
+/// What each literal of the known variables says.
+fn told(said: &mut Declarations, known: &[usize], root: &str, from: usize, to: usize) {
+    let here = format!("is{from}_{to}");
+    if to - from == 1 {
+        let v = known[from];
+        for (l, what, law) in [(v * 2, "yes", "if_true"), (v * 2 + 1, "no", "if_false")] {
+            said.add(
+                format!("t{}", name(l)),
+                format!("tells {root} {} {what}{v}", name(l)),
+                format!("{law} {root} v{v} yes{v} no{v} {here}"),
+            );
+        }
+        return;
+    }
+    let half = usize::midpoint(from, to);
+    let (a, b) = (format!("s{from}_{half}"), format!("s{half}_{to}"));
+    for (law, part, from, to) in [("first_limits", &a, from, half), ("other_limits", &b, half, to)] {
+        said.add(format!("i{part}"), format!("inside {root} {part}"), format!("{law} {root} {a} {b} {here}"));
+        told(said, known, root, from, to);
+    }
+}
+
+/// That all clauses for the cycles hold.
+fn hold(said: &mut Declarations, root: &str, first: usize, from: usize, to: usize) {
+    let here = node(from, to);
+    let value = if to - from == 1 {
+        format!("z{}", from - first)
+    } else {
+        let half = usize::midpoint(from, to);
+        hold(said, root, first, from, half);
+        hold(said, root, first, half, to);
+        let (a, b) = (node(from, half), node(half, to));
+        format!("both_always {a} {b} o{a} o{b}")
+    };
+    said.add(format!("o{here}"), format!("always {root} {here}"), value);
 }

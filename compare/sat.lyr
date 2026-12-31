@@ -44,6 +44,10 @@ let act :
     let words := all_words (vec.view data);
     harness.texts runs (| (_ : u32) -> certificate (vec.view words))
   )
+  | "model" runs data -> (
+    let words := all_words (vec.view data);
+    harness.texts runs (| (_ : u32) -> modelled (vec.view words))
+  )
   | name runs _ -> harness.wrong runs "unknown operation sat.${name}"
 
 let all_words : bytes -> vec u32 / alloc, fail oom, state, diverge :=
@@ -101,6 +105,19 @@ let refuted : slice u32 -> string / alloc, fail oom, state, diverge :=
   | _                              -> "nothing"
 
 // The numbers of the certificate for soundness, which has proofs/sat_refutation.lyr read it.
+let modelled : slice u32 -> string / alloc, fail oom, state, diverge :=
+  | words when 0 < slice.len words -> (
+    let s := mut (sat.create words[0]);
+    filled 1 words s;
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    match sat.solve s with
+      | some model -> spelled 0 (vec.view model) out
+      | none       -> ();
+    builder.text out
+  )
+  | _                              -> ""
+
 let certificate : slice u32 -> string / alloc, fail oom, state, diverge :=
   | words when 0 < slice.len words -> (
     let given  := words[1..slice.len words];

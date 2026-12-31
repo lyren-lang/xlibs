@@ -42,8 +42,9 @@ soundness seed="1" runs="2000": (build "sat")
     . tools/env.sh && for file in proofs/*.lyr; do lyr check --dependent "$file"; done
     reference/target/release/soundness "$(cat vendor/lyren/.work/boot-path)" {{ seed }} {{ runs }} .work/release/compare/sat
     just refute proofs/pigeons.cnf
+    just refute proofs/jobs.smt2
 
-# Prove in Lyren that the clauses of a file in the format of DIMACS cannot all hold
+# Prove in Lyren that a file has no solution: clauses as DIMACS has them, or differences in *.smt2
 refute file: (build "sat")
     reference/target/release/refute "$(cat vendor/lyren/.work/boot-path)" .work/release/compare/sat "{{ file }}"
 

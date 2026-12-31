@@ -68,10 +68,10 @@ let not_zero : ∀ (claim : type 0) (n : nat) -> n + 1 = 0 -> claim := opaque
 
 // Laws
 
-let no_step : ∀ (x : whole) -> within x x (0, 0) := opaque
+let {pub} no_step : ∀ (x : whole) -> within x x (0, 0) := opaque
   | (x : whole) -> spare {x := x} {y := x} {w := (0, 0)} {k := 0} refl
 
-let two_steps :
+let {pub} two_steps :
   ∀ {x y v : whole} {z w : whole} ->
     within x y v -> within y z w -> within x z (sum v w) := opaque
       | {x y v : whole} {z w : whole} (p : within x y v) ->
@@ -117,7 +117,7 @@ let {pub} chain_law :
             (h : (within (x a) (x b) p.0, kept x p.1)) -> two_steps h.0 (r h.1)
         ) p
 
-let not_below :
+let {pub} not_below :
   ∀ (claim : type 0) (x w : whole) -> within x x w -> negative w -> claim := opaque
     | claim x w p n ->
       elim (| (x y w : whole) (p : within x y w) -> negative w -> x = y -> claim) (

@@ -1,0 +1,11 @@
+; Three jobs of 3 hours each on one machine, which has to be done after 8 hours.
+(set-logic QF_IDL)
+(declare-const a Int)
+(declare-const b Int)
+(declare-const c Int)
+(assert (and (>= a 0) (>= b 0) (>= c 0)))
+(assert (and (<= (+ a 3) 8) (<= (+ b 3) 8) (<= (+ c 3) 8)))
+(assert (or (<= (+ a 3) b) (<= (+ b 3) a)))
+(assert (or (<= (+ a 3) c) (<= (+ c 3) a)))
+(assert (or (<= (+ b 3) c) (<= (+ c 3) b)))
+(check-sat)

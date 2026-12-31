@@ -417,8 +417,7 @@ let {pub} one_of :
         | (v : name -> bool) (a : fit v given = true) -> use_all h v a
       )
 
-// f follows from a clause with no literal but those of f. The clause may have l besides if
-// f also follows where l does not hold.
+// f follows from a clause with no literal but those of f.
 let {pub} by_conflict :
   ∀ (given : all_of) (f c : clause) ->
     entails given c -> covers f c = true -> entails given f := opaque
@@ -428,15 +427,107 @@ let {pub} by_conflict :
             covers_law v f c k (use h v a)
         )
 
-let {pub} by_reason :
-  ∀ (given : all_of) (l : literal) (f c : clause) ->
-    entails given c -> covers (with_ (l, f)) c = true ->
-    entails given (with_ (opposite l, f)) -> entails given f := opaque
-      | given l f c h k r ->
-        whenever {given := given} {c := f} (
-          | (v : name -> bool) (a : fit v given = true) ->
-            split v l f (covers_law v (with_ (l, f)) c k (use h v a)) (use r v a)
-        )
+// Clauses in a row, each with the one literal that it leaves.
+let {pub} links : type 0 := (
+  | no_link
+  | link ((clause, literal), links)
+)
+
+let {pub} leads : links -> clause -> bool :=
+  | r ->
+    elim (| (r : links) -> clause -> bool) (| (f : clause) -> true) (
+      | (p : ((clause, literal), links)) (more : clause -> bool) (f : clause) ->
+        and (covers (with_ (p.0.1, f)) p.0.0) (more (with_ (opposite p.0.1, f)))
+    ) r
+
+// What is denied after them.
+let {pub} grown : links -> clause -> clause :=
+  | r ->
+    elim (| (r : links) -> clause -> clause) (| (f : clause) -> f) (
+      | (p : ((clause, literal), links)) (more : clause -> clause) (f : clause) ->
+        more (with_ (opposite p.0.1, f))
+    ) r
+
+let {pub} backed : all_of -> links -> type 0 := (
+  | leading {
+    given : all_of
+  } {
+    r : links
+  } (
+    ∀ (v : name -> bool) (f : clause) ->
+      fit v given = true -> leads r f = true -> one_holds v (grown r f) = true ->
+      one_holds v f = true
+  ) : backed given r
+)
+
+let use_row :
+  ∀ {given : all_of} {r : links} ->
+    backed given r ->
+    ∀ (v : name -> bool) (f : clause) ->
+    fit v given = true -> leads r f = true -> one_holds v (grown r f) = true ->
+    one_holds v f = true := opaque
+      | h ->
+        elim (
+          | (given : all_of) (r : links) (h : backed given r) ->
+            ∀ (
+              v : name -> bool
+            ) (
+              f : clause
+            ) -> fit v given = true -> leads r f = true -> one_holds v (
+              grown r f
+            ) = true -> one_holds v f = true
+        ) (
+          | {given : all_of} {r : links} (
+            h :
+              ∀ (v : name -> bool) (f : clause) ->
+                fit v given = true -> leads r f = true ->
+                one_holds v (grown r f) = true -> one_holds v f = true
+          ) -> h
+        ) h
+
+let {pub} no_row : ∀ (given : all_of) -> backed given no_link := opaque
+  | given ->
+    leading {given := given} {r := no_link} (
+      | (v : name -> bool) (f : clause) (a : fit v given = true) (k : true = true)
+        (h : one_holds v f = true) -> h
+    )
+
+let {pub} row :
+  ∀ {given : all_of} {c : clause} {r : links} (l : literal) ->
+    entails given c -> backed given r -> backed given (link ((c, l), r)) := opaque
+      | {given : all_of} {c : clause} {r : links} (l : literal) (h : entails given c)
+        (b : backed given r) ->
+          leading {given := given} {r := link ((c, l), r)} (
+            | (v : name -> bool) (f : clause) (a : fit v given = true) (
+              k : and (covers (with_ (l, f)) c) (leads r (with_ (opposite l, f))) = true
+            ) (g : one_holds v (grown r (with_ (opposite l, f))) = true) ->
+              split v l f (
+                covers_law v (with_ (l, f)) c (
+                  first (covers (with_ (l, f)) c) (leads r (with_ (opposite l, f))) k
+                ) (use h v a)
+              ) (
+                use_row b v (with_ (opposite l, f)) a (
+                  second (covers (with_ (l, f)) c) (leads r (with_ (opposite l, f))) k
+                ) g
+              )
+          )
+
+// f follows if it does once all that the row leaves is denied.
+let {pub} by_row :
+  ∀ {given : all_of} {r : links} (f g : clause) ->
+    backed given r -> leads r f = true -> grown r f = g -> entails given g ->
+    entails given f := opaque
+      | {given : all_of} {r : links} (f g : clause) (b : backed given r)
+        (k : leads r f = true) (q : grown r f = g) ->
+          elim (
+            | (g : clause) (q : grown r f = g) -> entails given g -> entails given f
+          ) (
+            | (h : entails given (grown r f)) ->
+              whenever {given := given} {c := f} (
+                | (v : name -> bool) (a : fit v given = true) ->
+                  use_row b v f a k (use h v a)
+              )
+          ) q
 
 let {pub} no_values :
   ∀ (given : all_of) ->

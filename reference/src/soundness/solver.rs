@@ -1,6 +1,6 @@
 //! Statements about the clauses of a formula, chains of differences and refutations.
 
-use super::certificate::{Clause, Step, certificate, refuted, show_clause, show_literal};
+use super::certificate::{Clause, Step, certificate, refuted, show_literal};
 use super::{Case, Dice, definitions};
 
 const TERMS: &str = include_str!("../../../proofs/smt_terms.lyr");
@@ -316,4 +316,8 @@ pub fn refutation(d: &mut Dice, solver: &str) -> Option<Case> {
     // The law in proofs says that this cannot be.
     assert!(!says || !satisfiable(n, &given), "steps that show too much: {given:?} {steps:?}");
     Some(either(kind, d, stated(&given, &steps, says), stated(&given, &steps, !says)))
+}
+
+fn show_clause(c: &[usize]) -> String {
+    c.iter().rev().fold("empty".into(), |all, l| format!("(with_ ({}, {all}))", show_literal(*l)))
 }
