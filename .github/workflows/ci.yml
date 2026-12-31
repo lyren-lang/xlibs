@@ -23,5 +23,7 @@ jobs:
         with:
           path: vendor/lyren/.work
           key: lyren-${{ runner.os }}-${{ runner.arch }}-${{ steps.lyren.outputs.commit }}
+      # The boot of this Lyren stops in Bash 3.2, which is what macOS has.
+      - {name: Install Bash 5, run: brew install bash}
       - {name: Boot, run: just boot, timeout-minutes: 15}
       - {name: Check, run: just ci}
