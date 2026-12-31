@@ -1,0 +1,153 @@
+// Man pages and other texts in ROFF, a port of the crate roff 1.1.1.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(text, text.builder, text.builder.(builder))
+
+// quotes says that the preamble stands in front, which gives an apostrophe a name of its
+// own. fresh is true at the start of a line of text.
+let {pub} page := (
+  out    : builder,
+  quotes : bool,
+  fresh  : bool
+)
+
+let preamble : str := ".ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n"
+
+// A whole page, which starts with the lines that make apostrophes look right.
+let {pub} new_page : () -> page / alloc, fail oom, state :=
+  | () -> (
+    let made := mut (page (out := empty (), quotes := true, fresh := true));
+    builder.add preamble made.out;
+    made
+  )
+
+// Lines without those in front. Their apostrophes stay as they are.
+let {pub} new_part : () -> page / alloc :=
+  | () -> page (out := empty (), quotes := false, fresh := true)
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let {pub} view : ref page -> str :=
+  | made -> builder.view made.out
+
+// A control line, such as .TH with the title of a page. Arguments follow, and end_line
+// ends the line.
+let {pub} control : str -> mut {r} page -> () / alloc, fail oom, state r :=
+  | name made -> (
+    builder.add "."  made.out;
+    builder.add name made.out
+  )
+
+// An argument of a control line. One with a space gets quotes.
+let {pub} argument : str -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | part made -> match text.has " " part with
+    | true  -> (
+      builder.add " \"" made.out;
+      builder.add part  made.out;
+      builder.add "\""  made.out
+    )
+    | false -> (
+      builder.add " "  made.out;
+      builder.add part made.out
+    )
+
+// The parts of a line of text, one after the other. end_line ends the line as well.
+let {pub} roman : str -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | part made -> (
+    match (made.fresh, made.quotes, byte 0 (str.bytes part)) with
+      | (true, _,     46) -> builder.add "\\&" made.out
+      | (true, false, 39) -> builder.add "\\&" made.out
+      | _                 -> ();
+    escaped made.quotes part made.out;
+    made.fresh := false;
+  )
+
+let {pub} bold : str -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | part made -> styled "\\fB" part made
+
+let {pub} italic : str -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | part made -> styled "\\fI" part made
+
+let styled : str -> str -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | style part made -> (
+    builder.add style made.out;
+    escaped made.quotes part made.out;
+    builder.add "\\fR" made.out;
+    made.fresh := false;
+  )
+
+// Go on with a new line in the text that people see.
+let {pub} line_break : mut {r} page -> () / alloc, fail oom, state r :=
+  | made -> (
+    match made.fresh with
+      | true  -> ()
+      | false -> builder.add "\n" made.out;
+    builder.add ".br\n" made.out;
+    made.fresh := false;
+  )
+
+let {pub} end_line : mut {r} page -> () / alloc, fail oom, state r :=
+  | made -> (
+    builder.add "\n" made.out;
+    made.fresh := true;
+  )
+
+let escaped :
+  bool -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | quotes part out -> runs quotes 0 part (str.bytes part) out
+
+// Go from one letter with a meaning to the next, and copy what is between them at once.
+let runs :
+  bool -> u32 -> str -> bytes -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | quotes from part data out -> (
+    let at := next_special from data;
+    builder.add (between from at part) out;
+    match (byte at data, quotes, byte (at + 1) data) with
+      | (256, _, _)     -> ()
+      | (92, _, _)      -> put "\\\\"   quotes (at + 1) part data out
+      | (45, _, _)      -> put "\\-"    quotes (at + 1) part data out
+      | (39, true, _)   -> put "\\*(Aq" quotes (at + 1) part data out
+      | (10, _,     46) -> put "\n\\&." quotes (at + 2) part data out
+      | (10, false, 39) -> put "\n\\&'" quotes (at + 2) part data out
+      | (10, _,     _)  -> put "\n"     quotes (at + 1) part data out
+      | _               -> put "'"      quotes (at + 1) part data out
+  )
+
+let put :
+  str -> bool -> u32 -> str -> bytes -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | new quotes from part data out -> (
+    builder.add new out;
+    runs quotes from part data out
+  )
+
+let next_special : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 92 -> at
+      | 45 -> at
+      | 39 -> at
+      | 10 -> at
+      | _  -> next_special (at + 1) data
+  )
+  | at _ -> at
+
+let between : u32 -> u32 -> str -> str :=
+  | from end part -> match str.slice from end part with
+    | ok part -> part
+    | err _   -> ""
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256

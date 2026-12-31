@@ -1,0 +1,131 @@
+// Trees drawn with lines, a port of the crate termtree 1.0.0.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, text.builder.(builder), list.(cons, list, nil))
+
+// A text and the trees below it. The text of a node goes in as it is, which is right for
+// one line. Each line of lines gets its place in the drawing.
+let {pub} tree := (
+  | node  (string, list tree)
+  | lines (string, list tree)
+)
+
+// What stands in front of the last leaf of a node and of the others, first on the line of
+// the leaf and then on all lines below.
+let {pub} glyphs := (
+  middle_item : str,
+  last_item   : str,
+  item_indent : str,
+  middle_skip : str,
+  last_skip   : str,
+  skip_indent : str
+)
+
+let {pub} thin : glyphs := (
+  middle_item := "├",
+  last_item   := "└",
+  item_indent := "── ",
+  middle_skip := "│",
+  last_skip   := " ",
+  skip_indent := "   "
+)
+
+// The drawing ends with a line break.
+let {pub} render : ref tree -> string / alloc, fail oom, state, diverge :=
+  | whole -> render_with thin whole
+
+let {pub} render_with :
+  glyphs -> ref tree -> string / alloc, fail oom, state, diverge :=
+  | how whole -> (
+    let (root, leaves) := match whole with
+      | node (root, leaves)  -> (string.view root, leaves)
+      | lines (root, leaves) -> (string.view root, leaves);
+    let out   := mut (builder (octets := vec.empty (),));
+    let front := mut (builder (octets := vec.empty (),));
+    builder.add root out;
+    builder.add "\n" out;
+    below how leaves front out;
+    builder.text out
+  )
+
+// front has what the nodes above put in front of each line.
+let below :
+  glyphs -> ref (list tree) -> mut {r} builder -> mut {s} builder ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | how leaves front out -> match leaves with
+    | nil -> ()
+    | cons (leaf, more) -> (
+      let (item, skip) := match more with
+        | nil -> (how.last_item,   how.last_skip)
+        | _   -> (how.middle_item, how.middle_skip);
+      let leaves := match leaf with
+        | node (root, leaves)  -> (
+          builder.add (builder.view front) out;
+          builder.add item out;
+          builder.add how.item_indent out;
+          builder.add (string.view root) out;
+          builder.add "\n" out;
+          leaves
+        )
+        | lines (root, leaves) -> (
+          each_line 0 item skip how (string.view root) front out;
+          leaves
+        );
+      match leaves with
+        | nil -> ()
+        | _   -> (
+          let size := builder.len front;
+          builder.add skip front;
+          builder.add how.skip_indent front;
+          below how leaves front out;
+          builder.truncate size front
+        );
+      below how more front out
+    )
+
+let each_line :
+  u32 -> str -> str -> glyphs -> str -> ref builder -> mut {s} builder ->
+    () / alloc, fail oom, state s, diverge :=
+  | from item skip how text front out when from < str.len text -> (
+    let end  := line_end from (str.bytes text);
+    let lead := match from with
+      | 0 -> how.item_indent
+      | _ -> how.skip_indent;
+    builder.add (builder.view front) out;
+    builder.add item out;
+    builder.add lead out;
+    builder.add (between from (without_return from end (str.bytes text)) text) out;
+    builder.add "\n" out;
+    each_line (end + 1) skip skip how text front out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let line_end : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> line_end (at + 1) data
+  )
+  | at _ -> at
+
+// A carriage return right in front of a line break belongs to it.
+let without_return : u32 -> u32 -> bytes -> u32 :=
+  | from end data when from < end ∧ end < slice.len data -> (
+    match data[end - 1] with
+      | 13 -> end - 1
+      | _  -> end
+  )
+  | _ end _ -> end
+
+let between : u32 -> u32 -> str -> str :=
+  | from end part -> match str.slice from end part with
+    | ok part -> part
+    | err _   -> ""

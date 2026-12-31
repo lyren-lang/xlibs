@@ -530,6 +530,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "roff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -628,6 +634,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "termtree"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4d1330fe7f7f872cd05165130b10602d667b205fd85be09be2814b115d4ced9"
+
+[[package]]
 name = "thiserror"
 version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -661,6 +673,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "pin-project-lite",
+]
+
+[[package]]
+name = "twofish"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0218ef702a91e18ba84dd516edf8df33a9f9fb4431d6ada13e6f9502c3bcb6fc"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -812,6 +833,7 @@ dependencies = [
  "rand_xoshiro",
  "ripemd",
  "rlp",
+ "roff",
  "rustc-hash",
  "salsa20",
  "seahash",
@@ -821,6 +843,8 @@ dependencies = [
  "siphasher",
  "snap",
  "strsim",
+ "termtree",
+ "twofish",
  "ulid",
  "unescaper",
  "unsigned-varint",
@@ -828,6 +852,7 @@ dependencies = [
  "wildmatch",
  "wyhash",
  "xxhash-rust",
+ "y4m",
  "z85",
 ]
 
@@ -836,6 +861,12 @@ name = "xxhash-rust"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
+
+[[package]]
+name = "y4m"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
 
 [[package]]
 name = "z85"

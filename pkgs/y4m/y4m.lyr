@@ -1,0 +1,443 @@
+// Uncompressed video in YUV4MPEG2, a port of the crate y4m 0.8.0.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(text, text.builder, text.builder.(builder), vec)
+
+let {pub} ratio := (
+  num : u64,
+  den : u64
+)
+
+// How the colours are kept: with how many bits, and for how many pixels one value.
+let {pub} space := (
+  | mono
+  | mono12
+  | c420
+  | c420p10
+  | c420p12
+  | c420jpeg
+  | c420paldv
+  | c420mpeg2
+  | c422
+  | c422p10
+  | c422p12
+  | c444
+  | c444p10
+  | c444p12
+)
+
+let {pub} format := (
+  width  : u64,
+  height : u64,
+  rate   : ratio,
+  aspect : ratio,
+  space  : space
+)
+
+// params is all that the header says, y, u and v are the sizes of the planes of a frame,
+// and frames is all behind the header.
+let {pub} video := (
+  format : format,
+  params : bytes,
+  y      : u32,
+  u      : u32,
+  v      : u32,
+  frames : bytes
+)
+
+// rest is what follows the frame.
+let {pub} frame := (
+  params : option bytes,
+  y      : bytes,
+  u      : bytes,
+  v      : bytes,
+  rest   : bytes
+)
+
+let {pub} problem := (
+  | ends_early
+  | not_y4m
+  | bad_number
+  | bad_params
+  | unknown_space
+  | too_large
+)
+
+let {pub} describe : problem -> str :=
+  | ends_early    -> "ends too early"
+  | not_y4m       -> "is not in the format YUV4MPEG2"
+  | bad_number    -> "has a number that is none"
+  | bad_params    -> "has wrong parameters"
+  | unknown_space -> "has an unknown colour space"
+  | too_large     -> "has frames of more than a gibibyte"
+
+// What the header says about the video. The data has to stay as long as the answer.
+let {pub} open : bytes -> video / fail problem, diverge :=
+  | data -> (
+    let end := line_end 0 data;
+    match starts "YUV4MPEG2 " (part 0 end data) with
+      | true  -> ()
+      | false -> fail not_y4m;
+    let params := part 10 end data;
+    let first  := format (
+      width  := 0,
+      height := 0,
+      rate   := ratio (num := 25, den := 1),
+      aspect := ratio (num := 1,  den := 1),
+      space  := c420
+    );
+    let format := each 0 params first;
+    match (format.width, format.height) with
+      | (0, _) -> fail bad_params
+      | (_, 0) -> fail bad_params
+      | _      -> ();
+    let (y, u, v) := sizes format;
+    video (
+      format := format,
+      params := params,
+      y      := y,
+      u      := u,
+      v      := v,
+      frames := part (end + 1) (slice.len data) data
+    )
+  )
+
+// The next frame, which starts at the front of the bytes. Its planes are parts of them.
+let {pub} next_frame : video -> bytes -> frame / fail problem, diverge :=
+  | video data -> (
+    let end := line_end 0 data;
+    match starts "FRAME" (part 0 end data) with
+      | true  -> ()
+      | false -> fail not_y4m;
+    let params := match (end, byte 5 data) with
+      | (5, _)  -> none
+      | (_, 32) -> some (part 6 end data)
+      | _       -> fail not_y4m;
+    let rest := part (end + 1) (slice.len data) data;
+    let u    := video.y + video.u;
+    let v    := u + video.v;
+    match v ≤ slice.len rest with
+      | true  -> ()
+      | false -> fail ends_early;
+    frame (
+      params := params,
+      y      := part 0 video.y rest,
+      u      := part video.y u rest,
+      v      := part u v rest,
+      rest   := part v (slice.len rest) rest
+    )
+  )
+
+// A line may have 1023 bytes and its end.
+let line_end : u32 -> bytes -> u32 / fail problem, diverge :=
+  | 1024 _ -> fail bad_params
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> line_end (at + 1) data
+  )
+  | _ _ -> fail ends_early
+
+let each : u32 -> bytes -> format -> format / fail problem, diverge :=
+  | from data made when from < slice.len data -> (
+    let end   := blank from data;
+    let value := part (from + 1) end data;
+    let made  := match (end - from, byte from data) with
+      | (0, _)  -> made
+      | (_, 87) -> with_width  (number   value) made
+      | (_, 72) -> with_height (number   value) made
+      | (_, 70) -> with_rate   (ratio_of value) made
+      | (_, 65) -> with_aspect (ratio_of value) made
+      | (_, 67) -> with_space  (space_of value) made
+      | _       -> made;
+    each (end + 1) data made
+  )
+  | _ _ made -> made
+
+let with_width : u64 -> format -> format :=
+  | n f ->
+    format (
+      width  := n,
+      height := f.height,
+      rate   := f.rate,
+      aspect := f.aspect,
+      space  := f.space
+    )
+
+let with_height : u64 -> format -> format :=
+  | n f ->
+    format (
+      width  := f.width,
+      height := n,
+      rate   := f.rate,
+      aspect := f.aspect,
+      space  := f.space
+    )
+
+let with_rate : ratio -> format -> format :=
+  | r f ->
+    format (
+      width  := f.width,
+      height := f.height,
+      rate   := r,
+      aspect := f.aspect,
+      space  := f.space
+    )
+
+let with_aspect : ratio -> format -> format :=
+  | r f ->
+    format (
+      width  := f.width,
+      height := f.height,
+      rate   := f.rate,
+      aspect := r,
+      space  := f.space
+    )
+
+let with_space : space -> format -> format :=
+  | s f ->
+    format (
+      width  := f.width,
+      height := f.height,
+      rate   := f.rate,
+      aspect := f.aspect,
+      space  := s
+    )
+
+let blank : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> at
+      | _  -> blank (at + 1) data
+  )
+  | at _ -> at
+
+let ratio_of : bytes -> ratio / fail problem, diverge :=
+  | data -> (
+    let at := colon 0 data;
+    match at < slice.len data with
+      | true  -> ()
+      | false -> fail bad_params;
+    let num := number (part 0 at data);
+    let den := number (part (at + 1) (slice.len data) data);
+    ratio (num := num, den := den)
+  )
+
+let colon : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 58 -> at
+      | _  -> colon (at + 1) data
+  )
+  | at _ -> at
+
+// A plus in front is allowed, as in the crate.
+let number : bytes -> u64 / fail problem, diverge :=
+  | data -> match (slice.len data, byte 0 data) with
+    | (0, _)  -> fail bad_number
+    | (1, 43) -> fail bad_number
+    | (_, 43) -> digits 0 1 data
+    | _       -> digits 0 0 data
+
+let digits : u64 -> u32 -> bytes -> u64 / fail problem, diverge :=
+  | n at data when at < slice.len data -> (
+    let digit := u64 (data[at] - 48);
+    match (digit < 10, n < 1844674407370955161, n) with
+      | (false, _, _) -> fail bad_number
+      | (_, true, _)  -> digits (n * 10 + digit) (at + 1) data
+      | (_, _, 1844674407370955161) -> (
+        match digit < 6 with
+          | true  -> digits (18446744073709551610 + digit) (at + 1) data
+          | false -> fail bad_number
+      )
+      | _                           -> fail bad_number
+  )
+  | n _ _ -> n
+
+let space_of : bytes -> space / fail problem, diverge :=
+  | data -> match str.from_utf8 data with
+    | err _         -> fail unknown_space
+    | ok "mono"     -> mono
+    | ok "mono12"   -> mono12
+    | ok "420"      -> c420
+    | ok "420p10"   -> c420p10
+    | ok "420p12"   -> c420p12
+    | ok "422"      -> c422
+    | ok "422p10"   -> c422p10
+    | ok "422p12"   -> c422p12
+    | ok "444"      -> c444
+    | ok "444p10"   -> c444p10
+    | ok "444p12"   -> c444p12
+    | ok "420jpeg"  -> c420jpeg
+    | ok "420paldv" -> c420paldv
+    | ok "420mpeg2" -> c420mpeg2
+    | ok _          -> fail unknown_space
+
+let {pub} name : space -> str :=
+  | mono      -> "mono"
+  | mono12    -> "mono12"
+  | c420      -> "420"
+  | c420p10   -> "420p10"
+  | c420p12   -> "420p12"
+  | c420jpeg  -> "420jpeg"
+  | c420paldv -> "420paldv"
+  | c420mpeg2 -> "420mpeg2"
+  | c422      -> "422"
+  | c422p10   -> "422p10"
+  | c422p12   -> "422p12"
+  | c444      -> "444"
+  | c444p10   -> "444p10"
+  | c444p12   -> "444p12"
+
+let {pub} bit_depth : space -> u32 :=
+  | mono12  -> 12
+  | c420p12 -> 12
+  | c422p12 -> 12
+  | c444p12 -> 12
+  | c420p10 -> 10
+  | c422p10 -> 10
+  | c444p10 -> 10
+  | _       -> 8
+
+// How the planes of the colours are smaller than the first: not there, halved in both
+// directions, halved in the width, or not at all.
+let kind : space -> u32 :=
+  | mono    -> 0
+  | mono12  -> 0
+  | c422    -> 2
+  | c422p10 -> 2
+  | c422p12 -> 2
+  | c444    -> 3
+  | c444p10 -> 3
+  | c444p12 -> 3
+  | _       -> 1
+
+// The bytes of the three planes of a frame.
+let {pub} sizes : format -> (u32, u32, u32) / fail problem :=
+  | f when f.width ≤ 0x40000000 ∧ f.height ≤ 0x40000000 -> (
+    let each := match bit_depth f.space with
+      | 8 -> 1
+      | _ -> 2;
+    let half   := f.width + 1 >> 1;
+    let y      := f.width * f.height * each;
+    let colour := match kind f.space with
+      | 0 -> 0
+      | 1 -> half * (f.height + 1 >> 1) * each
+      | 2 -> half * f.height * each
+      | _ -> y;
+    match y ≤ 0x40000000 ∧ colour ≤ 0x40000000 ∧ y + 2 * colour ≤ 0x40000000 with
+      | true  -> (
+        u32 (y      & 0x7fffffff),
+        u32 (colour & 0x7fffffff),
+        u32 (colour & 0x7fffffff)
+      )
+      | false -> fail too_large
+  )
+  | _                                                   -> fail too_large
+
+// Write the header of a video. more has parameters of one's own, each without the X that
+// goes in front.
+let {pub} write_header :
+  format -> slice str -> mut {r} builder ->
+    () / alloc, fail oom, fail bad_input, state r, diverge :=
+  | f more out -> (
+    no_blanks 0 more;
+    builder.add "YUV4MPEG2 W" out;
+    builder.add_u64 f.width out;
+    builder.add " H" out;
+    builder.add_u64 f.height out;
+    builder.add " F" out;
+    add_ratio f.rate out;
+    match (f.aspect.num, f.aspect.den) with
+      | (1, 1) -> ()
+      | _ -> (
+        builder.add " A" out;
+        add_ratio f.aspect out
+      );
+    add_more 0 more out;
+    builder.add " C" out;
+    builder.add (name f.space) out;
+    builder.add "\n" out
+  )
+
+// A parameter has a space, or a plane has not the size that the format asks for.
+let {pub} bad_input := new ()
+
+let no_blanks : u32 -> slice str -> () / fail bad_input, diverge :=
+  | i more when i < slice.len more -> (
+    match text.has " " more[i] with
+      | true  -> fail (bad_input ())
+      | false -> no_blanks (i + 1) more
+  )
+  | _ _ -> ()
+
+let add_more :
+  u32 -> slice str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | i more out when i < slice.len more -> (
+    builder.add " X" out;
+    builder.add more[i] out;
+    add_more (i + 1) more out
+  )
+  | _ _ _ -> ()
+
+let add_ratio : ratio -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | r out -> (
+    builder.add_u64 r.num out;
+    builder.add ":" out;
+    builder.add_u64 r.den out
+  )
+
+// Write a frame of a video with this format.
+let {pub} write_frame :
+  format -> option bytes -> bytes -> bytes -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, fail bad_input, state r :=
+  | f params y u v out -> (
+    let (a, b, c) := sizes f;
+    match (slice.len y ^ a | (slice.len u ^ b) | (slice.len v ^ c)) with
+      | 0 -> ()
+      | _ -> fail (bad_input ());
+    append (str.bytes "FRAME") out;
+    match params with
+      | none -> ()
+      | some more -> (
+        append (str.bytes " ") out;
+        append more out
+      );
+    append (str.bytes "\n") out;
+    append y out;
+    append u out;
+    append v out
+  )
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let starts : str -> bytes -> bool / diverge :=
+  | front data -> starts_from 0 (str.bytes front) data
+
+let starts_from : u32 -> bytes -> bytes -> bool / diverge :=
+  | i front data when i < slice.len front -> (
+    match byte i data ^ u32 front[i] with
+      | 0 -> starts_from (i + 1) front data
+      | _ -> false
+  )
+  | _ _ _ -> true
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256

@@ -65,5 +65,9 @@ let {pub} compare := package (
     binary (name := "rustc_hash", deps := [core, dice, harness, external (package := "rustc_hash", name := "rustc_hash")]),
     binary (name := "base45", deps := [core, dice, harness, external (package := "base45", name := "base45")]),
     binary (name := "fastrand", deps := [core, dice, harness, external (package := "fastrand", name := "fastrand")]),
+    binary (name := "twofish", deps := [core, dice, harness, external (package := "twofish", name := "twofish")]),
+    binary (name := "roff", deps := [core, dice, harness, external (package := "roff", name := "roff")]),
+    binary (name := "termtree", deps := [core, dice, harness, external (package := "termtree", name := "termtree")]),
+    binary (name := "y4m", deps := [core, dice, harness, external (package := "y4m", name := "y4m")]),
   ],
 )

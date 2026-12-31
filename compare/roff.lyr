@@ -1,0 +1,186 @@
+// The operations and cases of roff.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, text.builder, text.builder.(builder), vec)
+let env.deps.(
+  roff, oracle.dice, oracle.harness,
+  roff.(page),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+// A line for control has a name and arguments, and one of text has no name.
+let line := (
+  name   : string,
+  args   : vec string,
+  pieces : vec string
+)
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> (
+    let all := mut (vec.empty ());
+    lines_of input all;
+    let view := vec.view all;
+    match name with
+      | "render"  -> harness.texts runs (| (_ : u32) -> rendered true  view)
+      | "to_roff" -> harness.texts runs (| (_ : u32) -> rendered false view)
+      | _         -> harness.wrong runs "unknown operation roff.${name}"
+  )
+
+// U+0001 ends a line and a tab a part of it.
+let lines_of : str -> mut (vec line) -> () / alloc, fail oom, state, diverge :=
+  | left out -> match text.cut_ascii 1 left with
+    | none -> keep (line_of left) out
+    | some (line, more) -> (
+      keep (line_of line) out;
+      lines_of more out
+    )
+
+let keep : a -> mut {r} (vec a) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let line_of : str -> line / alloc, fail oom, state, diverge :=
+  | text -> (
+    let args   := mut (vec.empty ());
+    let pieces := mut (vec.empty ());
+    match text.cut_ascii 9 text with
+      | some ("", more)   -> (
+        args_of more pieces;
+        line (name := "", args := args, pieces := pieces)
+      )
+      | some (name, more) -> (
+        args_of more args;
+        line (name := "${name}", args := args, pieces := pieces)
+      )
+      | none -> line (name := "${text}", args := args, pieces := pieces)
+  )
+
+let args_of : str -> mut {r} (vec string) -> () / alloc, fail oom, state r, diverge :=
+  | left out -> match text.cut_ascii 9 left with
+    | none -> keep "${left}" out
+    | some (arg, more) -> (
+      keep "${arg}" out;
+      args_of more out
+    )
+
+let rendered : bool -> slice line -> string / alloc, fail oom, state, diverge :=
+  | whole all -> (
+    let made := mut (
+      match whole with
+        | true  -> roff.new_page ()
+        | false -> roff.new_part ()
+    );
+    each 0 all made;
+    builder.text made.out
+  )
+
+let each :
+  u32 -> slice line -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | i all made when i < slice.len all -> (
+    match str.len (string.view all[i].name) with
+      | 0 -> pieces_to 0 (vec.view all[i].pieces) made
+      | _ -> (
+        roff.control (string.view all[i].name) made;
+        arguments 0 (vec.view all[i].args) made
+      );
+    roff.end_line made;
+    each (i + 1) all made
+  )
+  | _ _ _ -> ()
+
+let arguments :
+  u32 -> slice string -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | i args made when i < slice.len args -> (
+    roff.argument (string.view args[i]) made;
+    arguments (i + 1) args made
+  )
+  | _ _ _ -> ()
+
+let pieces_to :
+  u32 -> slice string -> mut {r} page -> () / alloc, fail oom, state r, diverge :=
+  | i pieces made when i < slice.len pieces -> (
+    let piece := string.view pieces[i];
+    let rest  := match str.slice 1 (str.len piece) piece with
+      | ok rest -> rest
+      | err _   -> "";
+    match first (str.bytes piece) with
+      | 105 -> roff.italic rest made
+      | 98  -> roff.bold   rest made
+      | 114 -> roff.roman  rest made
+      | _   -> roff.line_break made;
+    pieces_to (i + 1) pieces made
+  )
+  | _ _ _ -> ()
+
+let first : bytes -> u32 :=
+  | data when 0 < slice.len data -> u32 data[0]
+  | _                            -> 0
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let page := drawn (1 + dice.below 4 d) d;
+    harness.add "roff.render" i "${page}" out;
+    harness.add "roff.to_roff" i page out
+  )
+
+let drawn : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left d when 1 < left -> (
+    let one  := one_line d;
+    let more := drawn (left - 1) d;
+    "${one}\u{1}${more}"
+  )
+  | _ d -> one_line d
+
+let one_line : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 3 d with
+    | 0 -> (
+      let a := dice.text "a -'.\\\"" 5 d;
+      let b := dice.text "a é" 5 d;
+      match dice.below 3 d with
+        | 0 -> "TH"
+        | 1 -> "SH\t${a}"
+        | _ -> "TH\t${a}\t${b}"
+    )
+    | _ -> (
+      let parts := pieces (1 + dice.below 4 d) d;
+      "\t${parts}"
+    )
+
+let pieces : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left d when 1 < left -> (
+    let one  := piece d;
+    let more := pieces (left - 1) d;
+    "${one}\t${more}"
+  )
+  | _ d -> piece d
+
+let piece : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let some_text := dice.text "a.'-\\\n b\né" 9 d;
+    match dice.below 6 d with
+      | 0 -> "i${some_text}"
+      | 1 -> "b${some_text}"
+      | 2 -> "n"
+      | _ -> "r${some_text}"
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    let page :=
+      "TH\tCORRUPT\t1\t2026-01-01\tcorrupt 1.0\u{1}SH\tNAME\u{1}\trcorrupt - modify files by changing bits";
+    harness.add "roff.render" 84 "${page}" out
+  )

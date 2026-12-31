@@ -1,0 +1,40 @@
+// Each way to fail of y4m.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(y4m, y4m.(problem))
+
+let main :=
+  | () -> with suite
+    with it "y4m"
+      expect (opened "YUV4MPEG2 W4 H3 F25:1\n")   "4 3 420 12 4 4"
+      expect (opened "YUV4MPEG2 W4 H3 C444p10\n") "4 3 444p10 24 24 24"
+      expect (opened "YUV4MPEG2 W4 H3 Cmono\n")   "4 3 mono 12 0 0"
+      expect (opened "YUV4MPEG2 W4 H3")        "ends too early"
+      expect (opened "YUV4MPEG W4 H3\n")       "is not in the format YUV4MPEG2"
+      expect (opened "YUV4MPEG2 W4 H0\n")      "has wrong parameters"
+      expect (opened "YUV4MPEG2 W4 H3 F25\n")  "has wrong parameters"
+      expect (opened "YUV4MPEG2 W4 Hx\n")      "has a number that is none"
+      expect (opened "YUV4MPEG2 W4 H3 C421\n") "has an unknown colour space"
+      expect (opened "YUV4MPEG2 W99999 H99999\n") "has frames of more than a gibibyte"
+
+let opened : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt problem
+      y4m.open (str.bytes text);
+    match done with
+      | err why -> "${y4m.describe why}"
+      | ok v    -> (
+        let f    := v.format;
+        let name := y4m.name f.space;
+        "${f.width} ${f.height} ${name} ${v.y} ${v.u} ${v.v}"
+      )
+  )

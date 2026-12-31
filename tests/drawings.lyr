@@ -1,0 +1,44 @@
+// Examples from the documents and tests of roff and termtree.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(list.(cons, nil), testing.(expect, it, suite))
+let env.deps.(roff, termtree)
+
+let main :=
+  | () -> with suite
+    with it "roff"
+      let page := mut (roff.new_page ())
+      roff.control  "TH"  page
+      roff.argument "FOO" page
+      roff.argument "1 a" page
+      roff.end_line page
+      roff.roman ".it's a-b\n.c" page
+      roff.line_break page
+      roff.bold "b" page
+      roff.end_line page
+      expect
+        "${roff.view page}"
+        ".ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n.TH FOO \"1 a\"\n\\&.it\\*(Aqs a\\-b\n\\&.c\n.br\n\\fBb\\fR\n"
+      let part := mut (roff.new_part ())
+      roff.roman "'x" part
+      roff.end_line part
+      expect "${roff.view part}" "\\&'x\n"
+    with it "termtree"
+      expect (termtree.render (termtree.node ("foo", nil))) "foo\n"
+      let hello   := termtree.lines ("hello\nworld", nil)
+      let goodbye := termtree.lines (
+        "goodbye\nworld",
+        cons (termtree.node ("end", nil), nil)
+      )
+      let whole := termtree.node ("foo", cons (hello, cons (goodbye, nil)))
+      expect (
+        termtree.render whole
+      ) "foo\n├── hello\n│   world\n└── goodbye\n    world\n    └── end\n"

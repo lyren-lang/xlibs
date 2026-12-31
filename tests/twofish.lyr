@@ -1,0 +1,45 @@
+// Values from the paper on Twofish, and sizes of keys that it does not have.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(lower), testing.(expect, it, suite), vec)
+let env.deps.(twofish, oracle.harness)
+
+let main :=
+  | () -> with suite
+    with it "twofish"
+      let zeros := "00000000000000000000000000000000"
+      expect (both zeros) "9f589f5cf6122c32b6bfec2f2ae8c35a ${zeros}"
+      expect (
+        both "0123456789abcdeffedcba98765432100011223344556677"
+      ) "cfd1d2e5a9be9cdf501f13b892bd2248 ${zeros}"
+      expect (
+        both "0123456789abcdeffedcba987654321000112233445566778899aabbccddeeff"
+      ) "37527be0052334b89f0cfccae87cfa20 ${zeros}"
+      expect (both "00") "a key of 1"
+      expect (both "")   "a key of 0"
+
+// A block of zeros, encrypted and back again.
+let both : str -> string / alloc, fail oom, state, diverge :=
+  | key -> (
+    let key  := harness.octets key;
+    let done := with attempt twofish.bad_key
+      twofish.keyed (vec.view key);
+    match done with
+      | err (twofish.bad_key size) -> "a key of ${size}"
+      | ok cipher -> (
+        let block := mut (harness.octets "00000000000000000000000000000000");
+        twofish.encrypt_blocks (vec.view cipher) block;
+        let there := harness.digits_of (vec.view block);
+        twofish.decrypt_blocks (vec.view cipher) block;
+        let back := harness.digits_of (vec.view block);
+        "${there} ${back}"
+      )
+  )

@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} twofish := package (targets := [lib (name := "twofish")],)

@@ -1,0 +1,204 @@
+// The operations and cases of y4m.
+let env.core.(
+  array.(array, slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder), vec)
+let env.deps.(
+  y4m, oracle.dice, oracle.harness,
+  y4m.(problem, video),
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "open" runs input   -> (
+    let first := opened (str.bytes input);
+    let shown := match first with
+      | ok v    -> told v
+      | err why -> "${y4m.describe why}";
+    timed runs (value shown) (mark first) (
+      | (_ : u32) -> mark (opened (str.bytes input))
+    )
+  )
+  | "frames" runs input ->
+    harness.numbers runs (| (_ : u32) -> frames (str.bytes input))
+  | "write" runs input  -> (
+    match opened (str.bytes input) with
+      | err _ -> harness.numbers runs (| (_ : u32) -> 0)
+      | ok v  -> harness.maybe_bytes runs (| (_ : u32) -> written v)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation y4m.${name}"
+
+let opened : bytes -> result video problem / diverge :=
+  | data -> with attempt problem
+    y4m.open data
+
+let mark : result video problem -> u64 :=
+  | ok v  -> v.format.width + v.format.height
+  | err _ -> 0
+
+let told : video -> string / alloc, fail oom :=
+  | v -> (
+    let f      := v.format;
+    let name   := y4m.name f.space;
+    let bits   := y4m.bit_depth f.space;
+    let extra  := slice.len v.params;
+    let rate   := "${f.rate.num}:${f.rate.den}";
+    let aspect := "${f.aspect.num}:${f.aspect.den}";
+    "${f.width} ${f.height} ${rate} ${aspect} ${name} ${bits} ${extra}"
+  )
+
+// The frames up to the first fault, with all planes and parameters in one number.
+let frames : bytes -> u64 / diverge :=
+  | data -> match opened data with
+    | err _ -> 1
+    | ok v  -> each_frame 0 v v.frames
+
+let each_frame : u64 -> video -> bytes -> u64 / diverge :=
+  | sum v data -> (
+    let next := with attempt problem
+      y4m.next_frame v data;
+    match next with
+      | err _ -> sum
+      | ok f  -> (
+        let more := match f.params with
+          | none      -> 7
+          | some part -> ends_of part;
+        let sum := ((sum * 31 + ends_of f.y) * 31 + ends_of f.u) * 31 + ends_of f.v;
+        each_frame (sum * 31 + more) v f.rest
+      )
+  )
+
+let ends_of : bytes -> u64 :=
+  | data when 0 < slice.len data -> (
+    let size := u64 (slice.len data);
+    (u64 data[0] << 8) + u64 data[slice.len data - 1] + (size << 16)
+  )
+  | _                            -> 0
+
+// The header and each frame again, and nothing if the crate would not write them.
+let written : video -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | v -> (
+    let done := with attempt problem
+      written_or_fail v;
+    match done with
+      | ok out -> some out
+      | err _  -> none
+  )
+
+let written_or_fail : video -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | v -> (
+    let head : builder := mut (builder (octets := vec.empty (),));
+    let out := mut (vec.empty ());
+    let more : array str 2 := ["abc", "D=1"];
+    let done := with attempt y4m.bad_input
+      y4m.write_header v.format more[0..2] head;
+    match vec.append (str.bytes (builder.view head)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    write_each v v.frames out;
+    out
+  )
+
+let write_each :
+  video -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r, diverge :=
+  | v data out -> (
+    let next := with attempt problem
+      y4m.next_frame v data;
+    match next with
+      | err _ -> ()
+      | ok f  -> (
+        let done := with attempt y4m.bad_input
+          y4m.write_frame v.format f.params f.y f.u f.v out;
+        write_each v f.rest out
+      )
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let start := match dice.below 12 d with
+      | 0 -> "YUV4MPEG2"
+      | 1 -> "YUV4MPEG "
+      | _ -> "YUV4MPEG2 ";
+    let params := several (1 + dice.below 5 d) d;
+    let stop   := match dice.below 14 d with
+      | 0 -> ""
+      | _ -> "\n";
+    let body := several_frames (dice.below 4 d) d;
+    let all  := match dice.below 9 d with
+      | 0 -> "${start}${params}${stop}${body}"
+      | _ -> "${start}W${dice.below 5 d} H${dice.below 4 d} ${params}${stop}${body}";
+    harness.add "y4m.open"   i "${all}" out;
+    harness.add "y4m.frames" i "${all}" out;
+    harness.add "y4m.write"  i all      out
+  )
+
+let several : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left d when 0 < left -> (
+    let one  := param d;
+    let more := several (left - 1) d;
+    "${one} ${more}"
+  )
+  | _ d -> param d
+
+let param : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 16 d with
+    | 0  -> "F30:1"
+    | 1  -> "F30000:1001"
+    | 2  -> "A${dice.below 3 d}:${dice.below 3 d}"
+    | 3  -> "C420jpeg"
+    | 4  -> "C422p10"
+    | 5  -> "C444"
+    | 6  -> "Cmono"
+    | 7  -> "C444p12"
+    | 8  -> "Cmono12"
+    | 9  -> "Ip"
+    | 10 -> "XYSCSS=420MPEG2"
+    | 11 -> "C420mpeg2"
+    | 12 -> (
+      let odd := dice.text "0123456789+:a" 4 d;
+      "F${odd}"
+    )
+    | 13 -> (
+      let odd := dice.text "0123+-é" 4 d;
+      "W${odd}"
+    )
+    | 14 -> ""
+    | _  -> (
+      let odd := dice.text "0123456789" 22 d;
+      "A1:${odd}"
+    )
+
+let several_frames : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left d when 0 < left -> (
+    let head := match dice.below 9 d with
+      | 0 -> "FRAMEx"
+      | 1 -> "FRAME "
+      | 2 -> "FRAME Ip"
+      | _ -> "FRAME";
+    let data := dice.text "abcdefghi\n" 40 d;
+    let more := several_frames (left - 1) d;
+    "${head}\n${data}${more}"
+  )
+  | _ _ -> ""
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let head  := "YUV4MPEG2 W64 H64 F30000:1001 Ip A1:1 C420mpeg2 XYSCSS=420MPEG2\n";
+    let one   := dice.exactly "abcdefgh" 6144 d;
+    let video := "${head}FRAME\n${one}FRAME\n${one}FRAME\n${one}FRAME\n${one}";
+    harness.add "y4m.open"   64    "${head}"  out;
+    harness.add "y4m.frames" 24664 "${video}" out;
+    harness.add "y4m.write"  24664 video      out
+  )

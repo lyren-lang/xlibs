@@ -1,0 +1,275 @@
+// The block cipher Twofish, a port of the crate twofish 0.8.0.
+let env.core.(
+  array.(array, slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(num.u32, vec)
+let env.package.tables
+
+// This says how many bytes the key had.
+let {pub} bad_key := new u32
+
+// What a key gives, to be passed to the functions below: four boxes of 256 numbers and
+// the 40 numbers of the rounds. A key has 16, 24 or 32 bytes.
+let {pub} keyed : bytes -> vec u32 / alloc, fail oom, fail bad_key, state, diverge :=
+  | key when slice.len key = 16 -> made 2 key
+  | key when slice.len key = 24 -> made 3 key
+  | key when slice.len key = 32 -> made 4 key
+  | key -> fail (bad_key (slice.len key))
+
+let made : u32 -> bytes -> vec u32 / alloc, fail oom, state, diverge :=
+  | words key -> (
+    let c  := mut (stack.array u32 1064);
+    let q  := tables.steps[0..1024];
+    let m  := tables.columns[0..1024];
+    let s0 := shortened (word 0  key) (word 4  key);
+    let s1 := shortened (word 8  key) (word 12 key);
+    let s2 := shortened (word 16 key) (word 20 key);
+    let s3 := shortened (word 24 key) (word 28 key);
+    boxes 0 words s0 s1 s2 s3 q m c;
+    let even := parts (
+      a := word 0  key,
+      b := word 8  key,
+      c := word 16 key,
+      d := word 24 key
+    );
+    let odd := parts (
+      a := word 4  key,
+      b := word 12 key,
+      c := word 20 key,
+      d := word 28 key
+    );
+    rounds_of 0 words even odd q m c;
+    let out : vec u32 := mut (vec.empty ());
+    match vec.append c[0..1064] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let parts := (
+  a : u32,
+  b : u32,
+  c : u32,
+  d : u32
+)
+
+let rounds_of :
+  u32 -> u32 -> parts -> parts -> slice u32 -> slice u32 -> mut {r} (array u32 1064) ->
+    () / state r :=
+  | i words even odd q m out when i < 20 -> (
+    let x := i * 0x02020202;
+    let a := mixed words x even q m;
+    let b := u32.rotate_left 8 (mixed words (x + 0x01010101) odd q m);
+    out[1024 + 2 * i] := a + b;
+    out[1025 + 2 * i] := u32.rotate_left 9 (a + b + b);
+    rounds_of (i + 1) words even odd q m out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// The function h. Each byte of x goes through its own row of the steps.
+let mixed : u32 -> u32 -> parts -> slice u32 -> slice u32 -> u32 :=
+  | words x k q m -> (
+    let x := match words with
+      | 4 -> first q x ^ k.d
+      | _ -> x;
+    let x := match words with
+      | 2 -> x
+      | _ -> second q x ^ k.c;
+    let x := third q x ^ k.b;
+    let x := fourth q x ^ k.a;
+    column m x
+  )
+
+// The steps hold both permutations, q0 in the lowest byte and q1 in the next. A byte
+// at the place i of the answer comes from the one that this place needs.
+let first : slice u32 -> u32 -> u32 :=
+  | q x -> looked 0 q x
+
+let second : slice u32 -> u32 -> u32 :=
+  | q x -> looked 256 q x
+
+let third : slice u32 -> u32 -> u32 :=
+  | q x -> looked 512 q x
+
+let fourth : slice u32 -> u32 -> u32 :=
+  | q x -> looked 768 q x
+
+let looked : u32 -> slice u32 -> u32 -> u32 :=
+  | from q x when from ≤ 768 ∧ 1024 ≤ slice.len q -> (
+    let a := q[from + (x & 255)] & 0xff;
+    let b := q[from + (x >> 8  & 255)] & 0xff00;
+    let c := q[from + (x >> 16 & 255)] & 0xff0000;
+    let d := q[from + (x >> 24 & 255)] & 0xff000000;
+    a | b | c | d
+  )
+  | _ _ _ -> 0
+
+let column : slice u32 -> u32 -> u32 :=
+  | m x when 1024 ≤ slice.len m ->
+    m[x & 255]
+      ^ m[256 + (x >> 8 & 255)]
+      ^ m[512 + (x >> 16 & 255)]
+      ^ m[768 + (x >> 24 & 255)]
+  | _ _ -> 0
+
+// The four boxes of the key, each with its column of the last product.
+let boxes :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 ->
+    mut {r} (array u32 1064) -> () / state r :=
+  | i words s0 s1 s2 s3 q m out when i < 256 ∧ 1024 ≤ slice.len m -> (
+    let x := i * 0x01010101;
+    let x := match words with
+      | 4 -> first q x ^ s0
+      | _ -> x;
+    let x := match words with
+      | 4 -> second q x ^ s1
+      | 3 -> second q x ^ s0
+      | _ -> x;
+    let x := match words with
+      | 4 -> third q x ^ s2
+      | 3 -> third q x ^ s1
+      | _ -> third q x ^ s0;
+    let x := match words with
+      | 4 -> fourth q x ^ s3
+      | 3 -> fourth q x ^ s2
+      | _ -> fourth q x ^ s1;
+    out[i] := m[x & 255];
+    out[256 + i] := m[256 + (x >> 8 & 255)];
+    out[512 + i] := m[512 + (x >> 16 & 255)];
+    out[768 + i] := m[768 + (x >> 24 & 255)];
+    boxes (i + 1) words s0 s1 s2 s3 q m out
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// Eight bytes of the key as four, a remainder of polynomials.
+let shortened : u32 -> u32 -> u32 :=
+  | low high -> (
+    let x := four_steps high;
+    four_steps (x ^ low)
+  )
+
+let four_steps : u32 -> u32 :=
+  | x -> step (step (step (step x)))
+
+let step : u32 -> u32 :=
+  | x -> (
+    let b := x >> 24;
+    let c := ((b << 1) ^ ((b >> 7) * 0x14d)) & 255;
+    let d := (b >> 1) ^ ((b & 1) * 0xa6) ^ c;
+    (x << 8) ^ (d << 24) ^ (c << 16) ^ (d << 8) ^ b
+  )
+
+// Encrypt each block of 16 bytes in place and on its own. Bytes behind the last whole
+// block stay as they are.
+let {pub} encrypt_blocks : slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | cipher data when 1064 ≤ slice.len cipher ->
+    sealed 0 cipher[1024..1064] cipher[0..1024] data
+  | _ _ -> ()
+
+let {pub} decrypt_blocks : slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | cipher data when 1064 ≤ slice.len cipher ->
+    opened 0 cipher[1024..1064] cipher[0..1024] data
+  | _ _ -> ()
+
+let sealed :
+  u32 -> slice u32 -> slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at k s data when 16 ≤ vec.len data ∧ at ≤ vec.len data - 16 ∧ 40 ≤ slice.len k -> (
+    let a := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let b := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+    let c := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+    let d := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+    let (a, b, c, d) := forth 8 (a ^ k[0]) (b ^ k[1]) (c ^ k[2]) (d ^ k[3]) k s;
+    put at (c ^ k[4]) (d ^ k[5]) (a ^ k[6]) (b ^ k[7]) data;
+    sealed (at + 16) k s data
+  )
+  | _ _ _ _ -> ()
+
+let opened :
+  u32 -> slice u32 -> slice u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | at k s data when 16 ≤ vec.len data ∧ at ≤ vec.len data - 16 ∧ 40 ≤ slice.len k -> (
+    let c := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let d := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+    let a := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+    let b := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+    let (a, b, c, d) := back 40 (a ^ k[6]) (b ^ k[7]) (c ^ k[4]) (d ^ k[5]) k s;
+    put at (a ^ k[0]) (b ^ k[1]) (c ^ k[2]) (d ^ k[3]) data;
+    opened (at + 16) k s data
+  )
+  | _ _ _ _ -> ()
+
+// Two rounds at once, so that the halves need no swap.
+let forth :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 -> (u32, u32, u32, u32) :=
+  | i a b c d k s when i ≤ 36 ∧ 40 ≤ slice.len k -> (
+    let t := turned b s;
+    let u := plain a s + t;
+    let c := u32.rotate_left 31 (c ^ (u + k[i]));
+    let d := u32.rotate_left 1 d ^ (u + t + k[i + 1]);
+    let t := turned d s;
+    let u := plain c s + t;
+    let a := u32.rotate_left 31 (a ^ (u + k[i + 2]));
+    let b := u32.rotate_left 1 b ^ (u + t + k[i + 3]);
+    forth (i + 4) a b c d k s
+  )
+  | _ a b c d _ _ -> (a, b, c, d)
+
+let back :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> slice u32 -> (u32, u32, u32, u32) :=
+  | i a b c d k s when 12 ≤ i ∧ i ≤ 40 ∧ 40 ≤ slice.len k -> (
+    let t := turned d s;
+    let u := plain c s + t;
+    let a := u32.rotate_left 1 a ^ (u + k[i - 2]);
+    let b := u32.rotate_left 31 (b ^ (u + t + k[i - 1]));
+    let t := turned b s;
+    let u := plain a s + t;
+    let c := u32.rotate_left 1 c ^ (u + k[i - 4]);
+    let d := u32.rotate_left 31 (d ^ (u + t + k[i - 3]));
+    back (i - 4) a b c d k s
+  )
+  | _ a b c d _ _ -> (a, b, c, d)
+
+let plain : u32 -> slice u32 -> u32 :=
+  | x s when 1024 ≤ slice.len s ->
+    s[x & 255] ^ s[256 + (x >> 8 & 255)] ^ s[512 + (x >> 16 & 255)] ^ s[768 + (x >> 24)]
+  | _ _ -> 0
+
+// The same for a number that is turned to the left by 8 bits.
+let turned : u32 -> slice u32 -> u32 :=
+  | x s when 1024 ≤ slice.len s ->
+    s[x >> 24] ^ s[256 + (x & 255)] ^ s[512 + (x >> 8 & 255)] ^ s[768 + (x >> 16 & 255)]
+  | _ _ -> 0
+
+let put : u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | at a b c d data when 16 ≤ vec.len data ∧ at ≤ vec.len data - 16 -> (
+    data[at] := u8 (a & 255);
+    data[at + 1] := u8 (a >> 8 & 255);
+    data[at + 2] := u8 (a >> 16 & 255);
+    data[at + 3] := u8 (a >> 24 & 255);
+    data[at + 4] := u8 (b & 255);
+    data[at + 5] := u8 (b >> 8 & 255);
+    data[at + 6] := u8 (b >> 16 & 255);
+    data[at + 7] := u8 (b >> 24 & 255);
+    data[at + 8] := u8 (c & 255);
+    data[at + 9] := u8 (c >> 8 & 255);
+    data[at + 10] := u8 (c >> 16 & 255);
+    data[at + 11] := u8 (c >> 24 & 255);
+    data[at + 12] := u8 (d & 255);
+    data[at + 13] := u8 (d >> 8 & 255);
+    data[at + 14] := u8 (d >> 16 & 255);
+    data[at + 15] := u8 (d >> 24 & 255);
+  )
+  | _ _ _ _ _ _ -> ()
+
+let word : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    four data[at] data[at + 1] data[at + 2] data[at + 3]
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

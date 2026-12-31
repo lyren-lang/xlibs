@@ -1,0 +1,129 @@
+// The operations and cases of termtree.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), list.(cons, list, nil), text)
+let env.deps.(
+  termtree, oracle.dice, oracle.harness,
+  termtree.(glyphs, tree),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let odd : glyphs := (
+  middle_item := "[mid]",
+  last_item   := "[end]",
+  item_indent := "(é)",
+  middle_skip := "|",
+  last_skip   := "",
+  skip_indent := "..."
+)
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> (
+    let (made, _) := tree_of input;
+    match name with
+      | "render"   -> harness.texts runs (| (_ : u32) -> termtree.render made)
+      | "with_odd" -> harness.texts runs (| (_ : u32) -> termtree.render_with odd made)
+      | _          -> harness.wrong runs "unknown operation termtree.${name}"
+  )
+
+// U+0001 ends a node. It starts with its depth as a letter from A on and, if all of its
+// lines count, with a star behind that.
+let tree_of : str -> (tree, str) / alloc, fail oom, diverge :=
+  | text -> (
+    let (node, more) := match text.cut_ascii 1 text with
+      | none   -> (text, "")
+      | some p -> p;
+    let depth := letter node;
+    let (leaves, more) := leaves_of depth more;
+    let root := behind 1 node;
+    match text.drop_start "*" root with
+      | some root -> (termtree.lines ("${root}", leaves), more)
+      | none      -> (termtree.node  ("${root}", leaves), more)
+  )
+
+let leaves_of : u32 -> str -> (list tree, str) / alloc, fail oom, diverge :=
+  | depth text when depth < letter text -> (
+    let (one, more) := tree_of text;
+    let (rest, more) := leaves_of depth more;
+    (cons (one, rest), more)
+  )
+  | _ text -> (nil, text)
+
+let letter : str -> u32 :=
+  | text -> match slice.len (str.bytes text) with
+    | 0 -> 0
+    | _ -> first (str.bytes text)
+
+let first : bytes -> u32 :=
+  | data when 0 < slice.len data -> u32 data[0]
+  | _                            -> 0
+
+let behind : u32 -> str -> str :=
+  | n text -> match str.slice n (str.len text) text with
+    | ok part -> part
+    | err _   -> ""
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := drawn (dice.below 12 d) 0 d;
+    harness.add "termtree.render" i "${text}" out;
+    harness.add "termtree.with_odd" i text out
+  )
+
+let drawn : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left depth d when 0 < left -> (
+    let one  := node depth d;
+    let more := drawn (left - 1) (1 + dice.below (depth + 1) d) d;
+    "${one}\u{1}${more}"
+  )
+  | _ depth d -> node depth d
+
+let node : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | depth d -> (
+    let name := dice.text "ab\n\ré*" 7 d;
+    let at   := place depth;
+    match dice.below 2 d with
+      | 0 -> "${at}*${name}"
+      | _ -> "${at}-${name}"
+  )
+
+let place : u32 -> str :=
+  | n -> match str.slice (n & 15) ((n & 15) + 1) "ABCDEFGHIJKLMNOP" with
+    | ok part -> part
+    | err _   -> "A"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let small :=
+      "Aproject\u{1}Bsrc\u{1}Cmain.rs\u{1}Clib.rs\u{1}Btests\u{1}Ccli.rs\u{1}BCargo.toml";
+    let large := many 400 0 d;
+    harness.add "termtree.render" 7 "${small}" out;
+    harness.add "termtree.render" 401 large out;
+    harness.add
+      "termtree.render/lines" 3 "Aa\u{1}B*one\ntwo\nthree\u{1}B*four\nfive" out
+  )
+
+let many : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | left depth d when 0 < left -> (
+    let at   := place depth;
+    let name := dice.exactly "abcdefgh_." 9 d;
+    let more := many (left - 1) (1 + dice.below (least (depth + 1) 6) d) d;
+    "${at}${name}\u{1}${more}"
+  )
+  | _ _ _ -> "Bend"
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b

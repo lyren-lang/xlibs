@@ -53,6 +53,7 @@ fn main() {
     write_pi();
     write_folds();
     write_des();
+    write_twofish();
 }
 
 /// All pairs of z85 letters, so that one look finds two of them.
@@ -236,4 +237,58 @@ fn write_des() {
     }
     out.push_str("\n]\n");
     std::fs::write("pkgs/des/tables.lyr", out).unwrap();
+}
+
+/// The two permutations of Twofish, spread to the bytes that need them, and the columns of
+/// its product with the permutation that comes last already done.
+fn write_twofish() {
+    const Q: [[&str; 4]; 2] = [
+        ["817d6f320b59eca4", "ecb81235f4a6709d", "ba5e6d90c8f32471", "d7f4126e9b3085ca"],
+        ["28bdf76e31940ac5", "1e2b4c376da5f908", "4c75169a0ed82b3f", "b951c3de647f208a"],
+    ];
+    // For each byte of a number, which permutation each of the five steps takes.
+    const ORDER: [[usize; 5]; 4] = [[1, 1, 0, 0, 1], [0, 1, 1, 0, 0], [0, 0, 0, 1, 1], [1, 0, 1, 1, 0]];
+    // 1 stands for the byte itself, and 2 and 3 for its products with 5b and ef.
+    const COLUMNS: [[usize; 4]; 4] = [[1, 2, 3, 3], [3, 3, 2, 1], [2, 3, 1, 3], [2, 1, 3, 2]];
+    let q = |which: usize, x: u32| {
+        let look = |i: usize, at: u32| {
+            char::to_digit(Q[which][i].as_bytes()[at as usize].into(), 16).unwrap()
+        };
+        let turn = |a: u32, b: u32| (a ^ b, (a ^ (b << 3 | b >> 1) ^ (a << 3)) & 15);
+        let (a, b) = turn(x >> 4, x & 15);
+        let (a, b) = turn(look(0, a), look(1, b));
+        look(3, b) << 4 | look(2, a)
+    };
+    let times = |a: u32, b: u32| {
+        let all = (0..8).filter(|i| a >> i & 1 == 1).fold(0, |sum, i| sum ^ b << i);
+        (8..16).rev().fold(all, |n, i| if n >> i & 1 == 1 { n ^ 0x169 << (i - 8) } else { n })
+    };
+    let steps = (0..4).flat_map(|step| {
+        (0..256).map(move |x| (0..4).fold(0, |sum, i| sum | q(ORDER[i][step], x) << (8 * i)))
+    });
+    let columns = (0..4).flat_map(|i| {
+        (0..256).map(move |x| {
+            let y = q(ORDER[i][4], x);
+            let made = [0, y, times(0x5b, y), times(0xef, y)];
+            (0..4).fold(0, |sum, row| sum | made[COLUMNS[i][row]] << (8 * row))
+        })
+    });
+    let mut out = String::from(
+        "// The tables of Twofish, written by reference/src/bin/tables.rs.\n\
+         let env.core.(array.(array), num.(u32))\n",
+    );
+    let mut row = |about: &str, name: &str, numbers: Vec<u32>| {
+        write!(out, "\n// {about}\nlet {{pub}} {name} : array u32 1024 := [\n").unwrap();
+        for n in numbers {
+            write!(out, "{n:#010x}, ").unwrap();
+        }
+        out.push_str("\n]\n");
+    };
+    row(
+        "For each of the first four steps 256 numbers, whose bytes are for different places.",
+        "steps",
+        steps.collect(),
+    );
+    row("For each byte 256 columns of the product, behind the last step.", "columns", columns.collect());
+    std::fs::write("pkgs/twofish/tables.lyr", out).unwrap();
 }

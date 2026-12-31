@@ -1,0 +1,119 @@
+// The operations and cases of twofish.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  twofish, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a byte for the size of the key, the key and the data.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let size := octet 0 (vec.view data);
+    let key  := part 1 (1 + size) (vec.view data);
+    let rest := part (1 + size) (vec.len data) (vec.view data);
+    match keyed key with
+      | none -> harness.numbers runs (| (_ : u32) -> 1)
+      | some made -> match name with
+        | "keyed"   -> harness.numbers runs (| (_ : u32) -> first_of key)
+        | "encrypt" ->
+          harness.maybe_bytes runs (
+            | (_ : u32) -> some (encrypted (vec.view made) rest)
+          )
+        | _ ->
+          harness.maybe_bytes runs (
+            | (_ : u32) -> some (decrypted (vec.view made) rest)
+          )
+  )
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let keyed : bytes -> option (vec u32) / alloc, fail oom, state, diverge :=
+  | key -> (
+    let done := with attempt twofish.bad_key
+      twofish.keyed key;
+    match done with
+      | ok cipher -> some cipher
+      | err _     -> none
+  )
+
+// The crate does not show what it makes of a key, so the blocks have to tell.
+let first_of : bytes -> u64 / alloc, fail oom, state, diverge :=
+  | key -> match keyed key with
+    | none        -> 1
+    | some cipher -> u64 (vec.len cipher) - 1064
+
+let copied : bytes -> vec u8 / alloc, fail oom, state :=
+  | data -> (
+    let out := mut (vec.empty ());
+    match vec.append data out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    out
+  )
+
+let encrypted : slice u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    twofish.encrypt_blocks cipher out;
+    out
+  )
+
+let decrypted : slice u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | cipher data -> (
+    let out := mut (copied data);
+    twofish.decrypt_blocks cipher out;
+    out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let (head, size) := match dice.below 10 d with
+      | 0 -> ("08", 8)
+      | 1 -> ("00", 0)
+      | n -> match n & 3 with
+        | 0 -> ("10", 16)
+        | 1 -> ("18", 24)
+        | _ -> ("20", 32);
+    let key   := dice.octets size 4 d;
+    let more  := dice.octets (dice.below 70 d) 9 d;
+    let whole := "${head}${key}${more}";
+    harness.add "twofish.keyed"   i "${whole}" out;
+    harness.add "twofish.encrypt" i "${whole}" out;
+    harness.add "twofish.decrypt" i whole      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let key  := dice.octets 16   256 d;
+    let long := dice.octets 32   256 d;
+    let data := dice.octets 1024 256 d;
+    harness.add "twofish.keyed"       16   "10${key}"         out;
+    harness.add "twofish.keyed"       32   "20${long}"        out;
+    harness.add "twofish.encrypt/128" 1024 "10${key}${data}"  out;
+    harness.add "twofish.encrypt/256" 1024 "20${long}${data}" out;
+    harness.add "twofish.decrypt/256" 1024 "20${long}${data}" out
+  )

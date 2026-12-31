@@ -171,6 +171,42 @@ where
     timed(runs, changed, hex)
 }
 
+/// The depth of a node is its first letter, and a star behind it makes its lines count.
+fn tree(nodes: &mut std::iter::Peekable<std::str::Split<'_, char>>) -> termtree::Tree<String> {
+    let node = nodes.next().unwrap();
+    let depth = node.as_bytes()[0];
+    let (root, lines) = match node[1..].strip_prefix('*') {
+        Some(root) => (root, true),
+        None => (&node[1..], false),
+    };
+    let mut made = termtree::Tree::new(root.to_string()).with_multiline(lines);
+    while nodes.peek().is_some_and(|next| next.as_bytes().first() > Some(&depth)) {
+        made.push(tree(nodes));
+    }
+    made
+}
+
+fn y4m_open(data: &[u8]) -> Result<y4m::Decoder<&[u8]>, &'static str> {
+    y4m::decode(data).map_err(|why| match why {
+        y4m::Error::EOF => "ends too early",
+        y4m::Error::ParseError(y4m::ParseError::InvalidY4M) => "is not in the format YUV4MPEG2",
+        y4m::Error::ParseError(y4m::ParseError::General) => "has wrong parameters",
+        y4m::Error::ParseError(_) => "has a number that is none",
+        y4m::Error::UnknownColorspace => "has an unknown colour space",
+        y4m::Error::OutOfMemory => "has frames of more than a gibibyte",
+        _ => "other",
+    })
+}
+
+fn ends_of(data: &[u8]) -> u64 {
+    match data {
+        [] => 0,
+        [first, ..] => {
+            (u64::from(*first) << 8) + u64::from(data[data.len() - 1]) + ((data.len() as u64) << 16)
+        }
+    }
+}
+
 fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
     let pair = || input.split_once('\n').ok_or("expected two lines".to_string());
     Ok(match op {
@@ -667,6 +703,132 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 (2, 24) => des_run::<des::TdesEee3>(op, runs, key, data),
                 _ => timed(runs, || (), |()| "1".into()),
             }
+        }
+        "twofish.keyed" | "twofish.encrypt" | "twofish.decrypt" => {
+            use twofish::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+            let all = unhex(input)?;
+            let [size, rest @ ..] = &all[..] else { return Err("expected a key".into()) };
+            let (key, data) = rest.split_at(usize::from(*size));
+            let Ok(cipher) = twofish::Twofish::new_from_slice(key) else {
+                return Ok(timed(runs, || (), |()| "1".into()));
+            };
+            if op == "twofish.keyed" {
+                let made = || twofish::Twofish::new_from_slice(black_box(key)).unwrap();
+                return Ok(timed(runs, made, |_| "0".into()));
+            }
+            let changed = || {
+                let mut out = black_box(data).to_vec();
+                let (blocks, _) = Array::slice_as_chunks_mut(&mut out);
+                if op == "twofish.encrypt" {
+                    cipher.encrypt_blocks(blocks);
+                } else {
+                    cipher.decrypt_blocks(blocks);
+                }
+                out
+            };
+            timed(runs, changed, hex)
+        }
+        "roff.render" | "roff.to_roff" => {
+            let lines: Vec<Vec<&str>> =
+                input.split('\u{1}').map(|line| line.split('\t').collect()).collect();
+            let made = || {
+                let mut page = roff::Roff::new();
+                for line in black_box(&lines) {
+                    match line[..] {
+                        ["", ref pieces @ ..] if !pieces.is_empty() => {
+                            page.text(
+                                pieces
+                                    .iter()
+                                    .map(|piece| match piece.as_bytes()[0] {
+                                        b'i' => roff::italic(&piece[1..]),
+                                        b'b' => roff::bold(&piece[1..]),
+                                        b'r' => roff::roman(&piece[1..]),
+                                        _ => roff::line_break(),
+                                    })
+                                    .collect::<Vec<_>>(),
+                            );
+                        }
+                        _ => {
+                            page.control(line[0], line[1..].iter().copied());
+                        }
+                    }
+                }
+                if op == "roff.render" { page.render() } else { page.to_roff() }
+            };
+            timed(runs, made, |text| text)
+        }
+        "termtree.render" => {
+            let made = tree(&mut input.split('\u{1}').peekable());
+            timed(runs, || black_box(&made).to_string(), |text| text)
+        }
+        "termtree.with_odd" => {
+            let made = tree(&mut input.split('\u{1}').peekable()).with_glyphs(termtree::GlyphPalette {
+                middle_item: "[mid]",
+                last_item: "[end]",
+                item_indent: "(é)",
+                middle_skip: "|",
+                last_skip: "",
+                skip_indent: "...",
+            });
+            timed(runs, || black_box(&made).to_string(), |text| text)
+        }
+        "y4m.open" => timed(
+            runs,
+            || y4m_open(black_box(input.as_bytes())),
+            |made| match made {
+                Err(why) => why.to_string(),
+                Ok(v) => format!(
+                    "{} {} {} {} {} {} {}",
+                    v.get_width(),
+                    v.get_height(),
+                    v.get_framerate(),
+                    v.get_pixel_aspect(),
+                    &format!("{:?}", v.get_colorspace())[1..],
+                    v.get_bit_depth(),
+                    v.get_raw_params().len()
+                ),
+            },
+        ),
+        "y4m.frames" => {
+            let sum = || {
+                let Ok(mut video) = y4m_open(black_box(input.as_bytes())) else { return 1 };
+                let mut sum = 0u64;
+                while let Ok(frame) = video.read_frame() {
+                    for part in [
+                        ends_of(frame.get_y_plane()),
+                        ends_of(frame.get_u_plane()),
+                        ends_of(frame.get_v_plane()),
+                        frame.get_raw_params().map_or(7, ends_of),
+                    ] {
+                        sum = sum.wrapping_mul(31).wrapping_add(part);
+                    }
+                }
+                sum
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        "y4m.write" => {
+            if y4m_open(input.as_bytes()).is_err() {
+                return Ok(timed(runs, || (), |()| "0".into()));
+            }
+            let written = || {
+                let mut video = y4m_open(black_box(input.as_bytes())).unwrap();
+                let mut out = vec![];
+                let more = |text: &str| y4m::VendorExtensionString::new(text.into()).unwrap();
+                let mut to = y4m::encode(video.get_width(), video.get_height(), video.get_framerate())
+                    .with_pixel_aspect(video.get_pixel_aspect())
+                    .with_colorspace(video.get_colorspace())
+                    .append_vendor_extension(more("abc"))
+                    .append_vendor_extension(more("D=1"))
+                    .write_header(&mut out)
+                    .unwrap();
+                while let Ok(frame) = video.read_frame() {
+                    to.write_frame(&frame).unwrap();
+                }
+                drop(to);
+                out
+            };
+            timed(runs, written, hex)
         }
         "email_address.is_valid" => timed(
             runs,
