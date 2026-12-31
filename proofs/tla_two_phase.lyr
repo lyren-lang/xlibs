@@ -1,0 +1,153 @@
+// Two-phase commit, after Lamport's specification TwoPhase: the parts only send messages, and
+// the transaction manager commits when each resource manager has sent that it is prepared.
+let env.core.(
+  bool.(bool, false, true),
+  universe.(type),
+)
+let env.smt_clauses.(or)
+let env.tla.(behaviour, spec)
+let env.tla_commit.(
+  aborted, committed, except, is_working, prepared, starts_working, status
+)
+
+// The set msgs of TLA+ is three parts here, one for each kind of message. A message stays
+// there when someone has received it, so that it can come twice.
+let {pub} state :=
+  | (rm : type 0) : type 0 -> (
+    managers : rm -> status,
+    done     : bool, // tmState
+    heard    : rm -> bool, // tmPrepared
+    sent     : rm -> bool, // the messages "Prepared"
+    commit   : bool, // the message "Commit"
+    abort    : bool, // the message "Abort"
+  )
+
+let {pub} with := | {rm : type 0} (same : rm -> rm -> bool) (all : rm -> bool) (r : rm) : (rm -> bool) -> (
+  | (s : rm) -> or (same s r) (all s)
+)
+
+let {pub} starts :=
+  | {rm : type 0} (x : state rm) : type 0 -> (
+    managers : starts_working {rm := rm} x.managers,
+    done     : x.done = false,
+    heard    : ∀ (r : rm) -> x.heard r = false,
+    sent     : ∀ (r : rm) -> x.sent r = false,
+    commit   : x.commit = false,
+    abort    : x.abort  = false,
+  )
+
+// What each step makes of a state
+
+let {pub} hearing := | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
+  managers := x.managers, done := x.done, heard := with {rm := rm} same x.heard r, sent := x.sent,
+  commit := x.commit, abort := x.abort,
+)
+
+let {pub} telling :=
+  | {rm : type 0} (x : state rm) : (state rm) -> (
+    managers := x.managers,
+    done     := true,
+    heard    := x.heard,
+    sent     := x.sent,
+    commit   := true,
+    abort    := x.abort,
+  )
+
+let {pub} stopping :=
+  | {rm : type 0} (x : state rm) : (state rm) -> (
+    managers := x.managers,
+    done     := true,
+    heard    := x.heard,
+    sent     := x.sent,
+    commit   := x.commit,
+    abort    := true,
+  )
+
+let {pub} preparing := | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
+  managers := except {rm := rm} same x.managers r prepared, done := x.done, heard := x.heard,
+  sent := with {rm := rm} same x.sent r, commit := x.commit, abort := x.abort,
+)
+
+let {pub} deciding :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) (v : status)
+    : (state rm) -> (
+      managers := except {rm := rm} same x.managers r v,
+      done     := x.done,
+      heard    := x.heard,
+      sent     := x.sent,
+      commit   := x.commit,
+      abort    := x.abort,
+    )
+
+// The steps of the transaction manager
+
+let {pub} tm_hears :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    r    : rm,
+    busy : x.done = false,
+    may  : x.sent r = true,
+    so   : y = hearing {rm := rm} same x r,
+  )
+
+let {pub} tm_commits :=
+  | {rm : type 0} (x y : state rm) : type 0 -> (
+    busy : x.done = false,
+    all  : ∀ (r : rm) -> x.heard r = true,
+    so   : y = telling {rm := rm} x,
+  )
+
+let {pub} tm_aborts :=
+  | {rm : type 0} (x y : state rm) : type 0 -> (
+    busy : x.done = false,
+    so   : y = stopping {rm := rm} x,
+  )
+
+// The steps of a resource manager
+
+let {pub} rm_prepares :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    r   : rm,
+    may : is_working (x.managers r) = true,
+    so  : y = preparing {rm := rm} same x r,
+  )
+
+let {pub} rm_gives_up :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    r   : rm,
+    may : is_working (x.managers r) = true,
+    so  : y = deciding {rm := rm} same x r aborted,
+  )
+
+let {pub} rm_commits :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    r   : rm,
+    may : x.commit = true,
+    so  : y = deciding {rm := rm} same x r committed,
+  )
+
+let {pub} rm_aborts :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    r   : rm,
+    may : x.abort = true,
+    so  : y = deciding {rm := rm} same x r aborted,
+  )
+
+let {pub} two_step :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) : type 0 -> (
+    | hears       (tm_hears {rm := rm} same x y)
+    | tells       (tm_commits {rm := rm} x y)
+    | stops       (tm_aborts  {rm := rm} x y)
+    | gets_ready  (rm_prepares {rm := rm} same x y)
+    | gives_up    (rm_gives_up {rm := rm} same x y)
+    | commits_too (rm_commits  {rm := rm} same x y)
+    | aborts_too  (rm_aborts   {rm := rm} same x y)
+  )
+
+let {pub} whole :=
+  | {rm : type 0} (x : state rm) : (state rm) -> x
+
+let {pub} two_spec :=
+  | {rm : type 0} (same : rm -> rm -> bool) (b : behaviour (state rm)) : type 0 ->
+    spec {s := state rm} {t := state rm} (starts {rm := rm}) (
+      two_step {rm := rm} same
+    ) (whole {rm := rm}) b

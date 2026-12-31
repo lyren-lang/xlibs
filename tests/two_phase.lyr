@@ -1,0 +1,312 @@
+// Two-phase commit as the type of a place: a transaction with two managers behind a mutex.
+// The second condition of its refinement has the steps of proofs/tla_two_phase_place.lyr, and
+// proofs/tla_two_phase_program.lyr proves that no program can break TCommit with them. A step
+// that is not in the table is refused when this file is checked.
+let env.core.(
+  bool.(true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  proof.(refine),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.testing.(expect, it, suite)
+
+let status := (
+  | working
+  | prepared
+  | committed
+  | aborted
+)
+
+let flag := (
+  | off
+  | on
+)
+
+// The managers a and b, whether the transaction manager is done (d) and has heard from a and
+// b (h, i), and the messages: a and b are prepared (s, t), commit (c), abort (x). A step is one
+// of a manager or one of the transaction manager. As one row for each step the table is too
+// large for the prover.
+let transaction := refine (
+  status,
+  status,
+  flag,
+  flag,
+  flag,
+  flag,
+  flag,
+  flag,
+  flag
+) (| (a, b, d, h, i, s, t, c, x) -> true) (
+  | (a, b, d, h, i, s, t, c, x) (a2, b2, d2, h2, i2, s2, t2, c2, x2) ->
+    (
+      (d = off)
+        ∧ (a2 = a)
+        ∧ (b2 = b)
+        ∧ (s2 = s)
+        ∧ (t2 = t)
+        ∧ (
+          (
+            (d2 = off)
+              ∧ (c2 = c)
+              ∧ (x2 = x)
+              ∧ (((s = on) ∧ (h2 = on) ∧ (i2 = i)) ∨ ((t = on) ∧ (h2 = h) ∧ (i2 = on)))
+          ) ∨ (
+            (d2 = on)
+              ∧ (h2 = h)
+              ∧ (i2 = i)
+              ∧ (((h = on) ∧ (i = on) ∧ (c2 = on) ∧ (x2 = x)) ∨ ((c2 = c) ∧ (x2 = on)))
+          )
+        )
+    ) ∨ (
+      (d2 = d)
+        ∧ (h2 = h)
+        ∧ (i2 = i)
+        ∧ (c2 = c)
+        ∧ (x2 = x)
+        ∧ (
+          (
+            (b2 = b)
+              ∧ (t2 = t)
+              ∧ (
+                (
+                  (
+                    s2 = s
+                  ) ∧ (
+                    ((a2 = committed) ∧ (c = on))
+                      ∨ ((a2 = aborted) ∧ ((x = on) ∨ (a = working)))
+                  )
+                ) ∨ ((a = working) ∧ (a2 = prepared) ∧ (s2 = on))
+              )
+          ) ∨ (
+            (a2 = a)
+              ∧ (s2 = s)
+              ∧ (
+                (
+                  (
+                    t2 = t
+                  ) ∧ (
+                    ((b2 = committed) ∧ (c = on))
+                      ∨ ((b2 = aborted) ∧ ((x = on) ∨ (b = working)))
+                  )
+                ) ∨ ((b = working) ∧ (b2 = prepared) ∧ (t2 = on))
+              )
+          )
+        )
+    )
+)
+
+let commit_a : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match c with
+        | on -> (
+          let _ := mutex.write g (committed, b, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _  -> "refused"
+    )
+    | err _   -> "refused"
+
+let commit_b : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match c with
+        | on -> (
+          let _ := mutex.write g (a, committed, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _  -> "refused"
+    )
+    | err _   -> "refused"
+
+let abort_a : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match x with
+        | on -> (
+          let _ := mutex.write g (aborted, b, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _  -> "refused"
+    )
+    | err _   -> "refused"
+
+let abort_b : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match x with
+        | on -> (
+          let _ := mutex.write g (a, aborted, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _  -> "refused"
+    )
+    | err _   -> "refused"
+
+let give_up_a : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match a with
+        | working -> (
+          let _ := mutex.write g (aborted, b, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _       -> "refused"
+    )
+    | err _   -> "refused"
+
+let give_up_b : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match b with
+        | working -> (
+          let _ := mutex.write g (a, aborted, d, h, i, s, t, c, x);
+          "done"
+        )
+        | _       -> "refused"
+    )
+    | err _   -> "refused"
+
+let prepare_a : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match a with
+        | working -> (
+          let _ := mutex.write g (prepared, b, d, h, i, on, t, c, x);
+          "done"
+        )
+        | _       -> "refused"
+    )
+    | err _   -> "refused"
+
+let prepare_b : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match b with
+        | working -> (
+          let _ := mutex.write g (a, prepared, d, h, i, s, on, c, x);
+          "done"
+        )
+        | _       -> "refused"
+    )
+    | err _   -> "refused"
+
+let hear_a : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match d with
+        | off -> (
+          match s with
+            | on -> (
+              let _ := mutex.write g (a, b, d, on, i, s, t, c, x);
+              "done"
+            )
+            | _  -> "refused"
+        )
+        | _   -> "refused"
+    )
+    | err _   -> "refused"
+
+let hear_b : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match d with
+        | off -> (
+          match t with
+            | on -> (
+              let _ := mutex.write g (a, b, d, h, on, s, t, c, x);
+              "done"
+            )
+            | _  -> "refused"
+        )
+        | _   -> "refused"
+    )
+    | err _   -> "refused"
+
+let tell : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match d with
+        | off -> (
+          match h with
+            | on -> (
+              match i with
+                | on -> (
+                  let _ := mutex.write g (a, b, on, h, i, s, t, on, x);
+                  "done"
+                )
+                | _  -> "refused"
+            )
+            | _  -> "refused"
+        )
+        | _   -> "refused"
+    )
+    | err _   -> "refused"
+
+let stop : ref (mutex transaction) -> string / alloc, fail oom, state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (a, b, d, h, i, s, t, c, x) := mutex.get g;
+      match d with
+        | off -> (
+          let _ := mutex.write g (a, b, on, h, i, s, t, c, on);
+          "done"
+        )
+        | _   -> "refused"
+    )
+    | err _   -> "refused"
+
+let new_transaction : () -> mutex transaction / state :=
+  | () -> (
+    let first : transaction := (working, working, off, off, off, off, off, off, off);
+    mutex.new first
+  )
+
+let main :=
+  | () -> with suite
+    with it "commits when both managers are prepared"
+      let m := new_transaction ()
+      expect (prepare_a m) "done"
+      expect (hear_a    m) "done"
+      expect (tell      m) "refused"
+      expect (prepare_b m) "done"
+      expect (hear_b    m) "done"
+      expect (tell      m) "done"
+      expect (stop      m) "refused"
+      expect (commit_a  m) "done"
+      expect (commit_b  m) "done"
+    with it "aborts when one manager gives up"
+      let m := new_transaction ()
+      expect (prepare_a m) "done"
+      expect (give_up_b m) "done"
+      expect (hear_a    m) "done"
+      expect (tell      m) "refused"
+      expect (stop      m) "done"
+      expect (abort_a   m) "done"
+      expect (commit_a  m) "refused"

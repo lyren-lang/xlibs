@@ -1,0 +1,145 @@
+// Whatever a program does with a place for two-phase commit, the managers keep to TCommit.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.tla.(always, back, by_case, either, implements, left, now, onto, right, square)
+let env.tla_commit.(commit_spec, consistent, status, working)
+let env.tla_checked.(itself)
+let env.tla_places.(allowed, history, place_law, program)
+let env.tla_two_phase.(starts, state, two_spec, two_step, whole)
+let env.tla_two_phase_law.(two_phase_consistent, two_phase_implements)
+let env.tla_two_phase_place.(cell, next, next_law, pick, read, same_bool, same_bool_law)
+
+let {pub} any : cell -> bool :=
+  | (x : cell) -> true
+
+let {pub} empty_cell : cell := (
+  a       := working,
+  b       := working,
+  done    := false,
+  heard_a := false,
+  heard_b := false,
+  sent_a  := false,
+  sent_b  := false,
+  commit  := false,
+  abort   := false,
+)
+
+let both : ∀ {t : type 0} (v : t) (r : bool) -> pick {t := t} v v r = v := opaque
+  | {t : type 0} (v : t) (r : bool) ->
+    elim (| (r : bool) -> pick {t := t} v v r = v) refl refl r
+
+let follows_two_phase :
+  ∀ (next : cell -> cell -> bool) ->
+    (
+      ∀ (x y : cell) ->
+        next x y = true -> two_step {rm := bool} same_bool (read x) (read y)
+    ) ->
+    ∀ (p : program {s := cell} any next) ->
+    two_spec {rm := bool} same_bool (
+      | (n : nat) ->
+        read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+    ) :=
+  opaque
+    | (next : cell -> cell -> bool) (
+      steps :
+        ∀ (x y : cell) ->
+          next x y = true -> two_step {rm := bool} same_bool (read x) (read y)
+    ) (p : program {s := cell} any next) ->
+      implements {s := cell} {t := cell} {u := state bool} {w := state bool} (
+        | (x : cell) -> x = empty_cell
+      ) (allowed {s := cell} any next) (itself {s := cell}) (starts {rm := bool}) (
+        two_step {rm := bool} same_bool
+      ) (whole {rm := bool}) read (| (x : cell) -> true = true) (
+        | (x : cell) (q : x = empty_cell) ->
+          onto {s := cell} (
+            | (z : cell) -> starts {rm := bool} (read z)
+          ) x empty_cell q (
+            managers := both {t := status} working,
+            done     := refl,
+            heard    := both {t := bool} false,
+            sent     := both {t := bool} false,
+            commit   := refl,
+            abort    := refl,
+          )
+      ) (
+        | (x y : cell) (g : true = true)
+          (m : either (allowed {s := cell} any next x y) (y = x)) ->
+            by_case {a := allowed {s := cell} any next x y} {b := y = x} {
+              c := square {s := state bool} {t := state bool} (
+                two_step {rm := bool} same_bool
+              ) (whole {rm := bool}) (read x) (read y)
+            } m (
+              | (m : allowed {s := cell} any next x y) -> left (steps x y m.follows)
+            ) (
+              | (q : y = x) ->
+                right (elim (| (z : cell) (q : y = z) -> read y = read z) refl q)
+            )
+      ) (
+        history {s := cell} any next p (now := empty_cell, fits := refl)
+      ) (| (n : nat) -> refl) (
+        place_law {s := cell} any next (| (x : cell) -> x = empty_cell) p (
+          now  := empty_cell,
+          fits := refl
+        ) refl
+      )
+
+let {pub} keeps :=
+  | (next : cell -> cell -> bool) : type 0 ->
+    ∀ (
+      p : program {s := cell} any next
+    ) -> (
+      commits : commit_spec {rm := bool} same_bool (
+        | (n : nat) ->
+          (
+            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+          ).managers
+      ),
+      consistent : always {s := bool -> status} (
+        now {s := bool -> status} (consistent {rm := bool})
+      ) (
+        | (n : nat) ->
+          (
+            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+          ).managers
+      ),
+    )
+
+let {pub} any_table_keeps :
+  ∀ (next : cell -> cell -> bool) ->
+    (
+      ∀ (x y : cell) ->
+        next x y = true -> two_step {rm := bool} same_bool (read x) (read y)
+    ) ->
+    keeps next := opaque
+      | (next : cell -> cell -> bool) (
+        steps :
+          ∀ (x y : cell) ->
+            next x y = true -> two_step {rm := bool} same_bool (read x) (read y)
+      ) (p : program {s := cell} any next) -> (
+        commits := two_phase_implements {rm := bool} same_bool same_bool_law (
+          | (n : nat) ->
+            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+        ) (follows_two_phase next steps p),
+        consistent := two_phase_consistent {rm := bool} same_bool same_bool_law (
+          | (n : nat) ->
+            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+        ) (follows_two_phase next steps p),
+      )
+
+// The table stands behind a name, as Lyren would write it out in each place otherwise.
+let {pub} two_phase_keeps :
+  ∀ (rule : cell -> cell -> bool) ->
+    (∀ (x y : cell) -> rule x y = next x y) -> keeps rule := opaque
+      | (rule : cell -> cell -> bool) (table : ∀ (x y : cell) -> rule x y = next x y) ->
+        any_table_keeps rule (
+          | (x y : cell) (h : rule x y = true) ->
+            next_law x y (
+              onto {s := bool} (| (b : bool) -> b = true) (next x y) (rule x y) (
+                back {s := bool} {x := rule x y} {y := next x y} (table x y)
+              ) h
+            )
+        )

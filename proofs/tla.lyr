@@ -122,6 +122,17 @@ let {pub} carry : ∀ {s : type 0} (p : s -> type 0) {x y : s} -> x = y -> p x -
     | {s : type 0} (p : s -> type 0) {x y : s} (q : x = y) (h : p x) ->
       elim (| (z : s) (q : x = z) -> p z) h q
 
+// Functions with the same values are equal, as in TLA+.
+let {pub} extensional :
+  ∀ {a b : type 0} (f g : a -> b) -> (∀ (x : a) -> f x = g x) -> f = g := opaque
+    | {a b : type 0} (f g : a -> b) (p : ∀ (x : a) -> f x = g x) -> (| i x -> p x i)
+
+// To show something about y, which is x.
+let {pub} onto : ∀ {s : type 0} (p : s -> type 0) (y x : s) -> y = x -> p x -> p y :=
+  opaque
+    | {s : type 0} (p : s -> type 0) (y x : s) (q : y = x) (h : p x) ->
+      carry {s := s} p {x := x} {y := y} (back {s := s} {x := y} {y := x} q) h
+
 let {pub} by_case : ∀ {a b c : type 0} -> either a b -> (a -> c) -> (b -> c) -> c :=
   opaque
     | {a b c : type 0} (e : either a b) (f : a -> c) (g : b -> c) ->

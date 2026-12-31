@@ -9,7 +9,8 @@ let env.core.(
 let env.smt_terms.(when_true)
 let env.smt_clauses.(absurd)
 let env.tla.(
-  action, always, behaviour, by_case, carry, either, invariant, now, spec, square
+  action, always, behaviour, by_case, carry, either, invariant, now, spec, square,
+  extensional, onto
 )
 
 let {pub} status : type 0 := (
@@ -39,15 +40,12 @@ let {pub} undecided : status -> bool := choose {a := bool} true true false false
 let {pub} is : status -> status -> bool :=
   | s -> choose {a := status -> bool} is_working is_prepared is_committed is_aborted s
 
-// [f EXCEPT ![r] = v]. If r has that value already, the function itself comes back: Lyren
-// does not take functions with the same values for equal, as TLA+ does.
+// [f EXCEPT ![r] = v]
 let {pub} except :
   ∀ {rm : type 0} ->
     (rm -> rm -> bool) -> (rm -> status) -> rm -> status -> rm -> status :=
-  | {rm : type 0} (same : rm -> rm -> bool) (f : rm -> status) (r : rm) (v : status) ->
-    when_true {a := rm -> status} (is v (f r)) f (
-      | (s : rm) -> when_true {a := status} (same s r) v (f s)
-    )
+  | {rm : type 0} (same : rm -> rm -> bool) (f : rm -> status) (r : rm) (v : status)
+    (s : rm) -> when_true {a := status} (same s r) v (f s)
 
 let {pub} is_law : ∀ (v w : status) -> is v w = true -> v = w := opaque
   | v ->
@@ -102,47 +100,30 @@ let {pub} except_law :
           elim (
             | (b : bool) ->
               (
-                b = true -> v = f r
-              ) -> p s (
-                when_true {a := rm -> status} b f (
-                  | (s : rm) -> when_true {a := status} (same s r) v (f s)
-                ) s
-              )
+                b = true -> s = r
+              ) -> (b = false -> p s (f s)) -> p s (when_true {a := status} b v (f s))
           ) (
-            | (q : false = true -> v = f r) ->
-              elim (
-                | (b : bool) ->
-                  (
-                    b = true -> s = r
-                  ) -> (
-                    b = false -> p s (f s)
-                  ) -> p s (when_true {a := status} b v (f s))
-              ) (
-                | (q : false = true -> s = r) (old : false = false -> p s (f s)) ->
-                  old refl
-              ) (
-                | (q : true = true -> s = r) (old : true = false -> p s (f s)) ->
-                  elim (
-                    | (z : rm) (q : s = z) -> p z v -> p s v
-                  ) (| (h : p s v) -> h) (q refl) new
-              ) (same s r) (law s r) old
+            | (q : false = true -> s = r) (old : false = false -> p s (f s)) -> old refl
           ) (
-            | (q : true = true -> v = f r) ->
-              elim (
-                | (b : bool) ->
-                  (b = true -> s = r) -> (b = false -> p s (f s)) -> p s (f s)
-              ) (
-                | (e : false = true -> s = r) (old : false = false -> p s (f s)) ->
-                  old refl
-              ) (
-                | (e : true = true -> s = r) (old : true = false -> p s (f s)) ->
-                  elim (
-                    | (z : rm) (e : s = z) -> p z (f z) -> p s (f s)
-                  ) (| (h : p s (f s)) -> h) (e refl) (
-                    elim (| (z : status) (q : v = z) -> p r z) new (q refl)
-                  )
-              ) (same s r) (law s r) old
-          ) (is v (f r)) (is_law v (f r))
+            | (q : true = true -> s = r) (old : true = false -> p s (f s)) ->
+              onto {s := rm} (| (z : rm) -> p z v) s r (q refl) new
+          ) (same s r) (law s r) old
+
+// To put the value that is there already changes nothing.
+let {pub} unchanged :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (f : rm -> status) (r : rm) (v : status) ->
+    is v (f r) = true -> except {rm := rm} same f r v = f := opaque
+      | {rm : type 0} (same : rm -> rm -> bool)
+        (law : ∀ (s r : rm) -> same s r = true -> s = r) (f : rm -> status) (r : rm)
+        (v : status) (h : is v (f r) = true) ->
+          extensional {a := rm} {b := status} (except {rm := rm} same f r v) f (
+            | (s : rm) ->
+              except_law {rm := rm} same law f r v (
+                | (z : rm) (w : status) -> w = f z
+              ) (is_law v (f r) h) s (| (e : same s r = false) -> refl)
+          )
 
 // The specification
 

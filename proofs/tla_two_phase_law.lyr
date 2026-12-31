@@ -1,0 +1,285 @@
+// Two-phase commit implements TCommit, for any resource managers. So what TCommit promises
+// holds for it too.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_clauses.(absurd)
+let env.tla.(
+  always, back, behaviour, by_case, chain, either, implements, left, now, right
+)
+let env.tla_commit.(
+  abort, aborted, commit, commit_spec, commit_step, committed, consistent, except,
+  is_aborted, is_committed, is_prepared, is_working, prepare, prepared, ready,
+  same_state, starts_working, status, unchanged, undecided
+)
+let env.tla_commit_law.(always_consistent)
+let env.tla_two_phase.(
+  deciding, hearing, preparing, rm_aborts, rm_commits, rm_gives_up, rm_prepares, starts,
+  state, stopping, telling, tm_aborts, tm_commits, tm_hears, two_spec, two_step, whole
+)
+let env.tla_two_phase_invariant.(always_sound, not_ready, sound)
+
+let ready_cases :
+  ∀ (v : status) ->
+    ready v = true -> either (is_prepared v = true) (is_committed v = true) := opaque
+      | v ->
+        elim (
+          | (v : status) ->
+            ready v = true -> either (is_prepared v = true) (is_committed v = true)
+        ) (| (h : false = true) -> left h) (| (h : true = true) -> left refl) (
+          | (h : true = true) -> right refl
+        ) (| (h : false = true) -> left h) v
+
+let all_cases :
+  ∀ (v : status) ->
+    either (undecided v = true) (
+      either (is_aborted v = true) (is_committed v = true)
+    ) :=
+  opaque
+    | v ->
+      elim (
+        | (v : status) ->
+          either (undecided v = true) (
+            either (is_aborted v = true) (is_committed v = true)
+          )
+      ) (left refl) (left refl) (right (right refl)) (right (left refl)) v
+
+let early : ∀ (v : status) -> is_working v = true -> undecided v = true := opaque
+  | v ->
+    elim (
+      | (v : status) -> is_working v = true -> undecided v = true
+    ) (| (h : true = true) -> refl) (
+      | (h : false = true) -> refl
+    ) (| (h : false = true) -> h) (| (h : false = true) -> h) v
+
+let refuted : ∀ (b : bool) -> (b = true -> false = true) -> b = false := opaque
+  | b ->
+    elim (
+      | (b : bool) -> (b = true -> false = true) -> b = false
+    ) (| (h : false = true -> false = true) -> refl) (
+      | (h : true = true -> false = true) ->
+        back {s := bool} {x := false} {y := true} (h refl)
+    ) b
+
+let managers_of :
+  ∀ {rm : type 0} (y z : state rm) -> y = z -> y.managers = z.managers := opaque
+    | {rm : type 0} (y z : state rm) (q : y = z) ->
+      elim (| (z : state rm) (q : y = z) -> y.managers = z.managers) refl q
+
+let by_preparing :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) ->
+    rm_prepares {rm := rm} same x y ->
+    either (
+      commit_step {rm := rm} same x.managers y.managers
+    ) (y.managers = x.managers) :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm)
+      (p : rm_prepares {rm := rm} same x y) ->
+        left (
+          prepare (
+            r   := p.r,
+            may := p.may,
+            so  := managers_of {rm := rm} y (preparing {rm := rm} same x p.r) p.so
+          )
+        )
+
+let by_giving_up :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) ->
+    sound {rm := rm} x -> rm_gives_up {rm := rm} same x y ->
+    either (
+      commit_step {rm := rm} same x.managers y.managers
+    ) (y.managers = x.managers) :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool) (x y : state rm) (g : sound {rm := rm} x)
+      (p : rm_gives_up {rm := rm} same x y) -> left (
+        abort (
+          r   := p.r,
+          may := early (x.managers p.r) p.may,
+          all :=
+            | (s : rm) ->
+              refuted (is_committed (x.managers s)) (
+                | (h : is_committed (x.managers s) = true) ->
+                  not_ready (x.managers p.r) p.may (g.commit (g.source s h) p.r)
+              ),
+          so := managers_of {rm := rm} y (deciding {rm := rm} same x p.r aborted) p.so,
+        )
+      )
+
+let by_committing :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (x y : state rm) ->
+    sound {rm := rm} x -> rm_commits {rm := rm} same x y ->
+    either (
+      commit_step {rm := rm} same x.managers y.managers
+    ) (y.managers = x.managers) :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool)
+      (law : ∀ (s r : rm) -> same s r = true -> s = r) (x y : state rm)
+      (g : sound {rm := rm} x) (p : rm_commits {rm := rm} same x y) ->
+        by_case {a := is_prepared (x.managers p.r) = true} {
+          b := is_committed (x.managers p.r) = true
+        } {
+          c := either (
+            commit_step {rm := rm} same x.managers y.managers
+          ) (y.managers = x.managers)
+        } (ready_cases (x.managers p.r) (g.commit p.may p.r)) (
+          | (h : is_prepared (x.managers p.r) = true) ->
+            left (
+              commit (
+                r   := p.r,
+                may := h,
+                all := g.commit p.may,
+                so  := managers_of {rm := rm} y (
+                  deciding {rm := rm} same x p.r committed
+                ) p.so,
+              )
+            )
+        ) (
+          | (h : is_committed (x.managers p.r) = true) ->
+            right (
+              chain {s := rm -> status} {x := y.managers} {
+                y := except {rm := rm} same x.managers p.r committed
+              } {z := x.managers} (
+                managers_of {rm := rm} y (deciding {rm := rm} same x p.r committed) p.so
+              ) (unchanged {rm := rm} same law x.managers p.r committed h)
+            )
+        )
+
+let by_aborting :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (x y : state rm) ->
+    sound {rm := rm} x -> rm_aborts {rm := rm} same x y ->
+    either (
+      commit_step {rm := rm} same x.managers y.managers
+    ) (y.managers = x.managers) :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool)
+      (law : ∀ (s r : rm) -> same s r = true -> s = r) (x y : state rm)
+      (g : sound {rm := rm} x) (p : rm_aborts {rm := rm} same x y) ->
+        by_case {a := undecided (x.managers p.r) = true} {
+          b := either (is_aborted (x.managers p.r) = true) (
+            is_committed (x.managers p.r) = true
+          )
+        } {
+          c := either (
+            commit_step {rm := rm} same x.managers y.managers
+          ) (y.managers = x.managers)
+        } (all_cases (x.managers p.r)) (
+          | (h : undecided (x.managers p.r) = true) -> left (
+            abort (
+              r   := p.r,
+              may := h,
+              all :=
+                | (s : rm) ->
+                  refuted (is_committed (x.managers s)) (
+                    | (k : is_committed (x.managers s) = true) ->
+                      g.one (g.source s k) p.may
+                  ),
+              so := managers_of {rm := rm} y (
+                deciding {rm := rm} same x p.r aborted
+              ) p.so,
+            )
+          )
+        ) (
+          | (
+            e : either (is_aborted (x.managers p.r) = true) (
+              is_committed (x.managers p.r) = true
+            )
+          ) ->
+            by_case {a := is_aborted (x.managers p.r) = true} {
+              b := is_committed (x.managers p.r) = true
+            } {
+              c := either (
+                commit_step {rm := rm} same x.managers y.managers
+              ) (y.managers = x.managers)
+            } e (
+              | (h : is_aborted (x.managers p.r) = true) ->
+                right (
+                  chain {s := rm -> status} {x := y.managers} {
+                    y := except {rm := rm} same x.managers p.r aborted
+                  } {z := x.managers} (
+                    managers_of {rm := rm} y (
+                      deciding {rm := rm} same x p.r aborted
+                    ) p.so
+                  ) (unchanged {rm := rm} same law x.managers p.r aborted h)
+                )
+            ) (
+              | (h : is_committed (x.managers p.r) = true) ->
+                absurd (
+                  either (
+                    commit_step {rm := rm} same x.managers y.managers
+                  ) (y.managers = x.managers)
+                ) (g.one (g.source p.r h) p.may)
+            )
+        )
+
+let {pub} two_phase_implements :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (b : behaviour (state rm)) ->
+    two_spec {rm := rm} same b ->
+    commit_spec {rm := rm} same (| (n : nat) -> (b n).managers) := opaque
+      | {rm : type 0} (same : rm -> rm -> bool)
+        (law : ∀ (s r : rm) -> same s r = true -> s = r) (b : behaviour (state rm))
+        (h : two_spec {rm := rm} same b) ->
+          implements {s := state rm} {t := state rm} {u := rm -> status} {
+            w := rm -> status
+          } (starts {rm := rm}) (two_step {rm := rm} same) (whole {rm := rm}) (
+            starts_working {rm := rm}
+          ) (commit_step {rm := rm} same) (same_state {rm := rm}) (
+            | (x : state rm) -> x.managers
+          ) (sound {rm := rm}) (
+            | (x : state rm) (h : starts {rm := rm} x) -> h.managers
+          ) (
+            | (x y : state rm) (g : sound {rm := rm} x)
+              (m : either (two_step {rm := rm} same x y) (y = x)) ->
+                by_case {a := two_step {rm := rm} same x y} {b := y = x} {
+                  c := either (
+                    commit_step {rm := rm} same x.managers y.managers
+                  ) (y.managers = x.managers)
+                } m (
+                  | (m : two_step {rm := rm} same x y) ->
+                    elim (
+                      | (m : two_step {rm := rm} same x y) ->
+                        either (
+                          commit_step {rm := rm} same x.managers y.managers
+                        ) (y.managers = x.managers)
+                    ) (
+                      | (p : tm_hears {rm := rm} same x y) ->
+                        right (
+                          managers_of {rm := rm} y (hearing {rm := rm} same x p.r) p.so
+                        )
+                    ) (
+                      | (p : tm_commits {rm := rm} x y) ->
+                        right (managers_of {rm := rm} y (telling {rm := rm} x) p.so)
+                    ) (
+                      | (p : tm_aborts {rm := rm} x y) ->
+                        right (managers_of {rm := rm} y (stopping {rm := rm} x) p.so)
+                    ) (by_preparing {rm := rm} same x y) (
+                      by_giving_up {rm := rm} same x y g
+                    ) (
+                      by_committing {rm := rm} same law x y g
+                    ) (by_aborting {rm := rm} same law x y g) m
+                ) (| (q : y = x) -> right (managers_of {rm := rm} y x q))
+          ) b (always_sound {rm := rm} same law b h) h
+
+let {pub} two_phase_consistent :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (b : behaviour (state rm)) ->
+    two_spec {rm := rm} same b ->
+    always {s := rm -> status} (
+      now {s := rm -> status} (consistent {rm := rm})
+    ) (| (n : nat) -> (b n).managers) :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool)
+      (law : ∀ (s r : rm) -> same s r = true -> s = r) (b : behaviour (state rm))
+      (h : two_spec {rm := rm} same b) ->
+        always_consistent {rm := rm} same law (| (n : nat) -> (b n).managers) (
+          two_phase_implements {rm := rm} same law b h
+        )

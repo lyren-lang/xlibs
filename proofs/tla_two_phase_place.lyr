@@ -1,0 +1,1126 @@
+// Two-phase commit with two managers as a type for a place, as tests/two_phase.lyr has it:
+// next is the second condition of its refinement. Each step that it allows is one of the
+// specification in tla_two_phase.lyr.
+let env.core.(
+  bool.(bool, false, true),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.smt_clauses.(and, first, or, second)
+let env.tla.(back, by_case, chain, extensional)
+let env.tla_commit.(
+  aborted, committed, except, is, is_law, is_working, prepared, status
+)
+let env.tla_two_phase.(
+  aborts_too, commits_too, deciding, gets_ready, gives_up, hearing, hears, preparing, state,
+  stopping, stops, telling, tells, two_step, with
+)
+
+let env.tla_two_phase_invariant.(one_of_two)
+
+let {pub} cell : type 0 := (
+  a       : status,
+  b       : status,
+  done    : bool,
+  heard_a : bool,
+  heard_b : bool,
+  sent_a  : bool,
+  sent_b  : bool,
+  commit  : bool,
+  abort   : bool,
+)
+
+let turned : bool -> bool :=
+  | b -> when_true {a := bool} b false true
+
+let {pub} same_bool : bool -> bool -> bool :=
+  | a b -> when_true {a := bool} a b (turned b)
+
+// The fields from one on are the same.
+
+let same_abort : cell -> cell -> bool :=
+  | (x y : cell) -> same_bool x.abort y.abort
+
+let same_commit : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.commit y.commit) (same_abort x y)
+
+let same_sent_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.sent_b y.sent_b) (same_commit x y)
+
+let same_sent_a : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.sent_a y.sent_a) (same_sent_b x y)
+
+let same_heard_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.heard_b y.heard_b) (same_sent_a x y)
+
+let same_heard_a : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.heard_a y.heard_a) (same_heard_b x y)
+
+let same_done : cell -> cell -> bool :=
+  | (x y : cell) -> and (same_bool x.done y.done) (same_heard_a x y)
+
+let same_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (is x.b y.b) (same_done x y)
+
+let same_cell : cell -> cell -> bool :=
+  | (x y : cell) -> and (is x.a y.a) (same_b x y)
+
+let hear_a : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := x.b,
+    done    := x.done,
+    heard_a := true,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let hear_b : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := x.b,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := true,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let tell : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := x.b,
+    done    := true,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := true,
+    abort   := x.abort,
+  )
+
+let stop : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := x.b,
+    done    := true,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := true,
+  )
+
+let prepare_a : cell -> cell :=
+  | (x : cell) -> (
+    a       := prepared,
+    b       := x.b,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := true,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let prepare_b : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := prepared,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := true,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let give_up_a : cell -> cell :=
+  | (x : cell) -> (
+    a       := aborted,
+    b       := x.b,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let give_up_b : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := aborted,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let commit_a : cell -> cell :=
+  | (x : cell) -> (
+    a       := committed,
+    b       := x.b,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let commit_b : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := committed,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let abort_a : cell -> cell :=
+  | (x : cell) -> (
+    a       := aborted,
+    b       := x.b,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let abort_b : cell -> cell :=
+  | (x : cell) -> (
+    a       := x.a,
+    b       := aborted,
+    done    := x.done,
+    heard_a := x.heard_a,
+    heard_b := x.heard_b,
+    sent_a  := x.sent_a,
+    sent_b  := x.sent_b,
+    commit  := x.commit,
+    abort   := x.abort,
+  )
+
+let can_hear_a : cell -> cell -> bool :=
+  | (x y : cell) -> and (and (turned x.done) x.sent_a) (same_cell y (hear_a x))
+
+let can_hear_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (and (turned x.done) x.sent_b) (same_cell y (hear_b x))
+
+let can_tell : cell -> cell -> bool :=
+  | (x y : cell) ->
+    and (and (turned x.done) (and x.heard_a x.heard_b)) (same_cell y (tell x))
+
+let can_stop : cell -> cell -> bool :=
+  | (x y : cell) -> and (turned x.done) (same_cell y (stop x))
+
+let can_prepare_a : cell -> cell -> bool :=
+  | (x y : cell) -> and (is_working x.a) (same_cell y (prepare_a x))
+
+let can_prepare_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (is_working x.b) (same_cell y (prepare_b x))
+
+let can_give_up_a : cell -> cell -> bool :=
+  | (x y : cell) -> and (is_working x.a) (same_cell y (give_up_a x))
+
+let can_give_up_b : cell -> cell -> bool :=
+  | (x y : cell) -> and (is_working x.b) (same_cell y (give_up_b x))
+
+let can_commit_a : cell -> cell -> bool :=
+  | (x y : cell) -> and x.commit (same_cell y (commit_a x))
+
+let can_commit_b : cell -> cell -> bool :=
+  | (x y : cell) -> and x.commit (same_cell y (commit_b x))
+
+let can_abort_a : cell -> cell -> bool :=
+  | (x y : cell) -> and x.abort (same_cell y (abort_a x))
+
+let can_abort_b : cell -> cell -> bool :=
+  | (x y : cell) -> and x.abort (same_cell y (abort_b x))
+
+let manager_messages : cell -> cell -> bool :=
+  | (x y : cell) ->
+    or (can_prepare_a x y) (
+      or (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y))
+    )
+
+let manager_follows : cell -> cell -> bool :=
+  | (x y : cell) ->
+    or (can_commit_a x y) (
+      or (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y))
+    )
+
+let transaction_manager : cell -> cell -> bool :=
+  | (x y : cell) ->
+    or (can_hear_a x y) (or (can_hear_b x y) (or (can_tell x y) (can_stop x y)))
+
+let {pub} next : cell -> cell -> bool :=
+  | (x y : cell) ->
+    or (manager_messages x y) (or (manager_follows x y) (transaction_manager x y))
+
+let {pub} same_bool_law : ∀ (a b : bool) -> same_bool a b = true -> a = b := opaque
+  | a ->
+    elim (| (a : bool) -> ∀ (b : bool) -> same_bool a b = true -> a = b) (
+      | (b : bool) ->
+        elim (
+          | (b : bool) -> same_bool false b = true -> false = b
+        ) (| (h : true = true) -> refl) (| (h : false = true) -> h) b
+    ) (
+      | (b : bool) ->
+        elim (| (b : bool) -> same_bool true b = true -> true = b) (
+          | (h : false = true) -> back {s := bool} {x := false} {y := true} h
+        ) (| (h : true = true) -> refl) b
+    ) a
+
+let from_b : ∀ (x y : cell) -> same_cell x y = true -> same_b x y = true := opaque
+  | (x y : cell) (h : same_cell x y = true) -> second (is x.a y.a) (same_b x y) h
+
+let from_done : ∀ (x y : cell) -> same_cell x y = true -> same_done x y = true := opaque
+  | (x y : cell) (h : same_cell x y = true) ->
+    second (is x.b y.b) (same_done x y) (from_b x y h)
+
+let from_heard_a : ∀ (x y : cell) -> same_cell x y = true -> same_heard_a x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.done y.done) (same_heard_a x y) (from_done x y h)
+
+let from_heard_b : ∀ (x y : cell) -> same_cell x y = true -> same_heard_b x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.heard_a y.heard_a) (same_heard_b x y) (from_heard_a x y h)
+
+let from_sent_a : ∀ (x y : cell) -> same_cell x y = true -> same_sent_a x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.heard_b y.heard_b) (same_sent_a x y) (from_heard_b x y h)
+
+let from_sent_b : ∀ (x y : cell) -> same_cell x y = true -> same_sent_b x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.sent_a y.sent_a) (same_sent_b x y) (from_sent_a x y h)
+
+let from_commit : ∀ (x y : cell) -> same_cell x y = true -> same_commit x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.sent_b y.sent_b) (same_commit x y) (from_sent_b x y h)
+
+let from_abort : ∀ (x y : cell) -> same_cell x y = true -> same_abort x y = true :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      second (same_bool x.commit y.commit) (same_abort x y) (from_commit x y h)
+
+let up_to_a :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := x.b,
+      done    := x.done,
+      heard_a := x.heard_a,
+      heard_b := x.heard_b,
+      sent_a  := x.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : status) (q : x.a = z) ->
+          x = (
+            a       := z,
+            b       := x.b,
+            done    := x.done,
+            heard_a := x.heard_a,
+            heard_b := x.heard_b,
+            sent_a  := x.sent_a,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) refl (is_law x.a y.a (first (is x.a y.a) (same_b x y) h))
+
+let up_to_b :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := x.done,
+      heard_a := x.heard_a,
+      heard_b := x.heard_b,
+      sent_a  := x.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : status) (q : x.b = z) ->
+          x = (
+            a       := y.a,
+            b       := z,
+            done    := x.done,
+            heard_a := x.heard_a,
+            heard_b := x.heard_b,
+            sent_a  := x.sent_a,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_a x y h) (
+        is_law x.b y.b (first (is x.b y.b) (same_done x y) (from_b x y h))
+      )
+
+let up_to_done :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := x.heard_a,
+      heard_b := x.heard_b,
+      sent_a  := x.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.done = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := z,
+            heard_a := x.heard_a,
+            heard_b := x.heard_b,
+            sent_a  := x.sent_a,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_b x y h) (
+        same_bool_law x.done y.done (
+          first (same_bool x.done y.done) (same_heard_a x y) (from_done x y h)
+        )
+      )
+
+let up_to_heard_a :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := y.heard_a,
+      heard_b := x.heard_b,
+      sent_a  := x.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.heard_a = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := y.done,
+            heard_a := z,
+            heard_b := x.heard_b,
+            sent_a  := x.sent_a,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_done x y h) (
+        same_bool_law x.heard_a y.heard_a (
+          first (same_bool x.heard_a y.heard_a) (same_heard_b x y) (from_heard_a x y h)
+        )
+      )
+
+let up_to_heard_b :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := y.heard_a,
+      heard_b := y.heard_b,
+      sent_a  := x.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.heard_b = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := y.done,
+            heard_a := y.heard_a,
+            heard_b := z,
+            sent_a  := x.sent_a,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_heard_a x y h) (
+        same_bool_law x.heard_b y.heard_b (
+          first (same_bool x.heard_b y.heard_b) (same_sent_a x y) (from_heard_b x y h)
+        )
+      )
+
+let up_to_sent_a :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := y.heard_a,
+      heard_b := y.heard_b,
+      sent_a  := y.sent_a,
+      sent_b  := x.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.sent_a = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := y.done,
+            heard_a := y.heard_a,
+            heard_b := y.heard_b,
+            sent_a  := z,
+            sent_b  := x.sent_b,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_heard_b x y h) (
+        same_bool_law x.sent_a y.sent_a (
+          first (same_bool x.sent_a y.sent_a) (same_sent_b x y) (from_sent_a x y h)
+        )
+      )
+
+let up_to_sent_b :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := y.heard_a,
+      heard_b := y.heard_b,
+      sent_a  := y.sent_a,
+      sent_b  := y.sent_b,
+      commit  := x.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.sent_b = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := y.done,
+            heard_a := y.heard_a,
+            heard_b := y.heard_b,
+            sent_a  := y.sent_a,
+            sent_b  := z,
+            commit  := x.commit,
+            abort   := x.abort
+          )
+      ) (up_to_sent_a x y h) (
+        same_bool_law x.sent_b y.sent_b (
+          first (same_bool x.sent_b y.sent_b) (same_commit x y) (from_sent_b x y h)
+        )
+      )
+
+let up_to_commit :
+  ∀ (x y : cell) ->
+    same_cell x y = true ->
+    x = (
+      a       := y.a,
+      b       := y.b,
+      done    := y.done,
+      heard_a := y.heard_a,
+      heard_b := y.heard_b,
+      sent_a  := y.sent_a,
+      sent_b  := y.sent_b,
+      commit  := y.commit,
+      abort   := x.abort
+    ) :=
+  opaque
+    | (x y : cell) (h : same_cell x y = true) ->
+      elim (
+        | (z : bool) (q : x.commit = z) ->
+          x = (
+            a       := y.a,
+            b       := y.b,
+            done    := y.done,
+            heard_a := y.heard_a,
+            heard_b := y.heard_b,
+            sent_a  := y.sent_a,
+            sent_b  := y.sent_b,
+            commit  := z,
+            abort   := x.abort
+          )
+      ) (up_to_sent_b x y h) (
+        same_bool_law x.commit y.commit (
+          first (same_bool x.commit y.commit) (same_abort x y) (from_commit x y h)
+        )
+      )
+
+let same_cell_law : ∀ (x y : cell) -> same_cell x y = true -> x = y := opaque
+  | (x y : cell) (h : same_cell x y = true) ->
+    elim (
+      | (z : bool) (q : x.abort = z) ->
+        x = (
+          a       := y.a,
+          b       := y.b,
+          done    := y.done,
+          heard_a := y.heard_a,
+          heard_b := y.heard_b,
+          sent_a  := y.sent_a,
+          sent_b  := y.sent_b,
+          commit  := y.commit,
+          abort   := z
+        )
+    ) (up_to_commit x y h) (same_bool_law x.abort y.abort (from_abort x y h))
+
+// The cell as a state of the specification, with false and true as the two managers.
+
+let {pub} pick : ∀ {t : type 0} -> t -> t -> bool -> t :=
+  | {t : type 0} (u v : t) (r : bool) -> when_true {a := t} r v u
+
+let {pub} read : cell -> state bool :=
+  | (x : cell) -> (
+    managers := pick {t := status} x.a x.b,
+    done     := x.done,
+    heard    := pick {t := bool} x.heard_a x.heard_b,
+    sent     := pick {t := bool} x.sent_a  x.sent_b,
+    commit   := x.commit,
+    abort    := x.abort,
+  )
+
+let put_a :
+  ∀ (u v w : status) ->
+    pick {t := status} w v
+      = except {rm := bool} same_bool (pick {t := status} u v) false w :=
+  opaque
+    | (u v w : status) ->
+      extensional {a := bool} {b := status} (pick {t := status} w v) (
+        except {rm := bool} same_bool (pick {t := status} u v) false w
+      ) (
+        | (r : bool) ->
+          elim (
+            | (r : bool) ->
+              pick {t := status} w v r
+                = except {rm := bool} same_bool (pick {t := status} u v) false w r
+          ) refl refl r
+      )
+
+let put_b :
+  ∀ (u v w : status) ->
+    pick {t := status} u w
+      = except {rm := bool} same_bool (pick {t := status} u v) true w :=
+  opaque
+    | (u v w : status) ->
+      extensional {a := bool} {b := status} (pick {t := status} u w) (
+        except {rm := bool} same_bool (pick {t := status} u v) true w
+      ) (
+        | (r : bool) ->
+          elim (
+            | (r : bool) ->
+              pick {t := status} u w r
+                = except {rm := bool} same_bool (pick {t := status} u v) true w r
+          ) refl refl r
+      )
+
+let add_a : ∀ (u v : bool) ->
+  pick {t := bool} true v = with {rm := bool} same_bool (pick {t := bool} u v) false := opaque
+    | (u v : bool) ->
+      extensional {a := bool} {b := bool} (pick {t := bool} true v) (
+        with {rm := bool} same_bool (pick {t := bool} u v) false
+      ) (
+        | (r : bool) ->
+          elim (
+            | (r : bool) ->
+              pick {t := bool} true v r = with {rm := bool} same_bool (pick {t := bool} u v) false r
+          ) refl refl r
+      )
+
+let add_b : ∀ (u v : bool) ->
+  pick {t := bool} u true = with {rm := bool} same_bool (pick {t := bool} u v) true := opaque
+    | (u v : bool) ->
+      extensional {a := bool} {b := bool} (pick {t := bool} u true) (
+        with {rm := bool} same_bool (pick {t := bool} u v) true
+      ) (
+        | (r : bool) ->
+          elim (
+            | (r : bool) ->
+              pick {t := bool} u true r = with {rm := bool} same_bool (pick {t := bool} u v) true r
+          ) refl refl r
+      )
+
+let turned_law : ∀ (b : bool) -> turned b = true -> b = false := opaque
+  | b ->
+    elim (| (b : bool) -> turned b = true -> b = false) (| (h : true = true) -> refl) (
+      | (h : false = true) -> back {s := bool} {x := false} {y := true} h
+    ) b
+
+let read_hear_a :
+  ∀ (x : cell) -> read (hear_a x) = hearing {rm := bool} same_bool (read x) false :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> bool) (q : pick {t := bool} true x.heard_b = z) ->
+          read (
+            hear_a x
+          ) = (
+            managers := pick {t := status} x.a x.b,
+            done     := x.done,
+            heard    := z,
+            sent     := pick {t := bool} x.sent_a x.sent_b,
+            commit   := x.commit,
+            abort    := x.abort
+          )
+      ) refl (add_a x.heard_a x.heard_b)
+
+let by_hear_a :
+  ∀ (x y : cell) ->
+    can_hear_a x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+      | (x y : cell) (h : can_hear_a x y = true) ->
+        hears (
+          r    := false,
+          busy := turned_law x.done (
+            first (turned x.done) x.sent_a (
+              first (and (turned x.done) x.sent_a) (same_cell y (hear_a x)) h
+            )
+          ),
+          may := second (turned x.done) x.sent_a (
+            first (and (turned x.done) x.sent_a) (same_cell y (hear_a x)) h
+          ),
+          so := chain {s := state bool} {x := read y} {y := read (hear_a x)} {
+            z := hearing {rm := bool} same_bool (read x) false
+          } (
+            elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+              same_cell_law y (hear_a x) (
+                second (and (turned x.done) x.sent_a) (same_cell y (hear_a x)) h
+              )
+            )
+          ) (read_hear_a x)
+        )
+
+let read_hear_b :
+  ∀ (x : cell) -> read (hear_b x) = hearing {rm := bool} same_bool (read x) true :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> bool) (q : pick {t := bool} x.heard_a true = z) ->
+          read (
+            hear_b x
+          ) = (
+            managers := pick {t := status} x.a x.b,
+            done     := x.done,
+            heard    := z,
+            sent     := pick {t := bool} x.sent_a x.sent_b,
+            commit   := x.commit,
+            abort    := x.abort
+          )
+      ) refl (add_b x.heard_a x.heard_b)
+
+let by_hear_b :
+  ∀ (x y : cell) ->
+    can_hear_b x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+      | (x y : cell) (h : can_hear_b x y = true) ->
+        hears (
+          r    := true,
+          busy := turned_law x.done (
+            first (turned x.done) x.sent_b (
+              first (and (turned x.done) x.sent_b) (same_cell y (hear_b x)) h
+            )
+          ),
+          may := second (turned x.done) x.sent_b (
+            first (and (turned x.done) x.sent_b) (same_cell y (hear_b x)) h
+          ),
+          so := chain {s := state bool} {x := read y} {y := read (hear_b x)} {
+            z := hearing {rm := bool} same_bool (read x) true
+          } (
+            elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+              same_cell_law y (hear_b x) (
+                second (and (turned x.done) x.sent_b) (same_cell y (hear_b x)) h
+              )
+            )
+          ) (read_hear_b x)
+        )
+
+let read_tell : ∀ (x : cell) -> read (tell x) = telling {rm := bool} (read x) := opaque
+  | (x : cell) -> refl
+
+let by_tell :
+  ∀ (x y : cell) ->
+    can_tell x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+      | (x y : cell) (h : can_tell x y = true) -> tells (
+        busy := turned_law x.done (
+          first (turned x.done) (and x.heard_a x.heard_b) (
+            first (
+              and (turned x.done) (and x.heard_a x.heard_b)
+            ) (same_cell y (tell x)) h
+          )
+        ),
+        all :=
+          | (r : bool) ->
+            elim (| (r : bool) -> pick {t := bool} x.heard_a x.heard_b r = true) (
+              first x.heard_a x.heard_b (
+                second (turned x.done) (and x.heard_a x.heard_b) (
+                  first (
+                    and (turned x.done) (and x.heard_a x.heard_b)
+                  ) (same_cell y (tell x)) h
+                )
+              )
+            ) (
+              second x.heard_a x.heard_b (
+                second (turned x.done) (and x.heard_a x.heard_b) (
+                  first (
+                    and (turned x.done) (and x.heard_a x.heard_b)
+                  ) (same_cell y (tell x)) h
+                )
+              )
+            ) r,
+        so := chain {s := state bool} {x := read y} {y := read (tell x)} {
+          z := telling {rm := bool} (read x)
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (tell x) (
+              second (
+                and (turned x.done) (and x.heard_a x.heard_b)
+              ) (same_cell y (tell x)) h
+            )
+          )
+        ) (read_tell x)
+      )
+
+let read_stop : ∀ (x : cell) -> read (stop x) = stopping {rm := bool} (read x) := opaque
+  | (x : cell) -> refl
+
+let by_stop :
+  ∀ (x y : cell) ->
+    can_stop x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+      | (x y : cell) (h : can_stop x y = true) ->
+        stops (
+          busy := turned_law x.done (first (turned x.done) (same_cell y (stop x)) h),
+          so   := chain {s := state bool} {x := read y} {y := read (stop x)} {
+            z := stopping {rm := bool} (read x)
+          } (
+            elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+              same_cell_law y (stop x) (second (turned x.done) (same_cell y (stop x)) h)
+            )
+          ) (read_stop x)
+        )
+
+let read_prepare_a : ∀ (x : cell) -> read (prepare_a x) = preparing {rm := bool} same_bool (read x) false := opaque
+  | (x : cell) -> elim (| (z : bool -> status) (q : pick {t := status} prepared x.b = z) -> read (prepare_a x) = (managers := z, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := with {rm := bool} same_bool (pick {t := bool} x.sent_a x.sent_b) false, commit := x.commit, abort := x.abort)) (elim (| (z : bool -> bool) (q : pick {t := bool} true x.sent_b = z) -> read (prepare_a x) = (managers := pick {t := status} prepared x.b, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := z, commit := x.commit, abort := x.abort)) refl (add_a x.sent_a x.sent_b)) (put_a x.a x.b prepared)
+
+let by_prepare_a :
+  ∀ (x y : cell) ->
+    can_prepare_a x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_prepare_a x y = true) ->
+      gets_ready (
+        r   := false,
+        may := (first (is_working x.a) (same_cell y (prepare_a x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (prepare_a x)} {
+          z := preparing {rm := bool} same_bool (read x) false
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (prepare_a x) (
+              second (is_working x.a) (same_cell y (prepare_a x)) h
+            )
+          )
+        ) (read_prepare_a x)
+      )
+
+let read_prepare_b : ∀ (x : cell) -> read (prepare_b x) = preparing {rm := bool} same_bool (read x) true := opaque
+  | (x : cell) -> elim (| (z : bool -> status) (q : pick {t := status} x.a prepared = z) -> read (prepare_b x) = (managers := z, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := with {rm := bool} same_bool (pick {t := bool} x.sent_a x.sent_b) true, commit := x.commit, abort := x.abort)) (elim (| (z : bool -> bool) (q : pick {t := bool} x.sent_a true = z) -> read (prepare_b x) = (managers := pick {t := status} x.a prepared, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := z, commit := x.commit, abort := x.abort)) refl (add_b x.sent_a x.sent_b)) (put_b x.a x.b prepared)
+
+let by_prepare_b :
+  ∀ (x y : cell) ->
+    can_prepare_b x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_prepare_b x y = true) ->
+      gets_ready (
+        r   := true,
+        may := (first (is_working x.b) (same_cell y (prepare_b x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (prepare_b x)} {
+          z := preparing {rm := bool} same_bool (read x) true
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (prepare_b x) (
+              second (is_working x.b) (same_cell y (prepare_b x)) h
+            )
+          )
+        ) (read_prepare_b x)
+      )
+
+let read_give_up_a :
+  ∀ (x : cell) ->
+    read (give_up_a x) = deciding {rm := bool} same_bool (read x) false aborted :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> status) (q : pick {t := status} aborted x.b = z) ->
+          read (
+            give_up_a x
+          ) = (
+            managers := z,
+            done     := x.done,
+            heard    := pick {t := bool} x.heard_a x.heard_b,
+            sent     := pick {t := bool} x.sent_a  x.sent_b,
+            commit   := x.commit,
+            abort    := x.abort
+          )
+      ) refl (put_a x.a x.b aborted)
+
+let by_give_up_a :
+  ∀ (x y : cell) ->
+    can_give_up_a x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_give_up_a x y = true) ->
+      gives_up (
+        r   := false,
+        may := (first (is_working x.a) (same_cell y (give_up_a x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (give_up_a x)} {
+          z := deciding {rm := bool} same_bool (read x) false aborted
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (give_up_a x) (
+              second (is_working x.a) (same_cell y (give_up_a x)) h
+            )
+          )
+        ) (read_give_up_a x)
+      )
+
+let read_give_up_b :
+  ∀ (x : cell) ->
+    read (give_up_b x) = deciding {rm := bool} same_bool (read x) true aborted := opaque
+      | (x : cell) ->
+        elim (
+          | (z : bool -> status) (q : pick {t := status} x.a aborted = z) ->
+            read (
+              give_up_b x
+            ) = (
+              managers := z,
+              done     := x.done,
+              heard    := pick {t := bool} x.heard_a x.heard_b,
+              sent     := pick {t := bool} x.sent_a  x.sent_b,
+              commit   := x.commit,
+              abort    := x.abort
+            )
+        ) refl (put_b x.a x.b aborted)
+
+let by_give_up_b :
+  ∀ (x y : cell) ->
+    can_give_up_b x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_give_up_b x y = true) ->
+      gives_up (
+        r   := true,
+        may := (first (is_working x.b) (same_cell y (give_up_b x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (give_up_b x)} {
+          z := deciding {rm := bool} same_bool (read x) true aborted
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (give_up_b x) (
+              second (is_working x.b) (same_cell y (give_up_b x)) h
+            )
+          )
+        ) (read_give_up_b x)
+      )
+
+let read_commit_a :
+  ∀ (x : cell) ->
+    read (commit_a x) = deciding {rm := bool} same_bool (read x) false committed :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> status) (q : pick {t := status} committed x.b = z) ->
+          read (
+            commit_a x
+          ) = (
+            managers := z,
+            done     := x.done,
+            heard    := pick {t := bool} x.heard_a x.heard_b,
+            sent     := pick {t := bool} x.sent_a  x.sent_b,
+            commit   := x.commit,
+            abort    := x.abort
+          )
+      ) refl (put_a x.a x.b committed)
+
+let by_commit_a :
+  ∀ (x y : cell) ->
+    can_commit_a x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_commit_a x y = true) ->
+      commits_too (
+        r   := false,
+        may := (first x.commit (same_cell y (commit_a x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (commit_a x)} {
+          z := deciding {rm := bool} same_bool (read x) false committed
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (commit_a x) (second x.commit (same_cell y (commit_a x)) h)
+          )
+        ) (read_commit_a x)
+      )
+
+let read_commit_b :
+  ∀ (x : cell) ->
+    read (commit_b x) = deciding {rm := bool} same_bool (read x) true committed :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> status) (q : pick {t := status} x.a committed = z) ->
+          read (
+            commit_b x
+          ) = (
+            managers := z,
+            done     := x.done,
+            heard    := pick {t := bool} x.heard_a x.heard_b,
+            sent     := pick {t := bool} x.sent_a  x.sent_b,
+            commit   := x.commit,
+            abort    := x.abort
+          )
+      ) refl (put_b x.a x.b committed)
+
+let by_commit_b :
+  ∀ (x y : cell) ->
+    can_commit_b x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_commit_b x y = true) ->
+      commits_too (
+        r   := true,
+        may := (first x.commit (same_cell y (commit_b x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (commit_b x)} {
+          z := deciding {rm := bool} same_bool (read x) true committed
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (commit_b x) (second x.commit (same_cell y (commit_b x)) h)
+          )
+        ) (read_commit_b x)
+      )
+
+let read_abort_a :
+  ∀ (x : cell) ->
+    read (abort_a x) = deciding {rm := bool} same_bool (read x) false aborted := opaque
+      | (x : cell) ->
+        elim (
+          | (z : bool -> status) (q : pick {t := status} aborted x.b = z) ->
+            read (
+              abort_a x
+            ) = (
+              managers := z,
+              done     := x.done,
+              heard    := pick {t := bool} x.heard_a x.heard_b,
+              sent     := pick {t := bool} x.sent_a  x.sent_b,
+              commit   := x.commit,
+              abort    := x.abort
+            )
+        ) refl (put_a x.a x.b aborted)
+
+let by_abort_a :
+  ∀ (x y : cell) ->
+    can_abort_a x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_abort_a x y = true) ->
+      aborts_too (
+        r   := false,
+        may := (first x.abort (same_cell y (abort_a x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (abort_a x)} {
+          z := deciding {rm := bool} same_bool (read x) false aborted
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (abort_a x) (second x.abort (same_cell y (abort_a x)) h)
+          )
+        ) (read_abort_a x)
+      )
+
+let read_abort_b :
+  ∀ (x : cell) ->
+    read (abort_b x) = deciding {rm := bool} same_bool (read x) true aborted := opaque
+      | (x : cell) ->
+        elim (
+          | (z : bool -> status) (q : pick {t := status} x.a aborted = z) ->
+            read (
+              abort_b x
+            ) = (
+              managers := z,
+              done     := x.done,
+              heard    := pick {t := bool} x.heard_a x.heard_b,
+              sent     := pick {t := bool} x.sent_a  x.sent_b,
+              commit   := x.commit,
+              abort    := x.abort
+            )
+        ) refl (put_b x.a x.b aborted)
+
+let by_abort_b :
+  ∀ (x y : cell) ->
+    can_abort_b x y = true -> two_step {rm := bool} same_bool (read x) (read y) :=
+  opaque
+    | (x y : cell) (h : can_abort_b x y = true) ->
+      aborts_too (
+        r   := true,
+        may := (first x.abort (same_cell y (abort_b x)) h),
+        so  := chain {s := state bool} {x := read y} {y := read (abort_b x)} {
+          z := deciding {rm := bool} same_bool (read x) true aborted
+        } (
+          elim (| (z : cell) (q : y = z) -> read y = read z) refl (
+            same_cell_law y (abort_b x) (second x.abort (same_cell y (abort_b x)) h)
+          )
+        ) (read_abort_b x)
+      )
+
+let by_manager_messages : ∀ (x y : cell) -> manager_messages x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+  | (x y : cell) -> | (h : or (can_prepare_a x y) (or (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y))) = true) -> by_case {a := can_prepare_a x y = true} {b := or (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y)) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_prepare_a x y) (or (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y))) h) (by_prepare_a x y) (| (h : or (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y)) = true) -> by_case {a := can_prepare_b x y = true} {b := or (can_give_up_a x y) (can_give_up_b x y) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_prepare_b x y) (or (can_give_up_a x y) (can_give_up_b x y)) h) (by_prepare_b x y) (| (h : or (can_give_up_a x y) (can_give_up_b x y) = true) -> by_case {a := can_give_up_a x y = true} {b := can_give_up_b x y = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_give_up_a x y) (can_give_up_b x y) h) (by_give_up_a x y) (by_give_up_b x y)))
+
+let by_manager_follows : ∀ (x y : cell) -> manager_follows x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+  | (x y : cell) -> | (h : or (can_commit_a x y) (or (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y))) = true) -> by_case {a := can_commit_a x y = true} {b := or (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y)) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_commit_a x y) (or (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y))) h) (by_commit_a x y) (| (h : or (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y)) = true) -> by_case {a := can_commit_b x y = true} {b := or (can_abort_a x y) (can_abort_b x y) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_commit_b x y) (or (can_abort_a x y) (can_abort_b x y)) h) (by_commit_b x y) (| (h : or (can_abort_a x y) (can_abort_b x y) = true) -> by_case {a := can_abort_a x y = true} {b := can_abort_b x y = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_abort_a x y) (can_abort_b x y) h) (by_abort_a x y) (by_abort_b x y)))
+
+let by_transaction_manager : ∀ (x y : cell) -> transaction_manager x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+  | (x y : cell) -> | (h : or (can_hear_a x y) (or (can_hear_b x y) (or (can_tell x y) (can_stop x y))) = true) -> by_case {a := can_hear_a x y = true} {b := or (can_hear_b x y) (or (can_tell x y) (can_stop x y)) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_hear_a x y) (or (can_hear_b x y) (or (can_tell x y) (can_stop x y))) h) (by_hear_a x y) (| (h : or (can_hear_b x y) (or (can_tell x y) (can_stop x y)) = true) -> by_case {a := can_hear_b x y = true} {b := or (can_tell x y) (can_stop x y) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_hear_b x y) (or (can_tell x y) (can_stop x y)) h) (by_hear_b x y) (| (h : or (can_tell x y) (can_stop x y) = true) -> by_case {a := can_tell x y = true} {b := can_stop x y = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (can_tell x y) (can_stop x y) h) (by_tell x y) (by_stop x y)))
+
+let {pub} next_law : ∀ (x y : cell) -> next x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque
+  | (x y : cell) -> | (h : or (manager_messages x y) (or (manager_follows x y) (transaction_manager x y)) = true) -> by_case {a := manager_messages x y = true} {b := or (manager_follows x y) (transaction_manager x y) = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (manager_messages x y) (or (manager_follows x y) (transaction_manager x y)) h) (by_manager_messages x y) (| (h : or (manager_follows x y) (transaction_manager x y) = true) -> by_case {a := manager_follows x y = true} {b := transaction_manager x y = true} {c := two_step {rm := bool} same_bool (read x) (read y)} (one_of_two (manager_follows x y) (transaction_manager x y) h) (by_manager_follows x y) (by_transaction_manager x y))
