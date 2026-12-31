@@ -1,0 +1,262 @@
+// The clauses of smt_clauses.lyr, but only those for the ways in which a formula is used, as
+// Plaisted and Greenbaum make them. If the literal has to be true, the formula has to follow
+// from it, and if it has to be false, so has the formula. The solver needs no more.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(one, only, when_true)
+let env.smt_folding.(trans)
+let env.smt_clauses.(
+  absurd, and, atom, deny, first, formula, fresh, inverse, join, literal, meaning, or,
+  second, together
+)
+let env.smt_clauses_law.(fill)
+
+// The clauses of a gate for one way: not v or x and not v or y, or v or not x or not y.
+let {pub} half : bool -> bool -> bool -> bool -> bool :=
+  | way v x y ->
+    when_true way (
+      and (or (inverse v) x) (or (inverse v) y)
+    ) (or v (or (inverse x) (inverse y)))
+
+// Whether the clauses for one way hold.
+let {pub} used : ∀ (f : formula) -> (nat -> bool) -> bool -> fresh f -> bool :=
+  | f a ->
+    elim (| (f : formula) -> bool -> fresh f -> bool) (
+      | (n : nat) (way : bool) (m : one) -> true
+    ) (
+      | (p : formula) (x : bool -> fresh p -> bool) (way : bool) (m : fresh p) ->
+        x (inverse way) m
+    ) (
+      | (p : (formula, formula)) (x : bool -> fresh p.0 -> bool)
+        (y : bool -> fresh p.1 -> bool) (way : bool)
+        (m : (bool, (fresh p.0, fresh p.1))) ->
+          and (
+            half way m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+          ) (and (x way m.1.0) (y way m.1.1))
+    ) f
+
+// What the numbers have to do for a guess a of the atoms, if r is what holds for them: an
+// atom that is used in one way binds them only if the guess has the value of that way.
+let {pub} bound_by : formula -> (nat -> bool) -> (nat -> bool) -> bool -> type 0 :=
+  | f a r ->
+    elim (| (f : formula) -> bool -> type 0) (
+      | (n : nat) (way : bool) -> a n = way -> r n = way
+    ) (| (p : formula) (x : bool -> type 0) (way : bool) -> x (inverse way)) (
+      | (p : (formula, formula)) (x y : bool -> type 0) (way : bool) -> (x way, y way)
+    ) f
+
+// Truth values
+
+let twice : ∀ (x : bool) -> inverse (inverse x) = x := opaque
+  | x -> elim (| (x : bool) -> inverse (inverse x) = x) refl refl x
+
+let same_inverse : ∀ (x y : bool) -> x = y -> inverse x = inverse y := opaque
+  | (x y : bool) (p : x = y) ->
+    elim (| (y : bool) (p : x = y) -> inverse x = inverse y) refl p
+
+let turned : ∀ (x way : bool) -> inverse x = way -> x = inverse way := opaque
+  | (x way : bool) (p : inverse x = way) ->
+    elim (
+      | (z : bool) (q : inverse (inverse x) = z) -> z = inverse way
+    ) (same_inverse (inverse x) way p) (twice x)
+
+let turned_back : ∀ (x way : bool) -> x = inverse way -> inverse x = way := opaque
+  | (x way : bool) (p : x = inverse way) ->
+    trans (inverse x) (inverse (inverse way)) way (
+      same_inverse x (inverse way) p
+    ) (twice way)
+
+let left_false : ∀ (x y : bool) -> x = false -> and x y = false := opaque
+  | x y ->
+    elim (
+      | (x : bool) -> x = false -> and x y = false
+    ) (| (p : false = false) -> refl) (
+      | (p : true = false) -> absurd (and true y = false) (same_inverse true false p)
+    ) x
+
+let right_false : ∀ (x y : bool) -> y = false -> and x y = false := opaque
+  | x y ->
+    elim (
+      | (x : bool) -> y = false -> and x y = false
+    ) (| (p : y = false) -> refl) (| (p : y = false) -> p) x
+
+let half_true :
+  ∀ (v x y s t : bool) ->
+    half true v x y = true -> v = true -> (x = true -> s = true) ->
+    (y = true -> t = true) -> and s t = true := opaque
+      | v x y s t ->
+        elim (
+          | (v : bool) ->
+            half true v x y = true -> v = true -> (
+              x = true -> s = true
+            ) -> (y = true -> t = true) -> and s t = true
+        ) (
+          | (h : true = true) (q : false = true) (f : x = true -> s = true)
+            (g : y = true -> t = true) -> absurd (and s t = true) q
+        ) (
+          | (h : and x y = true) (q : true = true) (f : x = true -> s = true)
+            (g : y = true -> t = true) ->
+              together s t (f (first x y h)) (g (second x y h))
+        ) v
+
+let half_false :
+  ∀ (v x y s t : bool) ->
+    half false v x y = true -> v = false -> (x = false -> s = false) ->
+    (y = false -> t = false) -> and s t = false := opaque
+      | v x y s t ->
+        elim (
+          | (v : bool) ->
+            half false v x y = true -> v = false -> (
+              x = false -> s = false
+            ) -> (y = false -> t = false) -> and s t = false
+        ) (
+          elim (
+            | (x : bool) ->
+              half false false x y = true -> false = false -> (
+                x = false -> s = false
+              ) -> (y = false -> t = false) -> and s t = false
+          ) (
+            | (h : true = true) (q : false = false) (f : false = false -> s = false)
+              (g : y = false -> t = false) -> left_false s t (f refl)
+          ) (
+            elim (
+              | (y : bool) ->
+                half false false true y = true -> false = false -> (
+                  true = false -> s = false
+                ) -> (y = false -> t = false) -> and s t = false
+            ) (
+              | (h : true = true) (q : false = false) (f : true = false -> s = false)
+                (g : false = false -> t = false) -> right_false s t (g refl)
+            ) (
+              | (h : false = true) (q : false = false) (f : true = false -> s = false)
+                (g : true = false -> t = false) -> absurd (and s t = false) h
+            ) y
+          ) x
+        ) (
+          | (h : true = true) (q : true = false) (f : x = false -> s = false)
+            (g : y = false -> t = false) ->
+              absurd (and s t = false) (same_inverse true false q)
+        ) v
+
+let {pub} half_says :
+  ∀ (way v x y s t : bool) ->
+    half way v x y = true -> v = way -> (x = way -> s = way) -> (y = way -> t = way) ->
+    and s t = way := opaque
+      | way v x y s t ->
+        elim (
+          | (way : bool) ->
+            half way v x y = true -> v = way -> (
+              x = way -> s = way
+            ) -> (y = way -> t = way) -> and s t = way
+        ) (half_false v x y s t) (half_true v x y s t) way
+
+let {pub} half_fits : ∀ (way x y : bool) -> half way (and x y) x y = true := opaque
+  | way x y ->
+    elim (| (x : bool) -> half way (and x y) x y = true) (
+      elim (| (way : bool) -> half way false false y = true) refl refl way
+    ) (
+      elim (| (y : bool) -> half way (and true y) true y = true) (
+        elim (| (way : bool) -> half way false true false = true) refl refl way
+      ) (elim (| (way : bool) -> half way true true true = true) refl refl way) y
+    ) x
+
+// Laws
+
+// If the clauses for one way hold and the literal has its value, so has the formula, for all
+// numbers that the guess binds.
+let {pub} used_say :
+  ∀ (f : formula) (a r : nat -> bool) (way : bool) (m : fresh f) ->
+    bound_by f a r way -> used f a way m = true -> literal f a m = way ->
+    meaning f r = way := opaque
+      | f a r ->
+        elim (
+          | (f : formula) ->
+            ∀ (way : bool) (
+              m : fresh f
+            ) -> bound_by f a r way -> used f a way m = true -> literal f a m = way -> meaning f r = way
+        ) (
+          | (n : nat) (way : bool) (m : one) (b : a n = way -> r n = way)
+            (h : true = true) (l : a n = way) -> b l
+        ) (
+          | (p : formula) (
+            x :
+              ∀ (way : bool) (m : fresh p) ->
+                bound_by p a r way -> used p a way m = true -> literal p a m = way ->
+                meaning p r = way
+          ) (way : bool) (m : fresh p) (b : bound_by p a r (inverse way))
+            (h : used p a (inverse way) m = true) (l : inverse (literal p a m) = way) ->
+              turned_back (meaning p r) way (
+                x (inverse way) m b h (turned (literal p a m) way l)
+              )
+        ) (
+          | (p : (formula, formula)) (
+            x :
+              ∀ (way : bool) (m : fresh p.0) ->
+                bound_by p.0 a r way -> used p.0 a way m = true ->
+                literal p.0 a m = way -> meaning p.0 r = way
+          ) (
+            y :
+              ∀ (way : bool) (m : fresh p.1) ->
+                bound_by p.1 a r way -> used p.1 a way m = true ->
+                literal p.1 a m = way -> meaning p.1 r = way
+          ) (way : bool) (m : (bool, (fresh p.0, fresh p.1)))
+            (b : (bound_by p.0 a r way, bound_by p.1 a r way)) (
+              h : and (
+                half way m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+              ) (and (used p.0 a way m.1.0) (used p.1 a way m.1.1)) = true
+            ) (l : m.0 = way) ->
+              half_says way m.0 (literal p.0 a m.1.0) (
+                literal p.1 a m.1.1
+              ) (meaning p.0 r) (meaning p.1 r) (
+                first (
+                  half way m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                ) (and (used p.0 a way m.1.0) (used p.1 a way m.1.1)) h
+              ) l (
+                x way m.1.0 b.0 (
+                  first (used p.0 a way m.1.0) (used p.1 a way m.1.1) (
+                    second (
+                      half way m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                    ) (and (used p.0 a way m.1.0) (used p.1 a way m.1.1)) h
+                  )
+                )
+              ) (
+                y way m.1.1 b.1 (
+                  second (used p.0 a way m.1.0) (used p.1 a way m.1.1) (
+                    second (
+                      half way m.0 (literal p.0 a m.1.0) (literal p.1 a m.1.1)
+                    ) (and (used p.0 a way m.1.0) (used p.1 a way m.1.1)) h
+                  )
+                )
+              )
+        ) f
+
+// The values of fill make these clauses hold too, for either way.
+let {pub} used_hold :
+  ∀ (f : formula) (a : nat -> bool) (way : bool) -> used f a way (fill f a) = true :=
+  opaque
+    | f a ->
+      elim (
+        | (f : formula) -> ∀ (way : bool) -> used f a way (fill f a) = true
+      ) (| (n : nat) (way : bool) -> refl) (
+        | (p : formula) (x : ∀ (way : bool) -> used p a way (fill p a) = true)
+          (way : bool) -> x (inverse way)
+      ) (
+        | (p : (formula, formula))
+          (x : ∀ (way : bool) -> used p.0 a way (fill p.0 a) = true)
+          (y : ∀ (way : bool) -> used p.1 a way (fill p.1 a) = true) (way : bool) ->
+            together (
+              half way (
+                and (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+              ) (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+            ) (and (used p.0 a way (fill p.0 a)) (used p.1 a way (fill p.1 a))) (
+              half_fits way (literal p.0 a (fill p.0 a)) (literal p.1 a (fill p.1 a))
+            ) (
+              together (used p.0 a way (fill p.0 a)) (
+                used p.1 a way (fill p.1 a)
+              ) (x way) (y way)
+            )
+      ) f

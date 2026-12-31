@@ -1,0 +1,159 @@
+// Why a cycle of differences below zero has no solution. The solver answers with the
+// constraints on such a cycle, and here they cannot hold together for any whole numbers.
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(one, only)
+let env.smt_folding.(both_same, trans)
+
+// The first number less the second one, so that there are whole numbers below zero.
+let {pub} whole : type 0 := (nat, nat)
+
+let {pub} sum : whole -> whole -> whole :=
+  | v w -> (v.0 + w.0, v.1 + w.1)
+
+// y is at most w above x: y - x + k = w for some k, without a minus.
+let {pub} within : whole -> whole -> whole -> type 0 := (
+  | spare {
+    x y w : whole
+  } {k : nat} (y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0) : within x y w
+)
+
+let {pub} negative : whole -> type 0 := (
+  | short {w : whole} {k : nat} (w.0 + k + 1 = w.1) : negative w
+)
+
+// Constraints one after the other, from a variable to another one. Each has its weight.
+let {pub} chain : nat -> nat -> type 0 := (
+  | stay {a : nat} : chain a a
+  | step {a b c : nat} (whole, chain b c) : chain a c
+)
+
+let {pub} length : ∀ {a b : nat} -> chain a b -> whole :=
+  | p ->
+    elim (| (a b : nat) (p : chain a b) -> whole) (| {a : nat} -> (0, 0)) (
+      | {a b c : nat} (p : (whole, chain b c)) (r : whole) -> sum p.0 r
+    ) p
+
+// Whether the values of the variables keep to all constraints of a chain.
+let {pub} kept : (nat -> whole) -> ∀ {a b : nat} -> chain a b -> type 0 :=
+  | (x : nat -> whole) {a b : nat} (p : chain a b) ->
+    elim (| (a b : nat) (p : chain a b) -> type 0) (| {a : nat} -> one) (
+      | {a b c : nat} (p : (whole, chain b c)) (r : type 0) -> (
+        within (x a) (x b) p.0,
+        r
+      )
+    ) p
+
+// Natural numbers
+
+let before : nat -> nat :=
+  | n -> elim (| (n : nat) -> nat) 0 (| (n : nat) (r : nat) -> n) n
+
+let cancel : ∀ (c m n : nat) -> c + m = c + n -> m = n := opaque
+  | c m n ->
+    elim (| (c : nat) -> c + m = c + n -> m = n) (| (h : m = n) -> h) (
+      | (c : nat) (r : c + m = c + n -> m = n) (h : c + m + 1 = c + n + 1) ->
+        r (elim (| (z : nat) (q : c + m + 1 = z) -> c + m = before z) refl h)
+    ) c
+
+let not_zero : ∀ (claim : type 0) (n : nat) -> n + 1 = 0 -> claim := opaque
+  | claim n h ->
+    elim (
+      | (z : nat) (q : n + 1 = z) ->
+        elim (| (z : nat) -> type 0) claim (| (z : nat) (r : type 0) -> one) z
+    ) only h
+
+// Laws
+
+let no_step : ∀ (x : whole) -> within x x (0, 0) := opaque
+  | (x : whole) -> spare {x := x} {y := x} {w := (0, 0)} {k := 0} refl
+
+let two_steps :
+  ∀ {x y v : whole} {z w : whole} ->
+    within x y v -> within y z w -> within x z (sum v w) := opaque
+      | {x y v : whole} {z w : whole} (p : within x y v) ->
+        elim (
+          | (x y v : whole) (p : within x y v) -> within y z w -> within x z (sum v w)
+        ) (
+          | {x y v : whole} {j : nat} (p : y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0)
+            (q : within y z w) ->
+              elim (
+                | (y z w : whole) (q : within y z w) ->
+                  ∀ (
+                    x v : whole
+                  ) (
+                    j : nat
+                  ) -> y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0 -> within x z (sum v w)
+              ) (
+                | {y z w : whole} {k : nat} (q : z.0 + y.1 + w.1 + k = y.0 + z.1 + w.0)
+                  (x v : whole) (j : nat) (p : y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0) ->
+                    spare {x := x} {y := z} {w := sum v w} {k := j + k} (
+                      cancel (y.0 + y.1) (
+                        z.0 + x.1 + (v.1 + w.1) + (j + k)
+                      ) (x.0 + z.1 + (v.0 + w.0)) (
+                        both_same (
+                          | (m n : nat) -> m + n
+                        ) (y.0 + x.1 + v.1 + j) (x.0 + y.1 + v.0) (
+                          z.0 + y.1 + w.1 + k
+                        ) (y.0 + z.1 + w.0) p q
+                      )
+                    )
+              ) q x v j p
+        ) p
+
+// A chain that is kept to says how far its ends can be apart.
+let {pub} chain_law :
+  ∀ (x : nat -> whole) {a b : nat} (p : chain a b) ->
+    kept x p -> within (x a) (x b) (length p) := opaque
+      | (x : nat -> whole) {a b : nat} (p : chain a b) ->
+        elim (
+          | (a b : nat) (p : chain a b) -> kept x p -> within (x a) (x b) (length p)
+        ) (| {a : nat} (h : one) -> no_step (x a)) (
+          | {a b c : nat} (p : (whole, chain b c))
+            (r : kept x p.1 -> within (x b) (x c) (length p.1))
+            (h : (within (x a) (x b) p.0, kept x p.1)) -> two_steps h.0 (r h.1)
+        ) p
+
+let not_below :
+  ∀ (claim : type 0) (x w : whole) -> within x x w -> negative w -> claim := opaque
+    | claim x w p n ->
+      elim (| (x y w : whole) (p : within x y w) -> negative w -> x = y -> claim) (
+        | {x y w : whole} {k : nat} (p : y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0)
+          (n : negative w) (s : x = y) ->
+            elim (
+              | (w : whole) (n : negative w) ->
+                y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0 -> claim
+            ) (
+              | {w : whole} {j : nat} (n : w.0 + j + 1 = w.1)
+                (p : y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0) ->
+                  not_zero claim (j + k) (
+                    cancel (x.0 + x.1 + w.0) (j + k + 1) 0 (
+                      trans (
+                        x.0 + x.1 + (w.0 + j + 1) + k
+                      ) (x.0 + x.1 + w.1 + k) (x.0 + x.1 + w.0) (
+                        elim (
+                          | (z : nat) (q : w.0 + j + 1 = z) ->
+                            x.0 + x.1 + (w.0 + j + 1) + k = x.0 + x.1 + z + k
+                        ) refl n
+                      ) (
+                        elim (
+                          | (y : whole) (s : x = y) ->
+                            y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0 -> x.0 + x.1 + w.1 + k
+                              = x.0 + x.1 + w.0
+                        ) (| (p : x.0 + x.1 + w.1 + k = x.0 + x.1 + w.0) -> p) s p
+                      )
+                    )
+                  )
+            ) n p
+      ) p n refl
+
+// No values keep to the constraints of a cycle below zero.
+let {pub} cycle_law :
+  ∀ (claim : type 0) (x : nat -> whole) {a : nat} (p : chain a a) ->
+    kept x p -> negative (length p) -> claim := opaque
+      | (claim : type 0) (x : nat -> whole) {a : nat} (p : chain a a) (h : kept x p)
+        (n : negative (length p)) ->
+          not_below claim (x a) (length p) (chain_law x p h) n
