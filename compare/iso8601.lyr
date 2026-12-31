@@ -1,0 +1,216 @@
+// The operations and cases of iso8601.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder), vec)
+let env.deps.(
+  iso8601, oracle.dice, oracle.harness,
+  iso8601.(calendar, datetime, duration, ordinal, week),
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "date" runs input  -> harness.maybe_text runs (| (_ : u32) -> dated    input)
+  | "time" runs input  -> harness.maybe_text runs (| (_ : u32) -> timed_at input)
+  | "both" runs input  -> harness.maybe_text runs (| (_ : u32) -> both     input)
+  | "span" runs input  -> harness.maybe_text runs (| (_ : u32) -> span     input)
+  | "parse" runs input ->
+    harness.numbers runs (| (_ : u32) -> summed (iso8601.read_datetime input))
+  | "parse_span" runs input ->
+    harness.numbers runs (| (_ : u32) -> length_of (iso8601.read_duration input))
+  | name runs _ -> harness.wrong runs "unknown operation iso8601.${name}"
+
+let dated : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_date text with
+    | none   -> none
+    | some d -> (
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_date d out;
+      some (builder.text out)
+    )
+
+let timed_at : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_time text with
+    | none   -> none
+    | some t -> (
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_time t out;
+      some (builder.text out)
+    )
+
+let both : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_datetime text with
+    | none   -> none
+    | some d -> (
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_datetime d out;
+      some (builder.text out)
+    )
+
+let span : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_duration text with
+    | none   -> none
+    | some d -> (
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_duration d out;
+      some (builder.text out)
+    )
+
+let summed : option datetime -> u64 :=
+  | none   -> 0
+  | some d -> (
+    let days := match d.date with
+      | calendar d -> d.month * 31 + d.day
+      | week d     -> d.week  * 7  + d.day
+      | ordinal d  -> d.day;
+    u64 (days * 86400 + d.time.hour * 3600 + d.time.minute * 60 + d.time.second)
+  )
+
+let length_of : option duration -> u64 :=
+  | none   -> 0
+  | some d -> (
+    let (seconds, part) := iso8601.length d;
+    seconds * 1000 + u64 part
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let day  := some_date d;
+    let time := some_time d;
+    let long := some_span d;
+    harness.add "iso8601.date"       i "${day}"  out;
+    harness.add "iso8601.time"       i "${time}" out;
+    harness.add "iso8601.span"       i "${long}" out;
+    harness.add "iso8601.parse_span" i "${long}" out;
+    let split := match dice.below 12 d with
+      | 0 -> " "
+      | _ -> "T";
+    harness.add "iso8601.both"  i "${day}${split}${time}" out;
+    harness.add "iso8601.parse" i "${day}${split}${time}" out
+  )
+
+let noise := "0123456789-:+.,TZWPYMDHS"
+
+// A number with so many digits, which is sometimes too great and sometimes too short.
+let digits : u32 -> u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | width most d -> (
+    let n := match dice.below 12 d with
+      | 0 -> dice.below 1000 d
+      | _ -> dice.below most d;
+    match width with
+      | 2 when n < 10  -> "0${n}"
+      | 3 when n < 10  -> "00${n}"
+      | 3 when n < 100 -> "0${n}"
+      | _              -> "${n}"
+  )
+
+let one : str -> str -> mut dice -> string / alloc, fail oom, state :=
+  | a b d -> match dice.below 2 d with
+    | 0 -> "${a}"
+    | _ -> "${b}"
+
+let some_date : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let sign := match dice.below 8 d with
+      | 0 -> "-"
+      | 1 -> "+"
+      | _ -> "";
+    let year := dice.exactly "0123456789" 4 d;
+    let dash := one "-" "" d;
+    match dice.below 6 d with
+      | 0 -> "${dice.text noise 14 d}"
+      | 1 -> (
+        let week := digits 2 54 d;
+        let day  := dice.below 9 d;
+        "${sign}${year}${dash}W${week}${dash}${day}"
+      )
+      | 2 -> (
+        let day := digits 3 370 d;
+        "${sign}${year}${dash}${day}"
+      )
+      | _ -> (
+        let month := digits 2 14 d;
+        let day   := digits 2 33 d;
+        "${sign}${year}${dash}${month}${dash}${day}"
+      )
+  )
+
+let some_time : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let colon  := one ":" "" d;
+    let hour   := digits 2 25 d;
+    let minute := digits 2 60 d;
+    let second := digits 2 62 d;
+    let point  := one "." "," d;
+    let part   := dice.text "0123456789" 6 d;
+    let zone   := match dice.below 6 d with
+      | 0 -> "Z"
+      | 1 -> "-0730"
+      | 2 -> "+02:00"
+      | 3 -> "-05"
+      | 4 -> "+99:1"
+      | _ -> "";
+    match dice.below 6 d with
+      | 0 -> "${dice.text noise 14 d}"
+      | 1 -> "${hour}${colon}${minute}${zone}"
+      | 2 -> "${hour}${colon}${minute}${colon}${second}${zone}"
+      | _ -> "${hour}${colon}${minute}${colon}${second}${point}${part}${zone}"
+  )
+
+let some_span : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 5 d with
+    | 0 -> (
+      let some_noise := dice.text noise 14 d;
+      "P${some_noise}"
+    )
+    | 1 -> (
+      let n := dice.text "0123456789" 12 d;
+      "P${n}W"
+    )
+    | 2 -> (
+      let day  := some_date d;
+      let time := some_time d;
+      "P${day}T${time}"
+    )
+    | _ -> (
+      let years   := optional_part "Y" d;
+      let months  := optional_part "M" d;
+      let days    := optional_part "D" d;
+      let split   := one "T" "" d;
+      let hours   := optional_part "H" d;
+      let minutes := optional_part "M" d;
+      let seconds := match dice.below 3 d with
+        | 0 -> optional_part ".25S"   d
+        | 1 -> optional_part ",0071S" d
+        | _ -> optional_part "S"      d;
+      "P${years}${months}${days}${split}${hours}${minutes}${seconds}"
+    )
+
+let optional_part : str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | unit d -> match dice.below 8 d with
+    | 0 -> "4294967295${unit}"
+    | 1 -> "4294967296${unit}"
+    | n when n < 5 -> (
+      let n := dice.below 200 d;
+      "${n}${unit}"
+    )
+    | _            -> ""
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "iso8601.parse" 29 "2015-06-26T16:43:23.123+02:00" out;
+    harness.add "iso8601.parse" 20 "2015-W45-5T09:09:09Z" out;
+    harness.add "iso8601.both" 29 "2015-06-26T16:43:23.123+02:00" out;
+    harness.add "iso8601.parse_span" 20 "P1Y2M3DT4H5M6.789S" out;
+    harness.add "iso8601.span" 20 "P1Y2M3DT4H5M6.789S" out
+  )

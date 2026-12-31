@@ -1,0 +1,471 @@
+// Dates, times and durations of ISO 8601, a port of the crate iso8601 0.6.6.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i32, u8, u32, u64),
+  option.(none, option, some),
+  text.(bytes, str),
+)
+let env.std.(num.i32, text.builder, text.builder.(builder))
+
+let {pub} ymd := (
+  year  : i32,
+  month : u32,
+  day   : u32
+)
+
+let {pub} week_day := (
+  year : i32,
+  week : u32,
+  day  : u32
+)
+
+let {pub} year_day := (
+  year : i32,
+  day  : u32
+)
+
+let {pub} date := (
+  | calendar ymd
+  | week     week_day
+  | ordinal  year_day
+)
+
+// Both offsets have the sign of the zone.
+let {pub} time := (
+  hour        : u32,
+  minute      : u32,
+  second      : u32,
+  millisecond : u32,
+  zone_hour   : i32,
+  zone_minute : i32
+)
+
+let {pub} datetime := (
+  date : date,
+  time : time
+)
+
+let {pub} parts := (
+  years        : u32,
+  months       : u32,
+  days         : u32,
+  hours        : u32,
+  minutes      : u32,
+  seconds      : u32,
+  milliseconds : u32
+)
+
+let {pub} duration := (
+  | of_parts parts
+  | weeks    u32
+)
+
+// The letters here are numbers of ASCII: 43 +, 44 comma, 45 -, 46 point, 48 zero, 58 colon,
+// 68 D, 72 H, 77 M, 80 P, 83 S, 84 T, 87 W and 89 Y.
+
+// Each of these reads the front of a text and leaves out what follows, as the crate does.
+let {pub} read_date : str -> option date / diverge :=
+  | text -> match date_at (str.bytes text) with
+    | some (d, _) -> some d
+    | none        -> none
+
+let {pub} read_time : str -> option time / diverge :=
+  | text -> time_at 0 (str.bytes text)
+
+let {pub} read_datetime : str -> option datetime / diverge :=
+  | text -> (
+    let data := str.bytes text;
+    match date_at data with
+      | none -> none
+      | some (d, at) -> match octet at data with
+        | 84 -> (
+          match time_at (at + 1) data with
+            | some t -> some (datetime (date := d, time := t))
+            | none   -> none
+        )
+        | _  -> none
+  )
+
+// A date with its end.
+let date_at : bytes -> option (date, u32) :=
+  | data -> (
+    let from := match octet 0 data with
+      | 45 -> 1
+      | 43 -> 1
+      | _  -> 0;
+    let years := two from data * 100 + two (from + 2) data;
+    match years ≤ 9999 with
+      | false -> none
+      | true  -> (
+        let year := match octet 0 data with
+          | 45 -> 0 - i32 years
+          | _  -> i32 years;
+        behind_year year (past 45 (from + 4) data) data
+      )
+  )
+
+let behind_year : i32 -> u32 -> bytes -> option (date, u32) :=
+  | year at data -> (
+    let month := two at data;
+    let last  := past 45 (at + 2) data;
+    let day   := two last data;
+    match 1 ≤ month ∧ month ≤ 12 ∧ 1 ≤ day ∧ day ≤ 31 with
+      | true  ->
+        some (calendar (ymd (year := year, month := month, day := day)), last + 2)
+      | false -> match octet at data with
+        | 87 -> in_week year (at + 1) data
+        | _  -> (
+          let day := two at data * 10 + digit (at + 2) data;
+          match 1 ≤ day ∧ day ≤ 366 with
+            | true  -> some (ordinal (year_day (year := year, day := day)), at + 3)
+            | false -> none
+        )
+  )
+
+let in_week : i32 -> u32 -> bytes -> option (date, u32) :=
+  | year at data -> (
+    let number := two at data;
+    let last   := past 45 (at + 2) data;
+    let day    := digit last data;
+    match 1 ≤ number ∧ number ≤ 53 ∧ 1 ≤ day ∧ day ≤ 7 with
+      | true  ->
+        some (week (week_day (year := year, week := number, day := day)), last + 1)
+      | false -> none
+  )
+
+let time_at : u32 -> bytes -> option time / diverge :=
+  | at data -> (
+    let hour   := two at data;
+    let from   := past 58 (at + 2) data;
+    let minute := two from data;
+    match hour ≤ 24 ∧ minute ≤ 59 with
+      | false -> none
+      | true  -> (
+        let (second, at) := optional 60 (from + 2) data;
+        let (part, at) := match octet at data with
+          | 46 -> thousandths (at + 1) data
+          | 44 -> thousandths (at + 1) data
+          | _  -> (0, at);
+        let (zone_hour, zone_minute) := match octet at data with
+          | 43 -> zone_at (at + 1) data
+          | 45 -> (
+            let (h, m) := zone_at (at + 1) data;
+            (0 - h, 0 - m)
+          )
+          | _  -> (0, 0);
+        some (
+          time (
+            hour        := hour,
+            minute      := minute,
+            second      := second,
+            millisecond := part,
+            zone_hour   := zone_hour,
+            zone_minute := zone_minute
+          )
+        )
+      )
+  )
+
+let zone_at : u32 -> bytes -> (i32, i32) :=
+  | at data -> match two at data with
+    | hour when hour ≤ 24 -> (
+      let (minute, _) := optional 59 (at + 2) data;
+      (i32 hour, i32 (minute & 63))
+    )
+    | _                   -> (0, 0)
+
+// Two digits up to the limit with or without a colon in front, or else 0.
+let optional : u32 -> u32 -> bytes -> (u32, u32) :=
+  | limit at data -> (
+    let from := past 58 at data;
+    match two from data with
+      | n when n ≤ limit -> (n, from + 2)
+      | _                -> (0, at)
+  )
+
+// Three digits behind a point, of which the last may be missing, and the end of all.
+let thousandths : u32 -> bytes -> (u32, u32) / diverge :=
+  | at data -> (
+    let end := digits_end at data;
+    let n   := match end - at with
+      | 0 -> 0
+      | 1 -> digit at data * 100
+      | 2 -> two at data * 10
+      | _ -> two at data * 10 + digit (at + 2) data;
+    (n, end)
+  )
+
+let digits_end : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ u32 data[at] - 48 < 10 ->
+    digits_end (at + 1) data
+  | at _ -> at
+
+let {pub} read_duration : str -> option duration / diverge :=
+  | text -> (
+    let data := str.bytes text;
+    match octet 0 data with
+      | 80 -> (
+        let (years, at) := amount 89 1 data;
+        let (months, at) := amount 77 at data;
+        let (days, at) := amount 68 at data;
+        match octet at data with
+          | 84 -> (
+            let (hours, at) := amount 72 (at + 1) data;
+            let (minutes, at) := amount 77 at data;
+            let (seconds, milliseconds) := seconds_at at data;
+            some (
+              of_parts (
+                parts (
+                  years        := years,
+                  months       := months,
+                  days         := days,
+                  hours        := hours,
+                  minutes      := minutes,
+                  seconds      := seconds,
+                  milliseconds := milliseconds
+                )
+              )
+            )
+          )
+          | _  -> match at with
+            | 1 -> weeks_or_date data
+            | _ ->
+              some (
+                of_parts (
+                  parts (
+                    years        := years,
+                    months       := months,
+                    days         := days,
+                    hours        := 0,
+                    minutes      := 0,
+                    seconds      := 0,
+                    milliseconds := 0
+                  )
+                )
+              )
+      )
+      | _  -> none
+  )
+
+let weeks_or_date : bytes -> option duration / diverge :=
+  | data -> match amount 87 1 data with
+    | (_, 1) -> written_as_date data
+    | (n, _) -> some (weeks n)
+
+// The form P0003-06-04T12:30:05.
+let written_as_date : bytes -> option duration / diverge :=
+  | data -> (
+    let years := two 1 data * 100 + two 3 data;
+    let from  := past 45 5 data;
+    let month := two from data;
+    let last  := past 45 (from + 2) data;
+    let day   := two last data;
+    let split := octet (last + 2) data ^ 84;
+    match years ≤ 9999 ∧ 1 ≤ month ∧ month ≤ 12 ∧ 1 ≤ day ∧ day ≤ 31 ∧ split ≤ 0 with
+      | false -> none
+      | true  -> match time_at (last + 3) data with
+        | none   -> none
+        | some t ->
+          some (
+            of_parts (
+              parts (
+                years        := years,
+                months       := month,
+                days         := day,
+                hours        := t.hour,
+                minutes      := t.minute,
+                seconds      := t.second,
+                milliseconds := t.millisecond
+              )
+            )
+          )
+  )
+
+// A number with its letter and the end of both, or 0 and the start.
+let amount : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | letter at data -> (
+    let (n, end) := number 0 at data;
+    let unit := octet end data ^ letter;
+    match at < end ∧ n ≤ 0xffffffff ∧ unit ≤ 0 with
+      | true  -> (u32 (n & 0xffffffff), end + 1)
+      | false -> (0, at)
+  )
+
+let seconds_at : u32 -> bytes -> (u32, u32) / diverge :=
+  | at data -> (
+    let (n, end) := number 0 at data;
+    match at < end ∧ n ≤ 0xffffffff with
+      | false -> (0, 0)
+      | true  -> (
+        let whole := u32 (n & 0xffffffff);
+        match octet end data with
+          | 83 -> (whole, 0)
+          | 46 -> with_part whole (end + 1) data
+          | 44 -> with_part whole (end + 1) data
+          | _  -> (0, 0)
+      )
+  )
+
+let with_part : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | whole at data -> (
+    let (part, end) := thousandths at data;
+    match octet end data with
+      | 83 -> (whole, part)
+      | _  -> (0, 0)
+  )
+
+// The digits from a place on, where more than 32 bits stay more than 32 bits.
+let number : u64 -> u32 -> bytes -> (u64, u32) / diverge :=
+  | n at data when at < slice.len data ∧ u32 data[at] - 48 < 10 -> (
+    let digit := u64 (u32 data[at] - 48);
+    match n ≤ 0xffffffff with
+      | true  -> number (n * 10 + digit) (at + 1) data
+      | false -> number n (at + 1) data
+  )
+  | n at _ -> (n, at)
+
+let octet : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+// The value of a digit, and at least 100000 for anything else.
+let digit : u32 -> bytes -> u32 :=
+  | at data -> match octet at data - 48 with
+    | n when n < 10 -> n
+    | _             -> 100000
+
+let two : u32 -> bytes -> u32 :=
+  | at data -> digit at data * 10 + digit (at + 1) data
+
+let past : u32 -> u32 -> bytes -> u32 :=
+  | letter at data -> match octet at data ^ letter with
+    | 0 -> at + 1
+    | _ -> at
+
+let {pub} is_zero : duration -> bool :=
+  | weeks n    -> n ≤ 0
+  | of_parts p ->
+    (p.years | p.months | p.days | p.hours | p.minutes | p.seconds | p.milliseconds) ≤ 0
+
+// Whole seconds and nanoseconds, with 365 days for a year and 30 for a month.
+let {pub} length : duration -> (u64, u32) :=
+  | weeks n    -> (u64 n * 604800, 0)
+  | of_parts p -> (
+    let days    := u64 p.years * 365 + u64 p.months * 30 + u64 p.days;
+    let seconds := days * 86400
+      + u64 p.hours * 3600
+      + u64 p.minutes * 60
+      + u64 p.seconds;
+    (seconds, p.milliseconds * 1000000)
+  )
+
+let {pub} write_date :
+  date -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | d out -> match d with
+    | calendar d -> (
+      write_year d.year out;
+      builder.add "-" out;
+      padded 10 d.month out;
+      builder.add "-" out;
+      padded 10 d.day out
+    )
+    | week d     -> (
+      write_year d.year out;
+      builder.add "-W" out;
+      padded 10 d.week out;
+      builder.add "-" out;
+      padded 1 d.day out
+    )
+    | ordinal d  -> (
+      write_year d.year out;
+      builder.add "-" out;
+      padded 100 d.day out
+    )
+
+let write_year : i32 -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | year out -> (
+    match year < 0 with
+      | true  -> builder.add "-" out
+      | false -> ();
+    padded 1000 (i32.size year) out
+  )
+
+let {pub} write_time :
+  time -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | t out -> (
+    padded 10 t.hour out;
+    builder.add ":" out;
+    padded 10 t.minute out;
+    builder.add ":" out;
+    padded 10 t.second out;
+    builder.add "." out;
+    padded 100 t.millisecond out;
+    match t.zone_hour < 0 ∨ t.zone_minute < 0 with
+      | true  -> builder.add "-" out
+      | false -> builder.add "+" out;
+    padded 10 (i32.size t.zone_hour) out;
+    builder.add ":" out;
+    padded 10 (i32.size t.zone_minute) out
+  )
+
+let {pub} write_datetime :
+  datetime -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | both out -> (
+    write_date both.date out;
+    builder.add "T" out;
+    write_time both.time out
+  )
+
+let {pub} write_duration :
+  duration -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | d out when is_zero d -> builder.add "P0D" out
+  | (weeks n) out    -> (
+    builder.add "P" out;
+    counted n "W" out
+  )
+  | (of_parts p) out -> (
+    builder.add "P" out;
+    counted p.years  "Y" out;
+    counted p.months "M" out;
+    counted p.days   "D" out;
+    match (p.hours | p.minutes | p.seconds | p.milliseconds) with
+      | 0 -> ()
+      | _ -> builder.add "T" out;
+    counted p.hours   "H" out;
+    counted p.minutes "M" out;
+    match p.milliseconds with
+      | 0 -> counted p.seconds "S" out
+      | n -> (
+        builder.add_u64 (u64 p.seconds) out;
+        builder.add "." out;
+        padded 100 n out;
+        builder.add "S" out
+      )
+  )
+
+let counted : u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | n unit out -> (
+    builder.add_u64 (u64 n) out;
+    builder.add unit out
+  )
+
+// At least as many digits as the unit in front has.
+let padded : u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | 1 n out                -> builder.add_u64 (u64 n) out
+  | 10 n out when 10 ≤ n   -> builder.add_u64 (u64 n) out
+  | 10 n out               -> zero 1 n out
+  | 100 n out when 100 ≤ n -> builder.add_u64 (u64 n) out
+  | 100 n out              -> zero 10 n out
+  | _ n out when 1000 ≤ n  -> builder.add_u64 (u64 n) out
+  | _ n out                -> zero 100 n out
+
+let zero : u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | unit n out -> (
+    builder.add "0" out;
+    padded unit n out
+  )

@@ -63,6 +63,7 @@ let {pub} root := workspace (
     member (name := "roff",                path := "pkgs/roff"),
     member (name := "termtree",            path := "pkgs/termtree"),
     member (name := "y4m",                 path := "pkgs/y4m"),
+    member (name := "iso8601",             path := "pkgs/iso8601"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

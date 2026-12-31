@@ -69,5 +69,6 @@ let {pub} compare := package (
     binary (name := "roff", deps := [core, dice, harness, external (package := "roff", name := "roff")]),
     binary (name := "termtree", deps := [core, dice, harness, external (package := "termtree", name := "termtree")]),
     binary (name := "y4m", deps := [core, dice, harness, external (package := "y4m", name := "y4m")]),
+    binary (name := "iso8601", deps := [core, dice, harness, external (package := "iso8601", name := "iso8601")]),
   ],
 )

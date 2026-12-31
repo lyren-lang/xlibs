@@ -36,6 +36,10 @@ fn timed<T>(runs: u32, call: impl Fn() -> T, shown: impl Fn(T) -> String) -> Rea
     Reading { elapsed, seen: Ok(shown(last)) }
 }
 
+fn maybe_text(text: Option<String>) -> String {
+    text.map_or("malformed".into(), |t| format!(":{t}"))
+}
+
 fn hex(data: impl AsRef<[u8]>) -> String {
     data.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -727,6 +731,30 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 out
             };
             timed(runs, changed, hex)
+        }
+        "iso8601.date" => timed(runs, || iso8601::date(black_box(input)).ok().map(|d| d.to_string()), maybe_text),
+        "iso8601.time" => timed(runs, || iso8601::time(black_box(input)).ok().map(|d| d.to_string()), maybe_text),
+        "iso8601.both" => timed(runs, || iso8601::datetime(black_box(input)).ok().map(|d| d.to_string()), maybe_text),
+        "iso8601.span" => timed(runs, || iso8601::duration(black_box(input)).ok().map(|d| d.to_string()), maybe_text),
+        "iso8601.parse" => {
+            let sum = || {
+                let Ok(d) = iso8601::datetime(black_box(input)) else { return 0 };
+                let days = match d.date {
+                    iso8601::Date::YMD { month, day, .. } => month * 31 + day,
+                    iso8601::Date::Week { ww, d, .. } => ww * 7 + d,
+                    iso8601::Date::Ordinal { ddd, .. } => ddd,
+                };
+                days * 86400 + d.time.hour * 3600 + d.time.minute * 60 + d.time.second
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        "iso8601.parse_span" => {
+            let sum = || {
+                let Ok(d) = iso8601::duration(black_box(input)) else { return 0 };
+                let d = std::time::Duration::from(d);
+                d.as_secs() * 1000 + u64::from(d.subsec_nanos())
+            };
+            timed(runs, sum, |n| n.to_string())
         }
         "roff.render" | "roff.to_roff" => {
             let lines: Vec<Vec<&str>> =

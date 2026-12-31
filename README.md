@@ -26,6 +26,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
+| [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |
 | [leb128](pkgs/leb128) | [leb128](https://crates.io/crates/leb128) 0.2.7 | numbers in groups of 7 bits, with a sign or without, as DWARF and WebAssembly have them | 0.84 to 2.77 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |

@@ -1,0 +1,50 @@
+// What iso8601 reads and what it turns down.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), text.builder, text.builder.(builder), vec)
+let env.deps.iso8601
+
+let main :=
+  | () -> with suite
+    with it "iso8601"
+      expect (both "2015-06-26T16:43:23.1239+02:00") "2015-06-26T16:43:23.123+02:00"
+      expect (both "20150626T1643Z")       "2015-06-26T16:43:00.000+00:00"
+      expect (both "-0044-W11-5T09:30-05") "-0044-W11-5T09:30:00.000-05:00"
+      expect (both "2015-366T24:00")       "2015-366T24:00:00.000+00:00"
+      expect (both "2015-06-26 16:43")     "none"
+      expect (both "2015-13-26T16:43")     "none"
+      expect (both "2015-06-26T25:00")     "none"
+      expect (span "P1Y2M3DT4H5M6.7S")     "P1Y2M3DT4H5M6.700S 36993906"
+      expect (span "P2W")  "P2W 1209600"
+      expect (span "PT0S") "P0D 0"
+      expect (span "P0003-06-04T12:30:05") "P3Y6M4DT12H30M5S 110550605"
+      expect (span "P4294967296W") "none"
+      expect (span "P") "none"
+
+let both : str -> string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_datetime text with
+    | none   -> "none"
+    | some d -> (
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_datetime d out;
+      builder.text out
+    )
+
+let span : str -> string / alloc, fail oom, state, diverge :=
+  | text -> match iso8601.read_duration text with
+    | none   -> "none"
+    | some d -> (
+      let (seconds, _) := iso8601.length d;
+      let out := mut (builder (octets := vec.empty (),));
+      iso8601.write_duration d out;
+      builder.add     " "     out;
+      builder.add_u64 seconds out;
+      builder.text out
+    )

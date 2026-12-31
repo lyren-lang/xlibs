@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} iso8601 := package (targets := [lib (name := "iso8601")],)
