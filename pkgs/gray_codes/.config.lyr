@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} gray_codes := package (targets := [lib (name := "gray_codes")],)

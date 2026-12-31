@@ -1,0 +1,80 @@
+// The operations and cases of rle_decode_fast.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  rle_decode_fast, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  // The distance and the number of bytes in two bytes each, then the text to begin with.
+  | "rle_decode" runs data -> (
+    let sizes    := harness.key_at 0 (vec.view data);
+    let distance := u32 (sizes & 0xffff);
+    let count    := u32 (sizes >> 16 & 0xffff);
+    let start    := harness.behind 4 (vec.view data);
+    harness.maybe_bytes runs (| (_ : u32) -> repeated distance count start)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation rle_decode_fast.${name}"
+
+let repeated :
+  u32 -> u32 -> bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | distance count start -> (
+    let out := mut (vec.empty ());
+    match vec.append start out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let done := with attempt rle_decode_fast.bad_distance
+      rle_decode_fast.rle_decode distance count out;
+    match done with
+      | ok _  -> some out
+      | err _ -> none
+  )
+
+let two : u32 -> u32 -> string / alloc, fail oom, state :=
+  | a b -> (
+    let row := mut (vec.empty ());
+    let all := [u8 (a & 255), u8 (a >> 8 & 255), u8 (b & 255), u8 (b >> 8 & 255)];
+    match vec.append all[0..4] row with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    harness.digits_of (vec.view row)
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := dice.below 130 d;
+    let head := two (dice.below (size + 2) d) (dice.below 600 d);
+    let data := dice.octets size 256 d;
+    harness.add "rle_decode_fast.rle_decode" i "${head}${data}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data  := dice.octets 64 256 d;
+    let one   := two 1  1000;
+    let three := two 3  1000;
+    let many  := two 40 1000;
+    harness.add "rle_decode_fast.rle_decode/1"  1000 "${one}${data}"   out;
+    harness.add "rle_decode_fast.rle_decode/3"  1000 "${three}${data}" out;
+    harness.add "rle_decode_fast.rle_decode/40" 1000 "${many}${data}"  out
+  )

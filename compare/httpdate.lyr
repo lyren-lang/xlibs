@@ -1,0 +1,109 @@
+// The operations and cases of httpdate.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  httpdate, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "format" runs input -> harness.on_bytes formatted "" runs input
+  | "parse" runs input  -> harness.maybe_text runs (| (_ : u32) -> parsed input)
+  | "parse_only" runs input -> harness.numbers runs (
+    | (_ : u32) -> match httpdate.parse input with
+      | some time -> time
+      | none      -> 1
+  )
+  | name runs _ -> harness.wrong runs "unknown operation httpdate.${name}"
+
+let formatted :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | _ runs data -> (
+    let time := harness.key_at 0 (vec.view data);
+    harness.maybe_text runs (| (_ : u32) -> httpdate.format time)
+  )
+
+let parsed : str -> option string / alloc, fail oom, diverge :=
+  | input -> match httpdate.parse input with
+    | some time -> some "${time}"
+    | none      -> none
+
+let written : u64 -> string / alloc, fail oom, state, diverge :=
+  | time -> match httpdate.format time with
+    | some text -> text
+    | none      -> ""
+
+let spoilt : str -> mut dice -> string / alloc, fail oom, state :=
+  | whole d -> (
+    let at  := dice.below (str.len whole) d;
+    let one := dice.text "0129: -,GNJas" 1 d;
+    match (str.slice 0 at whole, str.slice (at + 1) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${one}${after}"
+      | _                     -> "${whole}"
+  )
+
+let other : u32 -> str :=
+  | 0  -> "Sunday, 06-Nov-94 08:49:37 GMT"
+  | 1  -> "Sun Nov  6 08:49:37 1994"
+  | 2  -> "Sun Nov 16 08:49:37 1997"
+  | 3  -> "Wednesday, 05-Feb-20 00:00:59 GMT"
+  | 4  -> "Thu, 29 Feb 1996 23:59:59 GMT"
+  | 5  -> "Sat, 29 Feb 1997 23:59:59 GMT"
+  | 6  -> " \tSun, 06 Nov 1994 08:49:37 GMT\n "
+  | 7  -> "Wed, 31 Dec 1969 23:59:59 GMT"
+  | 8  -> "Fri, 31 Dec 9999 23:59:59 GMT"
+  | 9  -> "Sunday, 06-Nov-94 08:49:37 GMT"
+  | 10 -> "Tuesday, 03-Jan-70 00:00:00 GMT"
+  | _  -> ""
+
+let eight : u64 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (vec.empty ());
+    filled 8 n row;
+    harness.digits_of (vec.view row)
+  )
+
+let filled : u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left n out -> (
+    match vec.push (u8 (n & 255)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    filled (left - 1) (n >> 8) out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let time := u64 (dice.below 0xffffffff d) * 59 + u64 (dice.below 100 d);
+    let text := written time;
+    harness.add "httpdate.format" i (eight time) out;
+    harness.add "httpdate.parse" i "${text}" out;
+    harness.add "httpdate.parse/spoilt" i (spoilt (string.view text) d) out;
+    harness.add "httpdate.parse/other" i (spoilt (other (i & 3)) d) out;
+    match i < 12 with
+      | true  -> harness.add "httpdate.parse/given" i "${other i}" out
+      | false -> ()
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "httpdate.format" 1 (eight 784111777) out;
+    harness.add "httpdate.parse_only/fixed" 1 "Sun, 06 Nov 1994 08:49:37 GMT"  out;
+    harness.add "httpdate.parse_only/long"  1 "Sunday, 06-Nov-94 08:49:37 GMT" out;
+    harness.add "httpdate.parse_only/old"   1 "Sun Nov  6 08:49:37 1994"       out
+  )

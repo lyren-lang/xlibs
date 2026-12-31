@@ -1,0 +1,139 @@
+// Repeat what a vec ends with, as programs that unpack data do. A port of the crate
+// rle-decode-fast 1.0.3.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.u32, vec)
+
+// The distance is 0 or more than the vec has.
+let {pub} bad_distance := new u32
+
+// Go back by a distance and put so many bytes from there on behind the vec. More bytes
+// than the distance repeat what stands in it.
+let {pub} rle_decode :
+  u32 -> u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail bad_distance, state r, diverge :=
+  | distance count out when 1 ≤ distance ∧ distance ≤ vec.len out -> (
+    room count out;
+    let row := mut (stack.array u8 256);
+    match distance ≤ 64 with
+      | true  -> (
+        // As many whole repetitions as fit in 256 bytes.
+        let from := vec.len out - distance;
+        let end  := match 32 ≤ distance with
+          | true  -> (
+            halves distance from out row;
+            spread distance distance row
+          )
+          | false -> (
+            let part := filled 0 distance from out row;
+            spread 64 part row
+          );
+        let size := end - mod end distance;
+        rows size count row out
+      )
+      | false -> far distance count row out
+  )
+  | distance _ _ -> fail (bad_distance distance)
+
+// Two pieces of 32 bytes that cover the distance.
+let halves : u32 -> u32 -> ref (vec u8) -> mut {r} (array u8 256) -> () / state r :=
+  | distance from out row
+    when 32 ≤ distance
+      ∧ distance ≤ 64
+      ∧ distance ≤ vec.len out
+      ∧ from ≤ vec.len out - distance -> (
+        let last := distance - 32;
+        simd.store (simd.load out[from..from + 32]) row[0..32];
+        let next := from + last;
+        simd.store (simd.load out[next..next + 32]) row[last..last + 32]
+      )
+  | _ _ _ _ -> ()
+
+let filled :
+  u32 -> u32 -> u32 -> ref (vec u8) -> mut {r} (array u8 256) ->
+    u32 / state r, diverge :=
+  | 0 1 from out row -> (
+    simd.store (simd.splat 64 (byte from out)) row[0..64];
+    64
+  )
+  | at distance from out row when at < 64 -> (
+    row[at] := match at < distance with
+      | true  -> byte (from + at) out
+      | false -> before (at - distance) row;
+    filled (at + 1) distance from out row
+  )
+  | _ distance _ _ _ when 0 < distance    -> 64 - mod 64 distance
+  | _ _ _ _ _ -> 0
+
+// What the row begins with once more, up to where it ends. A part has 32 bytes at least.
+let spread : u32 -> u32 -> mut {r} (array u8 256) -> u32 / state r, diverge :=
+  | at part row when at ≤ 224 ∧ part ≤ at -> (
+    let from := at - part;
+    simd.store (simd.load row[from..from + 32]) row[at..at + 32];
+    spread (at + 32) part row
+  )
+  | at _ _ -> at
+
+let byte : u32 -> ref (vec u8) -> u8 :=
+  | at out when at < vec.len out -> out[at]
+  | _ _ -> 0
+
+let before : u32 -> ref (array u8 256) -> u8 :=
+  | at row when at < 64 -> row[at]
+  | _ _                 -> 0
+
+let rows :
+  u32 -> u32 -> ref (array u8 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | size left row out when size < left ∧ 1 ≤ size ∧ size ≤ 256 -> (
+    append row[0..size] out;
+    rows size (left - size) row out
+  )
+  | _ left row out when left ≤ 256 -> append row[0..left] out
+  | _ _ _ _ -> ()
+
+// Blocks that do not reach into what they write.
+let far :
+  u32 -> u32 -> mut {s} (array u8 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | distance left row out when 0 < left -> (
+    let size := u32.least left (u32.least distance 64);
+    taken 0 size (vec.len out - distance) out row;
+    match size ≤ 64 with
+      | true  -> append row[0..size] out
+      | false -> ();
+    far distance (left - size) row out
+  )
+  | _ _ _ _ -> ()
+
+let taken :
+  u32 -> u32 -> u32 -> ref (vec u8) -> mut {r} (array u8 256) ->
+    () / state r, diverge :=
+  | _ 64 from out row when 64 ≤ vec.len out ∧ from ≤ vec.len out - 64 ->
+    simd.store (simd.load out[from..from + 64]) row[0..64]
+  | at size from out row when at < size ∧ at < 64 -> (
+    row[at] := byte (from + at) out;
+    taken (at + 1) size from out row
+  )
+  | _ _ _ _ _ -> ()
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

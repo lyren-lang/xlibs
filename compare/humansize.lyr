@@ -1,0 +1,147 @@
+// The operations and cases of humansize.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  humansize, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  // Six bytes with the options, and eight with the size.
+  | "signed" runs data   -> (
+    let set  := harness.key_at 0 (vec.view data);
+    let size := harness.key_at 6 (vec.view data);
+    harness.texts runs (| (_ : u32) -> signed set size)
+  )
+  | "unsigned" runs data -> (
+    let set  := harness.key_at 0 (vec.view data);
+    let size := harness.key_at 6 (vec.view data);
+    harness.texts runs (| (_ : u32) -> unsigned set size)
+  )
+  | "decimal" runs data  -> (
+    let size := harness.key_at 0 (vec.view data);
+    harness.texts runs (
+      | (_ : u32) -> humansize.format_size humansize.decimal_sizes size
+    )
+  )
+  | "binary" runs data   -> (
+    let size := harness.key_at 0 (vec.view data);
+    harness.texts runs (
+      | (_ : u32) -> humansize.format_size humansize.binary_sizes size
+    )
+  )
+  | "windows" runs data  -> (
+    let size := harness.key_at 0 (vec.view data);
+    harness.texts runs (
+      | (_ : u32) -> humansize.format_size humansize.windows_sizes size
+    )
+  )
+  | name runs _ -> harness.wrong runs "unknown operation humansize.${name}"
+
+let decimal : u64 -> string / alloc, fail oom, state, diverge :=
+  | size -> humansize.format_size humansize.decimal_sizes size
+
+let binary : u64 -> string / alloc, fail oom, state, diverge :=
+  | size -> humansize.format_size humansize.binary_sizes size
+
+let windows : u64 -> string / alloc, fail oom, state, diverge :=
+  | size -> humansize.format_size humansize.windows_sizes size
+
+let signed : u64 -> u64 -> string / alloc, fail oom, state, diverge :=
+  | set size -> humansize.format_size_i (chosen set) (number_of size)
+
+let unsigned : u64 -> u64 -> string / alloc, fail oom, state, diverge :=
+  | set size -> humansize.format_size (chosen set) size
+
+let number_of : u64 -> i64 :=
+  | w -> i64 (w & 0x7fffffffffffffff) - (i64 (w >> 63) << 63)
+
+let kilo_of : u64 -> humansize.kilo :=
+  | 0 -> humansize.thousand
+  | _ -> humansize.binary
+
+let chosen : u64 -> humansize.options :=
+  | set -> (
+    let fixed := u32 (set >> 24 & 15);
+    humansize.options (
+      base_unit := match set & 1 with
+        | 0 -> humansize.byte
+        | _ -> humansize.bit,
+      step           := kilo_of (set >> 1 & 1),
+      units          := kilo_of (set >> 2 & 1),
+      decimal_places := u32 (set >> 8  & 7),
+      decimal_zeroes := u32 (set >> 16 & 3),
+      fixed_at       := match fixed < 9 with
+        | true  -> some fixed
+        | false -> none,
+      long_units := 0 < set & 8,
+      space      := 0 < set & 16,
+      suffix     := match set & 32 with
+        | 0 -> ""
+        | _ -> "/s",
+    )
+  )
+
+// Sizes of all magnitudes, and many that divide evenly.
+let size_for : u32 -> mut dice -> u64 / state :=
+  | i d -> (
+    let n := u64 (dice.below 0xffffffff d) * 4294967296 + u64 (dice.below 0xffffffff d);
+    let n := n >> (u64 (dice.below 64 d) & 63);
+    match i & 3 with
+      | 0 -> u64 (dice.below 5 d) * 1000000
+      | 1 -> u64 (dice.below 5 d) * 1048576 + 512 * u64 (dice.below 3 d)
+      | _ -> n
+  )
+
+let eight : u64 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (vec.empty ());
+    filled 8 n row;
+    harness.digits_of (vec.view row)
+  )
+
+let filled : u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left n out -> (
+    match vec.push (u8 (n & 255)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    filled (left - 1) (n >> 8) out
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let set  := dice.octets 6 256 d;
+    let size := eight (size_for i d);
+    harness.add "humansize.signed"   i "${set}${size}" out;
+    harness.add "humansize.unsigned" i "${set}${size}" out;
+    harness.add "humansize.decimal"  i "${size}"       out;
+    harness.add "humansize.binary"   i "${size}"       out;
+    harness.add "humansize.windows" i size out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "humansize.decimal/even" 1 (eight 1000000)    out;
+    harness.add "humansize.decimal"      1 (eight 1234567890) out;
+    harness.add "humansize.binary"       1 (eight 1234567890) out
+  )

@@ -1,0 +1,98 @@
+// Published answers, and answers that follow from the definitions, for seven small ports.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(
+  fast_hilbert, gray_codes, httpdate, humansize, oracle.harness, rle_decode_fast,
+  urlencoding, zorder,
+)
+
+let main :=
+  | () -> with suite
+    with it "urlencoding"
+      expect (
+        urlencoding.encode "This string will be URL encoded."
+      ) "This%20string%20will%20be%20URL%20encoded."
+      expect (
+        text_or_none (urlencoding.decode "%F0%9F%91%BE%20Exterminate%21")
+      ) "👾 Exterminate!"
+      expect (text_or_none (urlencoding.decode "%ff")) "none"
+    with it "gray_codes"
+      expect "${gray_codes.of_index 5}" "7"
+      expect "${gray_codes.to_index 7}" "5"
+      expect (number_or_none (gray_codes.next_code 3 2)) "6"
+      expect (number_or_none (gray_codes.next_code 3 4)) "none"
+    with it "zorder"
+      expect "${zorder.index2 3 5}"     "39"
+      expect "${zorder.index3 1 2 3}"   "53"
+      expect "${zorder.index4 1 0 0 1}" "9"
+      expect (point (zorder.coordinates2 39)) "3 5"
+    // Each step of the curve leads to a neighbour, and the way back gives the same place.
+    with it "fast_hilbert"
+      expect "${near 1 0}" "255"
+      expect "${same 0 0}" "256"
+    with it "rle_decode_fast"
+      expect (repeated ()) "61626162616261"
+    with it "httpdate"
+      expect (text_or_none (httpdate.format 784111777)) "Sun, 06 Nov 1994 08:49:37 GMT"
+      expect (text_or_none (httpdate.format 253402300800)) "none"
+      expect (
+        number_or_none (httpdate.parse "Sun, 06 Nov 1994 08:49:37 GMT")
+      ) "784111777"
+      expect (
+        number_or_none (httpdate.parse "Sunday, 06-Nov-94 08:49:37 GMT")
+      ) "784111777"
+      expect (number_or_none (httpdate.parse "Sun Nov  6 08:49:37 1994")) "784111777"
+      expect (number_or_none (httpdate.parse "Mon, 06 Nov 1994 08:49:37 GMT")) "none"
+    with it "humansize"
+      expect (humansize.format_size humansize.decimal_sizes 5128) "5.13 kB"
+      expect (humansize.format_size humansize.binary_sizes  5128) "5.01 KiB"
+      expect (humansize.format_size humansize.windows_sizes 5128) "5.01 kB"
+
+let text_or_none : option string -> string / alloc, fail oom :=
+  | some text -> text
+  | none      -> "none"
+
+let number_or_none : option u64 -> string / alloc, fail oom :=
+  | some n -> "${n}"
+  | none   -> "none"
+
+let point : (u32, u32) -> string / alloc, fail oom :=
+  | (x, y) -> "${x} ${y}"
+
+let near : u64 -> u32 -> u32 / diverge :=
+  | at count when at < 256 -> (
+    let (x, y) := fast_hilbert.h2xy 4 at;
+    let (v, w) := fast_hilbert.h2xy 4 (at - 1);
+    match (x - v) * (x - v) + (y - w) * (y - w) with
+      | 1 -> near (at + 1) (count + 1)
+      | _ -> near (at + 1) count
+  )
+  | _ count -> count
+
+let same : u64 -> u32 -> u32 / diverge :=
+  | at count when at < 256 -> (
+    let (x, y) := fast_hilbert.h2xy 4 at;
+    match fast_hilbert.xy2h 4 x y ^ at with
+      | 0 -> same (at + 1) (count + 1)
+      | _ -> same (at + 1) count
+  )
+  | _ count -> count
+
+let repeated : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let data := mut (harness.octets "6162");
+    let done := with attempt rle_decode_fast.bad_distance
+      rle_decode_fast.rle_decode 2 5 data;
+    match done with
+      | ok _  -> harness.digits_of (vec.view data)
+      | err _ -> "bad distance"
+  )

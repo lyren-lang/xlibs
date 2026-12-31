@@ -1,0 +1,144 @@
+// Percent-encoding of parts of a URL, a port of the crate urlencoding 2.1.3.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// All but letters, digits and -._~ become a % with two digits of base 16.
+let {pub} encode : str -> string / alloc, fail oom, state, diverge :=
+  | text -> encode_binary (str.bytes text)
+
+let {pub} encode_binary : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data + 16) out;
+    escaped 0 0 data out;
+    text_of out
+  )
+
+let escaped :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from at data out when at < slice.len data -> (
+    match safe[data[at]] with
+      | 1 -> escaped from (at + 1) data out
+      | _ -> (
+        let byte := u32 data[at];
+        match from < at with
+          | true  -> piece from at data out
+          | false -> ();
+        push 37 out;
+        push (u32 digits[byte >> 4]) out;
+        push (u32 digits[byte & 15]) out;
+        escaped (at + 1) (at + 1) data out
+      )
+  )
+  | from at data out -> piece from at data out
+
+let piece : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end data out when from ≤ end ∧ end ≤ slice.len data ->
+    append data[from..end] out
+  | _ _ _ _ -> ()
+
+// None if the bytes are not UTF-8. A % without two digits stays as it is.
+let {pub} decode : str -> option string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let out := mut (vec.empty ());
+    room (str.len text) out;
+    plain 0 0 (str.bytes text) out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> some "${text}"
+      | err _   -> none
+  )
+
+let {pub} decode_binary : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data) out;
+    plain 0 0 data out;
+    out
+  )
+
+let plain :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from at data out when 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
+    match data[at] with
+      | 37 -> (
+        let high := u32 values[data[at + 1]];
+        let low  := u32 values[data[at + 2]];
+        match high | low with
+          | 255 -> plain from (at + 1) data out
+          | _   -> (
+            match from < at with
+              | true  -> piece from at data out
+              | false -> ();
+            push ((high << 4) | low) out;
+            plain (at + 3) (at + 3) data out
+          )
+      )
+      | _  -> plain from (at + 1) data out
+  )
+  | from _ data out -> piece from (slice.len data) data out
+
+let digits : array u8 16 := [
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70
+]
+
+let safe : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+let values : array u8 256 := [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4,
+  5, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255, 255, 10, 11, 12, 13, 14, 15, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+]
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let text_of : ref (vec u8) -> string / alloc, fail oom :=
+  | out -> match str.from_utf8 (vec.view out) with
+    | ok text -> "${text}"
+    | err _   -> ""

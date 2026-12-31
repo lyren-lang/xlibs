@@ -1,0 +1,94 @@
+// The order of points in which the bits of their coordinates take turns, a port of the crate
+// zorder 0.2.2.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+
+// The place of a point on the plane. The bits of x are the lower ones.
+let {pub} index2 : u32 -> u32 -> u64 :=
+  | x y -> (spread2 x | (spread2 y << 1))
+
+let {pub} coordinates2 : u64 -> (u32, u32) :=
+  | n -> (gathered2 n, gathered2 (n >> 1))
+
+// The same in space. Of each coordinate only the lower 16 bits count.
+let {pub} index3 : u32 -> u32 -> u32 -> u64 :=
+  | x y z -> (spread3 x | (spread3 y << 1) | (spread3 z << 2))
+
+let {pub} coordinates3 : u64 -> (u32, u32, u32) :=
+  | n -> (gathered3 n, gathered3 (n >> 1), gathered3 (n >> 2))
+
+let {pub} index4 : u32 -> u32 -> u32 -> u32 -> u64 :=
+  | x y z w -> (spread4 x | (spread4 y << 1) | (spread4 z << 2) | (spread4 w << 3))
+
+let {pub} coordinates4 : u64 -> (u32, u32, u32, u32) :=
+  | n -> (gathered4 n, gathered4 (n >> 1), gathered4 (n >> 2), gathered4 (n >> 3))
+
+let spread2 : u32 -> u64 :=
+  | n -> (
+    let n := u64 n;
+    let n := (n | (n << 16)) & 0xffff0000ffff;
+    let n := (n | (n << 8))  & 0xff00ff00ff00ff;
+    let n := (n | (n << 4))  & 0xf0f0f0f0f0f0f0f;
+    let n := (n | (n << 2))  & 0x3333333333333333;
+    (n | (n << 1)) & 0x5555555555555555
+  )
+
+let spread3 : u32 -> u64 :=
+  | n -> (
+    let n := u64 n & 0xffff;
+    let n := (n | (n << 16)) & 0xff0000ff0000ff;
+    let n := (n | (n << 8))  & 0xf00f00f00f00f00f;
+    let n := (n | (n << 4))  & 0x30c30c30c30c30c3;
+    (n | (n << 2)) & 0x9249249249249249
+  )
+
+let spread4 : u32 -> u64 :=
+  | n -> (
+    let n := u64 n & 0xffff;
+    let n := (n | (n << 24)) & 0xff000000ff;
+    let n := (n | (n << 12)) & 0xf000f000f000f;
+    let n := (n | (n << 6))  & 0x303030303030303;
+    (n | (n << 3)) & 0x1111111111111111
+  )
+
+let gathered2 : u64 -> u32 :=
+  | n -> (
+    let n := n & 0x5555555555555555;
+    let n := (n | (n >> 1))  & 0x3333333333333333;
+    let n := (n | (n >> 2))  & 0xf0f0f0f0f0f0f0f;
+    let n := (n | (n >> 4))  & 0xff00ff00ff00ff;
+    let n := (n | (n >> 8))  & 0xffff0000ffff;
+    let n := (n | (n >> 16)) & 0xffffffff;
+    u32 (n & 0xffffffff)
+  )
+
+let gathered3 : u64 -> u32 :=
+  | n -> (
+    let n := n & 0x9249249249249249;
+    let n := (n | (n >> 2))  & 0x30c30c30c30c30c3;
+    let n := (n | (n >> 4))  & 0xf00f00f00f00f00f;
+    let n := (n | (n >> 8))  & 0xff0000ff0000ff;
+    let n := (n | (n >> 16)) & 0xffff00000000ffff;
+    u32 (n & 0xffff)
+  )
+
+let gathered4 : u64 -> u32 :=
+  | n -> (
+    let n := n & 0x1111111111111111;
+    let n := (n | (n >> 3))  & 0x303030303030303;
+    let n := (n | (n >> 6))  & 0xf000f000f000f;
+    let n := (n | (n >> 12)) & 0xff000000ff;
+    let n := (n | (n >> 24)) & 0xffff;
+    u32 (n & 0xffff)
+  )

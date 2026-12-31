@@ -1,0 +1,128 @@
+// The operations and cases of gray_codes.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  gray_codes, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "changes" runs data  -> (
+    let size := match vec.len data with
+      | 0 -> 0
+      | _ -> u32 (harness.key_at 0 (vec.view data) & 255);
+    harness.numbers runs (
+      | (_ : u32) -> (
+        let all := gray_codes.changes size;
+        weighed 0 7 all
+      )
+    )
+  )
+  | "of_index" runs data ->
+    harness.numbers runs (| (_ : u32) -> indices 0 0 (vec.view data))
+  | "to_index" runs data ->
+    harness.numbers runs (| (_ : u32) -> codes 0 0 (vec.view data))
+  | "next_8" runs data   ->
+    harness.numbers runs (| (_ : u32) -> next 8 0 0 (vec.view data))
+  | "next_64" runs data  ->
+    harness.numbers runs (| (_ : u32) -> next 64 0 0 (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation gray_codes.${name}"
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    u64 data[
+      at
+    ] | (
+      u64 data[at + 1] << 8
+    ) | (
+      u64 data[at + 2] << 16
+    ) | (
+      u64 data[at + 3] << 24
+    ) | (
+      u64 data[at + 4] << 32
+    ) | (u64 data[at + 5] << 40) | (u64 data[at + 6] << 48) | (u64 data[at + 7] << 56)
+  )
+  | _ _ -> 0
+
+let indices : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 ->
+    indices (at + 8) (sum * 3 + gray_codes.of_index (word at data)) data
+  | _ sum _ -> sum
+
+let codes : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 ->
+    codes (at + 8) (sum * 3 + gray_codes.to_index (word at data)) data
+  | _ sum _ -> sum
+
+let next : u32 -> u32 -> u64 -> bytes -> u64 / diverge :=
+  | size at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let code := match size with
+      | 8 -> word at data & 255
+      | _ -> word at data;
+    let sum := match gray_codes.next_code size code with
+      | some code -> sum * 3 + code
+      | none      -> sum * 3 + 77;
+    next size (at + 8) sum data
+  )
+  | _ _ sum _ -> sum
+
+let weighed : u32 -> u64 -> ref (vec gray_codes.change) -> u64 / diverge :=
+  | at sum all when at < vec.len all -> (
+    let one := match all[at] with
+      | gray_codes.insert n -> u64 n * 2
+      | gray_codes.remove n -> u64 n * 2 + 1;
+    weighed (at + 1) (sum * 31 + one) all
+  )
+  | _ sum _ -> sum
+
+let sized : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let row := mut (vec.empty ());
+    match vec.push (u8 (n & 255)) row with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    harness.digits_of (vec.view row)
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := match i with
+      | 0 -> "00000000000000800000000000000000800000000000000001000000000000c0"
+      | _ -> dice.octets (8 * dice.below 5 d) 256 d;
+    harness.add "gray_codes.of_index" i "${data}" out;
+    harness.add "gray_codes.to_index" i "${data}" out;
+    harness.add "gray_codes.next_8"   i "${data}" out;
+    harness.add "gray_codes.next_64"  i data      out;
+    match i with
+      | 0             -> ()
+      | _ when i < 13 -> harness.add "gray_codes.changes" i (sized i) out
+      | _             -> ()
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 1024 256 d;
+    harness.add "gray_codes.of_index" 128 "${data}" out;
+    harness.add "gray_codes.to_index" 128 "${data}" out;
+    harness.add "gray_codes.next_64"  128 data      out;
+    harness.add "gray_codes.changes" 1023 (sized 10) out
+  )

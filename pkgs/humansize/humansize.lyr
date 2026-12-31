@@ -1,0 +1,317 @@
+// Sizes as people read them, a port of the crate humansize 2.1.3.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.f64, vec)
+
+let {pub} kilo := (
+  | thousand
+  | binary
+)
+
+let {pub} unit := (
+  | byte
+  | bit
+)
+
+// fixed_at gives the unit to use, 0 for bytes, 1 for the next one and so on up to 8. At
+// most 18 decimal places come out.
+let {pub} options := (
+  base_unit      : unit,
+  step           : kilo,
+  units          : kilo,
+  decimal_places : u32,
+  decimal_zeroes : u32,
+  fixed_at       : option u32,
+  long_units     : bool,
+  space          : bool,
+  suffix         : str
+)
+
+let {pub} decimal_sizes : options := options (
+  base_unit      := byte,
+  step           := thousand,
+  units          := thousand,
+  decimal_places := 2,
+  decimal_zeroes := 0,
+  fixed_at       := none,
+  long_units     := false,
+  space          := true,
+  suffix         := "",
+)
+
+let {pub} binary_sizes : options := options (
+  base_unit      := byte,
+  step           := binary,
+  units          := binary,
+  decimal_places := 2,
+  decimal_zeroes := 0,
+  fixed_at       := none,
+  long_units     := false,
+  space          := true,
+  suffix         := "",
+)
+
+// Steps of 1024 with the names of the steps of 1000.
+let {pub} windows_sizes : options := options (
+  base_unit      := byte,
+  step           := binary,
+  units          := thousand,
+  decimal_places := 2,
+  decimal_zeroes := 0,
+  fixed_at       := none,
+  long_units     := false,
+  space          := true,
+  suffix         := "",
+)
+
+let {pub} format_size : options -> u64 -> string / alloc, fail oom, state, diverge :=
+  | o size -> written false o size
+
+let {pub} format_size_i : options -> i64 -> string / alloc, fail oom, state, diverge :=
+  | o size when size < 0 -> written true o (u64 (0 - (size + 1)) + 1)
+  | o size               -> written false o (u64 size)
+
+let written : bool -> options -> u64 -> string / alloc, fail oom, state, diverge :=
+  | less o size -> (
+    let step := match o.step with
+      | thousand -> 1000.0
+      | binary   -> 1024.0;
+    let (value, scale) := match o.fixed_at with
+      | some at -> (divided at step (f64.round size), at)
+      | none    -> scaled 0 step (f64.round size);
+    let word  := bits.u64 value;
+    let power := u32 (word >> 52 & 2047);
+    let part  := match power with
+      | 0 -> 0
+      | _ -> ((word & 0xfffffffffffff) | 0x10000000000000);
+    let whole  := whole_of power part;
+    let places := match even power part with
+      | true  -> o.decimal_zeroes
+      | false -> o.decimal_places;
+    let out := mut (vec.empty ());
+    room 32 out;
+    match less with
+      | true  -> push 45 out
+      | false -> ();
+    number places power part out;
+    match o.space with
+      | true  -> push 32 out
+      | false -> ();
+    let singular := decide_bool (whole = 1);
+    names singular o scale out;
+    append (str.bytes o.suffix) out;
+    text_of out
+  )
+
+let divided : u32 -> f64 -> f64 -> f64 / diverge :=
+  | 0 _ value       -> value
+  | left step value -> divided (left - 1) step (value / step)
+
+let scaled : u32 -> f64 -> f64 -> (f64, u32) / diverge :=
+  | scale step value when step ≤ value -> scaled (scale + 1) step (value / step)
+  | scale _ value -> (value, scale)
+
+// The value is part * 2^(power - 1075).
+let whole_of : u32 -> u64 -> u64 :=
+  | power part when 1075 ≤ power -> part << u64 (power - 1075 & 63)
+  | power part when 1023 ≤ power -> part >> u64 (1075 - power & 63)
+  | _ _ -> 0
+
+// Whether what stands behind the point is at most the epsilon of a float.
+let even : u32 -> u64 -> bool :=
+  | power part when 1023 ≤ power -> (
+    let behind := behind_of power part;
+    behind < 1 ∨ (power < 1024 ∧ behind < 2)
+  )
+  | power part -> power < 971 ∨ part < 1
+
+// The nearest number with so many places, and the even one of two that are as near.
+let number :
+  u32 -> u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | places power part out -> (
+    let places := match places < 18 with
+      | true  -> places
+      | false -> 18;
+    let unit   := ten places;
+    let whole  := whole_of power part;
+    let behind := match power < 1023 with
+      | true  -> part
+      | false -> behind_of power part;
+    let rest := rounded power (whole * unit) (u128 behind * u128 unit);
+    let (whole, rest) := match rest < unit with
+      | true  -> (whole, rest)
+      | false -> (whole + 1, 0);
+    digits 1 whole out;
+    match places with
+      | 0 -> ()
+      | _ -> (
+        push 46 out;
+        digits places rest out
+      )
+  )
+
+let behind_of : u32 -> u64 -> u64 :=
+  | power part when 1023 ≤ power ∧ power < 1075 -> (
+    let by := u64 (1075 - power & 63);
+    part - (part >> by << by)
+  )
+  | _ _ -> 0
+
+// The number of units in n * 2^(power - 1075). The other units tell which one is even.
+let rounded : u32 -> u64 -> u128 -> u64 :=
+  | power _     _ when 1075 ≤ power -> 0
+  | power other n when 949  ≤ power -> (
+    let low  := u64 (n & 0xffffffffffffffff);
+    let high := u64 (n >> 64);
+    let (twice, behind) := shifted (1074 - power) low high;
+    let units := twice >> 1;
+    match (twice & 1, behind, units + other & 1) with
+      | (0, _, _) -> units
+      | (_, 0, 0) -> units
+      | _         -> units + 1
+  )
+  | _ _ _ -> 0
+
+// Move the number in two halves down, and keep what falls out at the end.
+let shifted : u32 -> u64 -> u64 -> (u64, u64) :=
+  | 0 low _ -> (low, 0)
+  | by low high when by < 64 -> (
+    let down := u64 (by & 63);
+    let up   := u64 (64 - by & 63);
+    ((low >> down) | (high << up), low << up)
+  )
+  | 64 low high -> (high, low)
+  | by low high -> (
+    let down := u64 (by  - 64 & 63);
+    let up   := u64 (128 - by & 63);
+    (high >> down, low | (high << up))
+  )
+
+let digits : u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | least n out -> (
+    let row  := mut (stack.array u8 24);
+    let from := spelled least 24 n row;
+    match from ≤ 24 with
+      | true  -> append row[from..24] out
+      | false -> ()
+  )
+
+let spelled : u32 -> u32 -> u64 -> mut {r} (array u8 24) -> u32 / state r, diverge :=
+  | least at n row when 1 ≤ at ∧ at ≤ 24 ∧ (0 < n ∨ 24 - at < least) -> (
+    let next := div n 10;
+    row[at - 1] := u8 (48 + n - next * 10 & 255);
+    spelled least (at - 1) next row
+  )
+  | _ at _ _ -> at
+
+let ten : u32 -> u64 :=
+  | 0  -> 1
+  | 1  -> 10
+  | 2  -> 100
+  | 3  -> 1000
+  | 4  -> 10000
+  | 5  -> 100000
+  | 6  -> 1000000
+  | 7  -> 10000000
+  | 8  -> 100000000
+  | 9  -> 1000000000
+  | 10 -> 10000000000
+  | 11 -> 100000000000
+  | 12 -> 1000000000000
+  | 13 -> 10000000000000
+  | 14 -> 100000000000000
+  | 15 -> 1000000000000000
+  | 16 -> 10000000000000000
+  | 17 -> 100000000000000000
+  | _  -> 1000000000000000000
+
+let names :
+  bool -> options -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one o scale out -> (
+    append (str.bytes (stem o.long_units o.units scale)) out;
+    let tail := match (o.base_unit, o.long_units, o.units, scale) with
+      | (byte, false, _, _)       -> "B"
+      | (byte, _,     _, 0)       -> "Bytes"
+      | (byte, _,     _, _)       -> "bytes"
+      | (bit, false, _,        0) -> "bits"
+      | (bit, false, _,        _) -> "bit"
+      | (bit, _,     thousand, 0) -> "Bits"
+      | _                         -> "bits";
+    let several := match (o.base_unit, scale) with
+      | (bit, 0) -> true
+      | _        -> o.long_units;
+    let tail := str.bytes tail;
+    match one ∧ several ∧ 1 ≤ slice.len tail with
+      | true  -> append tail[0..slice.len tail - 1] out
+      | false -> append tail out
+  )
+
+let stem : bool -> kilo -> u32 -> str :=
+  | false thousand 0 -> ""
+  | false thousand 1 -> "k"
+  | false thousand 2 -> "M"
+  | false thousand 3 -> "G"
+  | false thousand 4 -> "T"
+  | false thousand 5 -> "P"
+  | false thousand 6 -> "E"
+  | false thousand 7 -> "Z"
+  | false thousand 8 -> "Y"
+  | false binary   0 -> ""
+  | false binary   1 -> "Ki"
+  | false binary   2 -> "Mi"
+  | false binary   3 -> "Gi"
+  | false binary   4 -> "Ti"
+  | false binary   5 -> "Pi"
+  | false binary   6 -> "Ei"
+  | false binary   7 -> "Zi"
+  | false binary   8 -> "Yi"
+  | true thousand 0  -> ""
+  | true thousand 1  -> "Kilo"
+  | true thousand 2  -> "Mega"
+  | true thousand 3  -> "Giga"
+  | true thousand 4  -> "Tera"
+  | true thousand 5  -> "Peta"
+  | true thousand 6  -> "Exa"
+  | true thousand 7  -> "Zetta"
+  | true thousand 8  -> "Yotta"
+  | true binary   0  -> ""
+  | true binary   1  -> "Kibi"
+  | true binary   2  -> "Mebi"
+  | true binary   3  -> "Gibi"
+  | true binary   4  -> "Tebi"
+  | true binary   5  -> "Pebi"
+  | true binary   6  -> "Exbi"
+  | true binary   7  -> "Zebi"
+  | true binary   8  -> "Yobi"
+  | _ _ _            -> ""
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.push (u8 (n & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let text_of : ref (vec u8) -> string / alloc, fail oom :=
+  | out -> match str.from_utf8 (vec.view out) with
+    | ok text -> "${text}"
+    | err _   -> ""

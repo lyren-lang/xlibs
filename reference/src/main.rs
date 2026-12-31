@@ -1708,6 +1708,160 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, made, hex)
         }
+        "urlencoding.encode" => timed(runs, || urlencoding::encode(black_box(input)).into_owned(), |text| text),
+        "urlencoding.decode" => timed(runs, || urlencoding::decode(black_box(input)).map(|text| text.into_owned()), |text| {
+            text.map_or("malformed".into(), |text| format!(":{text}"))
+        }),
+        "urlencoding.encode_binary" => {
+            let data = unhex(input)?;
+            timed(runs, || urlencoding::encode_binary(black_box(&data)).into_owned(), |text| text)
+        }
+        "urlencoding.decode_binary" => {
+            let data = unhex(input)?;
+            timed(runs, || urlencoding::decode_binary(black_box(&data)).into_owned(), hex)
+        }
+        op if op.starts_with("gray_codes.") => {
+            use gray_codes::{GrayCode8, GrayCode64, InclusionExclusion, SetMutation};
+            let data = unhex(input)?;
+            if op == "gray_codes.changes" {
+                let size = usize::from(data[0]);
+                let changes = || {
+                    let all: Vec<_> = InclusionExclusion::of_len(black_box(size)).collect();
+                    all.iter().fold(7u64, |sum, change| {
+                        sum.wrapping_mul(31).wrapping_add(match *change {
+                            SetMutation::Insert(n) => n as u64 * 2,
+                            SetMutation::Remove(n) => n as u64 * 2 + 1,
+                        })
+                    })
+                };
+                return Ok(timed(runs, changes, |sum| sum.to_string()));
+            }
+            fn sum(data: &[u8], one: impl Fn(u64) -> u64) -> u64 {
+                data.chunks_exact(8).fold(0, |sum, word| {
+                    sum.wrapping_mul(3).wrapping_add(one(u64::from_le_bytes(word.try_into().unwrap())))
+                })
+            }
+            let shown = |sum: u64| sum.to_string();
+            match op {
+                "gray_codes.of_index" => timed(runs, || sum(black_box(&data), GrayCode64::from_index), shown),
+                "gray_codes.to_index" => timed(runs, || sum(black_box(&data), GrayCode64::to_index), shown),
+                "gray_codes.next_8" => timed(runs, || sum(black_box(&data), |n| {
+                    GrayCode8::next_code(n as u8).map_or(77, u64::from)
+                }), shown),
+                _ => timed(runs, || sum(black_box(&data), |n| GrayCode64::next_code(n).unwrap_or(77)), shown),
+            }
+        }
+        op if op.starts_with("zorder.") || op.starts_with("fast_hilbert.") => {
+            use fast_hilbert::{h2xy, xy2h};
+            use zorder::{coord_of, index_of};
+            let data = unhex(input)?;
+            fn sum(data: &[u8], one: impl Fn(u64) -> u64) -> u64 {
+                data.chunks_exact(8).fold(0, |sum, word| {
+                    sum.wrapping_mul(3).wrapping_add(one(u64::from_le_bytes(word.try_into().unwrap())))
+                })
+            }
+            fn mixed<T: Into<u64>, const N: usize>(point: [T; N]) -> u64 {
+                point.into_iter().zip([1u64, 5, 7, 11]).map(|(n, by)| n.into() * by).sum()
+            }
+            let shown = |sum: u64| sum.to_string();
+            let part = |n: u64, i: u32| (n >> (16 * i)) as u16;
+            let low = |n: u64| n as u32;
+            let high = |n: u64| (n >> 32) as u32;
+            match op {
+                "zorder.index2" => timed(runs, || sum(black_box(&data), |n| index_of([low(n), high(n)])), shown),
+                "zorder.index3" => {
+                    timed(runs, || sum(black_box(&data), |n| index_of([part(n, 0), part(n, 1), part(n, 2)])), shown)
+                }
+                "zorder.index4" => {
+                    let one = |n| index_of([part(n, 0), part(n, 1), part(n, 2), part(n, 3)]);
+                    timed(runs, || sum(black_box(&data), one), shown)
+                }
+                "zorder.coordinates2" => timed(runs, || sum(black_box(&data), |n| mixed(coord_of::<u64, 2>(n))), shown),
+                "zorder.coordinates3" => timed(runs, || sum(black_box(&data), |n| mixed(coord_of::<u64, 3>(n))), shown),
+                "zorder.coordinates4" => timed(runs, || sum(black_box(&data), |n| mixed(coord_of::<u64, 4>(n))), shown),
+                "fast_hilbert.xy2h" => timed(runs, || sum(black_box(&data), |n| xy2h(low(n), high(n), 32)), shown),
+                "fast_hilbert.xy2h_odd" => {
+                    timed(runs, || sum(black_box(&data), |n| xy2h(low(n) & 8191, high(n) & 8191, 13)), shown)
+                }
+                "fast_hilbert.h2xy" => {
+                    timed(runs, || sum(black_box(&data), |n| mixed(<[u32; 2]>::from(h2xy::<u32>(n, 32)))), shown)
+                }
+                _ => timed(runs, || sum(black_box(&data), |n| {
+                    mixed(<[u32; 2]>::from(h2xy::<u32>(n & 0x3ffffff, 13)))
+                }), shown),
+            }
+        }
+        "rle_decode_fast.rle_decode" => {
+            let data = unhex(input)?;
+            let [a, b, c, d, start @ ..] = &data[..] else { return Err("expected two sizes".into()) };
+            let distance = usize::from(u16::from_le_bytes([*a, *b]));
+            let count = usize::from(u16::from_le_bytes([*c, *d]));
+            if distance == 0 || distance > start.len() {
+                return Ok(timed(runs, || (), |()| "malformed".into()));
+            }
+            let repeated = || {
+                let mut out = black_box(start).to_vec();
+                rle_decode_fast::rle_decode(&mut out, distance, count);
+                out
+            };
+            timed(runs, repeated, hex)
+        }
+        "httpdate.format" => {
+            let data = unhex(input)?;
+            let time = u64::from_le_bytes(data[..].try_into().map_err(|_| "expected eight bytes")?);
+            if time >= 253402300800 {
+                return Ok(timed(runs, || (), |()| "malformed".into()));
+            }
+            let format = || {
+                httpdate::fmt_http_date(std::time::UNIX_EPOCH + std::time::Duration::from_secs(black_box(time)))
+            };
+            timed(runs, format, |text| format!(":{text}"))
+        }
+        "httpdate.parse" | "httpdate.parse_only" => {
+            let parse = || {
+                let time = httpdate::parse_http_date(black_box(input)).ok()?;
+                Some(time.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs())
+            };
+            if op == "httpdate.parse" {
+                timed(runs, parse, |time| time.map_or("malformed".into(), |time| format!(":{time}")))
+            } else {
+                timed(runs, parse, |time| time.unwrap_or(1).to_string())
+            }
+        }
+        op if op.starts_with("humansize.") => {
+            use humansize::{BaseUnit, BINARY, DECIMAL, FixedAt, FormatSizeOptions, Kilo, WINDOWS, format_size, format_size_i};
+            let data = unhex(input)?;
+            let word = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+            let shown = |text: String| text;
+            let usual = match op {
+                "humansize.decimal" => Some(DECIMAL),
+                "humansize.binary" => Some(BINARY),
+                "humansize.windows" => Some(WINDOWS),
+                _ => None,
+            };
+            if let Some(options) = usual {
+                let size = word(0);
+                return Ok(timed(runs, || format_size(black_box(size), options), shown));
+            }
+            let (set, size) = (word(0), word(6));
+            let kilo = |bit: u64| if bit == 0 { Kilo::Decimal } else { Kilo::Binary };
+            use FixedAt::*;
+            let options = FormatSizeOptions::from(DECIMAL)
+                .base_unit(if set & 1 == 0 { BaseUnit::Byte } else { BaseUnit::Bit })
+                .kilo(kilo(set >> 1 & 1))
+                .units(kilo(set >> 2 & 1))
+                .decimal_places((set >> 8 & 7) as usize)
+                .decimal_zeroes((set >> 16 & 3) as usize)
+                .fixed_at([Base, Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta].get((set >> 24 & 15) as usize).copied())
+                .long_units(set & 8 != 0)
+                .space_after_value(set & 16 != 0)
+                .suffix(if set & 32 == 0 { "" } else { "/s" });
+            if op == "humansize.signed" {
+                timed(runs, || format_size_i(black_box(size as i64), options), shown)
+            } else {
+                timed(runs, || format_size(black_box(size), options), shown)
+            }
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

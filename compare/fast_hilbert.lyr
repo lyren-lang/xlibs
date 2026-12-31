@@ -1,0 +1,118 @@
+// The operations and cases of fast_hilbert.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  fast_hilbert, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "xy2h" runs data     ->
+    harness.numbers runs (| (_ : u32) -> all_xy2h 0 0 (vec.view data))
+  | "xy2h_odd" runs data ->
+    harness.numbers runs (| (_ : u32) -> all_xy2h_odd 0 0 (vec.view data))
+  | "h2xy" runs data     ->
+    harness.numbers runs (| (_ : u32) -> all_h2xy 0 0 (vec.view data))
+  | "h2xy_odd" runs data ->
+    harness.numbers runs (| (_ : u32) -> all_h2xy_odd 0 0 (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation fast_hilbert.${name}"
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    u64 data[
+      at
+    ] | (
+      u64 data[at + 1] << 8
+    ) | (
+      u64 data[at + 2] << 16
+    ) | (
+      u64 data[at + 3] << 24
+    ) | (
+      u64 data[at + 4] << 32
+    ) | (u64 data[at + 5] << 40) | (u64 data[at + 6] << 48) | (u64 data[at + 7] << 56)
+  )
+  | _ _ -> 0
+
+let half : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    u32 data[
+      at
+    ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24)
+  )
+  | _ _ -> 0
+
+let all_xy2h : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let a   := half at data;
+    let b   := half (at + 4) data;
+    let one := fast_hilbert.xy2h 32 a b;
+    all_xy2h (at + 8) (sum * 3 + one) data
+  )
+  | _ sum _ -> sum
+
+let all_xy2h_odd : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let a   := half at data;
+    let b   := half (at + 4) data;
+    let one := fast_hilbert.xy2h 13 (a & 8191) (b & 8191);
+    all_xy2h_odd (at + 8) (sum * 3 + one) data
+  )
+  | _ sum _ -> sum
+
+let all_h2xy : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let n := word at data;
+    let (x, y) := fast_hilbert.h2xy 32 n;
+    let one := u64 x + u64 y * 5;
+    all_h2xy (at + 8) (sum * 3 + one) data
+  )
+  | _ sum _ -> sum
+
+let all_h2xy_odd : u32 -> u64 -> bytes -> u64 / diverge :=
+  | at sum data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let n := word at data;
+    let (x, y) := fast_hilbert.h2xy 13 (n & 0x3ffffff);
+    let one := u64 x + u64 y * 5;
+    all_h2xy_odd (at + 8) (sum * 3 + one) data
+  )
+  | _ sum _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := match i & 3 with
+      | 0 -> "${dice.octets 1 256 d}000000${dice.octets 1 256 d}000000"
+      | 1 -> "${dice.octets 2 256 d}000000000000"
+      | _ -> dice.octets (8 * dice.below 5 d) 256 d;
+    harness.add "fast_hilbert.xy2h"     i "${data}" out;
+    harness.add "fast_hilbert.xy2h_odd" i "${data}" out;
+    harness.add "fast_hilbert.h2xy"     i "${data}" out;
+    harness.add "fast_hilbert.h2xy_odd" i "${data}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 1024 256 d;
+    harness.add "fast_hilbert.xy2h"     128 "${data}" out;
+    harness.add "fast_hilbert.xy2h_odd" 128 "${data}" out;
+    harness.add "fast_hilbert.h2xy"     128 "${data}" out;
+    harness.add "fast_hilbert.h2xy_odd" 128 "${data}" out
+  )

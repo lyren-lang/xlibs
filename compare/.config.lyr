@@ -106,5 +106,12 @@ let {pub} compare := package (
     binary (name := "sm3", deps := [core, dice, harness, external (package := "sm3", name := "sm3")]),
     binary (name := "tiny_keccak", deps := [core, dice, harness, external (package := "tiny_keccak", name := "tiny_keccak")]),
     binary (name := "xtea", deps := [core, dice, harness, external (package := "xtea", name := "xtea")]),
+    binary (name := "fast_hilbert", deps := [core, dice, harness, external (package := "fast_hilbert", name := "fast_hilbert")]),
+    binary (name := "gray_codes", deps := [core, dice, harness, external (package := "gray_codes", name := "gray_codes")]),
+    binary (name := "httpdate", deps := [core, dice, harness, external (package := "httpdate", name := "httpdate")]),
+    binary (name := "humansize", deps := [core, dice, harness, external (package := "humansize", name := "humansize")]),
+    binary (name := "rle_decode_fast", deps := [core, dice, harness, external (package := "rle_decode_fast", name := "rle_decode_fast")]),
+    binary (name := "urlencoding", deps := [core, dice, harness, external (package := "urlencoding", name := "urlencoding")]),
+    binary (name := "zorder", deps := [core, dice, harness, external (package := "zorder", name := "zorder")]),
   ],
 )

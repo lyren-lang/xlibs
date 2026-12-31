@@ -1,0 +1,62 @@
+// The operations and cases of urlencoding.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text, vec)
+let env.deps.(
+  urlencoding, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs input -> harness.texts runs (| (_ : u32) -> urlencoding.encode input)
+  | "decode" runs input ->
+    harness.maybe_text runs (| (_ : u32) -> urlencoding.decode input)
+  | "encode_binary" runs input -> harness.on_bytes binary "encode" runs input
+  | "decode_binary" runs input -> harness.on_bytes binary "decode" runs input
+  | name runs _ -> harness.wrong runs "unknown operation urlencoding.${name}"
+
+let binary :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data ->
+    harness.texts runs (| (_ : u32) -> urlencoding.encode_binary (vec.view data))
+  | _ runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (urlencoding.decode_binary (vec.view data))
+    )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let coded := dice.text "%%%%2468acEFg é+" 24 d;
+    let bytes := harness.digits_of (str.bytes (string.view coded));
+    harness.add "urlencoding.encode" i (dice.text "abcXYZ019-_.~ /?&=%é漢" 24 d) out;
+    harness.add "urlencoding.decode" i coded out;
+    harness.add "urlencoding.encode_binary" i (dice.octets (dice.below 30 d) 256 d) out;
+    harness.add "urlencoding.decode_binary" i bytes out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add
+      "urlencoding.encode/text" 1 "the quick brown fox jumps over the lazy dog & runs"
+      out;
+    harness.add
+      "urlencoding.encode/plain" 1
+      "the-quick-brown-fox-jumps-over-the-lazy-dog-and-runs" out;
+    harness.add
+      "urlencoding.decode/text" 1
+      "the%20quick%20brown%20fox%20jumps%20over%20the%20lazy%20dog%20%26%20runs" out
+  )

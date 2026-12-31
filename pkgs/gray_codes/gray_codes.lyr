@@ -1,0 +1,86 @@
+// Gray codes, in which neighbours differ in one bit, and the sets that they stand for. A
+// port of the crate gray-codes 0.1.1.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.(num.u64, vec)
+
+let {pub} of_index : u64 -> u64 :=
+  | n -> n ^ (n >> 1)
+
+let {pub} to_index : u64 -> u64 :=
+  | code -> (
+    let n := code ^ (code >> 32);
+    let n := n ^ (n >> 16);
+    let n := n ^ (n >> 8);
+    let n := n ^ (n >> 4);
+    let n := n ^ (n >> 2);
+    n ^ (n >> 1)
+  )
+
+// The code behind one with so many bits, from 1 to 64, or none behind the last.
+let {pub} next_code : u32 -> u64 -> option u64 :=
+  | size code -> (
+    let odd    := u64 (u64.count_ones code & 1);
+    let lowest := code & (0 - code);
+    let last   := u64 1 << u64 (size - 1 & 63);
+    // A choice by the parity would be a guess for the processor.
+    let step := ((lowest << 1) & (0 - odd)) | (odd ^ 1);
+    match lowest ^ last | (odd ^ 1) with
+      | 0 -> none
+      | _ -> some (code ^ step)
+  )
+
+let {pub} change := (
+  | insert u32
+  | remove u32
+)
+
+// The changes that lead through all sets of so many things, from the empty one on. From
+// 32 on there are too many, and the vec stays empty.
+let {pub} changes : u32 -> vec change / alloc, fail oom, state, diverge :=
+  | size -> (
+    let out := mut (vec.empty ());
+    match size < 32 with
+      | true  -> (
+        let count := u32 1 << (size & 31);
+        room (count - 1) out;
+        filled 1 count out
+      )
+      | false -> ();
+    out
+  )
+
+let room : u32 -> mut {r} (vec change) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The step to the set with number n changes the thing at the lowest bit of n.
+let filled :
+  u32 -> u32 -> mut {r} (vec change) -> () / alloc, fail oom, state r, diverge :=
+  | n end out when n < end -> (
+    let at   := place 0 n;
+    let next := match n >> (at + 1 & 31) & 1 with
+      | 0 -> insert at
+      | _ -> remove at;
+    match vec.push next out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    filled (n + 1) end out
+  )
+  | _ _ _ -> ()
+
+let place : u32 -> u32 -> u32 / diverge :=
+  | at n when n & 1 < 1 ∧ 0 < n -> place (at + 1) (n >> 1)
+  | at _ -> at

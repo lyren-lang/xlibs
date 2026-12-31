@@ -9,7 +9,7 @@ gcd.gcd 48 36;  // 12
 gcd.gcd32 48 36
 ```
 
-The crate has a way with shifts, which it takes by default, and one with divisions. Both give the same number. The port divides, as Lyren has no instruction that counts zeros.
+The crate has a way with shifts, which it takes by default, and one with divisions. Both give the same number. The port divides, as counting zeros takes several instructions in Lyren.
 
 ## Speed
 

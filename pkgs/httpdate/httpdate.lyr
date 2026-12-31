@@ -1,0 +1,324 @@
+// Dates as HTTP writes them, a port of the crate httpdate 1.0.4.
+let env.core.(
+  arith.(div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(f64, i64, u8, u32, u64, u128),
+  option.(none, option, some),
+  result.(err, ok),
+  simd.(select_lanes, simd),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The time in seconds since the beginning of 1970, such as "Sun, 06 Nov 1994 08:49:37 GMT".
+// None from the year 10000 on.
+let {pub} format : u64 -> option string / alloc, fail oom, state, diverge :=
+  | time when time < 253402300800 -> (
+    let days := u32 (div time 86400 & 0xffffffff);
+    let rest := u32 (time - u64 days * 86400 & 0xffffffff);
+    let (year, month, day) := date_of days;
+    let hour    := div rest 3600;
+    let rest    := rest - hour * 3600;
+    let minute  := div rest 60;
+    let second  := rest - minute * 60;
+    let century := div year 100;
+    let row     := mut (stack.array u8 29);
+    letters (day_name (mod (days + 3) 7)) row[0..3];
+    row[3] := 44;
+    row[4] := 32;
+    two day row[5..7];
+    row[7] := 32;
+    letters (month_name month) row[8..11];
+    row[11] := 32;
+    two century row[12..14];
+    two (year - century * 100) row[14..16];
+    row[16] := 32;
+    two hour row[17..19];
+    row[19] := 58;
+    two minute row[20..22];
+    row[22] := 58;
+    two second row[23..25];
+    row[25] := 32;
+    letters 0x474d54 row[26..29];
+    match str.from_utf8 row[0..29] with
+      | ok text -> some "${text}"
+      | err _   -> none
+  )
+  | _                             -> none
+
+let two : u32 -> mut {r} (slice u8 2) -> () / state r :=
+  | n out -> (
+    let high := div n 10;
+    out[0] := u8 (48 + high & 255);
+    out[1] := u8 (48 + n - high * 10 & 255);
+  )
+
+let letters : u32 -> mut {r} (slice u8 3) -> () / state r :=
+  | word out -> (
+    out[0] := u8 (word >> 16 & 255);
+    out[1] := u8 (word >> 8 & 255);
+    out[2] := u8 (word & 255);
+  )
+
+// The year, the month from 1 on and the day of a number of days since 1970. Years begin
+// in March here, so that the day of a leap year is the last one.
+let date_of : u32 -> (u32, u32, u32) :=
+  | days -> (
+    let days  := days + 719468;
+    let era   := div days 146097;
+    let rest  := days - era * 146097;
+    let year  := div (rest - div rest 1460 + div rest 36524 - div rest 146096) 365;
+    let rest  := rest - (365 * year + (year >> 2) - div year 100);
+    let month := div (5 * rest + 2) 153;
+    let day   := rest - div (153 * month + 2) 5 + 1;
+    let year  := year + era * 400;
+    match month < 10 with
+      | true  -> (year, month + 3, day)
+      | false -> (year + 1, month - 9, day)
+  )
+
+let days_of : u32 -> u32 -> u32 -> u32 :=
+  | year month day -> (
+    let (year, month) := match month ≤ 2 with
+      | true  -> (year - 1, month + 9)
+      | false -> (year, month - 3);
+    let century := div year 100;
+    let before  := 365 * year + (year >> 2) - century + (century >> 2);
+    before + div (153 * month + 2) 5 + day - 1 - 719468
+  )
+
+let day_name : u32 -> u32 :=
+  | 0 -> 0x4d6f6e
+  | 1 -> 0x547565
+  | 2 -> 0x576564
+  | 3 -> 0x546875
+  | 4 -> 0x467269
+  | 5 -> 0x536174
+  | _ -> 0x53756e
+
+let month_name : u32 -> u32 :=
+  | 1  -> 0x4a616e
+  | 2  -> 0x466562
+  | 3  -> 0x4d6172
+  | 4  -> 0x417072
+  | 5  -> 0x4d6179
+  | 6  -> 0x4a756e
+  | 7  -> 0x4a756c
+  | 8  -> 0x417567
+  | 9  -> 0x536570
+  | 10 -> 0x4f6374
+  | 11 -> 0x4e6f76
+  | _  -> 0x446563
+
+// The seconds since 1970 of a date in one of the three forms that HTTP allows. The day of
+// the week has to be the right one.
+let {pub} parse : str -> option u64 / diverge :=
+  | text -> (
+    let data := trimmed (str.bytes text);
+    match slice.len data with
+      | 29 -> (
+        match fixed data with
+          | none -> long data
+          | seen -> seen
+      )
+      | 24 -> (
+        match old data with
+          | none -> long data
+          | seen -> seen
+      )
+      | _  -> long data
+  )
+
+let trimmed : bytes -> bytes / diverge :=
+  | data -> (
+    let from := first_at 0 data;
+    let end  := last_at from (slice.len data) data;
+    match from ≤ end ∧ end ≤ slice.len data with
+      | true  -> data[from..end]
+      | false -> data
+  )
+
+let first_at : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ blank data[at] -> first_at (at + 1) data
+  | at _ -> at
+
+let last_at : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data when from < end ∧ end ≤ slice.len data ∧ blank data[end - 1] ->
+    last_at from (end - 1) data
+  | _ end _ -> end
+
+let blank : u8 -> bool :=
+  | byte -> byte < 33 ∧ (32 ≤ byte ∨ (9 ≤ byte ∧ byte ≤ 13))
+
+// Sun, 06 Nov 1994 08:49:37 GMT
+let fixed : bytes -> option u64 :=
+  | data when 29 ≤ slice.len data -> (
+    let marks := three data[3]  data[4]  data[7]  ^ 0x2c2020;
+    let more  := three data[11] data[16] data[19] ^ 0x20203a;
+    let ends  := four data[25] data[26] data[27] data[28] ^ 0x20474d54;
+    let last  := u32 data[22] ^ 58;
+    match marks | more | ends | last with
+      | 0 -> (
+        let year := number data[12] data[13] * 100 + number data[14] data[15];
+        checked (day_at (three data[0] data[1] data[2])) year (
+          month_at (three data[8] data[9] data[10])
+        ) (number data[5] data[6]) (number data[17] data[18]) (
+          number data[20] data[21]
+        ) (number data[23] data[24])
+      )
+      | _ -> none
+  )
+  | _                             -> none
+
+// Sun Nov  6 08:49:37 1994
+let old : bytes -> option u64 :=
+  | data when 24 ≤ slice.len data -> (
+    let marks := three data[3]  data[7]  data[10] ^ 0x202020;
+    let more  := three data[13] data[16] data[19] ^ 0x3a3a20;
+    match marks | more with
+      | 0 -> (
+        let year := number data[20] data[21] * 100 + number data[22] data[23];
+        let day  := match data[8] with
+          | 32 -> number 48 data[9]
+          | _  -> number data[8] data[9];
+        checked (day_at (three data[0] data[1] data[2])) year (
+          month_at (three data[4] data[5] data[6])
+        ) day (number data[11] data[12]) (number data[14] data[15]) (
+          number data[17] data[18]
+        )
+      )
+      | _ -> none
+  )
+  | _                             -> none
+
+// Sunday, 06-Nov-94 08:49:37 GMT
+let long : bytes -> option u64 / diverge :=
+  | data when 23 ≤ slice.len data -> (
+    let day  := day_at (three data[0] data[1] data[2]);
+    let rest := slice.len data - 22;
+    match day < 7 ∧ ends_name 0 rest (full_name day) data with
+      | true  -> short_year day data[rest..rest + 22]
+      | false -> none
+  )
+  | _                             -> none
+
+let ends_name : u32 -> u32 -> str -> bytes -> bool / diverge :=
+  | at size name data -> (
+    let name := str.bytes name;
+    match (slice.len name ^ size, slice.len name ≤ slice.len data) with
+      | (0, true) -> alike at name data
+      | _         -> false
+  )
+
+let alike : u32 -> bytes -> bytes -> bool / diverge :=
+  | at name data when at < slice.len name ∧ at < slice.len data -> (
+    match name[at] ^ data[at] with
+      | 0 -> alike (at + 1) name data
+      | _ -> false
+  )
+  | _ _ _ -> true
+
+let full_name : u32 -> str :=
+  | 0 -> "Monday, "
+  | 1 -> "Tuesday, "
+  | 2 -> "Wednesday, "
+  | 3 -> "Thursday, "
+  | 4 -> "Friday, "
+  | 5 -> "Saturday, "
+  | _ -> "Sunday, "
+
+let short_year : u32 -> slice u8 22 -> option u64 :=
+  | day data -> (
+    let marks := three data[2] data[6] data[9] ^ 0x2d2d20;
+    let more  := three data[12] data[15] 0 ^ 0x3a3a00;
+    let ends  := four data[18] data[19] data[20] data[21] ^ 0x20474d54;
+    match marks | more | ends with
+      | 0 -> (
+        let year := number data[7] data[8];
+        let year := match year < 70 with
+          | true  -> year + 2000
+          | false -> year + 1900;
+        checked day year (
+          month_at (three data[3] data[4] data[5])
+        ) (number data[0] data[1]) (number data[10] data[11]) (
+          number data[13] data[14]
+        ) (number data[16] data[17])
+      )
+      | _ -> none
+  )
+
+let three : u8 -> u8 -> u8 -> u32 :=
+  | a b c -> ((u32 a << 16) | (u32 b << 8) | u32 c)
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> ((u32 a << 24) | (u32 b << 16) | (u32 c << 8) | u32 d)
+
+// Two digits, or a number that is too large for any place in a date.
+let number : u8 -> u8 -> u32 :=
+  | a b -> (
+    let high := u32 a - 48;
+    let low  := u32 b - 48;
+    match high < 10 ∧ low < 10 with
+      | true  -> high * 10 + low
+      | false -> 100000
+  )
+
+let checked : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> option u64 :=
+  | week year month day hour minute second
+    when week < 7
+      ∧ 1970 ≤ year
+      ∧ year < 10000
+      ∧ 1 ≤ month
+      ∧ month ≤ 12
+      ∧ 1 ≤ day
+      ∧ day ≤ length year month
+      ∧ hour < 24
+      ∧ minute < 60
+      ∧ second < 60 -> (
+        let days := days_of year month day;
+        match mod (days + 3) 7 ^ week with
+          | 0 -> some (u64 days * 86400 + u64 (hour * 3600 + minute * 60 + second))
+          | _ -> none
+      )
+  | _ _ _ _ _ _ _ -> none
+
+let length : u32 -> u32 -> u32 :=
+  | year 2  -> (
+    let century := div year 100;
+    let leap    := match year - century * 100 with
+      | 0 -> century & 3
+      | _ -> year & 3;
+    match leap with
+      | 0 -> 29
+      | _ -> 28
+  )
+  | _ month -> 30 + ((month + (month >> 3)) & 1)
+
+let day_at : u32 -> u32 :=
+  | 0x4d6f6e -> 0
+  | 0x547565 -> 1
+  | 0x576564 -> 2
+  | 0x546875 -> 3
+  | 0x467269 -> 4
+  | 0x536174 -> 5
+  | 0x53756e -> 6
+  | _        -> 7
+
+let month_at : u32 -> u32 :=
+  | 0x4a616e -> 1
+  | 0x466562 -> 2
+  | 0x4d6172 -> 3
+  | 0x417072 -> 4
+  | 0x4d6179 -> 5
+  | 0x4a756e -> 6
+  | 0x4a756c -> 7
+  | 0x417567 -> 8
+  | 0x536570 -> 9
+  | 0x4f6374 -> 10
+  | 0x4e6f76 -> 11
+  | 0x446563 -> 12
+  | _        -> 13
