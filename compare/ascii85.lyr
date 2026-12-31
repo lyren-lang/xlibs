@@ -1,0 +1,77 @@
+// The operations and cases of ascii85.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  ascii85, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode" runs input -> harness.maybe_bytes runs (| (_ : u32) -> unspelled input)
+  | name runs input     -> harness.on_bytes spelled name runs input
+
+let spelled :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data ->
+    harness.texts runs (| (_ : u32) -> ascii85.encode (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation ascii85.${name}"
+
+let unspelled : str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt ascii85.malformed
+      ascii85.decode input;
+    match done with
+      | ok out -> some out
+      | err _  -> none
+  )
+
+let digits :
+  str :=
+  "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstu"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data := dice.octets (dice.below 90 d) 256 d;
+    harness.add "ascii85.encode" i "${data}" out;
+    let bytes := harness.octets (string.view data);
+    let whole := ascii85.encode (vec.view bytes);
+    let more  := dice.text digits 12 d;
+    let input := match dice.below 8 d with
+      | 0 -> more
+      | 1 -> "<~${more} ${more}~>"
+      | 2 -> dice.text "<~> !u5" 9 d
+      | 3 -> "${whole}${more}"
+      | 4 -> dice.exactly "0~, é%\n\tz5uv" 6 d
+      | 5 -> "\n <~${more}\n\r${more}\t ${more} ~> "
+      | 6 -> "<~<~${more}~>~>"
+      | _ -> whole;
+    harness.add "ascii85.decode" i input out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "ascii85.encode" 32   (dice.octets 32   256 d) out;
+    harness.add "ascii85.encode" 4096 (dice.octets 4096 256 d) out;
+    harness.add "ascii85.decode" 44   (encoded 32   d) out;
+    harness.add "ascii85.decode" 5124 (encoded 4096 d) out
+  )
+
+let encoded : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | size d -> (
+    let digits := dice.octets size 256 d;
+    let data   := harness.octets (string.view digits);
+    ascii85.encode (vec.view data)
+  )

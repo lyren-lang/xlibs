@@ -73,5 +73,8 @@ let {pub} compare := package (
     binary (name := "vlq", deps := [core, dice, harness, external (package := "vlq", name := "vlq")]),
     binary (name := "unindent", deps := [core, dice, harness, external (package := "unindent", name := "unindent")]),
     binary (name := "punycode", deps := [core, dice, harness, external (package := "punycode", name := "punycode")]),
+    binary (name := "metrohash", deps := [core, dice, harness, external (package := "metrohash", name := "metrohash")]),
+    binary (name := "ascii85", deps := [core, dice, harness, external (package := "ascii85", name := "ascii85")]),
+    binary (name := "geohash", deps := [core, dice, harness, external (package := "geohash", name := "geohash")]),
   ],
 )

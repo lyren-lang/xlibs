@@ -1,0 +1,78 @@
+// What metrohash, ascii85 and geohash give and what they turn down.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(f64, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(
+  ascii85, geohash, metrohash,
+  geohash.(bad_length, bad_letter, outside, place, problem, too_long),
+)
+
+let key : str := "012345678901234567890123456789012345678901234567890123456789012"
+
+let main :=
+  | () -> with suite
+    with it "metrohash"
+      expect "${metrohash.hash64 0 (str.bytes key)}" "12487197565810210155"
+      expect "${metrohash.hash64 1 (str.bytes key)}" "16120839324270333243"
+      let (first, _) := metrohash.hash128 0 (str.bytes key)
+      expect "${first}" "11213942889025535175"
+      let (first, _) := metrohash.hash128 1 (str.bytes key)
+      expect "${first}" "9195533745569768261"
+    with it "ascii85"
+      expect (ascii85.encode (str.bytes "")) "<~~>"
+      expect (ascii85.encode (str.bytes "Hello")) "<~87cURDZ~>"
+      expect (plain "<~87cURDZ~>")  "Hello"
+      expect (plain " 87c UR\nDZ ") "Hello"
+      expect (plain "z")     "malformed"
+      expect (plain "87cUv") "malformed"
+    with it "geohash"
+      expect (spelled 9 112.5584 37.8324) "ww8p1r4t8"
+      expect (spelled 5 (-5.6) 42.6) "ezs42"
+      expect (spelled 1  180.5 0.0) "outside"
+      expect (spelled 13 0.0   0.0) "bad length 13"
+      expect (spelled 0  0.0   0.0) "bad length 0"
+      expect (north "ezs42")         "ezs48"
+      expect (north "ezsa2")         "bad letter 97"
+      expect (north "ezs42ezs42ezs") "too long"
+
+let plain : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt ascii85.malformed
+      ascii85.decode text;
+    match done with
+      | err _   -> "malformed"
+      | ok data -> match str.from_utf8 (vec.view data) with
+        | ok text -> "${text}"
+        | err _   -> "no text"
+  )
+
+let spelled : u32 -> f64 -> f64 -> string / alloc, fail oom, diverge :=
+  | size x y -> (
+    let done := with attempt problem
+      geohash.encode size (place (x := x, y := y));
+    match done with
+      | ok text -> text
+      | err why -> shown why
+  )
+
+let north : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt problem
+      geohash.neighbor text geohash.north;
+    match done with
+      | ok text -> text
+      | err why -> shown why
+  )
+
+let shown : problem -> string / alloc, fail oom :=
+  | outside           -> "outside"
+  | (bad_length size) -> "bad length ${size}"
+  | (bad_letter c)    -> "bad letter ${u32 c}"
+  | too_long          -> "too long"

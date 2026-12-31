@@ -1,0 +1,113 @@
+// The operations and cases of geohash.
+let env.core.(
+  arith.(bits),
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  geohash, oracle.dice, oracle.harness,
+  geohash.(place),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "bounds" runs input    -> harness.maybe_text runs (| (_ : u32) -> bounds input)
+  | "decode" runs input    -> harness.numbers    runs (| (_ : u32) -> middle input)
+  | "neighbors" runs input -> harness.maybe_text runs (| (_ : u32) -> all    input)
+  | name runs input        -> harness.on_bytes act name runs input
+
+// The input has the length in 8 bytes and then two numbers that make a place.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data -> (
+    let size := u32 (harness.key_at 0 (vec.view data) & 255);
+    let x    := share (harness.key_at 8  (vec.view data)) * 362.0;
+    let y    := share (harness.key_at 16 (vec.view data)) * 181.0;
+    let at   := place (x := x, y := y);
+    harness.maybe_text runs (| (_ : u32) -> spelled size at)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation geohash.${name}"
+
+// From -0.5 to 0.5.
+let share : u64 -> f64 :=
+  | n -> bits.f64 ((n >> 12) | 0x3ff0000000000000) - 1.5
+
+let spelled : u32 -> place -> option string / alloc, fail oom, diverge :=
+  | size at -> (
+    let done := with attempt geohash.problem
+      geohash.encode size at;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let bounds : str -> option string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt geohash.problem
+      geohash.bounds text;
+    match done with
+      | err _ -> none
+      | ok a  -> (
+        let x := bits.u64 a.low.x;
+        let y := bits.u64 a.low.y;
+        let u := bits.u64 a.high.x;
+        let v := bits.u64 a.high.y;
+        some "${x} ${y} ${u} ${v}"
+      )
+  )
+
+let middle : str -> u64 / diverge :=
+  | text -> (
+    let done := with attempt geohash.problem
+      geohash.decode text;
+    match done with
+      | err _ -> 7
+      | ok (at, wide, tall) ->
+        bits.u64 at.x ^ bits.u64 at.y ^ bits.u64 wide ^ bits.u64 tall
+  )
+
+let all : str -> option string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt geohash.problem
+      geohash.neighbors text;
+    match done with
+      | err _ -> none
+      | ok a  -> some "${a.sw} ${a.s} ${a.se} ${a.w} ${a.e} ${a.nw} ${a.n} ${a.ne}"
+  )
+
+let letters : str := "0123456789bcdefghjkmnpqrstuvwxyz"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let size := dice.octets 1  15  d;
+    let rest := dice.octets 23 256 d;
+    harness.add "geohash.encode" i "${size}${rest}" out;
+    let text := match dice.below 6 d with
+      | 0 -> dice.text "0123456789abcdefghijklmnopqrstuvwxyzAé" 14 d
+      | 1 -> dice.text "0bpzxr28" 6  d
+      | _ -> dice.text letters    14 d;
+    harness.add "geohash.bounds"    i "${text}" out;
+    harness.add "geohash.decode"    i "${text}" out;
+    harness.add "geohash.neighbors" i text      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let rest := dice.octets 23 256 d;
+    harness.add "geohash.encode" 6  "06${rest}" out;
+    harness.add "geohash.encode" 12 "0c${rest}" out;
+    harness.add "geohash.decode"    6  (dice.exactly letters 6  d) out;
+    harness.add "geohash.decode"    12 (dice.exactly letters 12 d) out;
+    harness.add "geohash.neighbors" 6  (dice.exactly letters 6  d) out
+  )

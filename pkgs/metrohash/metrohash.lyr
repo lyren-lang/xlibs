@@ -1,0 +1,181 @@
+// The hashes MetroHash64 and MetroHash128, a port of the crate metrohash 1.0.7.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.num.u64
+
+let k0 : u64 := 0xd6d018f5
+
+let k1 : u64 := 0xa2aa033b
+
+let k2 : u64 := 0x62992fc1
+
+let k3 : u64 := 0x30bc5b29
+
+let {pub} hash64 : u64 -> bytes -> u64 :=
+  | seed data -> (
+    let start := (seed + k2) * k0;
+    let size  := slice.len data;
+    let at    := size - (size & 31);
+    let h     := match 32 ≤ size with
+      | true  -> (
+        let (a, b, c, d) := blocks (
+          size >> 5
+        ) 0 start start start start k0 k1 k2 k3 data;
+        let c := c ^ (u64.rotate_right 37 ((a + d) * k0 + b) * k1);
+        let d := d ^ (u64.rotate_right 37 ((b + c) * k1 + a) * k0);
+        let a := a ^ (u64.rotate_right 37 ((a + c) * k0 + d) * k1);
+        let b := b ^ (u64.rotate_right 37 ((b + d) * k1 + c) * k0);
+        start + (a ^ b)
+      )
+      | false -> start;
+    let (h, at) := match size & 16 with
+      | 0 -> (h, at)
+      | _ -> (
+        let b := u64.rotate_right 29 (h + word at data * k2) * k3;
+        let c := u64.rotate_right 29 (h + word (at + 8) data * k2) * k3;
+        let b := b ^ (u64.rotate_right 21 (b * k0) + c);
+        let c := c ^ (u64.rotate_right 21 (c * k3) + b);
+        (h + c, at + 16)
+      );
+    let (h, at) := match size & 8 with
+      | 0 -> (h, at)
+      | _ -> (stirred 55 h (word at data), at + 8);
+    let (h, at) := match size & 4 with
+      | 0 -> (h, at)
+      | _ -> (stirred 26 h (half at data), at + 4);
+    let (h, at) := match size & 2 with
+      | 0 -> (h, at)
+      | _ -> (stirred 48 h (pair at data), at + 2);
+    let h := match size & 1 with
+      | 0 -> h
+      | _ -> stirred 37 h (byte at data);
+    let h := (h ^ u64.rotate_right 28 h) * k0;
+    h ^ u64.rotate_right 29 h
+  )
+
+let stirred : u32 -> u64 -> u64 -> u64 :=
+  | turn h n -> (
+    let h := h + n * k3;
+    h ^ (u64.rotate_right turn h * k1)
+  )
+
+let j0 : u64 := 0xc83a91e1
+
+let j1 : u64 := 0x8648dbdb
+
+let j2 : u64 := 0x7bdec03b
+
+let j3 : u64 := 0x2f5870a5
+
+// The first of the two is what the crate gives as a hash of 64 bits.
+let {pub} hash128 : u64 -> bytes -> (u64, u64) :=
+  | seed data -> (
+    let a    := (seed - j0) * j3;
+    let b    := (seed + j1) * j2;
+    let size := slice.len data;
+    let at   := size - (size & 31);
+    let (a, b) := match 32 ≤ size with
+      | true  -> (
+        let c := (seed + j0) * j2;
+        let d := (seed - j1) * j3;
+        let (a, b, c, d) := blocks (size >> 5) 0 a b c d j0 j1 j2 j3 data;
+        let c := c ^ (u64.rotate_right 21 ((a + d) * j0 + b) * j1);
+        let d := d ^ (u64.rotate_right 21 ((b + c) * j1 + a) * j0);
+        let a := a ^ (u64.rotate_right 21 ((a + c) * j0 + d) * j1);
+        let b := b ^ (u64.rotate_right 21 ((b + d) * j1 + c) * j0);
+        (a, b)
+      )
+      | false -> (a, b);
+    let (a, b, at) := match size & 16 with
+      | 0 -> (a, b, at)
+      | _ -> (
+        let a := u64.rotate_right 33 (a + word at data * j2) * j3;
+        let b := u64.rotate_right 33 (b + word (at + 8) data * j2) * j3;
+        let a := a ^ (u64.rotate_right 45 (a * j2 + b) * j1);
+        let b := b ^ (u64.rotate_right 45 (b * j3 + a) * j0);
+        (a, b, at + 16)
+      );
+    let (a, at) := match size & 8 with
+      | 0 -> (a, at)
+      | _ -> (first_mixed 27 a b (word at data), at + 8);
+    let (b, at) := match size & 4 with
+      | 0 -> (b, at)
+      | _ -> (second_mixed 46 a b (half at data), at + 4);
+    let (a, at) := match size & 2 with
+      | 0 -> (a, at)
+      | _ -> (first_mixed 22 a b (pair at data), at + 2);
+    let b := match size & 1 with
+      | 0 -> b
+      | _ -> second_mixed 58 a b (byte at data);
+    let a := a + u64.rotate_right 13 (a * j0 + b);
+    let b := b + u64.rotate_right 37 (b * j1 + a);
+    let a := a + u64.rotate_right 13 (a * j2 + b);
+    let b := b + u64.rotate_right 37 (b * j3 + a);
+    (a, b)
+  )
+
+let first_mixed : u32 -> u64 -> u64 -> u64 -> u64 :=
+  | turn a b n -> (
+    let a := u64.rotate_right 33 (a + n * j2) * j3;
+    a ^ (u64.rotate_right turn (a * j2 + b) * j1)
+  )
+
+let second_mixed : u32 -> u64 -> u64 -> u64 -> u64 :=
+  | turn a b n -> (
+    let b := u64.rotate_right 33 (b + n * j2) * j3;
+    b ^ (u64.rotate_right turn (b * j3 + a) * j0)
+  )
+
+let blocks :
+  u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> bytes ->
+    (u64, u64, u64, u64) :=
+  | left at a b c d p q r s data
+    when 0 < left ∧ 32 ≤ slice.len data ∧ at ≤ slice.len data - 32 -> (
+      let d0 := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let d1 := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+      let d2 := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let d3 := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let d4 := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let d5 := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let d6 := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let d7 := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let a  := u64.rotate_right 29 (a + joined d0 d1 * p) + c;
+      let b  := u64.rotate_right 29 (b + joined d2 d3 * q) + d;
+      let c  := u64.rotate_right 29 (c + joined d4 d5 * r) + a;
+      let d  := u64.rotate_right 29 (d + joined d6 d7 * s) + b;
+      blocks (left - 1) (at + 32) a b c d p q r s data
+    )
+  | _ _ a b c d _ _ _ _ _ -> (a, b, c, d)
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    joined low high
+  )
+  | _ _ -> 0
+
+let half : u32 -> bytes -> u64 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    u64 (four data[at] data[at + 1] data[at + 2] data[at + 3])
+  | _ _ -> 0
+
+let pair : u32 -> bytes -> u64 :=
+  | at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+    u64 data[at] | (u64 data[at + 1] << 8)
+  )
+  | _ _ -> 0
+
+let byte : u32 -> bytes -> u64 :=
+  | at data when at < slice.len data -> u64 data[at]
+  | _ _ -> 0
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

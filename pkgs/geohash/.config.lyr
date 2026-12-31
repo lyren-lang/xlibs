@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} geohash := package (targets := [lib (name := "geohash")],)

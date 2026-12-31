@@ -1,0 +1,178 @@
+// Ascii85 between <~ and ~>, a port of the crate ascii85 0.2.1.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text, vec)
+
+// The text has a character that is no digit. As in the crate, z is none.
+let {pub} malformed := new ()
+
+let {pub} encode : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let size := slice.len data;
+    let out  := mut (vec.empty ());
+    room (size + (size >> 2) + 16) out;
+    append (str.bytes "<~") out;
+    let block := mut (stack.array u8 40);
+    let at    := groups 0 0 data block[0..40] out;
+    match size - at with
+      | 0    -> ()
+      | left -> (
+        let n := (
+          byte at data << 24
+        ) | (byte (at + 1) data << 16) | (byte (at + 2) data << 8);
+        spell n block[0..5];
+        match left with
+          | 1 -> append block[0..2] out
+          | 2 -> append block[0..3] out
+          | _ -> append block[0..4] out
+      );
+    append (str.bytes "~>") out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Spell 4 bytes at a time into the block, which goes out once it is full.
+let groups :
+  u32 -> u32 -> bytes -> mut {s} (slice u8 40) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state s, diverge :=
+  | at 40 data block out -> (
+    append block[0..40] out;
+    groups at 0 data block out
+  )
+  | at to data block out
+    when to ≤ 35 ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+      let high := (u32 data[at] << 24) | (u32 data[at + 1] << 16);
+      let low  := (u32 data[at + 2] << 8) | u32 data[at + 3];
+      spell (high | low) block[to..to + 5];
+      groups (at + 4) (to + 5) data block out
+    )
+  | at to _ block out when to ≤ 40 -> (
+    append block[0..to] out;
+    at
+  )
+  | at _ _ _ _ -> at
+
+let spell : u32 -> mut {s} (slice u8 5) -> () / state s :=
+  | n row -> (
+    let a := div n 52200625;
+    let b := div n 614125;
+    let c := div n 7225;
+    let d := div n 85;
+    row[0] := u8 (a + 33 & 255);
+    row[1] := u8 (b - a * 85 + 33 & 255);
+    row[2] := u8 (c - b * 85 + 33 & 255);
+    row[3] := u8 (d - c * 85 + 33 & 255);
+    row[4] := u8 (n - d * 85 + 33 & 255);
+  )
+
+// The marks <~ and ~> may be missing, and blanks may stand anywhere between the digits.
+let {pub} decode : str -> vec u8 / alloc, fail oom, fail malformed, state, diverge :=
+  | input -> (
+    let rest := without_start (text.trim_start input);
+    let data := str.bytes (without_end (text.trim_end rest));
+    // The output is shorter than the input, so this makes room at once.
+    let out := mut (vec.empty ());
+    append data out;
+    let made := digits 0 0 0 0 data out;
+    vec.truncate made out;
+    out
+  )
+
+let digits :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / fail malformed, state r, diverge :=
+  | at to 0 _ data out
+    when 5 ≤ slice.len data
+      ∧ at ≤ slice.len data - 5
+      ∧ 4 ≤ vec.len out
+      ∧ to ≤ vec.len out - 4 -> (
+        let a := u32 data[at] - 33;
+        let b := u32 data[at + 1] - 33;
+        let c := u32 data[at + 2] - 33;
+        let d := u32 data[at + 3] - 33;
+        let e := u32 data[at + 4] - 33;
+        match a < 85 ∧ b < 85 ∧ c < 85 ∧ d < 85 ∧ e < 85 with
+          | true  -> (
+            let n := a * 52200625 + b * 614125 + c * 7225 + d * 85 + e;
+            out[to] := u8 (n >> 24);
+            out[to + 1] := u8 (n >> 16 & 255);
+            out[to + 2] := u8 (n >> 8 & 255);
+            out[to + 3] := u8 (n & 255);
+            digits (at + 5) (to + 4) 0 0 data out
+          )
+          | false -> one at to 0 0 data out
+      )
+  | at to count sum data out -> one at to count sum data out
+
+// count digits of a group are in sum.
+let one :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / fail malformed, state r, diverge :=
+  | at to count sum data out when at < slice.len data -> (
+    let c := u32 data[at];
+    match c - 33 < 85 with
+      | true  -> (
+        let sum := sum * 85 + (c - 33);
+        match count with
+          | 4 -> digits (at + 1) (put 4 to sum out) 0 0 data out
+          | _ -> one (at + 1) to (count + 1) sum data out
+      )
+      | false -> match blank c with
+        | true  -> digits (at + 1) to count sum data out
+        | false -> fail (malformed ())
+  )
+  | _ to 0 _ _ _     -> to
+  | _ to 1 _ _ _     -> to
+  | _ to 2 sum _ out -> put 1 to (sum * 614125 + 614124) out
+  | _ to 3 sum _ out -> put 2 to (sum * 7225   + 7224)   out
+  | _ to _ sum _ out -> put 3 to (sum * 85     + 84)     out
+
+let put : u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | left at n out when 0 < left ∧ at < vec.len out -> (
+    out[at] := u8 (n >> 24);
+    put (left - 1) (at + 1) (n << 8) out
+  )
+  | _ at _ _ -> at
+
+let blank : u32 -> bool :=
+  | 32 -> true
+  | 9  -> true
+  | 10 -> true
+  | 12 -> true
+  | 13 -> true
+  | _  -> false
+
+let without_start : str -> str / diverge :=
+  | input -> match text.drop_start "<~" input with
+    | some rest -> without_start rest
+    | none      -> input
+
+let without_end : str -> str / diverge :=
+  | input -> match text.drop_end "~>" input with
+    | some rest -> without_end rest
+    | none      -> input
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

@@ -1075,6 +1075,66 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "base45.decode" => timed(runs, || base45::decode(black_box(input)).ok(), |made| {
             made.map_or("malformed".into(), hex)
         }),
+        "metrohash.hash64" | "metrohash.hash128" => {
+            let data = unhex(input)?;
+            let (seed, data) = data.split_first_chunk().ok_or("expected a seed")?;
+            let seed = u64::from_le_bytes(*seed);
+            if op == "metrohash.hash64" {
+                let hash = || {
+                    let mut h = metrohash::MetroHash64::with_seed(black_box(seed));
+                    h.write(black_box(data));
+                    h.finish()
+                };
+                timed(runs, hash, |n| n.to_string())
+            } else {
+                let hash = || {
+                    let mut h = metrohash::MetroHash128::with_seed(black_box(seed));
+                    h.write(black_box(data));
+                    h.finish128()
+                };
+                timed(runs, hash, |(a, b)| format!("{a} {b}"))
+            }
+        }
+        "ascii85.encode" => {
+            let data = unhex(input)?;
+            timed(runs, || ascii85::encode(black_box(&data)), |text| text)
+        }
+        "ascii85.decode" => timed(runs, || ascii85::decode(black_box(input)).ok(), |made| {
+            made.map_or("malformed".into(), hex)
+        }),
+        "geohash.encode" => {
+            let data = unhex(input)?;
+            let ns = u64s(&data);
+            let &[size, x, y] = &ns[..] else { return Err("expected three numbers".into()) };
+            let share = |n: u64| f64::from_bits(n >> 12 | 0x3ff0000000000000) - 1.5;
+            let at = geohash::Coord { x: share(x) * 362.0, y: share(y) * 181.0 };
+            let size = (size & 255) as usize;
+            let spell = || geohash::encode(black_box(at), black_box(size)).ok();
+            timed(runs, spell, |made| made.map_or("malformed".into(), |text| format!(":{text}")))
+        }
+        "geohash.bounds" => {
+            let made = || {
+                geohash::decode_bbox(black_box(input)).ok().map(|r| {
+                    [r.min().x, r.min().y, r.max().x, r.max().y].map(|n| n.to_bits().to_string()).join(" ")
+                })
+            };
+            timed(runs, made, |made| made.map_or("malformed".into(), |text| format!(":{text}")))
+        }
+        "geohash.decode" => {
+            let made = || match geohash::decode(black_box(input)) {
+                Ok((at, w, h)) => at.x.to_bits() ^ at.y.to_bits() ^ w.to_bits() ^ h.to_bits(),
+                Err(_) => 7,
+            };
+            timed(runs, made, |n| n.to_string())
+        }
+        "geohash.neighbors" => {
+            let made = || {
+                geohash::neighbors(black_box(input)).ok().map(|a| {
+                    format!("{} {} {} {} {} {} {} {}", a.sw, a.s, a.se, a.w, a.e, a.nw, a.n, a.ne)
+                })
+            };
+            timed(runs, made, |made| made.map_or("malformed".into(), |text| format!(":{text}")))
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

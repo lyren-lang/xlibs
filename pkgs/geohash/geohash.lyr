@@ -1,0 +1,230 @@
+// Geohashes, a port of the crate geohash 0.13.2.
+let env.core.(
+  arith.(bits),
+  array.(array, slice),
+  bool.(false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(f64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+
+// Degrees to the east and to the north.
+let {pub} place := (
+  x : f64,
+  y : f64
+)
+
+let {pub} area := (
+  low  : place,
+  high : place
+)
+
+let {pub} direction := (
+  | north
+  | north_east
+  | east
+  | south_east
+  | south
+  | south_west
+  | west
+  | north_west
+)
+
+let {pub} around := (
+  sw : string,
+  s  : string,
+  se : string,
+  w  : string,
+  e  : string,
+  nw : string,
+  n  : string,
+  ne : string
+)
+
+let {pub} problem := (
+  | outside
+  | bad_length u32
+  | bad_letter u8
+  | too_long
+)
+
+let letters : array u8 32 := [
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 98, 99, 100, 101, 102, 103, 104, 106, 107,
+  109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122
+]
+
+// The value of each letter, and 128 for what is none.
+let values : array u8 256 := [
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 0, 1, 2, 3, 4,
+  5, 6, 7, 8, 9, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 10, 11, 12, 13, 14, 15, 16, 128, 17, 18,
+  128, 19, 20, 128, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128
+]
+
+// A length of 1 to 12 letters.
+let {pub} encode : u32 -> place -> string / alloc, fail oom, fail problem :=
+  | size at when 0 < size ∧ size ≤ 12 -> (
+    match -180.0 ≤ at.x ∧ at.x ≤ 180.0 ∧ -90.0 ≤ at.y ∧ at.y ≤ 90.0 with
+      | false -> fail outside
+      | true  -> (
+        let y   := spread (bits.u64 (at.y * 0.005555555555555556 + 1.5) >> 20);
+        let x   := spread (bits.u64 (at.x * 0.002777777777777778 + 1.5) >> 20);
+        let n   := y | (x << 1);
+        let row := mut (stack.array u8 12);
+        row[0] := letter (n >> 59);
+        row[1] := letter (n >> 54);
+        row[2] := letter (n >> 49);
+        row[3] := letter (n >> 44);
+        row[4] := letter (n >> 39);
+        row[5] := letter (n >> 34);
+        row[6] := letter (n >> 29);
+        row[7] := letter (n >> 24);
+        row[8] := letter (n >> 19);
+        row[9] := letter (n >> 14);
+        row[10] := letter (n >> 9);
+        row[11] := letter (n >> 4);
+        match str.from_utf8 row[0..size] with
+          | ok text -> "${text}"
+          | err _   -> ""
+      )
+  )
+  | size at -> match -180.0 ≤ at.x ∧ at.x ≤ 180.0 ∧ -90.0 ≤ at.y ∧ at.y ≤ 90.0 with
+    | false -> fail outside
+    | true  -> fail (bad_length size)
+
+let letter : u64 -> u8 :=
+  | n -> letters[u32 (n & 31)]
+
+// The lower 32 bits with a zero in front of each.
+let spread : u64 -> u64 :=
+  | n -> (
+    let n := n & 0xffffffff;
+    let n := (n | (n << 16)) & 0x0000ffff0000ffff;
+    let n := (n | (n << 8))  & 0x00ff00ff00ff00ff;
+    let n := (n | (n << 4))  & 0x0f0f0f0f0f0f0f0f;
+    let n := (n | (n << 2))  & 0x3333333333333333;
+    (n | (n << 1)) & 0x5555555555555555
+  )
+
+let squash : u64 -> u64 :=
+  | n -> (
+    let n := n & 0x5555555555555555;
+    let n := (n | (n >> 1)) & 0x3333333333333333;
+    let n := (n | (n >> 2)) & 0x0f0f0f0f0f0f0f0f;
+    let n := (n | (n >> 4)) & 0x00ff00ff00ff00ff;
+    let n := (n | (n >> 8)) & 0x0000ffff0000ffff;
+    (n | (n >> 16)) & 0x00000000ffffffff
+  )
+
+let {pub} bounds : str -> area / fail problem, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    let size := slice.len data;
+    match size < 13 with
+      | false -> fail too_long
+      | true  -> (
+        let whole := numbers 0 0 0 data << u64 (64 - size * 5 & 63);
+        let y     := degrees 90.0 (squash whole);
+        let x     := degrees 180.0 (squash (whole >> 1));
+        let tall  := size * 5 >> 1;
+        let wide  := size * 5 - tall;
+        let high  := place (x := x + 360.0 * halved wide, y := y + 180.0 * halved tall);
+        area (low := place (x := x, y := y), high := high)
+      )
+  )
+
+// Whether a letter was bad shows only at the end, since a test for each took longer.
+let numbers : u32 -> u64 -> u32 -> bytes -> u64 / fail problem, diverge :=
+  | at sum seen data when at < slice.len data -> (
+    let n := u32 values[u32 data[at]];
+    numbers (at + 1) ((sum << 5) | u64 n) (seen | n) data
+  )
+  | _ sum seen _ when seen < 128 -> sum
+  | _ _ _ data -> fail (bad_letter (first_bad 0 data))
+
+let first_bad : u32 -> bytes -> u8 / diverge :=
+  | at data when at < slice.len data -> (
+    match values[u32 data[at]] < 128 with
+      | true  -> first_bad (at + 1) data
+      | false -> data[at]
+  )
+  | _ _ -> 0
+
+let degrees : f64 -> u64 -> f64 :=
+  | most n -> 2.0 * most * (bits.f64 ((n << 20) | 0x3ff0000000000000) - 1.0) - most
+
+// 1 divided by 2 that many times.
+let halved : u32 -> f64 :=
+  | n -> bits.f64 (u64 (1023 - n) << 52)
+
+// The middle, and how far it is from there to the sides and to the upper and lower ends.
+let {pub} decode : str -> (place, f64, f64) / fail problem, diverge :=
+  | text -> (
+    let whole  := bounds text;
+    let low    := whole.low;
+    let high   := whole.high;
+    let middle := place (x := (low.x + high.x) / 2.0, y := (low.y + high.y) / 2.0);
+    (middle, (high.x - low.x) / 2.0, (high.y - low.y) / 2.0)
+  )
+
+// Behind the end of the map it goes on at the other end.
+let {pub} neighbor :
+  str -> direction -> string / alloc, fail oom, fail problem, diverge :=
+  | text way -> (
+    let (middle, wide, tall) := decode text;
+    let (x, y) := match way with
+      | north      -> (0.0, 1.0)
+      | north_east -> (1.0, 1.0)
+      | east       -> (1.0, 0.0)
+      | south_east -> (1.0, -1.0)
+      | south      -> (0.0, -1.0)
+      | south_west -> (-1.0, -1.0)
+      | west       -> (-1.0, 0.0)
+      | north_west -> (-1.0, 1.0);
+    moved x y wide tall middle (str.len text)
+  )
+
+let {pub} neighbors : str -> around / alloc, fail oom, fail problem, diverge :=
+  | text -> (
+    let (middle, wide, tall) := decode text;
+    let size := str.len text;
+    around (
+      sw := moved (-1.0) (-1.0) wide tall middle size,
+      s  := moved 0.0 (-1.0) wide tall middle size,
+      se := moved 1.0 (-1.0) wide tall middle size,
+      w  := moved (-1.0) 0.0 wide tall middle size,
+      e  := moved 1.0 0.0 wide tall middle size,
+      nw := moved (-1.0) 1.0 wide tall middle size,
+      n  := moved 0.0 1.0 wide tall middle size,
+      ne := moved 1.0 1.0 wide tall middle size
+    )
+  )
+
+let moved :
+  f64 -> f64 -> f64 -> f64 -> place -> u32 -> string / alloc, fail oom, fail problem :=
+  | x y wide tall middle size -> (
+    let x := within 360.0 (middle.x + 2.0 * wide * x + 180.0) - 180.0;
+    let y := within 180.0 (middle.y + 2.0 * tall * y + 90.0)  - 90.0;
+    encode size (place (x := x, y := y))
+  )
+
+let within : f64 -> f64 -> f64 :=
+  | most n -> match n < 0.0 with
+    | true  -> n + most
+    | false -> match n < most with
+      | true  -> n
+      | false -> n - most

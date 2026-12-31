@@ -8,6 +8,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | Package | Port of | Covers | Speed |
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
+| [ascii85](pkgs/ascii85) | [ascii85](https://crates.io/crates/ascii85) 0.2.1 | Ascii85 between `<~` and `~>` | 0.84 to 2.79 |
 | [base32](pkgs/base32) | [base32](https://crates.io/crates/base32) 1.0.0 | Base32 of RFC 4648 with and without padding, of Crockford, z-base-32 and Nix | 1.06 to 2.57 |
 | [base45](pkgs/base45) | [base45](https://crates.io/crates/base45) 3.2.0 | Base45 of RFC 9285, as QR codes hold it | 0.83 to 11.71 |
 | [base62](pkgs/base62) | [base62](https://crates.io/crates/base62) 2.3.0 | numbers of up to 64 bits with 62 letters | 0.86 to 1.01 |
@@ -23,6 +24,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.90 to 3.24 |
 | [fastrand](pkgs/fastrand) | [fastrand](https://crates.io/crates/fastrand) 2.5.0 | fast random numbers of the generator wyrand | 0.76 to 1.11 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
+| [geohash](pkgs/geohash) | [geohash](https://crates.io/crates/geohash) 0.13.2 | geohashes, the areas they name and their neighbours | 0.83 to 3.28 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
@@ -30,6 +32,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |
 | [leb128](pkgs/leb128) | [leb128](https://crates.io/crates/leb128) 0.2.7 | numbers in groups of 7 bits, with a sign or without, as DWARF and WebAssembly have them | 0.84 to 2.77 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
+| [metrohash](pkgs/metrohash) | [metrohash](https://crates.io/crates/metrohash) 1.0.7 | MetroHash of 64 and of 128 bits | 1.00 to 1.02 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |

@@ -1,0 +1,62 @@
+// The operations and cases of metrohash.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  metrohash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a seed and then the data.
+let act : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "hash64" runs data  -> (
+    let seed := harness.key_at 0 (vec.view data);
+    let rest := harness.behind 8 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> metrohash.hash64 seed rest)
+  )
+  | "hash128" runs data -> (
+    let seed := harness.key_at 0 (vec.view data);
+    let rest := harness.behind 8 (vec.view data);
+    let (a, b) := metrohash.hash128 seed rest;
+    timed runs (value "${a} ${b}") (sum_of seed rest) (| (_ : u32) -> sum_of seed rest)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation metrohash.${name}"
+
+let sum_of : u64 -> bytes -> u64 :=
+  | seed data -> (
+    let (a, b) := metrohash.hash128 seed data;
+    a + b
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let seed := dice.octets 8 256 d;
+    let most := match i & 1 with
+      | 0 -> 34
+      | _ -> 200;
+    let data := dice.octets (dice.below most d) 256 d;
+    harness.add "metrohash.hash64"  i "${seed}${data}" out;
+    harness.add "metrohash.hash128" i "${seed}${data}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "metrohash.hash64"  8    (dice.octets 16   256 d) out;
+    harness.add "metrohash.hash64"  63   (dice.octets 71   256 d) out;
+    harness.add "metrohash.hash64"  4096 (dice.octets 4104 256 d) out;
+    harness.add "metrohash.hash128" 63   (dice.octets 71   256 d) out;
+    harness.add "metrohash.hash128" 4096 (dice.octets 4104 256 d) out
+  )
