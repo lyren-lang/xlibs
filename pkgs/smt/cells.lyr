@@ -2,7 +2,7 @@
 // nobody has to test one that is known to be right.
 let env.core.(
   arith.(div, overflowing),
-  array.(vec),
+  array.(array, slice, vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
@@ -12,12 +12,20 @@ let env.core.(
 )
 let env.std.vec
 
+// The compiler puts a function in the place of each call if it is small enough. One that
+// also finds the elements of the vec is not, so at and get are two.
 let {pub} at : u32 -> mut {r} (vec u32) -> u32 / state r :=
-  | i xs when i < vec.len xs -> xs[i]
+  | i xs -> get i (mut xs[0..vec.len xs])
+
+let get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | i xs when i < slice.len xs -> xs[i]
   | _ _ -> 0
 
 let {pub} set : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
-  | i x xs when i < vec.len xs -> (
+  | i x xs -> put i x (mut xs[0..vec.len xs])
+
+let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i x xs when i < slice.len xs -> (
     xs[i] := x;
   )
   | _ _ _ -> ()
@@ -28,11 +36,17 @@ let {pub} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
     | err _ -> fail (oom ())
 
 let {pub} big_at : u32 -> mut {r} (vec i64) -> i64 / state r :=
-  | i xs when i < vec.len xs -> xs[i]
+  | i xs -> big_get i (mut xs[0..vec.len xs])
+
+let big_get : u32 -> mut {r} (slice i64) -> i64 / state r :=
+  | i xs when i < slice.len xs -> xs[i]
   | _ _ -> 0
 
 let {pub} big_set : u32 -> i64 -> mut {r} (vec i64) -> () / state r :=
-  | i x xs when i < vec.len xs -> (
+  | i x xs -> big_put i x (mut xs[0..vec.len xs])
+
+let big_put : u32 -> i64 -> mut {r} (slice i64) -> () / state r :=
+  | i x xs when i < slice.len xs -> (
     xs[i] := x;
   )
   | _ _ _ -> ()
@@ -42,7 +56,21 @@ let {pub} big_push : i64 -> mut {r} (vec i64) -> () / alloc, fail oom, state r :
     | ok _  -> ()
     | err _ -> fail (oom ())
 
+// Four at once take one call and one test for room.
+let {pub} push_four :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | a b c d xs -> (
+    let four : array u32 4 := [a, b, c, d];
+    match vec.append four[0..4] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
 let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | n xs when 3 < n -> (
+    push_four 0 0 0 0 xs;
+    zeros (n - 4) xs
+  )
   | 0 _  -> ()
   | n xs -> (
     push 0 xs;
@@ -151,17 +179,17 @@ let again :
   u32 -> u32 -> u32 -> mut {r} (vec u32) -> mut {t} (vec u32) ->
     () / state r, state t, diverge :=
   | id count word table entries when id < count -> (
-    put (at (id * 4 + word) entries) (id + 1) table;
+    sown (at (id * 4 + word) entries) (id + 1) table;
     again (id + 1) count word table entries
   )
   | _ _ _ _ _ -> ()
 
-let put : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+let sown : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
   | i id table -> (
     let i := i & (vec.len table - 1);
     match at i table with
       | 0 -> set i id table
-      | _ -> put (i + 1) id table
+      | _ -> sown (i + 1) id table
   )
 
 // The lowest 32 bits.

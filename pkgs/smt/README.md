@@ -34,10 +34,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| smt.solve/jobs/fit/12 | 512 µs | 119 µs | 4.30 |
-| smt.solve/jobs/late/6 | 4.79 ms | 1.27 ms | 3.75 |
-| smt.solve/bag/6 | 108 µs | 25.7 µs | 4.19 |
-| smt.solve/small/3 | 59.1 µs | 15.5 µs | 3.81 |
+| smt.solve/jobs/fit/12 | 785 µs | 163 µs | 4.80 |
+| smt.solve/jobs/late/6 | 7.59 ms | 1.59 ms | 4.76 |
+| smt.solve/bag/6 | 140 µs | 34.8 µs | 4.05 |
+| smt.solve/small/3 | 82.8 µs | 17.5 µs | 4.72 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2027-01-01.
 <!-- /speed -->

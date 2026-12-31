@@ -731,6 +731,21 @@ let cleaned_clause :
   )
   | _ _ _ _ -> ()
 
+// How many levels the literals have. Takes the notes about them away.
+let different :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | i count n stamp found m when i < count -> (
+    let v    := get (n * 19 + 2 + i) m >> 1;
+    let note := n * 18 + 1 + get (n * 10 + v * 4) m;
+    match get note m ^ stamp with
+      | 0 -> (
+        put note 0 m;
+        different (i + 1) count n stamp (found + 1) m
+      )
+      | _ -> different (i + 1) count n stamp found m
+  )
+  | _ _ _ _ found _ -> found
+
 // The place of the literal with the highest level behind the first one, and that level.
 let highest :
   u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
@@ -752,7 +767,7 @@ let learn :
     let stamp := s.conflicts + 1;
     s.conflicts := stamp;
     let clause := n * 19 + 2;
-    let (last, count, best, back) :=
+    let (last, count, best, back, spread) :=
       new_clause reason lit n s.level s.tail stamp s.step s.use_step (
         mut mem[0..vec.len mem]
       ) (mut act[0..vec.len act]);
@@ -766,7 +781,11 @@ let learn :
         put (clause + 1)    second (mut mem[0..vec.len mem]);
         room (s.top + count + 3) mem;
         copied clause (s.top + 3) (clause + count) (mut mem[0..vec.len mem]);
-        let at := stored count (bits.u32 s.use_step) s mem act;
+        // Clauses with few levels are worth keeping, and nothing is worth more than this.
+        let worth := match spread < 3 with
+          | true  -> 0x7f800000
+          | false -> bits.u32 s.use_step;
+        let at := stored count worth s mem act;
         match count with
           | 2 -> second * 2 + 1
           | _ -> at * 2
@@ -782,7 +801,7 @@ let learn :
 // highest level behind the first one, and that level.
 let new_clause :
   u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> f64 -> f32 -> mut {r} (slice u32) ->
-    mut {t} (slice f64) -> (u32, u32, u32, u32) / state r, state t, diverge :=
+    mut {t} (slice f64) -> (u32, u32, u32, u32, u32) / state r, state t, diverge :=
   | reason lit n level tail stamp step use_step m a -> (
     let (pending, count) := match reason & 1 with
       | 1 -> marked n level lit 0 1 step m a
@@ -796,7 +815,8 @@ let new_clause :
     cleaned (n * 20 + 3) (n * 20 + 3 + gone) n m;
     cleaned_clause clause (clause + count) n m;
     let (best, back) := highest 1 count n 1 0 m;
-    (last, count, best, back)
+    let spread := different 1 count n stamp 0 m;
+    (last, count, best, back, spread)
   )
 
 let larger : f64 -> f64 -> f64 :=
@@ -1053,12 +1073,8 @@ let guessed :
     match s.restart ≤ s.conflicts ∧ 0 < s.level with
       | true  -> restarted s mem act
       | false -> ();
-    // It takes the solver back to the start, so it waits for that unless it is urgent.
-    let many := match s.level with
-      | 0 -> s.most
-      | _ -> s.most * 5.0 + f64 s.size;
-    match many < f64 s.learnts ∨ s.full < s.top with
-      | true  -> reduced s mem act
+    match s.most + f64 s.size * 4 < f64 s.learnts ∨ s.full < s.top with
+      | true  -> reduced s mem
       | false -> ();
     let n := s.size;
     let (v, heap) := taken n s.heap (mut mem[0..vec.len mem]) (mut act[0..vec.len act]);
@@ -1098,11 +1114,9 @@ let restarted :
   )
 
 // Forgets the half of the learnt clauses that was least in conflicts of late, but none of
-// two literals. The rest moves together and the watches are made anew.
-let reduced :
-  mut book -> mut (vec u32) -> mut (vec f64) -> () / alloc, fail oom, state, diverge :=
-  | s mem act -> (
-    undo 0 s mem act;
+// two literals and none that is a reason. The rest moves together and the watches are made anew.
+let reduced : mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | s mem -> (
     let n    := s.size;
     let base := n * 21 + 4;
     let old  := mut (vec.empty ());
@@ -1114,7 +1128,7 @@ let reduced :
     vec.sort_unstable by_size worths;
     let limit := word (vec.len worths >> 1) (vec.view worths);
     // Nobody asks for the reasons of what always holds.
-    without_reasons 0 s.tail n (mut mem[0..vec.len mem]);
+    certain s mem;
     s.top := base;
     let given := s.given;
     s.given := 0;
@@ -1123,6 +1137,7 @@ let reduced :
     s.learnt := 0;
     s.learnts := 0;
     pack learnt 0 limit base (vec.view old) s mem;
+    renewed 0 s.tail n (mut mem[0..vec.len mem]);
     rewatched s mem;
     // Too many of the rest may be worth keeping.
     s.most := larger s.most (f64 s.learnts * 1.2);
@@ -1173,18 +1188,24 @@ let pack :
     let size  := word at old;
     let worth := word (at + 1) old;
     let next  := word (at + 2) old;
-    let goes  := worth < limit ∧ 2 < size;
+    let holds := needed clause (word (at + 3) old) (word (at + 4) old) s.size (
+      mut mem[0..vec.len mem]
+    );
+    let goes := worth < limit ∧ 2 < size ∧ holds < 1;
     match goes with
       | true  -> pack next last limit base old s mem
       | false -> (
         room (s.top + size + 3) mem;
         let to    := s.top;
-        let count := kept_open (at + 3) (at + 3 + size) (to + 3) 0 old (
+        let count := kept_open (at + 3) (at + 3 + size) (to + 3) 0 s.size old (
           mut mem[0..vec.len mem]
         );
         match count with
           | 0 -> pack next last limit base old s mem
           | _ -> (
+            match holds with
+              | 0 -> ()
+              | v -> put (s.size * 10 + v * 4 - 2) to (mut mem[0..vec.len mem]);
             put to count (mut mem[0..vec.len mem]);
             put (to + 1) worth (mut mem[0..vec.len mem]);
             put (to + 2) 0     (mut mem[0..vec.len mem]);
@@ -1207,21 +1228,57 @@ let pack :
       )
   )
 
+let certain : mut book -> mut (vec u32) -> () / state, diverge :=
+  | s mem -> (
+    let n   := s.size;
+    let end := get (n * 17) (mut mem[0..vec.len mem]);
+    match s.level with
+      | 0 -> without_reasons 0 s.tail n (mut mem[0..vec.len mem])
+      | _ -> without_reasons 0 end n (mut mem[0..vec.len mem])
+  )
+
+// The variable for which a clause is the reason and 1, or 0. What does not hold may still
+// have a reason from before.
+let needed : u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | clause a b n m -> (
+    let x := get (n * 10 + (a >> 1) * 4 + 1) m ^ clause * 2;
+    let y := get (n * 10 + (b >> 1) * 4 + 1) m ^ clause * 2;
+    match (get a m, x, get b m, y) with
+      | (1, 0, _, _) -> (a >> 1) + 1
+      | (_, _, 1, 0) -> (b >> 1) + 1
+      | _            -> 0
+  )
+
+// The new places wait among the marks until all clauses have moved, since a clause may go
+// where another one was.
+let renewed : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end n m when at < end -> (
+    let info := n * 10 + (get (n * 14 + at) m >> 1) * 4;
+    match get (info + 2) m with
+      | 0  -> ()
+      | to -> (
+        put (info + 1) (to * 2) m;
+        put (info + 2) 0 m
+      );
+    renewed (at + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
 // 0 if one of the literals always holds.
 let kept_open :
-  u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
     u32 / state r, diverge :=
-  | at end to count old m when at < end -> (
+  | at end to count n old m when at < end -> (
     let lit := word at old;
-    match get lit m with
-      | 0 -> (
+    match (get (n * 10 + (lit >> 1) * 4) m, get lit m) with
+      | (0, 1) -> 0
+      | (0, 2) -> kept_open (at + 1) end to count n old m
+      | _ -> (
         put (to + count) lit m;
-        kept_open (at + 1) end to (count + 1) old m
+        kept_open (at + 1) end to (count + 1) n old m
       )
-      | 1 -> 0
-      | _ -> kept_open (at + 1) end to count old m
   )
-  | _ _ _ count _ _ -> count
+  | _ _ _ count _ _ _ -> count
 
 let rewatched : mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
   | s mem -> (

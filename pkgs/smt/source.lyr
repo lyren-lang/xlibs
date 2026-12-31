@@ -1,6 +1,6 @@
 // The text of a problem: its words, its names, and what is wrong with it.
 let env.core.(
-  array.(slice, vec),
+  array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
@@ -11,7 +11,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.vec
-let env.package.cells.(at, tally, hit, mixed, noted, push, set, zeros)
+let env.package.cells.(at, tally, hit, mixed, noted, push, push_four, set, zeros)
 
 // Terms and literals
 //
@@ -221,14 +221,17 @@ let later : u32 -> mut problem -> () / state :=
 // The number of a name, the same for the same letters.
 let {pub} intern : bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
   | word w -> (
-    let hash := hash_of 0 word 0x811c9dc5;
+    let hash := mixed 0 (hash_of 0 (slice.len word) word 0);
     sought hash hash word w
   )
 
-let hash_of : u32 -> bytes -> u32 -> u32 / diverge :=
-  | i word hash when i < slice.len word ->
-    hash_of (i + 1) word (mixed hash (u32 word[i]))
-  | _ _ hash -> hash
+let hash_of : u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
+  | i end word hash when i < slice.len word ∧ i < end ->
+    hash_of (i + 1) end word (stirred hash (u32 word[i]))
+  | _ _ _ hash -> hash
+
+let stirred : u32 -> u32 -> u32 :=
+  | hash c -> (hash ^ c) * 0x9e3779b1 + (hash >> 17)
 
 let sought :
   u32 -> u32 -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
@@ -239,10 +242,7 @@ let sought :
         let name  := vec.len w.names >> 2;
         let start := vec.len w.letters;
         copied 0 word w.letters;
-        push start w.names;
-        push (slice.len word) w.names;
-        push (flags_of word) w.names;
-        push hash w.names;
+        push_four start (slice.len word) (flags_of word) hash w.names;
         noted i 3 w.named w.names;
         zeros 8 w.info;
         name
@@ -322,7 +322,7 @@ let token :
       fault 2 w;
       i
     )
-    | _                         -> plain i i true src w
+    | _                         -> plain i i 1 0 src w
 
 let is_space : u8 -> bool :=
   | c -> decide_bool (c = 32) ∨ (8 < c ∧ c < 14)
@@ -340,7 +340,7 @@ let quoted :
   | start i src w when i < slice.len src -> (
     match src[i] with
       | 124 -> (
-        worded 1 start i src w;
+        worded 1 start i (hash_of start i src 0) src w;
         i + 1
       )
       | c when (c = 92) ∨ 127 < c -> (
@@ -354,53 +354,54 @@ let quoted :
     i
   )
 
+// 1 for the letters of a simple name: letters, digits and ~!@$%^&*_-+=<>.?/:
+// 2 for a letter that ends a name.
+let classes : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 2, 1, 0, 0, 1, 1, 1, 0, 2, 2, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// good stays 1 while all letters are simple.
 let plain :
-  u32 -> u32 -> bool -> bytes -> mut problem -> u32 / alloc, fail oom, state, diverge :=
-  | start i good src w when i < slice.len src -> (
-    let c := src[i];
-    match (ends_word c, good) with
-      | (true, true)  -> (
-        plain_word start i src w;
-        i
-      )
-      | (true, false) -> (
-        fault 5 w;
-        i
-      )
-      | _             -> plain start (i + 1) (good ∧ is_simple c) src w
+  u32 -> u32 -> u8 -> u32 -> bytes -> mut problem ->
+    u32 / alloc, fail oom, state, diverge :=
+  | start i good hash src w when i < slice.len src -> (
+    let c     := src[i];
+    let class := classes[u32 c];
+    match class with
+      | 2 -> plain_word start i good hash src w
+      | _ -> plain start (i + 1) (good & class) (stirred hash (u32 c)) src w
   )
-  | start i good src w -> (
-    match good with
-      | true  -> plain_word start i src w
-      | false -> fault 5 w;
-    i
-  )
+  | start i good hash src w -> plain_word start i good hash src w
 
 let plain_word :
-  u32 -> u32 -> bytes -> mut problem -> () / alloc, fail oom, state, diverge :=
-  | start end src w -> match start + 4096 < end with
-    | true  -> fault 6 w
-    | false -> worded 0 start end src w
-
-let ends_word : u8 -> bool :=
-  | c -> is_space c ∨ (39 < c ∧ c < 42) ∨ decide_bool (c = 59)
-
-// Letters, digits and ~!@$%^&*_-+=<>.?/:
-let is_simple : u8 -> bool :=
-  | c when 47 < c ∧ c < 91  -> c < 59 ∨ 59 < c
-  | c when 96 < c ∧ c < 123 -> true
-  | c when 35 < c ∧ c < 39  -> true
-  | c when 41 < c ∧ c < 48  -> c < 44 ∨ 44 < c
-  | c -> decide_bool (c = 33) ∨ (93 < c ∧ c < 96) ∨ decide_bool (c = 126)
+  u32 -> u32 -> u8 -> u32 -> bytes -> mut problem ->
+    u32 / alloc, fail oom, state, diverge :=
+  | start end good hash src w -> (
+    match (good, start + 4096 < end) with
+      | (0, _)    -> fault 5 w
+      | (_, true) -> fault 6 w
+      | _         -> worded 0 start end hash src w;
+    end
+  )
 
 let worded :
-  u32 -> u32 -> u32 -> bytes -> mut problem -> () / alloc, fail oom, state, diverge :=
-  | kind start end src w when start ≤ end ∧ end ≤ slice.len src -> (
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut problem ->
+    () / alloc, fail oom, state, diverge :=
+  | kind start end hash src w when start ≤ end ∧ end ≤ slice.len src -> (
     counted w;
-    let name := intern src[start..end] w;
+    let hash := mixed 0 hash;
+    let name := sought hash hash src[start..end] w;
     node kind name w
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ -> ()
 
 let counted : mut problem -> () / state :=
   | w -> (
@@ -425,10 +426,7 @@ let node : u32 -> u32 -> mut problem -> () / alloc, fail oom, state :=
           | 0 -> ()
           | _ -> set parent (at parent w.nodes + 1) w.nodes;
         let behind := (vec.len w.nodes >> 2) + 1;
-        push kind   w.nodes;
-        push name   w.nodes;
-        push behind w.nodes;
-        push 0      w.nodes
+        push_four kind name behind 0 w.nodes
       )
       | _ -> ()
   )
