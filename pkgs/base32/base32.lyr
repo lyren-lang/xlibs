@@ -1,0 +1,366 @@
+// Base32 in the usual spellings, a port of the crate base32 1.0.0.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// values has the value of each letter up to 127 as the character 48 behind it, and ~ for
+// all others. reversed starts from the last byte, as Nix does.
+let {pub} encoding := (
+  letters  : str,
+  values   : str,
+  padded   : bool,
+  reversed : bool
+)
+
+let {pub} problem := (
+  | invalid_symbol
+  | noncanonical
+  | invalid_length
+  | invalid_padding
+)
+
+let {pub} rfc4648 : encoding := encoding (
+  letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+  padded   := true,
+  reversed := false
+)
+
+let {pub} rfc4648_nopad : encoding := encoding (
+  letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} rfc4648_lower : encoding := encoding (
+  letters := "abcdefghijklmnopqrstuvwxyz234567",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~",
+  padded   := true,
+  reversed := false
+)
+
+let {pub} rfc4648_lower_nopad : encoding := encoding (
+  letters := "abcdefghijklmnopqrstuvwxyz234567",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} rfc4648_hex : encoding := encoding (
+  letters := "0123456789ABCDEFGHIJKLMNOPQRSTUV",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+  padded   := true,
+  reversed := false
+)
+
+let {pub} rfc4648_hex_nopad : encoding := encoding (
+  letters := "0123456789ABCDEFGHIJKLMNOPQRSTUV",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} rfc4648_hex_lower : encoding := encoding (
+  letters := "0123456789abcdefghijklmnopqrstuv",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~",
+  padded   := true,
+  reversed := false
+)
+
+let {pub} rfc4648_hex_lower_nopad : encoding := encoding (
+  letters := "0123456789abcdefghijklmnopqrstuv",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} crockford : encoding := encoding (
+  letters := "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@A1BC1DE0FGHIJ~KLMNO~~~~~~:;<=>?@A1BC1DE0FGHIJ~KLMNO~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} z : encoding := encoding (
+  letters := "ybndrfg8ejkmcpqxot1uwisza345h769",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~B~IJKNM7O~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~H1<3856LE9:~;2@=>4FAC~D?0G~~~~~",
+  padded   := false,
+  reversed := false
+)
+
+let {pub} nix : encoding := encoding (
+  letters := "0123456789abcdfghijklmnpqrsvwxyz",
+  values  :=
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=~>?@ABCDEF~GHIJ~~KLMNO~~~~~",
+  padded   := false,
+  reversed := true
+)
+
+let {pub} encode : encoding -> bytes -> string / alloc, fail oom, state, diverge :=
+  | how data -> match how.reversed with
+    | false -> spelled how data
+    | true  -> (
+      let turned := mut (vec.empty ());
+      append data turned;
+      turn 0 (slice.len data) turned;
+      spelled how (vec.view turned)
+    )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Turn the bytes from from up to end round.
+let turn : u32 -> u32 -> mut {r} (vec u8) -> () / state r, diverge :=
+  | from end out when from < end ∧ end ≤ vec.len out -> (
+    let a := out[from];
+    let b := out[end - 1];
+    out[from] := b;
+    out[end - 1] := a;
+    turn (from + 1) (end - 1) out
+  )
+  | _ _ _ -> ()
+
+let spelled : encoding -> bytes -> string / alloc, fail oom, state, diverge :=
+  | how data -> (
+    let size := slice.len data;
+    let out  := mut (vec.empty ());
+    room (size + (size >> 1) + (size >> 3) + 16) out;
+    let block := mut (stack.array u8 64);
+    let table := str.bytes how.letters;
+    let at    := fives 0 0 table data block[0..64] out;
+    let left  := size - at;
+    match left with
+      | 0 -> ()
+      | _ -> (
+        eight 0 (byte at data) (byte (at + 1) data) (byte (at + 2) data) (
+          byte (at + 3) data
+        ) 0 table block[0..64];
+        let used := div (left * 8 + 4) 5;
+        match how.padded with
+          | true  -> (
+            pad used block[0..64];
+            append block[0..8] out
+          )
+          | false -> match used ≤ 64 with
+            | true  -> append block[0..used] out
+            | false -> ()
+      );
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let pad : u32 -> mut {r} (slice u8 64) -> () / state r, diverge :=
+  | at block when at < 8 -> (
+    block[at] := 61;
+    pad (at + 1) block
+  )
+  | _ _ -> ()
+
+// Spell 5 bytes at a time into the block, which goes out once it is full.
+let fives :
+  u32 -> u32 -> bytes -> bytes -> mut {s} (slice u8 64) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state s, diverge :=
+  | at 64 table data block out -> (
+    append block[0..64] out;
+    fives at 0 table data block out
+  )
+  | at to table data block out when 5 ≤ slice.len data ∧ at ≤ slice.len data - 5 -> (
+    eight to (u32 data[at]) (u32 data[at + 1]) (u32 data[at + 2]) (u32 data[at + 3]) (
+      u32 data[at + 4]
+    ) table block;
+    fives (at + 5) (to + 8) table data block out
+  )
+  | at to _ _ block out when to ≤ 64 -> (
+    append block[0..to] out;
+    at
+  )
+  | at _ _ _ _ _ -> at
+
+let eight :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8 64) ->
+    () / state r :=
+  | to a b c d e table block when to ≤ 56 ∧ 32 ≤ slice.len table -> (
+    let high := (a << 12) | (b << 4) | (c >> 4);
+    let low  := ((c & 15) << 16) | (d << 8) | e;
+    block[to] := table[high >> 15 & 31];
+    block[to + 1] := table[high >> 10 & 31];
+    block[to + 2] := table[high >> 5 & 31];
+    block[to + 3] := table[high & 31];
+    block[to + 4] := table[low >> 15 & 31];
+    block[to + 5] := table[low >> 10 & 31];
+    block[to + 6] := table[low >> 5 & 31];
+    block[to + 7] := table[low & 31];
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let {pub} decode :
+  encoding -> str -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | how text -> (
+    let data := str.bytes text;
+    let size := slice.len data;
+    let pads := padding how data;
+    // The output is shorter than the input, so this makes room at once.
+    let out := mut (vec.empty ());
+    append data out;
+    // The last group needs care where it is not whole.
+    let whole := match (pads, how.padded) with
+      | (0, _)     -> size
+      | (_, true)  -> size - 8
+      | (_, false) -> size - (8 - pads);
+    let table := str.bytes how.values;
+    let to    := eights 0 0 whole table data out;
+    let made  := match pads with
+      | 0 -> to
+      | _ -> to + last whole (8 - pads) to table data out;
+    vec.truncate made out;
+    match how.reversed with
+      | true  -> turn 0 made out
+      | false -> ();
+    out
+  )
+
+// How many of the last 8 letters are missing or stand for nothing.
+let padding : encoding -> bytes -> u32 / fail problem, diverge :=
+  | how data -> match (how.padded, slice.len data & 7) with
+    | (false, 0) -> 0
+    | (false, n) -> known (8 - n) invalid_length
+    | (true, 0)  -> known (signs 0 data) invalid_padding
+    | (true, _)  -> fail invalid_length
+
+let known : u32 -> problem -> u32 / fail problem :=
+  | n why -> match n with
+    | 0 -> 0
+    | 1 -> 1
+    | 3 -> 3
+    | 4 -> 4
+    | 6 -> 6
+    | _ -> fail why
+
+let signs : u32 -> bytes -> u32 / diverge :=
+  | n data when n < slice.len data ∧ (data[slice.len data - 1 - n] = 61) ->
+    signs (n + 1) data
+  | n _ -> n
+
+let eights :
+  u32 -> u32 -> u32 -> bytes -> bytes -> mut {r} (vec u8) ->
+    u32 / fail problem, state r, diverge :=
+  | at to end table data out
+    when at < end
+      ∧ 128 ≤ slice.len table
+      ∧ 8 ≤ slice.len data
+      ∧ at ≤ slice.len data - 8
+      ∧ 5 ≤ vec.len out
+      ∧ to ≤ vec.len out - 5 -> (
+        let (a, b) := (u32 data[at], u32 data[at + 1]);
+        let (c, d) := (u32 data[at + 2], u32 data[at + 3]);
+        let (e, f) := (u32 data[at + 4], u32 data[at + 5]);
+        let (g, h) := (u32 data[at + 6], u32 data[at + 7]);
+        let codes := a | b | c | d | e | f | g | h;
+        let a     := u32 table[a & 127] - 48;
+        let b     := u32 table[b & 127] - 48;
+        let c     := u32 table[c & 127] - 48;
+        let d     := u32 table[d & 127] - 48;
+        let e     := u32 table[e & 127] - 48;
+        let f     := u32 table[f & 127] - 48;
+        let g     := u32 table[g & 127] - 48;
+        let h     := u32 table[h & 127] - 48;
+        let all   := a | b | c | d | e | f | g | h | (codes & 128);
+        match all < 32 with
+          | false -> fail invalid_symbol
+          | true  -> (
+            let high := (a << 15) | (b << 10) | (c << 5) | d;
+            let low  := (e << 15) | (f << 10) | (g << 5) | h;
+            out[to] := u8 (high >> 12 & 255);
+            out[to + 1] := u8 (high >> 4 & 255);
+            out[to + 2] := u8 (((high << 4) | (low >> 16)) & 255);
+            out[to + 3] := u8 (low >> 8 & 255);
+            out[to + 4] := u8 (low & 255);
+            eights (at + 8) (to + 5) end table data out
+          )
+      )
+  | _ to _ _ _ _ -> to
+
+// The group of less than 8 letters at the end, and how many bytes it has.
+let last :
+  u32 -> u32 -> u32 -> bytes -> bytes -> mut {r} (vec u8) ->
+    u32 / fail problem, state r, diverge :=
+  | at count to table data out -> (
+    let high := gathered 0 4 at count 0 table data;
+    let low  := gathered 4 8 at count 0 table data;
+    let size := count * 5 >> 3;
+    let next := written 0 size to high low out;
+    match next with
+      | 0 -> size
+      | _ -> fail noncanonical
+  )
+
+// Four letters as 20 bits. Those that are missing count as 0.
+let gathered :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 / fail problem, diverge :=
+  | i end at count sum table data when i < end -> (
+    let value := match i < count with
+      | false -> 0
+      | true  -> value_of (byte (at + i) data) table;
+    gathered (i + 1) end at count ((sum << 5) | value) table data
+  )
+  | _ _ _ _ sum _ _ -> sum
+
+let value_of : u32 -> bytes -> u32 / fail problem :=
+  | c table when c < 128 ∧ byte c table - 48 < 32 -> byte c table - 48
+  | _ _ -> fail invalid_symbol
+
+// Write the bytes that count, and answer the one behind them, which must be 0.
+let written :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / state r, diverge :=
+  | i size to high low out -> (
+    let one := match i with
+      | 0 -> high >> 12
+      | 1 -> high >> 4 & 255
+      | 2 -> ((high << 4) | (low >> 16)) & 255
+      | 3 -> low >> 8 & 255
+      | _ -> low & 255;
+    match i < size with
+      | false -> one
+      | true  -> (
+        put (to + i) one out;
+        written (i + 1) size to high low out
+      )
+  )
+
+let put : u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | at n out when at < vec.len out -> (
+    out[at] := u8 (n & 255);
+  )
+  | _ _ _ -> ()
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

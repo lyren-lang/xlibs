@@ -1,0 +1,207 @@
+// The hash wyhash in its version final3, and its random numbers, a port of the crate
+// wyhash 0.6.0.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u8, u32, u64, u128),
+  text.(bytes, str),
+)
+let env.std.num.u64
+
+let {pub} secret := (
+  a : u64,
+  b : u64,
+  c : u64,
+  d : u64
+)
+
+let {pub} usual : secret := secret (
+  a := 0xa0761d6478bd642f,
+  b := 0xe7037ed1a0b428db,
+  c := 0x8ebc6af09c88c6e3,
+  d := 0x589965cc75374cc3
+)
+
+// The hash for a seed and a secret of four numbers.
+let {pub} hash : u64 -> secret -> bytes -> u64 :=
+  | seed key data when slice.len data ≤ 16 -> (
+    let (x, y) := short data;
+    ended x y (seed ^ key.a) key.b data
+  )
+  | seed key data -> long (seed ^ key.a) key.b key.c key.d data
+
+let ended : u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | x y seed b data -> mixed (b ^ u64 (slice.len data)) (mixed (x ^ b) (y ^ seed))
+
+let mixed : u64 -> u64 -> u64 :=
+  | a b -> (
+    let whole := u128 a * u128 b;
+    u64 (whole >> 64) ^ u64 (whole & 0xffffffffffffffff)
+  )
+
+let short : bytes -> (u64, u64) :=
+  | data when 4 ≤ slice.len data -> (
+    let last := slice.len data - 4;
+    let step := (slice.len data >> 3) << 2;
+    (
+      (half 0 data << 32) | half step data,
+      (half last data << 32) | half (last - step) data
+    )
+  )
+  | data when 0 < slice.len data -> (
+    let size := slice.len data;
+    let high := (u32 data[0] << 16) | (u32 data[size >> 1] << 8);
+    (u64 (high | u32 data[size - 1]), 0)
+  )
+  | _                            -> (0, 0)
+
+let long : u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | seed b _ _ data when 16 < slice.len data ∧ slice.len data ≤ 32 -> (
+    let seed := mixed (word 0 data ^ b) (word 8 data ^ seed);
+    let size := slice.len data;
+    ended (word (size - 16) data) (word (size - 8) data) seed b data
+  )
+  | seed b c d data when 48 < slice.len data -> (
+    let steps := slice.len data;
+    let (seed, at) := triples steps 0 seed seed seed b c d data;
+    rest steps at seed b data
+  )
+  | seed b _ _ data -> rest (slice.len data) 0 seed b data
+
+// left only shrinks to show that these end.
+let triples :
+  u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> bytes -> (u64, u32) :=
+  | left at seed one two b c d data
+    when 0 < left ∧ 48 < slice.len data ∧ at < slice.len data - 48 -> (
+      let d0   := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let d1   := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+      let d2   := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let d3   := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let d4   := four data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let d5   := four data[at + 20] data[at + 21] data[at + 22] data[at + 23];
+      let d6   := four data[at + 24] data[at + 25] data[at + 26] data[at + 27];
+      let d7   := four data[at + 28] data[at + 29] data[at + 30] data[at + 31];
+      let d8   := four data[at + 32] data[at + 33] data[at + 34] data[at + 35];
+      let d9   := four data[at + 36] data[at + 37] data[at + 38] data[at + 39];
+      let d10  := four data[at + 40] data[at + 41] data[at + 42] data[at + 43];
+      let d11  := four data[at + 44] data[at + 45] data[at + 46] data[at + 47];
+      let seed := mixed (joined d0 d1 ^ b) (joined d2  d3  ^ seed);
+      let one  := mixed (joined d4 d5 ^ c) (joined d6  d7  ^ one);
+      let two  := mixed (joined d8 d9 ^ d) (joined d10 d11 ^ two);
+      triples (left - 1) (at + 48) seed one two b c d data
+    )
+  | _ at seed one two _ _ _ _ -> (seed ^ one ^ two, at)
+
+let rest : u32 -> u32 -> u64 -> u64 -> bytes -> u64 :=
+  | left at seed b data
+    when 0 < left ∧ 16 < slice.len data ∧ at < slice.len data - 16 -> (
+      let d0   := four data[at] data[at + 1] data[at + 2] data[at + 3];
+      let d1   := four data[at + 4]  data[at + 5]  data[at + 6]  data[at + 7];
+      let d2   := four data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+      let d3   := four data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+      let seed := mixed (joined d0 d1 ^ b) (joined d2 d3 ^ seed);
+      rest (left - 1) (at + 16) seed b data
+    )
+  | _ _ seed b data -> (
+    let size := slice.len data;
+    ended (word (size - 16) data) (word (size - 8) data) seed b data
+  )
+
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let low  := four data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := four data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    joined low high
+  )
+  | _ _ -> 0
+
+let half : u32 -> bytes -> u64 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 ->
+    u64 (four data[at] data[at + 1] data[at + 2] data[at + 3])
+  | _ _ -> 0
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// The next random number and the state for the one behind it. Any number is a first state.
+let {pub} next : u64 -> (u64, u64) :=
+  | state -> (
+    let state := state + 0xa0761d6478bd642f;
+    (mixed state (state ^ 0xe7037ed1a0b428db), state)
+  )
+
+// A secret of its own for a seed. Half of the bits differ between any two of its numbers.
+let {pub} make_secret : u64 -> secret / diverge :=
+  | state -> (
+    let (a, state) := part_for 0 0 0 0 state;
+    let (b, state) := part_for 1 a 0 0 state;
+    let (c, state) := part_for 2 a b 0 state;
+    let (d, _) := part_for 3 a b c state;
+    secret (a := a, b := b, c := c, d := d)
+  )
+
+let part_for : u32 -> u64 -> u64 -> u64 -> u64 -> (u64, u64) / diverge :=
+  | count a b c state -> (
+    let first := byte_for (state + 0xa0761d6478bd642f);
+    match first & 1 with
+      | 0 -> part_for count a b c (state + 0x3b0eb23c5eb2178)
+      | _ -> odd_part_for count a b c first (state + 0xa0761d6478bd642f)
+  )
+
+let odd_part_for : u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> (u64, u64) / diverge :=
+  | count a b c first state -> (
+    let made  := filled first state;
+    let state := state + 0x633acdbf4d2dbd49;
+    match (
+      half_apart 1 count made a,
+      half_apart 2 count made b,
+      half_apart 3 count made c
+    ) with
+      | (true, true, true) -> (made, state)
+      | _                  -> part_for count a b c state
+  )
+
+// Whether half of the bits differ. A number that is not made yet does not count.
+let half_apart : u32 -> u32 -> u64 -> u64 -> bool :=
+  | place count _ _ when count < place       -> true
+  | _ _ a b when u64.count_ones (a ^ b) = 32 -> true
+  | _ _ _ _ -> false
+
+// Seven more bytes behind the first, each with four bits set. No byte waits for another.
+let filled : u64 -> u64 -> u64 :=
+  | first state -> (
+    let b1 := byte_for (state + 0xa0761d6478bd642f) << 8;
+    let b2 := byte_for (state + 0x40ec3ac8f17ac85e) << 16;
+    let b3 := byte_for (state + 0xe162582d6a382c8d) << 24;
+    let b4 := byte_for (state + 0x81d87591e2f590bc) << 32;
+    let b5 := byte_for (state + 0x224e92f65bb2f4eb) << 40;
+    let b6 := byte_for (state + 0xc2c4b05ad470591a) << 48;
+    let b7 := byte_for (state + 0x633acdbf4d2dbd49) << 56;
+    first | b1 | b2 | b3 | b4 | b5 | b6 | b7
+  )
+
+let byte_for : u64 -> u64 :=
+  | state -> (
+    let n := mixed state (state ^ 0xe7037ed1a0b428db);
+    // The quotient by 70 as a product, for a division takes longer.
+    let quotient := u64 ((u128 (n >> 1) * 16865594581677304335) >> 69);
+    let i        := u32 (n - quotient * 70 & 127);
+    let table    := str.bytes halves;
+    pair i table
+  )
+
+let pair : u32 -> bytes -> u64 :=
+  | i table when i < 70 ∧ 140 ≤ slice.len table -> (
+    let high := u64 table[i * 2] - 97;
+    high * 16 + (u64 table[i * 2 + 1] - 97)
+  )
+  | _ _ -> 0
+
+// The bytes with four bits set, each as two letters from a to p.
+let halves :
+  str :=
+  "apbhblbnbochclcncodddfdgdjdkdmeheleneofdfffgfjfkfmgdgfgggjgkgmhbhchehiihiliniojdjfjgjjjkjmkdkfkgkjkkkmlblclelimdmfmgmjmkmmnbncneniobocoeoipa"

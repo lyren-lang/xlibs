@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 adler2 = "=2.0.1"
+base32 = "=1.0.0"
 base62 = "=2.3.0"
 bech32 = "=0.12.0"
 blowfish = "=0.10.0"
@@ -48,6 +49,7 @@ unescaper = "=0.2.0"
 unsigned-varint = "=0.8.0"
 version-compare = "=0.2.2"
 wildmatch = "=2.7.0"
+wyhash = "=0.6.0"
 xxhash-rust = { version = "=0.8.21", features = ["xxh32", "xxh64"] }
 z85 = "=3.0.7"
 

@@ -1,0 +1,92 @@
+// The operations and cases of wyhash.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  oracle.dice, oracle.harness, wyhash,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The input has a seed and then the data.
+let act : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "hash" runs data ->
+    hashed runs (harness.key_at 0 (vec.view data)) (behind (vec.view data))
+  | "hash_with" runs data   -> (
+    let seed := harness.key_at 0 (vec.view data);
+    let key  := wyhash.make_secret seed;
+    let rest := behind (vec.view data);
+    harness.numbers runs (| (_ : u32) -> wyhash.hash seed key rest)
+  )
+  | "make_secret" runs data -> (
+    let seed := harness.key_at 0 (vec.view data);
+    let made := wyhash.make_secret seed;
+    let seen := "${made.a} ${made.b} ${made.c} ${made.d}";
+    timed runs (value seen) (sum_of seed) (| (_ : u32) -> sum_of seed)
+  )
+  | "next" runs data -> (
+    let seed := harness.key_at 0 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> thousand 1000 seed 0)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation wyhash.${name}"
+
+let hashed : u32 -> u64 -> bytes -> reading / clock, alloc, fail oom, diverge :=
+  | runs seed data ->
+    harness.numbers runs (| (_ : u32) -> wyhash.hash seed wyhash.usual data)
+
+let behind : bytes -> bytes :=
+  | data when 8 ≤ slice.len data -> data[8..slice.len data]
+  | data -> data[0..0]
+
+let sum_of : u64 -> u64 / diverge :=
+  | seed -> (
+    let made := wyhash.make_secret seed;
+    made.a + made.b + made.c + made.d
+  )
+
+let thousand : u32 -> u64 -> u64 -> u64 :=
+  | left state sum when 0 < left -> (
+    let (n, state) := wyhash.next state;
+    thousand (left - 1) state (sum + n)
+  )
+  | _ _ sum -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let seed := dice.octets 8 3 d;
+    let most := match i & 3 with
+      | 0 -> 18
+      | 1 -> 50
+      | 2 -> 100
+      | _ -> 400;
+    let data := dice.octets (dice.below most d) 9 d;
+    harness.add "wyhash.hash" i "${seed}${data}" out;
+    harness.add "wyhash.hash_with" i "${seed}${data}" out;
+    match i & 7 with
+      | 0 -> (
+        harness.add "wyhash.make_secret" i "${seed}" out;
+        harness.add "wyhash.next" i seed out
+      )
+      | _ -> ()
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "wyhash.hash"        8    (dice.octets 16   256 d) out;
+    harness.add "wyhash.hash"        32   (dice.octets 40   256 d) out;
+    harness.add "wyhash.hash"        4096 (dice.octets 4104 256 d) out;
+    harness.add "wyhash.next"        1000 (dice.octets 8    256 d) out;
+    harness.add "wyhash.make_secret" 1    (dice.octets 8    256 d) out
+  )

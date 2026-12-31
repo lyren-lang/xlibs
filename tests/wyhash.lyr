@@ -1,0 +1,16 @@
+// The published value and edges of wyhash.
+let env.core.text.(str)
+let env.std.(num.u64, testing.(expect, it, suite))
+let env.deps.wyhash
+
+let main :=
+  | () -> with suite
+    with it "wyhash"
+      // The value in the tests of the crate, 0x22a2d5db3856770f.
+      let hash := wyhash.hash 0 wyhash.usual (str.bytes "\0")
+      expect "${hash}" "2495792281036420879"
+      let key  := wyhash.make_secret 0
+      let ones := u64.count_ones key.a
+      let ab   := u64.count_ones (key.a ^ key.b)
+      let cd   := u64.count_ones (key.c ^ key.d)
+      expect "${ones} ${ab} ${cd}" "32 32 32"

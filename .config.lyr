@@ -53,6 +53,8 @@ let {pub} root := workspace (
     member (name := "primal_check",        path := "pkgs/primal_check"),
     member (name := "letters",             path := "pkgs/letters"),
     member (name := "data_url",            path := "pkgs/data_url"),
+    member (name := "base32",              path := "pkgs/base32"),
+    member (name := "wyhash",              path := "pkgs/wyhash"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

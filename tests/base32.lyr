@@ -1,0 +1,46 @@
+// Values from RFC 4648 and the documents, and each way to fail, of base32.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(base32, base32.(encoding, problem))
+
+let main :=
+  | () -> with suite
+    with it "base32"
+      expect (base32.encode base32.rfc4648     (str.bytes ""))       ""
+      expect (base32.encode base32.rfc4648     (str.bytes "f"))      "MY======"
+      expect (base32.encode base32.rfc4648     (str.bytes "fo"))     "MZXQ===="
+      expect (base32.encode base32.rfc4648     (str.bytes "foo"))    "MZXW6==="
+      expect (base32.encode base32.rfc4648     (str.bytes "foob"))   "MZXW6YQ="
+      expect (base32.encode base32.rfc4648     (str.bytes "foobar")) "MZXW6YTBOI======"
+      expect (base32.encode base32.rfc4648_hex (str.bytes "foobar")) "CPNMUOJ1E8======"
+      expect (base32.encode base32.rfc4648_lower_nopad (str.bytes "fo")) "mzxq"
+      expect (read base32.rfc4648   "MZXW6YTBOI======") "foobar"
+      expect (read base32.crockford "CSQPYRK1E8")       "foobar"
+      expect (read base32.crockford "csqpyrkle8")       "foobar"
+      expect (read base32.rfc4648 "MZXW6")    "length"
+      expect (read base32.rfc4648 "MZXW6Y==") "padding"
+      expect (read base32.rfc4648 "mzxw6===") "symbol"
+      expect (read base32.rfc4648 "MZ======") "noncanonical"
+      expect (
+        read base32.nix (string.view (base32.encode base32.nix (str.bytes "foob")))
+      ) "foob"
+
+let read : encoding -> str -> string / alloc, fail oom, state, diverge :=
+  | how text -> (
+    let done := with attempt problem
+      base32.decode how text;
+    match done with
+      | err base32.invalid_symbol  -> "symbol"
+      | err base32.noncanonical    -> "noncanonical"
+      | err base32.invalid_length  -> "length"
+      | err base32.invalid_padding -> "padding"
+      | ok data -> match str.from_utf8 (vec.view data) with
+        | ok text -> "${text}"
+        | err _   -> "no text"
+  )

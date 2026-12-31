@@ -59,5 +59,7 @@ let {pub} compare := package (
     binary (name := "email_address", deps := [core, dice, harness, external (package := "email_address", name := "email_address")]),
     binary (name := "primal_check", deps := [core, dice, harness, external (package := "primal_check", name := "primal_check")]),
     binary (name := "data_url", deps := [core, dice, harness, external (package := "data_url", name := "data_url")]),
+    binary (name := "base32", deps := [core, dice, harness, external (package := "base32", name := "base32")]),
+    binary (name := "wyhash", deps := [core, dice, harness, external (package := "wyhash", name := "wyhash")]),
   ],
 )

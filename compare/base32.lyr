@@ -1,0 +1,125 @@
+// The operations and cases of base32.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  base32, oracle.dice, oracle.harness,
+  base32.(encoding, problem),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+// The input has a character for the encoding and then the text or the digits of the data.
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> match str.slice 1 (str.len input) input with
+    | ok text -> named name runs (kind_of input) text
+    | err _   -> harness.wrong runs "expected the kind"
+
+let named :
+  str -> u32 -> encoding -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs how text -> (
+    let data := harness.octets text;
+    harness.texts runs (| (_ : u32) -> base32.encode how (vec.view data))
+  )
+  | "decode" runs how text -> harness.maybe_bytes runs (| (_ : u32) -> decoded how text)
+  | "fault" runs how text  -> harness.texts runs (| (_ : u32) -> fault how text)
+  | name runs _ _ -> harness.wrong runs "unknown operation base32.${name}"
+
+let kind_of : str -> encoding :=
+  | input -> match first (str.bytes input) with
+    | 48 -> base32.rfc4648
+    | 49 -> base32.rfc4648_nopad
+    | 50 -> base32.rfc4648_lower
+    | 51 -> base32.rfc4648_lower_nopad
+    | 52 -> base32.rfc4648_hex
+    | 53 -> base32.rfc4648_hex_nopad
+    | 54 -> base32.rfc4648_hex_lower
+    | 55 -> base32.rfc4648_hex_lower_nopad
+    | 56 -> base32.crockford
+    | 57 -> base32.z
+    | _  -> base32.nix
+
+let first : slice u8 -> u32 :=
+  | data when 0 < slice.len data -> u32 data[0]
+  | _                            -> 0
+
+let decoded : encoding -> str -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | how text -> (
+    let done := with attempt problem
+      base32.decode how text;
+    match done with
+      | ok data -> some data
+      | err _   -> none
+  )
+
+let fault : encoding -> str -> string / alloc, fail oom, state, diverge :=
+  | how text -> (
+    let done := with attempt problem
+      base32.decode how text;
+    match done with
+      | ok _ -> "none"
+      | err base32.invalid_symbol  -> "symbol"
+      | err base32.noncanonical    -> "noncanonical"
+      | err base32.invalid_length  -> "length"
+      | err base32.invalid_padding -> "padding"
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let kind := dice.exactly "0123456789a" 1 d;
+    let data := dice.octets (dice.below 90 d) 4 d;
+    harness.add "base32.encode" i "${kind}${data}" out;
+    let bytes := harness.octets (string.view data);
+    let whole := base32.encode (kind_of (string.view kind)) (vec.view bytes);
+    let input := match dice.below 8 d with
+      | 0 -> dice.text "AB2=az0" 20 d
+      | 1 -> dice.text "ABab01=éILOil" 9 d
+      | 2 -> (
+        let more := dice.text "=Aa" 8 d;
+        "${whole}${more}"
+      )
+      | 3 -> (
+        let most := dice.exactly "abcdfg0123" (
+          8 * dice.below 3 d + 1 + dice.below 7 d
+        ) d;
+        "${most}"
+      )
+      | 4 -> (
+        let most := dice.exactly "ABCD23" (1 + dice.below 7 d) d;
+        let pads := dice.exactly "=" (dice.below 8 d) d;
+        "${most}${pads}"
+      )
+      | _ -> whole;
+    harness.add "base32.decode" i "${kind}${input}" out;
+    harness.add "base32.fault"  i "${kind}${input}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let long  := dice.octets 4096 256 d;
+    let short := dice.octets 20   256 d;
+    harness.add "base32.encode"     4096 "0${long}"  out;
+    harness.add "base32.encode"     20   "0${short}" out;
+    harness.add "base32.encode/nix" 20   "a${short}" out;
+    harness.add "base32.decode"     6560 (encoded "0" (string.view long)  d) out;
+    harness.add "base32.decode"     32   (encoded "0" (string.view short) d) out;
+    harness.add "base32.decode/nix" 32   (encoded "a" (string.view short) d) out
+  )
+
+let encoded : str -> str -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | kind digits _ -> (
+    let data := harness.octets digits;
+    let text := base32.encode (kind_of kind) (vec.view data);
+    "${kind}${text}"
+  )

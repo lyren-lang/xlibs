@@ -693,6 +693,68 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, parts, |text| text)
         }
+        "wyhash.hash" | "wyhash.hash_with" => {
+            let data = unhex(input)?;
+            let (seed, data) = data.split_first_chunk().ok_or("expected a seed")?;
+            let seed = u64::from_le_bytes(*seed);
+            let secret = if op == "wyhash.hash" {
+                [0xa0761d6478bd642f, 0xe7037ed1a0b428db, 0x8ebc6af09c88c6e3, 0x589965cc75374cc3]
+            } else {
+                wyhash::final3::make_secret(seed)
+            };
+            let hash = || wyhash::final3::wyhash(black_box(data), seed, secret);
+            timed(runs, hash, |n| n.to_string())
+        }
+        "wyhash.make_secret" => {
+            let data = unhex(input)?;
+            let seed = u64::from_le_bytes(data.try_into().map_err(|_| "expected a seed")?);
+            timed(
+                runs,
+                || wyhash::final3::make_secret(black_box(seed)),
+                |[a, b, c, d]| format!("{a} {b} {c} {d}"),
+            )
+        }
+        "wyhash.next" => {
+            let data = unhex(input)?;
+            let seed = u64::from_le_bytes(data.try_into().map_err(|_| "expected a seed")?);
+            let last = || {
+                let mut state = black_box(seed);
+                (0..1000).fold(0u64, |sum, _| sum.wrapping_add(wyhash::final3::wyrng(&mut state)))
+            };
+            timed(runs, last, |n| n.to_string())
+        }
+        "base32.encode" | "base32.decode" | "base32.fault" => {
+            let (kind, text) = input.split_at_checked(1).ok_or("expected the kind")?;
+            let how = match kind {
+                "0" => base32::RFC4648,
+                "1" => base32::RFC4648_NOPAD,
+                "2" => base32::RFC4648_LOWER,
+                "3" => base32::RFC4648_LOWER_NOPAD,
+                "4" => base32::RFC4648_HEX,
+                "5" => base32::RFC4648_HEX_NOPAD,
+                "6" => base32::RFC4648_HEX_LOWER,
+                "7" => base32::RFC4648_HEX_LOWER_NOPAD,
+                "8" => base32::CROCKFORD,
+                "9" => base32::Z,
+                _ => base32::NIX,
+            };
+            if op == "base32.encode" {
+                let data = unhex(text)?;
+                timed(runs, || how.encode(black_box(&data)), |text| text)
+            } else {
+                use base32::Error;
+                timed(runs, || how.decode(black_box(text)), |made| match made {
+                    Ok(data) if op == "base32.decode" => hex(data),
+                    Ok(_) => "none".into(),
+                    Err(_) if op == "base32.decode" => "malformed".into(),
+                    Err(Error::InvalidSymbol { .. }) => "symbol".into(),
+                    Err(Error::Noncanonical { .. }) => "noncanonical".into(),
+                    Err(Error::InvalidLength) => "length".into(),
+                    Err(Error::InvalidPadding) => "padding".into(),
+                    Err(Error::BufferTooSmall { .. }) => "small".into(),
+                })
+            }
+        }
         "data_url.mime_type" => timed(
             runs,
             || match data_url::DataUrl::process(black_box(input)) {
