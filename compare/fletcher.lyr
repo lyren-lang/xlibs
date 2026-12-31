@@ -1,0 +1,54 @@
+// The operations and cases of fletcher.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  fletcher, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "fletcher16" runs data ->
+    harness.numbers runs (| (_ : u32) -> u64 (fletcher.fletcher16 0 (vec.view data)))
+  | "fletcher32" runs data ->
+    harness.numbers runs (| (_ : u32) -> u64 (fletcher.fletcher32 0 (vec.view data)))
+  | "fletcher64" runs data ->
+    harness.numbers runs (| (_ : u32) -> fletcher.fletcher64 0 (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation fletcher.${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let most := match i & 1 with
+      | 0 -> 40
+      | _ -> 900;
+    let data := match i & 7 with
+      | 7 -> dice.exactly "f" (2 * dice.below most d) d
+      | _ -> dice.octets (dice.below most d) 256 d;
+    harness.add "fletcher.fletcher16" i "${data}" out;
+    harness.add "fletcher.fletcher32" i "${data}" out;
+    harness.add "fletcher.fletcher64" i data      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "fletcher.fletcher16" 64   (dice.octets 64   256 d) out;
+    harness.add "fletcher.fletcher16" 4096 (dice.octets 4096 256 d) out;
+    harness.add "fletcher.fletcher32" 4096 (dice.octets 4096 256 d) out;
+    harness.add "fletcher.fletcher64" 4096 (dice.octets 4096 256 d) out
+  )

@@ -1,0 +1,94 @@
+// The checksums of Fletcher, a port of the crate fletcher 1.0.0. Both sums come out below
+// 255, 65535 and 4294967295, and all of them can go on from an earlier checksum.
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  effect.(diverge),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+
+// Goes on from a checksum, which is 0 at first.
+let {pub} fletcher16 : u32 -> bytes -> u32 / diverge :=
+  | sum data -> (
+    let (a, b) := octets 0 0 (u64 (sum & 255)) (u64 (sum >> 8 & 255)) data;
+    let sum := a | (b << 8);
+    u32 (sum & 0xffffffff)
+  )
+
+// The words are 2 bytes, the lower one first. Zeros stand for what the last one lacks.
+let {pub} fletcher32 : u32 -> bytes -> u32 / diverge :=
+  | sum data -> (
+    let (a, b) := pairs 0 0 (u64 (sum & 65535)) (u64 (sum >> 16)) data;
+    let sum := a | (b << 16);
+    u32 (sum & 0xffffffff)
+  )
+
+// The words are 4 bytes, the lowest one first. Zeros stand for what the last one lacks.
+let {pub} fletcher64 : u64 -> bytes -> u64 / diverge :=
+  | sum data -> (
+    let (a, b) := fours 0 0 (sum & 0xffffffff) (sum >> 32) data;
+    a | (b << 32)
+  )
+
+// run counts the words since the sums were last brought down, which has to come before
+// they outgrow 64 bits.
+let octets : u32 -> u32 -> u64 -> u64 -> bytes -> (u64, u64) / diverge :=
+  | at 1048576 a b data -> octets at 0 (mod a 255) (mod b 255) data
+  | at run a b data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let a0 := a + u64 data[at];
+    let a1 := a0 + u64 data[at + 1];
+    let a2 := a1 + u64 data[at + 2];
+    let a3 := a2 + u64 data[at + 3];
+    octets (at + 4) (run + 1) a3 (b + a0 + a1 + a2 + a3) data
+  )
+  | at run a b data when at < slice.len data -> (
+    let a := a + u64 data[at];
+    octets (at + 1) run a (b + a) data
+  )
+  | _ _ a b _ -> (mod a 255, mod b 255)
+
+// run counts the words since the sums were last brought down, which has to come before
+// they outgrow 64 bits.
+let pairs : u32 -> u32 -> u64 -> u64 -> bytes -> (u64, u64) / diverge :=
+  | at 65536 a b data -> pairs at 0 (mod a 65535) (mod b 65535) data
+  | at run a b data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let a0 := a + (u64 data[at] | (u64 data[at + 1] << 8));
+    let a1 := a0 + (u64 data[at + 2] | (u64 data[at + 3] << 8));
+    let a2 := a1 + (u64 data[at + 4] | (u64 data[at + 5] << 8));
+    let a3 := a2 + (u64 data[at + 6] | (u64 data[at + 7] << 8));
+    pairs (at + 8) (run + 1) a3 (b + a0 + a1 + a2 + a3) data
+  )
+  | at run a b data when at < slice.len data -> (
+    let a := a + byte at data + (byte (at + 1) data << 8);
+    pairs (at + 2) run a (b + a) data
+  )
+  | _ _ a b _ -> (mod a 65535, mod b 65535)
+
+// run counts the words since the sums were last brought down, which has to come before
+// they outgrow 64 bits.
+let fours : u32 -> u32 -> u64 -> u64 -> bytes -> (u64, u64) / diverge :=
+  | at 16384 a b data -> fours at 0 (mod a 0xffffffff) (mod b 0xffffffff) data
+  | at run a b data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let a0 := a + u64 (four data[at] data[at + 1] data[at + 2] data[at + 3]);
+    let a1 := a0 + u64 (four data[at + 4] data[at + 5] data[at + 6] data[at + 7]);
+    let a2 := a1 + u64 (four data[at + 8] data[at + 9] data[at + 10] data[at + 11]);
+    let a3 := a2 + u64 (four data[at + 12] data[at + 13] data[at + 14] data[at + 15]);
+    fours (at + 16) (run + 1) a3 (b + a0 + a1 + a2 + a3) data
+  )
+  | at run a b data when at < slice.len data -> (
+    let a := a
+      + byte at data
+      + (byte (at + 1) data << 8)
+      + (byte (at + 2) data << 16)
+      + (byte (at + 3) data << 24);
+    fours (at + 4) run a (b + a) data
+  )
+  | _ _ a b _ -> (mod a 0xffffffff, mod b 0xffffffff)
+
+let byte : u32 -> bytes -> u64 :=
+  | at data when at < slice.len data -> u64 data[at]
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))

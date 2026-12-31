@@ -1,0 +1,70 @@
+// The operations and cases of roman.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), num.u32, vec)
+let env.deps.(
+  roman, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "write" runs input -> (
+    let n := number input;
+    harness.maybe_text runs (| (_ : u32) -> roman.write n)
+  )
+  | "write_lower" runs input -> (
+    let n := number input;
+    harness.maybe_text runs (| (_ : u32) -> roman.write_lower n)
+  )
+  | "read" runs input -> harness.numbers runs (| (_ : u32) -> known (roman.read input))
+  | "read_lower" runs input ->
+    harness.numbers runs (| (_ : u32) -> known (roman.read_lower input))
+  | name runs _ -> harness.wrong runs "unknown operation roman.${name}"
+
+let number : str -> u32 :=
+  | text -> match u32.parse text with
+    | ok n  -> n
+    | err _ -> 0
+
+let known : option u32 -> u64 :=
+  | some n -> u64 n
+  | none   -> 0
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let n         := dice.below 4100 d;
+    let some_text := match i & 3 with
+      | 0 -> dice.text "IVXLCDM" 6 d
+      | 1 -> dice.text "ivxIé"   4 d
+      | 2 -> written (roman.write n)
+      | _ -> written (roman.write_lower n);
+    harness.add "roman.write"       i "${n}"         out;
+    harness.add "roman.write_lower" i "${n}"         out;
+    harness.add "roman.read"        i "${some_text}" out;
+    harness.add "roman.read_lower"  i some_text      out
+  )
+
+let written : option string -> string :=
+  | some text -> text
+  | none      -> "IIII"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "roman.write" 1984 "1984"      out;
+    harness.add "roman.write" 3888 "3888"      out;
+    harness.add "roman.read"  1984 "MCMLXXXIV" out;
+    harness.add "roman.read" 3888 "MMMDCCCLXXXVIII" out
+  )

@@ -1,0 +1,62 @@
+// What fletcher, luhn and roman give and what they turn down.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(fletcher, luhn, roman)
+
+let main :=
+  | () -> with suite
+    with it "fletcher"
+      expect "${fletcher.fletcher16 0 (str.bytes "abcde")}"    "51440"
+      expect "${fletcher.fletcher16 0 (str.bytes "abcdefgh")}" "1575"
+      let half := fletcher.fletcher16 0 (str.bytes "abcd")
+      expect "${fletcher.fletcher16 half (str.bytes "efgh")}"  "1575"
+      expect "${fletcher.fletcher32 0 (str.bytes "abcde")}"    "4031760169"
+      expect "${fletcher.fletcher32 0 (str.bytes "abcdefgh")}" "3957429649"
+    with it "luhn"
+      expect (shown (luhn.valid "4111 1111 1111 1111")) "valid"
+      expect (shown (luhn.valid "4111 1111 1111 1112")) "wrong"
+      expect (shown (luhn.valid "none")) "wrong"
+      expect (digit "US037833100") "53"
+      expect (digit "us037833100") "malformed"
+      expect (digit "9999999999999999999999999999999999999999") "48"
+    with it "roman"
+      expect (written (roman.write       1984)) "MCMLXXXIV"
+      expect (written (roman.write       3999)) "MMMCMXCIX"
+      expect (written (roman.write_lower 14))   "xiv"
+      expect (written (roman.write       0))    "none"
+      expect (written (roman.write       4000)) "none"
+      expect (number (roman.read       "MCMLXXXIV")) "1984"
+      expect (number (roman.read_lower "xiv"))       "14"
+      expect (number (roman.read       "IIII"))      "none"
+      expect (number (roman.read ""))    "none"
+      expect (number (roman.read "xiv")) "none"
+
+let shown : bool -> string / alloc, fail oom :=
+  | true  -> "valid"
+  | false -> "wrong"
+
+let digit : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt luhn.malformed
+      luhn.checksum text;
+    match done with
+      | ok c  -> "${u32 c}"
+      | err _ -> "malformed"
+  )
+
+let written : option string -> string / alloc, fail oom :=
+  | some text -> text
+  | none      -> "none"
+
+let number : option u32 -> string / alloc, fail oom :=
+  | some n -> "${n}"
+  | none   -> "none"

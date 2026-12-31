@@ -1,0 +1,88 @@
+// The check digit of Luhn, a port of the crate luhn 1.0.2.
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  num.(u8, u32),
+  text.(bytes, str),
+)
+
+// The text has a character other than a digit or a capital letter.
+let {pub} malformed := new ()
+
+// Whether the last digit fits the ones in front. All characters but digits are skipped,
+// and a text without any digit is not valid.
+let {pub} valid : str -> bool / diverge :=
+  | text -> (
+    let data := str.bytes text;
+    single (slice.len data) 0 false data
+  )
+
+let single : u32 -> u32 -> bool -> bytes -> bool / diverge :=
+  | at sum found data when 0 < at ∧ at ≤ slice.len data -> (
+    let n := u32 data[at - 1] - 48;
+    match n < 10 with
+      | true  -> double (at - 1) (sum + n) data
+      | false -> single (at - 1) sum found data
+  )
+  | _ sum found _ -> found ∧ mod sum 10 < 1
+
+let double : u32 -> u32 -> bytes -> bool / diverge :=
+  | at sum data when 0 < at ∧ at ≤ slice.len data -> (
+    let n := u32 data[at - 1] - 48;
+    match n < 10 with
+      | true  -> single (at - 1) (sum + twice n) true data
+      | false -> double (at - 1) sum data
+  )
+  | _ sum _ -> mod sum 10 < 1
+
+// The sum of the digits of 2 * n.
+let twice : u32 -> u32 :=
+  | n when n < 5 -> n + n
+  | n            -> n + n - 9
+
+// The digit in ASCII that goes behind the text. A letter counts as the two digits of 10 to
+// 35.
+let {pub} checksum : str -> u8 / fail malformed, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    let sum  := mod (doubled (slice.len data) 0 data) 10;
+    u8 (48 + mod (10 - sum) 10 & 255)
+  )
+
+// The next digit to the left counts twice.
+let doubled : u32 -> u32 -> bytes -> u32 / fail malformed, diverge :=
+  | at sum data when 0 < at ∧ at ≤ slice.len data -> (
+    let c := u32 data[at - 1];
+    match c - 48 < 10 with
+      | true  -> plain (at - 1) (sum + twice (c - 48)) data
+      | false -> match c - 65 < 26 with
+        | false -> fail (malformed ())
+        | true  -> (
+          let n    := c - 55;
+          let tens := tens_of n;
+          doubled (at - 1) (sum + twice (n - tens * 10) + tens) data
+        )
+  )
+  | _ sum _ -> sum
+
+let plain : u32 -> u32 -> bytes -> u32 / fail malformed, diverge :=
+  | at sum data when 0 < at ∧ at ≤ slice.len data -> (
+    let c := u32 data[at - 1];
+    match c - 48 < 10 with
+      | true  -> doubled (at - 1) (sum + (c - 48)) data
+      | false -> match c - 65 < 26 with
+        | false -> fail (malformed ())
+        | true  -> (
+          let n    := c - 55;
+          let tens := tens_of n;
+          plain (at - 1) (sum + (n - tens * 10) + twice tens) data
+        )
+  )
+  | _ sum _ -> sum
+
+let tens_of : u32 -> u32 :=
+  | n when n < 20 -> 1
+  | n when n < 30 -> 2
+  | _             -> 3

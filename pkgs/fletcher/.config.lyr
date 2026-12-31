@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} fletcher := package (targets := [lib (name := "fletcher")],)

@@ -1,0 +1,60 @@
+// The operations and cases of luhn.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  luhn, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "valid" runs input    -> harness.numbers runs (
+    | (_ : u32) -> match luhn.valid input with
+      | true  -> 1
+      | false -> 0
+  )
+  | "checksum" runs input -> harness.numbers runs (| (_ : u32) -> checked input)
+  | name runs _ -> harness.wrong runs "unknown operation luhn.${name}"
+
+let checked : str -> u64 / diverge :=
+  | input -> (
+    let done := with attempt luhn.malformed
+      luhn.checksum input;
+    match done with
+      | ok c  -> u64 c
+      | err _ -> 0
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let number := match i & 3 with
+      | 0 -> dice.text "0123456789 -é" 24 d
+      | _ -> dice.exactly "0123456789" (dice.below 20 d) d;
+    harness.add "luhn.valid" i "${number}" out;
+    // The crate loses count of sums above 255.
+    let code := match i & 1 with
+      | 0 -> dice.text "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" 12 d
+      | _ -> dice.text "0123456789" 20 d;
+    harness.add "luhn.checksum" i code out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "luhn.valid" 16 (dice.exactly "0123456789" 16 d) out;
+    harness.add "luhn.checksum" 11 (
+      dice.exactly "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" 11 d
+    ) out
+  )

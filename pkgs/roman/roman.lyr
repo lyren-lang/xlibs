@@ -1,0 +1,111 @@
+// Roman numerals from 1 to 3999, a port of the crate roman 0.2.2.
+let env.core.(
+  bool.(decide_bool, false, true),
+  array.(slice),
+  arith.(div),
+  effect.(diverge, state, fail),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+
+let {pub} most : u32 := 3999
+
+let {pub} write : u32 -> option string / alloc, fail oom :=
+  | n -> spelled 0 n
+
+let {pub} write_lower : u32 -> option string / alloc, fail oom :=
+  | n -> spelled 32 n
+
+// lower is what turns a capital letter into the wanted one.
+let spelled : u32 -> u32 -> option string / alloc, fail oom :=
+  | lower n when n - 1 < 3999 -> (
+    let row := mut (stack.array u8 16);
+    let m   := div n 1000;
+    let n   := n - m * 1000;
+    let c   := div n 100;
+    let n   := n - c * 100;
+    let x   := div n 10;
+    let at  := digit 0  m (77 | lower) (77 | lower) (77 | lower) row[0..16];
+    let at  := digit at c (67 | lower) (68 | lower) (77 | lower) row[0..16];
+    let at  := digit at x (88 | lower) (76 | lower) (67 | lower) row[0..16];
+    let at  := digit at (n - x * 10) (73 | lower) (86 | lower) (88 | lower) row[0..16];
+    match at ≤ 16 with
+      | true  -> (
+        match str.from_utf8 row[0..at] with
+          | ok text -> some "${text}"
+          | err _   -> none
+      )
+      | false -> none
+  )
+  | _ _ -> none
+
+let digit : u32 -> u32 -> u32 -> u32 -> u32 -> mut {s} (slice u8 16) -> u32 / state s :=
+  | at n one five ten row -> match n with
+    | 0 -> at
+    | 1 -> put at one row
+    | 2 -> put (put at one row) one row
+    | 3 -> put (put (put at one row) one row) one row
+    | 4 -> put (put at one row) five row
+    | 5 -> put at five row
+    | 6 -> put (put at five row) one row
+    | 7 -> put (put (put at five row) one row) one row
+    | 8 -> put (put (put (put at five row) one row) one row) one row
+    | _ -> put (put at one row) ten row
+
+let put : u32 -> u32 -> mut {s} (slice u8 16) -> u32 / state s :=
+  | at c row when at < 16 -> (
+    row[at] := u8 (c & 255);
+    at + 1
+  )
+  | at _ _ -> at
+
+// Only the shortest numeral for a number is read, in capital letters.
+let {pub} read : str -> option u32 / diverge :=
+  | text -> value 0 (str.bytes text)
+
+let {pub} read_lower : str -> option u32 / diverge :=
+  | text -> value 32 (str.bytes text)
+
+let value : u32 -> bytes -> option u32 / diverge :=
+  | lower data -> (
+    let (m, at) := ones 3 0 0 (77 | lower) data;
+    let (c, at) := digit_at at (67 | lower) (68 | lower) (77 | lower) data;
+    let (x, at) := digit_at at (88 | lower) (76 | lower) (67 | lower) data;
+    let (i, at) := digit_at at (73 | lower) (86 | lower) (88 | lower) data;
+    match 0 < at ∧ decide_bool (at = slice.len data) with
+      | true  -> some (m * 1000 + c * 100 + x * 10 + i)
+      | false -> none
+  )
+
+let digit_at : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | at one five ten data -> (
+    let first := byte at data;
+    match decide_bool (first = one) with
+      | true  -> (
+        let next := byte (at + 1) data;
+        match decide_bool (next = five) with
+          | true  -> (4, at + 2)
+          | false -> match decide_bool (next = ten) with
+            | true  -> (9, at + 2)
+            | false -> ones 2 1 (at + 1) one data
+      )
+      | false -> match decide_bool (first = five) with
+        | true  -> ones 3 5 (at + 1) one data
+        | false -> (0, at)
+  )
+
+let ones : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | left n at one data when 0 < left -> (
+    match decide_bool (byte at data = one) with
+      | true  -> ones (left - 1) (n + 1) (at + 1) one data
+      | false -> (n, at)
+  )
+  | _ n at _ _ -> (n, at)
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

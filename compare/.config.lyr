@@ -76,5 +76,8 @@ let {pub} compare := package (
     binary (name := "metrohash", deps := [core, dice, harness, external (package := "metrohash", name := "metrohash")]),
     binary (name := "ascii85", deps := [core, dice, harness, external (package := "ascii85", name := "ascii85")]),
     binary (name := "geohash", deps := [core, dice, harness, external (package := "geohash", name := "geohash")]),
+    binary (name := "fletcher", deps := [core, dice, harness, external (package := "fletcher", name := "fletcher")]),
+    binary (name := "luhn", deps := [core, dice, harness, external (package := "luhn", name := "luhn")]),
+    binary (name := "roman", deps := [core, dice, harness, external (package := "roman", name := "roman")]),
   ],
 )

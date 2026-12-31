@@ -23,6 +23,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
 | [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.90 to 3.24 |
 | [fastrand](pkgs/fastrand) | [fastrand](https://crates.io/crates/fastrand) 2.5.0 | fast random numbers of the generator wyrand | 0.76 to 1.11 |
+| [fletcher](pkgs/fletcher) | [fletcher](https://crates.io/crates/fletcher) 1.0.0 | the checksums Fletcher-16, Fletcher-32 and Fletcher-64 | 0.89 to 1.11 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [geohash](pkgs/geohash) | [geohash](https://crates.io/crates/geohash) 0.13.2 | geohashes, the areas they name and their neighbours | 0.83 to 3.28 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
@@ -31,6 +32,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
 | [json_strip_comments](pkgs/json_strip_comments) | [json-strip-comments](https://crates.io/crates/json-strip-comments) 3.1.3 | JSON with comments and trailing commas made JSON | 0.80 to 0.88 |
 | [leb128](pkgs/leb128) | [leb128](https://crates.io/crates/leb128) 0.2.7 | numbers in groups of 7 bits, with a sign or without, as DWARF and WebAssembly have them | 0.84 to 2.77 |
+| [luhn](pkgs/luhn) | [luhn](https://crates.io/crates/luhn) 1.0.2 | the check digit of card numbers and ISIN codes | 2.12 to 4.23 |
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [metrohash](pkgs/metrohash) | [metrohash](https://crates.io/crates/metrohash) 1.0.7 | MetroHash of 64 and of 128 bits | 1.00 to 1.02 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
@@ -46,6 +48,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [ripemd](pkgs/ripemd) | [ripemd](https://crates.io/crates/ripemd) 0.2.0 | RIPEMD-160 over bytes | 1.36 to 1.37 |
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [roff](pkgs/roff) | [roff](https://crates.io/crates/roff) 1.1.1 | man pages and other texts in ROFF | 6.31 to 6.31 |
+| [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |

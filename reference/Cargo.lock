@@ -221,6 +221,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "digits_iterator"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af83450b771231745d43edf36dc9b7813ab83be5e8cbea344ccced1a09dfebcd"
+
+[[package]]
 name = "email_address"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -231,6 +237,12 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "fletcher"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5719d51e274cd028cfbffd74caff6980fe084c9939ed62b782cc3b15b4d7cb5a"
 
 [[package]]
 name = "fnv"
@@ -404,6 +416,15 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "luhn"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01ba64f60de40bd13cfbc2c4be4f11cb9a72ecdc1073dbb3ab144991b14ac6ed"
+dependencies = [
+ "digits_iterator",
+]
 
 [[package]]
 name = "md-5"
@@ -608,6 +629,12 @@ name = "roff"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
+
+[[package]]
+name = "roman"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4c7fe559c309120383a8eda75b4ec30dc476431dc2b6603f24217ea96a626ba"
 
 [[package]]
 name = "rustc-hash"
@@ -932,6 +959,7 @@ dependencies = [
  "des",
  "email_address",
  "fastrand",
+ "fletcher",
  "fnv",
  "geohash",
  "heck",
@@ -940,6 +968,7 @@ dependencies = [
  "iso8601",
  "json-strip-comments",
  "leb128",
+ "luhn",
  "md-5",
  "metrohash",
  "murmur3",
@@ -955,6 +984,7 @@ dependencies = [
  "ripemd",
  "rlp",
  "roff",
+ "roman",
  "rustc-hash",
  "salsa20",
  "seahash",

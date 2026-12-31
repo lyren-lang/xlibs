@@ -1135,6 +1135,43 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, made, |made| made.map_or("malformed".into(), |text| format!(":{text}")))
         }
+        "fletcher.fletcher16" => {
+            let data = unhex(input)?;
+            timed(runs, || fletcher::calc_fletcher16(black_box(&data)), |n| n.to_string())
+        }
+        "fletcher.fletcher32" => {
+            let mut data = unhex(input)?;
+            data.resize(data.len().next_multiple_of(2), 0);
+            let data: Vec<u16> =
+                data.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
+            timed(runs, || fletcher::calc_fletcher32(black_box(&data)), |n| n.to_string())
+        }
+        "fletcher.fletcher64" => {
+            let mut data = unhex(input)?;
+            data.resize(data.len().next_multiple_of(4), 0);
+            let data: Vec<u32> =
+                data.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+            timed(runs, || fletcher::calc_fletcher64(black_box(&data)), |n| n.to_string())
+        }
+        "luhn.valid" => {
+            timed(runs, || luhn::valid(black_box(input)), |fine| u8::from(fine).to_string())
+        }
+        "luhn.checksum" => {
+            timed(runs, || luhn::checksum(black_box(input.as_bytes())), |n| n.to_string())
+        }
+        "roman.write" | "roman.write_lower" => {
+            let n: i32 = input.parse().map_err(|_| "expected a number")?;
+            let write = if op == "roman.write" { roman::to } else { roman::to_lower };
+            timed(runs, || write(black_box(n)), |made| {
+                made.map_or("malformed".into(), |text| format!(":{text}"))
+            })
+        }
+        "roman.read" => {
+            timed(runs, || roman::from(black_box(input)), |n| n.unwrap_or(0).to_string())
+        }
+        "roman.read_lower" => {
+            timed(runs, || roman::from_lower(black_box(input)), |n| n.unwrap_or(0).to_string())
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);
