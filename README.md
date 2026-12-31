@@ -218,10 +218,11 @@ The meaning of [TLA+](https://lamport.azurewebsites.net/tla/tla.html) can be wri
 - [invariant](proofs/tla.lyr): the rule INV1, that what holds at first and is kept by each step always holds.
 - [stutters](proofs/tla.lyr): a specification `Init /\ [][Next]_v` still holds if states are repeated.
 - [implements](proofs/tla.lyr): a mapping of states that takes steps to steps, or to none, takes behaviours of one specification to behaviours of the other.
-- [fair_step](proofs/tla_liveness.lyr): the rule WF1, by which weak fairness makes something happen. It assumes excluded middle, which Lyren does not have, as an input. There is no such rule for `SF_v` yet.
+- [fair_step](proofs/tla_liveness.lyr): the rule WF1, by which weak fairness makes something happen. It assumes excluded middle, which Lyren does not have, as an input.
+- [strong_step](proofs/tla_liveness.lyr): the rule SF1, the same for strong fairness, where a step only has to be possible again and again.
 - [certified_law](proofs/tla_checked.lyr): if a model checker takes a list of states, the invariant always holds.
 
-[tla_die_hard](proofs/tla_die_hard.lyr) checks the 16 states of the jugs from the film "Die Hard 3" and has a behaviour that gets to 4 gallons. [tla_examples](proofs/tla_examples.lyr) has a countdown that ends if it is fair, and a clock that implements a simpler one.
+[tla_die_hard](proofs/tla_die_hard.lyr) checks the 16 states of the jugs from the film "Die Hard 3" and has a behaviour that gets to 4 gallons. [tla_examples](proofs/tla_examples.lyr) has a countdown that ends if it is fair, and a clock that implements a simpler one. [tla_strong_fairness](proofs/tla_strong_fairness.lyr) has a door that keeps opening and shutting, which one gets through if that is strongly fair. [tla_commit](proofs/tla_commit.lyr) is the specification TCommit of a transaction for any type of resource managers, and [always_consistent](proofs/tla_commit_law.lyr) proves that none aborts while another one commits.
 
 `just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about terms and about what `negate` and `fold` make of them, about clauses, chains of differences, refutations by the solver, temporal formulas over one behaviour and answers of the model checker, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
 

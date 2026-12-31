@@ -7,7 +7,7 @@ let env.core.(
 )
 let env.tla.(
   action, after, always, angle, behaviour, by_case, either, enabled, eventually,
-  formula, leads_to, left, never, now, right, square, step, weakly_fair
+  formula, leads_to, left, never, now, right, square, step, strongly_fair, weakly_fair
 )
 let env.smt_clauses.(absurd)
 
@@ -100,6 +100,67 @@ let {pub} fair_step :
                   | (m : nat) ->
                     able (b (n + m)) (
                       stays {s := s} {t := t} next v p q kept b goes n h no m
+                    )
+                )
+              )
+          )
+
+// The rule SF1: as WF1, but a step of a only has to be possible at some later time, as long
+// as p holds. What else is known about the behaviour, such as that another part goes on, can
+// help with that as f. Here a has to be treated strongly fairly.
+let {pub} strong_step :
+  excluded ->
+    ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0)
+      (f : formula s) ->
+    (∀ (x y : s) -> p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)) ->
+    (∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y) ->
+    (
+      ∀ (c : behaviour s) ->
+        always {s := s} (now {s := s} p) c ->
+        always {s := s} (step {s := s} (square {s := s} {t := t} next v)) c ->
+        always {s := s} f c ->
+        eventually {s := s} (
+          now {s := s} (enabled {s := s} (angle {s := s} {t := t} a v))
+        ) c
+    ) ->
+    ∀ (b : behaviour s) ->
+    always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b ->
+    strongly_fair {s := s} {t := t} a v b -> always {s := s} f b ->
+    leads_to {s := s} (now {s := s} p) (now {s := s} q) b := opaque
+      | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
+        (p q : s -> type 0) (f : formula s) (
+          kept :
+            ∀ (x y : s) ->
+              p x -> square {s := s} {t := t} next v x y -> either (p y) (q y)
+        ) (done : ∀ (x y : s) -> p x -> angle {s := s} {t := t} a v x y -> q y) (
+          able :
+            ∀ (c : behaviour s) ->
+              always {s := s} (now {s := s} p) c ->
+              always {s := s} (step {s := s} (square {s := s} {t := t} next v)) c ->
+              always {s := s} f c ->
+              eventually {s := s} (
+                now {s := s} (enabled {s := s} (angle {s := s} {t := t} a v))
+              ) c
+        ) (b : behaviour s)
+        (goes : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b)
+        (fair : strongly_fair {s := s} {t := t} a v b) (known : always {s := s} f b)
+        (n : nat) (h : p (b n)) ->
+          by_case {a := eventually {s := s} (now {s := s} q) (after {s := s} n b)} {
+            b := eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never
+          } {c := eventually {s := s} (now {s := s} q) (after {s := s} n b)} (
+            cases (eventually {s := s} (now {s := s} q) (after {s := s} n b))
+          ) (| (e : eventually {s := s} (now {s := s} q) (after {s := s} n b)) -> e) (
+            | (no : eventually {s := s} (now {s := s} q) (after {s := s} n b) -> never) ->
+              found_step {s := s} {t := t} a v p q done n b (
+                stays {s := s} {t := t} next v p q kept b goes n h no
+              ) (
+                fair n (
+                  | (m : nat) ->
+                    able (after {s := s} (n + m) b) (
+                      | (k : nat) ->
+                        stays {s := s} {t := t} next v p q kept b goes n h no (m + k)
+                    ) (| (k : nat) -> goes (n + m + k)) (
+                      | (k : nat) -> known (n + m + k)
                     )
                 )
               )

@@ -1,0 +1,194 @@
+// Lamport's specification TCommit of what it means to commit a transaction: resource managers
+// that all commit or all abort. They are the values of any type rm, with a test that says
+// which ones are the same.
+let env.core.(
+  bool.(bool, false, true),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_terms.(when_true)
+let env.smt_clauses.(absurd)
+let env.tla.(
+  action, always, behaviour, by_case, carry, either, invariant, now, spec, square
+)
+
+let {pub} status : type 0 := (
+  | working
+  | prepared
+  | committed
+  | aborted
+)
+
+let {pub} choose : ∀ {a : type 0} -> a -> a -> a -> a -> status -> a :=
+  | {a : type 0} (w p c b : a) (s : status) -> elim (| (s : status) -> a) w p c b s
+
+let {pub} is_working : status -> bool := choose {a := bool} true false false false
+
+let {pub} is_prepared : status -> bool := choose {a := bool} false true false false
+
+let {pub} is_committed : status -> bool := choose {a := bool} false false true false
+
+let {pub} is_aborted : status -> bool := choose {a := bool} false false false true
+
+// Prepared or committed.
+let {pub} ready : status -> bool := choose {a := bool} false true true false
+
+// Working or prepared.
+let {pub} undecided : status -> bool := choose {a := bool} true true false false
+
+let {pub} is : status -> status -> bool :=
+  | s -> choose {a := status -> bool} is_working is_prepared is_committed is_aborted s
+
+// [f EXCEPT ![r] = v]. If r has that value already, the function itself comes back: Lyren
+// does not take functions with the same values for equal, as TLA+ does.
+let {pub} except :
+  ∀ {rm : type 0} ->
+    (rm -> rm -> bool) -> (rm -> status) -> rm -> status -> rm -> status :=
+  | {rm : type 0} (same : rm -> rm -> bool) (f : rm -> status) (r : rm) (v : status) ->
+    when_true {a := rm -> status} (is v (f r)) f (
+      | (s : rm) -> when_true {a := status} (same s r) v (f s)
+    )
+
+let {pub} is_law : ∀ (v w : status) -> is v w = true -> v = w := opaque
+  | v ->
+    elim (| (v : status) -> ∀ (w : status) -> is v w = true -> v = w) (
+      | (w : status) ->
+        elim (
+          | (w : status) -> is working w = true -> working = w
+        ) (| (h : true = true) -> refl) (
+          | (h : false = true) -> absurd (working = prepared) h
+        ) (
+          | (h : false = true) -> absurd (working = committed) h
+        ) (| (h : false = true) -> absurd (working = aborted) h) w
+    ) (
+      | (w : status) ->
+        elim (
+          | (w : status) -> is prepared w = true -> prepared = w
+        ) (
+          | (h : false = true) -> absurd (prepared = working) h
+        ) (| (h : true = true) -> refl) (
+          | (h : false = true) -> absurd (prepared = committed) h
+        ) (| (h : false = true) -> absurd (prepared = aborted) h) w
+    ) (
+      | (w : status) ->
+        elim (
+          | (w : status) -> is committed w = true -> committed = w
+        ) (| (h : false = true) -> absurd (committed = working) h) (
+          | (h : false = true) -> absurd (committed = prepared) h
+        ) (| (h : true = true) -> refl) (
+          | (h : false = true) -> absurd (committed = aborted) h
+        ) w
+    ) (
+      | (w : status) ->
+        elim (| (w : status) -> is aborted w = true -> aborted = w) (
+          | (h : false = true) -> absurd (aborted = working) h
+        ) (| (h : false = true) -> absurd (aborted = prepared) h) (
+          | (h : false = true) -> absurd (aborted = committed) h
+        ) (| (h : true = true) -> refl) w
+    ) v
+
+// What holds for the new value where it is put and for the old ones elsewhere holds for all.
+let {pub} except_law :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (f : rm -> status) (r : rm) (v : status) (p : rm -> status -> type 0) ->
+    p r v ->
+    ∀ (s : rm) ->
+    (same s r = false -> p s (f s)) -> p s (except {rm := rm} same f r v s) := opaque
+      | {rm : type 0} (same : rm -> rm -> bool)
+        (law : ∀ (s r : rm) -> same s r = true -> s = r) (f : rm -> status) (r : rm)
+        (v : status) (p : rm -> status -> type 0) (new : p r v) (s : rm)
+        (old : same s r = false -> p s (f s)) ->
+          elim (
+            | (b : bool) ->
+              (
+                b = true -> v = f r
+              ) -> p s (
+                when_true {a := rm -> status} b f (
+                  | (s : rm) -> when_true {a := status} (same s r) v (f s)
+                ) s
+              )
+          ) (
+            | (q : false = true -> v = f r) ->
+              elim (
+                | (b : bool) ->
+                  (
+                    b = true -> s = r
+                  ) -> (
+                    b = false -> p s (f s)
+                  ) -> p s (when_true {a := status} b v (f s))
+              ) (
+                | (q : false = true -> s = r) (old : false = false -> p s (f s)) ->
+                  old refl
+              ) (
+                | (q : true = true -> s = r) (old : true = false -> p s (f s)) ->
+                  elim (
+                    | (z : rm) (q : s = z) -> p z v -> p s v
+                  ) (| (h : p s v) -> h) (q refl) new
+              ) (same s r) (law s r) old
+          ) (
+            | (q : true = true -> v = f r) ->
+              elim (
+                | (b : bool) ->
+                  (b = true -> s = r) -> (b = false -> p s (f s)) -> p s (f s)
+              ) (
+                | (e : false = true -> s = r) (old : false = false -> p s (f s)) ->
+                  old refl
+              ) (
+                | (e : true = true -> s = r) (old : true = false -> p s (f s)) ->
+                  elim (
+                    | (z : rm) (e : s = z) -> p z (f z) -> p s (f s)
+                  ) (| (h : p s (f s)) -> h) (e refl) (
+                    elim (| (z : status) (q : v = z) -> p r z) new (q refl)
+                  )
+              ) (same s r) (law s r) old
+          ) (is v (f r)) (is_law v (f r))
+
+// The specification
+
+let {pub} starts_working :=
+  | {rm : type 0} (f : rm -> status) : type 0 -> ∀ (r : rm) -> f r = working
+
+let {pub} prepares :=
+  | {rm : type 0} (same : rm -> rm -> bool) (f g : rm -> status) : type 0 -> (
+    r   : rm,
+    may : is_working (f r) = true,
+    so  : g = except {rm := rm} same f r prepared,
+  )
+
+let {pub} commits :=
+  | {rm : type 0} (same : rm -> rm -> bool) (f g : rm -> status) : type 0 -> (
+    r   : rm,
+    may : is_prepared (f r) = true,
+    all : ∀ (s : rm) -> ready (f s) = true,
+    so  : g = except {rm := rm} same f r committed,
+  )
+
+let {pub} aborts :=
+  | {rm : type 0} (same : rm -> rm -> bool) (f g : rm -> status) : type 0 -> (
+    r   : rm,
+    may : undecided (f r) = true,
+    all : ∀ (s : rm) -> is_committed (f s) = false,
+    so  : g = except {rm := rm} same f r aborted,
+  )
+
+let {pub} commit_step :=
+  | {rm : type 0} (same : rm -> rm -> bool) (f g : rm -> status) : type 0 -> (
+    | prepare (prepares {rm := rm} same f g)
+    | commit  (commits  {rm := rm} same f g)
+    | abort   (aborts   {rm := rm} same f g)
+  )
+
+let {pub} same_state :=
+  | {rm : type 0} (f : rm -> status) : (rm -> status) -> f
+
+let {pub} commit_spec :=
+  | {rm : type 0} (same : rm -> rm -> bool) (b : behaviour (rm -> status)) : type 0 ->
+    spec {s := rm -> status} {t := rm -> status} (starts_working {rm := rm}) (
+      commit_step {rm := rm} same
+    ) (same_state {rm := rm}) b
+
+// No manager has aborted while another one has committed.
+let {pub} consistent :=
+  | {rm : type 0} (f : rm -> status) : type 0 ->
+    ∀ (s t : rm) -> is_aborted (f s) = true -> is_committed (f t) = true -> false = true

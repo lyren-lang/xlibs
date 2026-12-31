@@ -1,0 +1,116 @@
+// A door that opens and shuts for ever, and someone who wants to go through it. Weak fairness
+// is not enough, since the door never stays open. With strong fairness they get through.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_clauses.(absurd)
+let env.tla.(
+  action, always, angle, behaviour, by_case, either, enabled, eventually, leads_to,
+  left, never, now, right, square, step, strongly_fair
+)
+let env.tla_checked.(itself)
+let env.tla_liveness.(excluded, strong_step)
+
+let {pub} place : type 0 := (
+  open    : bool,
+  through : bool
+)
+
+let {pub} swing : action place :=
+  | (x y : place) -> y.through = x.through
+
+let {pub} pass : action place :=
+  | (x y : place) -> (may : x.open = true, so : y = (open := true, through := true))
+
+let {pub} next : action place :=
+  | (x y : place) -> either (swing x y) (pass x y)
+
+let {pub} gets_through :
+  excluded ->
+    ∀ (b : behaviour place) ->
+    always {s := place} (
+      step {s := place} (square {s := place} {t := place} next (itself {s := place}))
+    ) b ->
+    strongly_fair {s := place} {t := place} pass (itself {s := place}) b ->
+    always {s := place} (
+      eventually {s := place} (now {s := place} (| (x : place) -> x.open = true))
+    ) b ->
+    leads_to {s := place} (
+      now {s := place} (| (x : place) -> x.through = false)
+    ) (now {s := place} (| (x : place) -> x.through = true)) b :=
+  opaque
+    | (cases : excluded) ->
+      strong_step cases {s := place} {t := place} next pass (itself {s := place}) (
+        | (x : place) -> x.through = false
+      ) (| (x : place) -> x.through = true) (
+        eventually {s := place} (now {s := place} (| (x : place) -> x.open = true))
+      ) (
+        | (x y : place) (p : x.through = false)
+          (s : square {s := place} {t := place} next (itself {s := place}) x y) ->
+            by_case {a := next x y} {b := y = x} {
+              c := either (y.through = false) (y.through = true)
+            } s (
+              | (m : next x y) ->
+                by_case {a := swing x y} {b := pass x y} {
+                  c := either (y.through = false) (y.through = true)
+                } m (
+                  | (m : swing x y) ->
+                    left (elim (| (z : bool) (q : x.through = z) -> y.through = z) m p)
+                ) (
+                  | (m : pass x y) ->
+                    right (
+                      elim (
+                        | (z : place) (q : y = z) -> y.through = z.through
+                      ) refl m.so
+                    )
+                )
+            ) (
+              | (q : y = x) ->
+                left (
+                  elim (| (z : bool) (r : x.through = z) -> y.through = z) (
+                    elim (| (z : place) (q : y = z) -> y.through = z.through) refl q
+                  ) p
+                )
+            )
+      ) (
+        | (x y : place) (p : x.through = false)
+          (s : angle {s := place} {t := place} pass (itself {s := place}) x y) ->
+            elim (| (z : place) (q : y = z) -> y.through = z.through) refl s.does.so
+      ) (
+        | (c : behaviour place) (
+          out : always {s := place} (
+            now {s := place} (| (x : place) -> x.through = false)
+          ) c
+        ) (
+          goes : always {s := place} (
+            step {s := place} (
+              square {s := place} {t := place} next (itself {s := place})
+            )
+          ) c
+        ) (
+          opens : always {s := place} (
+            eventually {s := place} (now {s := place} (| (x : place) -> x.open = true))
+          ) c
+        ) -> (
+          steps := (opens 0).steps,
+          holds := (
+            next := (open := true, through := true),
+            by   := (
+              does    := (may := (opens 0).holds, so := refl),
+              changes :=
+                | (q : (open := true, through := true) = c (opens 0).steps) ->
+                  elim (
+                    | (z : bool) (r : (c (opens 0).steps).through = z) -> z = true
+                  ) (
+                    elim (
+                      | (z : place) (q : (open := true, through := true) = z) ->
+                        z.through = true
+                    ) refl q
+                  ) (out (opens 0).steps),
+            ),
+          ),
+        )
+      )

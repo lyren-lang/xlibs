@@ -1,0 +1,150 @@
+// What follows from TCommit: no manager aborts while another one commits.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_clauses.(absurd)
+let env.tla.(
+  always, back, behaviour, by_case, carry, chain, either, invariant, now, spec
+)
+let env.tla_commit.(
+  aborted, aborts, commit_spec, commit_step, commits, committed, consistent, except,
+  except_law, is_aborted, is_committed, prepared, prepares, ready, same_state,
+  starts_working, status, working
+)
+
+let {pub} not_both :
+  ∀ (v : status) -> ready v = true -> is_aborted v = true -> false = true := opaque
+    | v ->
+      elim (
+        | (v : status) -> ready v = true -> is_aborted v = true -> false = true
+      ) (
+        | (h : false = true) (k : false = true) -> h
+      ) (| (h : true = true) (k : false = true) -> k) (
+        | (h : true = true) (k : false = true) -> k
+      ) (| (h : false = true) (k : true = true) -> h) v
+
+// Of the new function in terms of the old one.
+let kept_by :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (f : rm -> status) (r : rm) (v : status) (test : status -> bool) ->
+    (test v = true -> false = true) ->
+    ∀ (s : rm) -> test (except {rm := rm} same f r v s) = true -> test (f s) = true :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool)
+      (law : ∀ (s r : rm) -> same s r = true -> s = r) (f : rm -> status) (r : rm)
+      (v : status) (test : status -> bool) (no : test v = true -> false = true)
+      (s : rm) ->
+        except_law {rm := rm} same law f r v (
+          | (z : rm) (w : status) -> test w = true -> test (f z) = true
+        ) (
+          | (h : test v = true) -> absurd (test (f r) = true) (no h)
+        ) s (| (e : same s r = false) (h : test (f s) = true) -> h)
+
+let each :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (f g : rm -> status) ->
+    consistent {rm := rm} f -> commit_step {rm := rm} same f g ->
+    consistent {rm := rm} g := opaque
+      | {rm : type 0} (same : rm -> rm -> bool)
+        (law : ∀ (s r : rm) -> same s r = true -> s = r) (f g : rm -> status)
+        (c : consistent {rm := rm} f) (step : commit_step {rm := rm} same f g) ->
+          elim (| (step : commit_step {rm := rm} same f g) -> consistent {rm := rm} g) (
+            | (p : prepares {rm := rm} same f g) ->
+              carry {s := rm -> status} (
+                | (z : rm -> status) -> consistent {rm := rm} z
+              ) {x := except {rm := rm} same f p.r prepared} {y := g} (
+                back {s := rm -> status} {x := g} {
+                  y := except {rm := rm} same f p.r prepared
+                } p.so
+              ) (
+                | (s t : rm)
+                  (a : is_aborted (except {rm := rm} same f p.r prepared s) = true)
+                  (b : is_committed (except {rm := rm} same f p.r prepared t) = true) ->
+                    c s t (
+                      kept_by {rm := rm} same law f p.r prepared is_aborted (
+                        | (h : false = true) -> h
+                      ) s a
+                    ) (
+                      kept_by {rm := rm} same law f p.r prepared is_committed (
+                        | (h : false = true) -> h
+                      ) t b
+                    )
+              )
+          ) (
+            | (p : commits {rm := rm} same f g) ->
+              carry {s := rm -> status} (
+                | (z : rm -> status) -> consistent {rm := rm} z
+              ) {x := except {rm := rm} same f p.r committed} {y := g} (
+                back {s := rm -> status} {x := g} {
+                  y := except {rm := rm} same f p.r committed
+                } p.so
+              ) (
+                | (s t : rm)
+                  (a : is_aborted (except {rm := rm} same f p.r committed s) = true)
+                  (b : is_committed (except {rm := rm} same f p.r committed t) = true) ->
+                    not_both (f s) (p.all s) (
+                      kept_by {rm := rm} same law f p.r committed is_aborted (
+                        | (h : false = true) -> h
+                      ) s a
+                    )
+              )
+          ) (
+            | (p : aborts {rm := rm} same f g) ->
+              carry {s := rm -> status} (
+                | (z : rm -> status) -> consistent {rm := rm} z
+              ) {x := except {rm := rm} same f p.r aborted} {y := g} (
+                back {s := rm -> status} {x := g} {
+                  y := except {rm := rm} same f p.r aborted
+                } p.so
+              ) (
+                | (s t : rm)
+                  (a : is_aborted (except {rm := rm} same f p.r aborted s) = true)
+                  (b : is_committed (except {rm := rm} same f p.r aborted t) = true) ->
+                    chain {s := bool} {x := false} {
+                      y := is_committed (f t)
+                    } {z := true} (
+                      back {s := bool} {x := is_committed (f t)} {y := false} (p.all t)
+                    ) (
+                      kept_by {rm := rm} same law f p.r aborted is_committed (
+                        | (h : false = true) -> h
+                      ) t b
+                    )
+              )
+          ) step
+
+let {pub} always_consistent :
+  ∀ {rm : type 0} (same : rm -> rm -> bool) ->
+    (∀ (s r : rm) -> same s r = true -> s = r) ->
+    ∀ (b : behaviour (rm -> status)) ->
+    commit_spec {rm := rm} same b ->
+    always {s := rm -> status} (now {s := rm -> status} (consistent {rm := rm})) b :=
+  opaque
+    | {rm : type 0} (same : rm -> rm -> bool)
+      (law : ∀ (s r : rm) -> same s r = true -> s = r) ->
+        invariant {s := rm -> status} {t := rm -> status} (starts_working {rm := rm}) (
+          commit_step {rm := rm} same
+        ) (same_state {rm := rm}) (consistent {rm := rm}) (
+          | (f : rm -> status) (h : starts_working {rm := rm} f) (s t : rm)
+            (a : is_aborted (f s) = true) (b : is_committed (f t) = true) ->
+              carry {s := status} (
+                | (v : status) -> is_aborted v = true
+              ) {x := f s} {y := working} (h s) a
+        ) (
+          | (f g : rm -> status) (c : consistent {rm := rm} f)
+            (m : either (commit_step {rm := rm} same f g) (g = f)) ->
+              by_case {
+                a := commit_step {rm := rm} same f g
+              } {b := g = f} {c := consistent {rm := rm} g} m (
+                each {rm := rm} same law f g c
+              ) (
+                | (q : g = f) ->
+                  carry {s := rm -> status} (
+                    | (z : rm -> status) -> consistent {rm := rm} z
+                  ) {x := f} {y := g} (back {s := rm -> status} {x := g} {y := f} q) c
+              )
+        )
