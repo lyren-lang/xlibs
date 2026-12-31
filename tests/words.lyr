@@ -1,0 +1,87 @@
+// Published values and edges of humantime, json_strip_comments, quoted_printable and
+// rand_xoshiro.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(humantime, json_strip_comments, quoted_printable, rand_xoshiro)
+
+let main :=
+  | () -> with suite
+    with it "humantime"
+      expect (read_back "2h 37min") "2h 37m"
+      expect (read_back "1year 2months 1.5s") "1year 2months 1s 500ms"
+      expect (read_back "0")     "0s"
+      expect (read_back "5")     "malformed"
+      expect (read_back "1.5ns") "malformed"
+      expect (read_back "600000000000years") "malformed"
+    with it "json_strip_comments"
+      expect (stripped "[1, 2,] // two") "[1, 2 ]       "
+      expect (stripped "{\"a\": \"/* b */\"}") "{\"a\": \"/* b */\"}"
+      expect (stripped "1 / 2") "malformed"
+    with it "quoted_printable"
+      expect (encoded "a=b é \r\n") "a=3Db =C3=A9=20\r\n"
+      expect (decoded "a=3Db=\r\n c  \r\n") "a=b c\r\n"
+      expect (decoded "=4g") "=4g"
+      expect (strict  "=4g") "malformed"
+      expect (strict  "=3d") "malformed"
+    with it "rand_xoshiro"
+      // The first numbers that the reference code gives for the state 1, 2, 3, 4.
+      expect (numbers ()) "41943041 58720359 3588806011781223"
+
+let read_back : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt humantime.malformed
+      humantime.parse_duration text;
+    match done with
+      | ok all -> humantime.format_duration all
+      | err _  -> "malformed"
+  )
+
+let stripped : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt json_strip_comments.malformed
+      json_strip_comments.strip text;
+    match done with
+      | ok made -> made
+      | err _   -> "malformed"
+  )
+
+let shown : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"
+
+let encoded : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let made := quoted_printable.encode (str.bytes text);
+    shown (vec.view made)
+  )
+
+let decoded : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let made := quoted_printable.decode (str.bytes text);
+    shown (vec.view made)
+  )
+
+let strict : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt quoted_printable.malformed
+      quoted_printable.decode_strict (str.bytes text);
+    match done with
+      | ok made -> shown (vec.view made)
+      | err _   -> "malformed"
+  )
+
+let numbers : () -> string / alloc, fail oom :=
+  | () -> (
+    let g := rand_xoshiro.of_state 1 2 3 4;
+    let (a, g) := rand_xoshiro.plus_plus g;
+    let (b, g) := rand_xoshiro.plus_plus g;
+    let (c, _) := rand_xoshiro.plus_plus g;
+    "${a} ${b} ${c}"
+  )

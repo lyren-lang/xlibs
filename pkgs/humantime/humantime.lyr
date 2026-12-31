@@ -1,0 +1,304 @@
+// Durations as people write them, such as 1h 30m, a port of that part of the crate
+// humantime 2.4.0.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+let {pub} duration := (
+  seconds : u64,
+  nanos   : u32
+)
+
+// The text is no duration, or not one that fits.
+let {pub} malformed := new ()
+
+let {pub} parse_duration : str -> duration / fail malformed, diverge :=
+  | "0"  -> duration (seconds := 0, nanos := 0)
+  | text -> (
+    let data := str.bytes text;
+    let at   := skip 0 data;
+    match at < slice.len data with
+      | true  -> items at 0 0 text
+      | false -> fail (malformed ())
+  )
+
+// An item is a number and a unit. White space may stand anywhere in a number.
+let items : u32 -> u64 -> u64 -> str -> duration / fail malformed, diverge :=
+  | at seconds nanos text -> (
+    let data := str.bytes text;
+    match byte at data - 48 < 10 with
+      | true  -> ()
+      | false -> fail (malformed ());
+    let (whole, at) := number 0 at data;
+    let (top, bottom, at) := match byte at data with
+      | 46 -> fraction 0 1 (at + 1) data
+      | _  -> (u64 0, u64 1, at);
+    let (name, end) := letters 0 at data;
+    let (kind, size) := unit_of name;
+    let more := times whole size;
+    let (seconds, nanos) := match kind with
+      | 2 -> added more 0    seconds nanos
+      | _ -> added 0    more seconds nanos;
+    let (seconds, nanos) := match (bottom, kind, size) with
+      | (1, _, _)  -> (seconds, nanos)
+      | (_, 0, _)  -> fail (malformed ())
+      | (_, 2, 1)  -> added 0 (exact (times top 1000000000)  bottom) seconds nanos
+      | (_, 2, 60) -> added 0 (exact (times top 60000000000) bottom) seconds nanos
+      | (_, 2, _)  -> added (exact (times top size) bottom) 0 seconds nanos
+      | _          -> added 0 (exact (times top size) bottom) seconds nanos;
+    let next := skip end data;
+    match next < slice.len data with
+      | true  -> items next seconds nanos text
+      | false -> duration (seconds := seconds, nanos := u32 (nanos & 0xffffffff))
+  )
+
+let number : u64 -> u32 -> bytes -> (u64, u32) / fail malformed, diverge :=
+  | n at data when at < slice.len data ∧ data[at] - 48 < 10 ∧ n < 1000000000000000000 ->
+    number (n * 10 + u64 (data[at] - 48)) (at + 1) data
+  | n at data when at < slice.len data ∧ data[at] - 48 < 10 ->
+    number (plus (times n 10) (u64 data[at] - 48)) (at + 1) data
+  | n at data -> match gap at data with
+    | 0    -> (n, at)
+    | size -> number n (at + size) data
+
+// The digits behind a point: a number and the power of ten that it is divided by.
+let fraction :
+  u64 -> u64 -> u32 -> bytes -> (u64, u64, u32) / fail malformed, diverge :=
+  | top bottom at data when at < slice.len data ∧ data[at] - 48 < 10 -> (
+    let top    := plus (times top 10) (u64 data[at] - 48);
+    let bottom := times bottom 10;
+    fraction top bottom (at + 1) data
+  )
+  | top bottom at data -> match (gap at data, bottom) with
+    | (0, 1)    -> fail (malformed ())
+    | (0, _)    -> (top, bottom, at)
+    | (size, _) -> fraction top bottom (at + size) data
+
+// The letters of a unit as one number, and where they end. No name has more than eight.
+let letters : u64 -> u32 -> bytes -> (u64, u32) / fail malformed, diverge :=
+  | name at data when at < slice.len data ∧ (data[at] | 32) - 97 < 26 -> (
+    match name >> 56 with
+      | 0 -> letters ((name << 8) | u64 data[at]) (at + 1) data
+      | _ -> fail (malformed ())
+  )
+  | name at data -> match (byte at data, byte (at + 1) data) with
+    | (194, 181) when name < 0x1000000000000 ->
+      letters ((name << 16) | 0xc2b5) (at + 2) data
+    | (194, 181) -> fail (malformed ())
+    | _          -> (name, at)
+
+// The size of the unit whose name these bytes are, with the last one lowest. In front
+// stands 2 for seconds and 1 for nanoseconds, or 0 for the one that has no parts.
+let unit_of : u64 -> (u32, u64) / fail malformed :=
+  | name when name < 0x100           -> unit_1 name
+  | name when name < 0x10000         -> unit_2 name
+  | name when name < 0x1000000       -> unit_3 name
+  | name when name < 0x100000000     -> unit_4 name
+  | name when name < 0x10000000000   -> unit_5 name
+  | name when name < 0x1000000000000 -> unit_6 name
+  | name -> unit_7 name
+
+// The compiler asks for one name after the other, so each length has its own few.
+let unit_1 : u64 -> (u32, u64) / fail malformed :=
+  | 0x73 -> (2, 1) // s
+  | 0x6d -> (2, 60) // m
+  | 0x68 -> (2, 3600) // h
+  | 0x64 -> (2, 86400) // d
+  | 0x77 -> (2, 604800) // w
+  | 0x4d -> (2, 2630016) // M
+  | 0x79 -> (2, 31557600) // y
+  | _    -> fail (malformed ())
+
+let unit_2 : u64 -> (u32, u64) / fail malformed :=
+  | 0x6e73 -> (0, 1) // ns
+  | 0x7573 -> (1, 1000) // us
+  | 0x6d73 -> (1, 1000000) // ms
+  | 0x6872 -> (2, 3600) // hr
+  | 0x776b -> (2, 604800) // wk
+  | 0x7972 -> (2, 31557600) // yr
+  | _      -> fail (malformed ())
+
+let unit_3 : u64 -> (u32, u64) / fail malformed :=
+  | 0xc2b573 -> (1, 1000) // µs
+  | 0x736563 -> (2, 1) // sec
+  | 0x6d696e -> (2, 60) // min
+  | 0x687273 -> (2, 3600) // hrs
+  | 0x646179 -> (2, 86400) // day
+  | 0x776b73 -> (2, 604800) // wks
+  | 0x797273 -> (2, 31557600) // yrs
+  | _        -> fail (malformed ())
+
+let unit_4 : u64 -> (u32, u64) / fail malformed :=
+  | 0x6e736563 -> (0, 1) // nsec
+  | 0x75736563 -> (1, 1000) // usec
+  | 0x6d736563 -> (1, 1000000) // msec
+  | 0x73656373 -> (2, 1) // secs
+  | 0x6d696e73 -> (2, 60) // mins
+  | 0x686f7572 -> (2, 3600) // hour
+  | 0x64617973 -> (2, 86400) // days
+  | 0x7765656b -> (2, 604800) // week
+  | 0x79656172 -> (2, 31557600) // year
+  | _          -> fail (malformed ())
+
+let unit_5 : u64 -> (u32, u64) / fail malformed :=
+  | 0x6e616e6f73 -> (0, 1) // nanos
+  | 0x686f757273 -> (2, 3600) // hours
+  | 0x7765656b73 -> (2, 604800) // weeks
+  | 0x6d6f6e7468 -> (2, 2630016) // month
+  | 0x7965617273 -> (2, 31557600) // years
+  | _            -> fail (malformed ())
+
+let unit_6 : u64 -> (u32, u64) / fail malformed :=
+  | 0x6d696c6c6973 -> (1, 1000000) // millis
+  | 0x7365636f6e64 -> (2, 1) // second
+  | 0x6d696e757465 -> (2, 60) // minute
+  | 0x6d6f6e746873 -> (2, 2630016) // months
+  | _              -> fail (malformed ())
+
+let unit_7 : u64 -> (u32, u64) / fail malformed :=
+  | 0x7365636f6e6473 -> (2, 1) // seconds
+  | 0x6d696e75746573 -> (2, 60) // minutes
+  | _                -> fail (malformed ())
+
+let added : u64 -> u64 -> u64 -> u64 -> (u64, u64) / fail malformed :=
+  | seconds nanos all_seconds all_nanos -> (
+    let nanos := plus all_nanos nanos;
+    match nanos < 1000000000 with
+      | true  -> (plus all_seconds seconds, nanos)
+      | false -> (
+        let seconds := plus seconds (div nanos 1000000000);
+        (plus all_seconds seconds, mod nanos 1000000000)
+      )
+  )
+
+let plus : u64 -> u64 -> u64 / fail malformed :=
+  | a b -> match a + b < a with
+    | true  -> fail (malformed ())
+    | false -> a + b
+
+let times : u64 -> u64 -> u64 / fail malformed :=
+  | a b when a < 0x100000000 ∧ b < 0x100000000 -> a * b
+  | a b when 0 < b -> (
+    match a ≤ div 18446744073709551615 b with
+      | true  -> a * b
+      | false -> fail (malformed ())
+  )
+  | _ _ -> 0
+
+// A quotient that leaves nothing over.
+let exact : u64 -> u64 -> u64 / fail malformed :=
+  | a b when 0 < b -> (
+    let q := div a b;
+    match a - q * b with
+      | 0 -> q
+      | _ -> fail (malformed ())
+  )
+  | _ _ -> fail (malformed ())
+
+let skip : u32 -> bytes -> u32 / diverge :=
+  | at data -> match gap at data with
+    | 0    -> at
+    | size -> skip (at + size) data
+
+let gap : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> space (u32 data[at]) at data
+  | _ _ -> 0
+
+// The size of the white space character that starts at a place, and 0 for none.
+let space : u32 -> u32 -> bytes -> u32 :=
+  | x _ _ when 32 < x ∧ x < 194 -> 0
+  | 32 _ _               -> 1
+  | x _ _ when x - 9 < 5 -> 1
+  | x _ _ when x < 194   -> 0
+  | x at data when x < 228 ∧ at + 1 < slice.len data ∧ at + 2 < slice.len data ->
+    wide x (u32 data[at + 1]) (u32 data[at + 2])
+  | x at data when (x = 194) ∧ at + 1 < slice.len data -> wide x (u32 data[at + 1]) 0
+  | _ _ _ -> 0
+
+let wide : u32 -> u32 -> u32 -> u32 :=
+  | 194 133 _              -> 2
+  | 194 160 _              -> 2
+  | 225 154 128            -> 3
+  | 226 128 c when c < 139 -> 3
+  | 226 128 c when (c = 168) ∨ (c = 169) ∨ (c = 175) -> 3
+  | 226 129 159 -> 3
+  | 227 128 128 -> 3
+  | _ _ _       -> 0
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+// A year has 365.25 days here and a month 30.44.
+let {pub} format_duration : duration -> string / alloc, fail oom, state, diverge :=
+  | all -> (
+    let year  := mod all.seconds 31557600;
+    let month := mod year 2630016;
+    let day   := u32 (mod month 86400);
+    let nanos := all.nanos;
+    let out   := mut (vec.empty ());
+    many (div all.seconds 31557600) "year" out;
+    many (div year  2630016) "month" out;
+    many (div month 86400)   "day"   out;
+    one (div day 3600) "h" out;
+    one (mod (div day 60) 60) "m" out;
+    one (mod day 60) "s" out;
+    one (div nanos 1000000) "ms" out;
+    one (mod (div nanos 1000) 1000) "us" out;
+    one (mod nanos 1000) "ns" out;
+    match str.from_utf8 (vec.view out) with
+      | ok ""   -> "0s"
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let many : u64 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _ _ -> ()
+  | n name out -> (
+    digits n name out;
+    match n with
+      | 1 -> ()
+      | _ -> append (str.bytes "s") out
+  )
+
+let one : u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | 0 _ _      -> ()
+  | n name out -> digits (u64 n) name out
+
+let digits : u64 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | n name out -> (
+    match vec.len out with
+      | 0 -> ()
+      | _ -> append (str.bytes " ") out;
+    let row := mut (stack.array u8 20);
+    let at  := fill 20 n row[0..20];
+    match at ≤ 20 with
+      | true  -> append row[at..20] out
+      | false -> ();
+    append (str.bytes name) out
+  )
+
+let fill : u32 -> u64 -> mut {r} (slice u8 20) -> u32 / state r :=
+  | at n row when 0 < at ∧ at ≤ 20 -> (
+    let rest := div n 10;
+    row[at - 1] := u8 ((n - rest * 10) & 255) + 48;
+    match rest with
+      | 0 -> at - 1
+      | _ -> fill (at - 1) rest row
+  )
+  | at _ _ -> at
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

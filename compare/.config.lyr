@@ -42,5 +42,9 @@ let {pub} compare := package (
     binary (name := "unescaper", deps := [core, dice, harness, external (package := "unescaper", name := "unescaper")]),
     binary (name := "crc", deps := [core, dice, harness, external (package := "crc", name := "crc")]),
     binary (name := "rlp", deps := [core, dice, harness, external (package := "rlp", name := "rlp")]),
+    binary (name := "quoted_printable", deps := [core, dice, harness, external (package := "quoted_printable", name := "quoted_printable")]),
+    binary (name := "rand_xoshiro", deps := [core, dice, harness, external (package := "rand_xoshiro", name := "rand_xoshiro")]),
+    binary (name := "json_strip_comments", deps := [core, dice, harness, external (package := "json_strip_comments", name := "json_strip_comments")]),
+    binary (name := "humantime", deps := [core, dice, harness, external (package := "humantime", name := "humantime")]),
   ],
 )

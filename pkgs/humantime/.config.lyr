@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} humantime := package (targets := [lib (name := "humantime")],)

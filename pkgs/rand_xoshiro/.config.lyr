@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} rand_xoshiro := package (targets := [lib (name := "rand_xoshiro")],)

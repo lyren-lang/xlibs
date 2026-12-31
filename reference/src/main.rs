@@ -435,6 +435,87 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, summed, |sum| sum.to_string())
         }
+        "quoted_printable.encode" => {
+            let data = unhex(input)?;
+            timed(runs, || quoted_printable::encode(black_box(&data)), hex)
+        }
+        "quoted_printable.encode_binary" => {
+            let data = unhex(input)?;
+            timed(runs, || quoted_printable::encode_binary(black_box(&data)), hex)
+        }
+        "quoted_printable.decode" | "quoted_printable.decode_strict" => {
+            use quoted_printable::ParseMode;
+            let data = unhex(input)?;
+            let strict = op.ends_with("strict");
+            let decoded = || {
+                let mode = if strict { ParseMode::Strict } else { ParseMode::Robust };
+                quoted_printable::decode(black_box(&data), mode)
+            };
+            timed(runs, decoded, |out| out.map_or("malformed".into(), hex))
+        }
+        "json_strip_comments.strip" | "json_strip_comments.strip_in_place" => {
+            let stripped = || {
+                let mut text = black_box(input).to_owned();
+                json_strip_comments::strip(&mut text).map(|()| text)
+            };
+            let in_place = op.ends_with("in_place");
+            timed(runs, stripped, |text| match text {
+                Ok(text) if in_place => hex(text),
+                Ok(text) => format!(":{text}"),
+                Err(_) => "malformed".into(),
+            })
+        }
+        "humantime.parse" => {
+            timed(runs, || humantime::parse_duration(black_box(input)), |all| {
+                all.map_or("malformed".into(), |d| format!(":{} {}", d.as_secs(), d.subsec_nanos()))
+            })
+        }
+        "humantime.parse_only" => {
+            let sum_of = || {
+                humantime::parse_duration(black_box(input)).map_or(1, |d| {
+                    d.as_secs().wrapping_mul(1000).wrapping_add(u64::from(d.subsec_nanos()))
+                })
+            };
+            timed(runs, sum_of, |sum| sum.to_string())
+        }
+        "humantime.format" => {
+            let numbers = u64s(&unhex(input)?);
+            let all = std::time::Duration::new(numbers[0], numbers[1] as u32);
+            timed(runs, || humantime::format_duration(black_box(all)).to_string(), |text| text)
+        }
+        op if op.starts_with("rand_xoshiro.") => {
+            use rand_xoshiro::rand_core::{Rng, SeedableRng};
+            use rand_xoshiro::{Xoshiro256Plus, Xoshiro256PlusPlus, Xoshiro256StarStar};
+            let data = unhex(input)?;
+            macro_rules! mixed {
+                ($kind:ident) => {{
+                    let start = match <[u8; 32]>::try_from(&data[..]) {
+                        Ok(state) => $kind::from_seed(state),
+                        Err(_) => $kind::seed_from_u64(u64s(&data)[0]),
+                    };
+                    let sum = || {
+                        let mut rng = black_box(&start).clone();
+                        (0..1000).fold(0u64, |sum, _| sum.rotate_left(1) ^ rng.next_u64())
+                    };
+                    timed(runs, sum, |sum| sum.to_string())
+                }};
+            }
+            match &op[13..] {
+                "plus_plus" => mixed!(Xoshiro256PlusPlus),
+                "star_star" => mixed!(Xoshiro256StarStar),
+                "plus" => mixed!(Xoshiro256Plus),
+                _ => {
+                    let seed = u64s(&data)[0];
+                    let jumped = || {
+                        let mut rng = Xoshiro256PlusPlus::seed_from_u64(black_box(seed));
+                        rng.jump();
+                        rng.long_jump();
+                        rng.next_u64()
+                    };
+                    timed(runs, jumped, |n| n.to_string())
+                }
+            }
+        }
         "rlp.encode" => {
             let steps = unhex(input)?;
             timed(runs, || rlp_made(black_box(&steps)), hex)

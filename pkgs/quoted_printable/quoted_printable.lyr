@@ -1,0 +1,381 @@
+// Quoted-printable of RFC 2045, a port of the crate quoted_printable 0.5.2.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  simd.(simd),
+  text.(bytes),
+)
+let env.std.(num.u32, vec)
+
+// Only decode_strict refuses anything.
+let {pub} malformed := new ()
+
+// Line ends stay what they are. A line gets at most 76 bytes.
+let {pub} encode : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | data -> encoded true data
+
+// Line ends are data as all else.
+let {pub} encode_binary : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | data -> encoded false data
+
+let encoded : bool -> bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | lines data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data + (slice.len data >> 2) + 16) out;
+    encode_from 0 0 0 lines data out;
+    out
+  )
+
+// The line has used bytes so far, and the last piece that must not be cut starts at
+// back. A full line is cut in front of that piece.
+let encode_from :
+  u32 -> u32 -> u32 -> bool -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | at used back lines data out when at < slice.len data -> (
+    let one := data[at];
+    match one with
+      | 13 -> (
+        match byte (at + 1) data with
+          | 10 -> (
+            let (used, back) := end_space used back out;
+            match lines with
+              | true  -> (
+                let two := [u8 13, u8 10];
+                append two[0..2] out;
+                encode_from (at + 2) 0 back lines data out
+              )
+              | false -> (
+                let (used, back) := octet 13 used back out;
+                let (used, back) := octet 10 used back out;
+                encode_from (at + 2) used back lines data out
+              )
+          )
+          | _  -> (
+            let (used, back) := octet 13 used back out;
+            encode_from (at + 1) used back lines data out
+          )
+      )
+      | _  -> match (plain one, used < 74) with
+        | (true, true)  -> (
+          let most := u32_least (slice.len data) (at + 74 - used);
+          let end  := run (at + 1) most data;
+          append (part at end data) out;
+          let back := vec.len out;
+          encode_from end (used + (end - at)) back lines data out
+        )
+        | (true, false) -> (
+          let (used, back) := fitted 1 used back out;
+          push one out;
+          encode_from (at + 1) used back lines data out
+        )
+        | _ -> (
+          let (used, back) := octet one used back out;
+          encode_from (at + 1) used back lines data out
+        )
+  )
+  | _ used back _ _ out -> (
+    let done := end_space used back out;
+    ()
+  )
+
+let plain : u8 -> bool :=
+  | 9  -> true
+  | 61 -> false
+  | c  -> 31 < c ∧ c < 127
+
+// Where bytes that stand for themselves end, at most at end.
+let run : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at end data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 ∧ at < end -> (
+    let row  := simd.load data[at..at + 16];
+    let low  := simd.lt_u row (simd.splat 16 (u8 32));
+    let high := simd.lt_u (simd.splat 16 (u8 126)) row;
+    let sign := simd.eq row (simd.splat 16 (u8 61));
+    match simd.any (simd.or (simd.or low high) sign) with
+      | false -> u32_least end (at + 16) |> run_on end data
+      | true  -> run_near 16 at end data
+  )
+  | at end data -> run_near 16 at end data
+
+let run_on : u32 -> bytes -> u32 -> u32 / diverge :=
+  | end data at when at < end -> run at end data
+  | _ _ at -> at
+
+let run_near : u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | left at end data when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    match plain data[at] with
+      | true  -> run_near (left - 1) (at + 1) end data
+      | false -> at
+  )
+  | 0 at end data -> run at end data
+  | _ at _ _      -> at
+
+// Make room on the line for a piece of size bytes, and answer what is used with it and
+// where it starts.
+let fitted :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> (u32, u32) / alloc, fail oom, state r :=
+  | size used back out -> (
+    let cut := [u8 61, u8 13, u8 10];
+    match (used + size ≤ 76, used < 76) with
+      | (true, _) -> (used + size, vec.len out)
+      | (_, true) -> (
+        append cut[0..3] out;
+        (size, vec.len out)
+      )
+      | _ -> (
+        let end := vec.len out;
+        append cut[0..3] out;
+        match back ≤ end with
+          | true  -> vec.turn back end (vec.len out) out
+          | false -> ();
+        (vec.len out - back - 3 + size, vec.len out)
+      )
+  )
+
+let octet :
+  u8 -> u32 -> u32 -> mut {r} (vec u8) -> (u32, u32) / alloc, fail oom, state r :=
+  | one used back out -> (
+    let place := fitted 3 used back out;
+    let three := [u8 61, digit (one >> 4), digit (one & 15)];
+    append three[0..3] out;
+    place
+  )
+
+let digit : u8 -> u8 :=
+  | n when n < 10 -> n + 48
+  | n             -> (n & 15) + 55
+
+// White space at the end of a line gets lost on the way, so it has to be encoded.
+let end_space :
+  u32 -> u32 -> mut {r} (vec u8) -> (u32, u32) / alloc, fail oom, state r :=
+  | used back out when 0 < vec.len out ∧ 0 < used -> (
+    let last := vec.len out - 1;
+    match out[last] with
+      | 32 -> (
+        vec.truncate last out;
+        octet 32 (used - 1) back out
+      )
+      | 9  -> (
+        vec.truncate last out;
+        octet 9 (used - 1) back out
+      )
+      | _  -> (used, back)
+  )
+  | used back _ -> (used, back)
+
+// Bytes that must not be there are left out, and a wrong escape stands for itself.
+let {pub} decode : bytes -> vec u8 / alloc, fail oom, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data + 2) out;
+    let bad := foreign 0 data;
+    match bad < slice.len data with
+      | false -> lines_from 0 false data out
+      | true  -> (
+        let kept := mut (vec.empty ());
+        room (slice.len data) kept;
+        filter 0 bad data kept;
+        lines_from 0 false (vec.view kept) out
+      );
+    out
+  )
+
+// The same for input that follows the RFC to the letter.
+let {pub} decode_strict :
+  bytes -> vec u8 / alloc, fail oom, fail malformed, state, diverge :=
+  | data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data + 2) out;
+    match foreign 0 data < slice.len data with
+      | true  -> fail (malformed ())
+      | false -> ();
+    check_lines 0 false data;
+    lines_from 0 false data out;
+    out
+  )
+
+// The place of the first byte that must not be there, or the length.
+let foreign : u32 -> bytes -> u32 / diverge :=
+  | at data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    let row  := simd.load data[at..at + 16];
+    let low  := simd.lt_u row (simd.splat 16 (u8 32));
+    let high := simd.lt_u (simd.splat 16 (u8 126)) row;
+    let good := simd.or (simd.eq row (simd.splat 16 (u8 13))) (
+      simd.eq row (simd.splat 16 (u8 10))
+    );
+    let good := simd.or good (simd.eq row (simd.splat 16 (u8 9)));
+    match (simd.any high, simd.bitmask low ^ simd.bitmask good) with
+      | (false, 0) -> foreign (at + 16) data
+      | _          -> foreign_near 16 at data
+  )
+  | at data -> foreign_near 16 at data
+
+let foreign_near : u32 -> u32 -> bytes -> u32 / diverge :=
+  | left at data when 0 < left ∧ at < slice.len data -> (
+    match allowed data[at] with
+      | true  -> foreign_near (left - 1) (at + 1) data
+      | false -> at
+  )
+  | 0 at data -> foreign at data
+  | _ at _    -> at
+
+let allowed : u8 -> bool :=
+  | 9  -> true
+  | 10 -> true
+  | 13 -> true
+  | c  -> 31 < c ∧ c < 127
+
+let filter :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | from bad data out -> (
+    append (part from bad data) out;
+    match bad < slice.len data with
+      | false -> ()
+      | true  -> filter (bad + 1) (foreign (bad + 1) data) data out
+  )
+
+// Each line in turn. Between two lines stands a line end, unless the first ended with =.
+let lines_from :
+  u32 -> bool -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at open data out when at < slice.len data -> (
+    line_end open out;
+    let end  := find 10 at data;
+    let stop := trimmed at end data;
+    let open := line at stop data out;
+    lines_from (end + 1) open data out
+  )
+  | _ open data out -> (
+    match (0 < slice.len data, byte (slice.len data - 1) data) with
+      | (true, 10) -> line_end open out
+      | _          -> ()
+  )
+
+let line_end : bool -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | false _  -> ()
+  | true out -> (
+    let two := [u8 13, u8 10];
+    append two[0..2] out
+  )
+
+let trimmed : u32 -> u32 -> bytes -> u32 / diverge :=
+  | at end data when at < end ∧ end ≤ slice.len data -> (
+    match data[end - 1] with
+      | 32 -> trimmed at (end - 1) data
+      | 9  -> trimmed at (end - 1) data
+      | 13 -> trimmed at (end - 1) data
+      | _  -> end
+  )
+  | _ end _ -> end
+
+// Decode a line, and answer whether a line end belongs behind it.
+let line :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> bool / alloc, fail oom, state r, diverge :=
+  | from end data out -> (
+    let sign := u32_least end (find 61 from data);
+    append (part from sign data) out;
+    match 0 with
+      | _ when end ≤ sign     -> true
+      | _ when sign + 1 = end -> false
+      | _ when sign + 2 = end -> (
+        append (part sign end data) out;
+        true
+      )
+      | _ -> (
+        let value := hex (byte (sign + 1) data) * 16 + hex (byte (sign + 2) data);
+        match value < 256 with
+          | true  -> push (u8 value) out
+          | false -> append (part sign (sign + 3) data) out;
+        line (sign + 3) end data out
+      )
+  )
+
+// 256 is above all pairs of digits.
+let hex : u32 -> u32 :=
+  | c when c - 48 < 10 -> c - 48
+  | c when c - 65 < 6  -> c - 55
+  | c when c - 97 < 6  -> c - 87
+  | _                  -> 256
+
+// Lines end with both bytes and have 76 at most. Digits are large, and no = stands alone.
+// As in the crate, an = at the very end is let through while no line in front ended
+// without one.
+let check_lines : u32 -> bool -> bytes -> () / fail malformed, diverge :=
+  | at hard data when at < slice.len data -> (
+    let end   := find 10 at data;
+    let stop  := trimmed at end data;
+    let first := find 13 at data;
+    match 0 with
+      | _ when end < slice.len data ∧ (at < end) ∧ (first + 1 = end) -> ()
+      | _ when slice.len data ≤ end ∧ slice.len data ≤ first         -> ()
+      | _ -> fail (malformed ());
+    match stop - at ≤ 76 with
+      | true  -> ()
+      | false -> fail (malformed ());
+    let soft := check_line at stop data;
+    match (soft, hard, slice.len data ≤ end + 1) with
+      | (true, true, true) -> fail (malformed ())
+      | (true, _,    _)    -> check_lines (end + 1) hard data
+      | _                  -> check_lines (end + 1) true data
+  )
+  | _ _ _ -> ()
+
+let check_line : u32 -> u32 -> bytes -> bool / fail malformed, diverge :=
+  | from end data -> (
+    let sign := find 61 from data;
+    match 0 with
+      | _ when end ≤ sign     -> false
+      | _ when sign + 1 = end -> true
+      | _ when sign + 2 = end -> fail (malformed ())
+      | _ -> match (large (byte (sign + 1) data), large (byte (sign + 2) data)) with
+        | (true, true) -> check_line (sign + 3) end data
+        | _            -> fail (malformed ())
+  )
+
+let large : u32 -> bool :=
+  | c -> c - 48 < 10 ∨ c - 65 < 6
+
+// The place of the next byte of a kind, or the length.
+let find : u8 -> u32 -> bytes -> u32 / diverge :=
+  | c at data when 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+    match simd.bitmask (simd.eq (simd.load data[at..at + 16]) (simd.splat 16 c)) with
+      | 0    -> find c (at + 16) data
+      | hits -> at + u32.trailing_zeros hits
+  )
+  | c at data when at < slice.len data -> (
+    match data[at] with
+      | x when x = c -> at
+      | _            -> find c (at + 1) data
+  )
+  | _ _ data -> slice.len data
+
+let u32_least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let part : u32 -> u32 -> bytes -> bytes :=
+  | from end data when from ≤ end ∧ end ≤ slice.len data -> data[from..end]
+  | _ _ data -> data[0..0]
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

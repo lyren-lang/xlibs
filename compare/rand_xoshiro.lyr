@@ -1,0 +1,101 @@
+// The operations and cases of rand_xoshiro.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  rand_xoshiro, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The sum of many numbers, and the state behind them.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "jump" runs data -> (
+    let seed := harness.key_at 0 (vec.view data);
+    harness.numbers runs (
+      | (_ : u32) -> (
+        let g := rand_xoshiro.long_jump (rand_xoshiro.jump (rand_xoshiro.seeded seed));
+        let (n, _) := rand_xoshiro.plus_plus g;
+        n
+      )
+    )
+  )
+  | "plus_plus" runs data -> (
+    let g := started (vec.view data);
+    harness.numbers runs (| (_ : u32) -> pp 1000 0 g)
+  )
+  | "star_star" runs data -> (
+    let g := started (vec.view data);
+    harness.numbers runs (| (_ : u32) -> ss 1000 0 g)
+  )
+  | "plus" runs data -> (
+    let g := started (vec.view data);
+    harness.numbers runs (| (_ : u32) -> p 1000 0 g)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+// Eight bytes are a seed, and 32 are a state.
+let started : bytes -> rand_xoshiro.xoshiro256 :=
+  | data when slice.len data < 32 -> rand_xoshiro.seeded (harness.key_at 0 data)
+  | data ->
+    rand_xoshiro.of_state (harness.key_at 0 data) (harness.key_at 8 data) (
+      harness.key_at 16 data
+    ) (harness.key_at 24 data)
+
+let pp : u32 -> u64 -> rand_xoshiro.xoshiro256 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := rand_xoshiro.plus_plus g;
+    pp (left - 1) (u64.rotate_left 1 sum ^ n) g
+  )
+
+let ss : u32 -> u64 -> rand_xoshiro.xoshiro256 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := rand_xoshiro.star_star g;
+    ss (left - 1) (u64.rotate_left 1 sum ^ n) g
+  )
+
+let p : u32 -> u64 -> rand_xoshiro.xoshiro256 -> u64 :=
+  | 0 sum _    -> sum
+  | left sum g -> (
+    let (n, g) := rand_xoshiro.plus g;
+    p (left - 1) (u64.rotate_left 1 sum ^ n) g
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out when i < 100 -> (
+    let seed := match i with
+      | 0 -> "0000000000000000"
+      | _ -> dice.octets 8 256 d;
+    let state := match i & 7 with
+      | 0 -> "0000000000000000000000000000000000000000000000000000000000000000"
+      | _ -> dice.octets 32 256 d;
+    harness.add "rand_xoshiro.jump"      i "${seed}" out;
+    harness.add "rand_xoshiro.plus_plus" i "${seed}" out;
+    harness.add "rand_xoshiro.star_star" i seed      out;
+    harness.add "rand_xoshiro.plus"      i state     out
+  )
+  | _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "rand_xoshiro.plus_plus" 1000 (dice.octets 8 256 d) out;
+    harness.add "rand_xoshiro.star_star" 1000 (dice.octets 8 256 d) out;
+    harness.add "rand_xoshiro.plus"      1000 (dice.octets 8 256 d) out
+  )

@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} json_strip_comments := package (targets := [lib (name := "json_strip_comments")],)

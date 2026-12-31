@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} quoted_printable := package (targets := [lib (name := "quoted_printable")],)

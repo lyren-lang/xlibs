@@ -1,0 +1,124 @@
+// The operations and cases of humantime.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  humantime, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "parse" runs input      -> harness.maybe_text runs (| (_ : u32) -> parsed input)
+  | "parse_only" runs input -> harness.numbers    runs (| (_ : u32) -> sum_of input)
+  | "format" runs input     -> harness.on_bytes formatted "" runs input
+  | name runs _             -> harness.wrong runs "unknown operation ${name}"
+
+let formatted :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | _ runs data -> (
+    let seconds := harness.key_at 0 (vec.view data);
+    let nanos   := u32 (harness.key_at 8 (vec.view data) & 0xffffffff);
+    harness.texts runs (
+      | (_ : u32) ->
+        humantime.format_duration (
+          humantime.duration (seconds := seconds, nanos := nanos)
+        )
+    )
+  )
+
+let parsed : str -> option string / alloc, fail oom, diverge :=
+  | input -> (
+    let done := with attempt humantime.malformed
+      humantime.parse_duration input;
+    match done with
+      | ok all -> some "${all.seconds} ${all.nanos}"
+      | err _  -> none
+  )
+
+let sum_of : str -> u64 / diverge :=
+  | input -> (
+    let done := with attempt humantime.malformed
+      humantime.parse_duration input;
+    match done with
+      | ok all -> all.seconds * 1000 + u64 all.nanos
+      | err _  -> 1
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "humantime.parse" i (mixed 7 d) out;
+    let size    := dice.below 9 d;
+    let seconds := dice.octets size 256 d;
+    let zeros   := dice.exactly "0" (16 - 2 * size) d;
+    // Below 2^29 nanoseconds.
+    let nanos := dice.octets 3 256 d;
+    let high  := match i & 3 with
+      | 0 -> "00"
+      | 1 -> "10"
+      | 2 -> "1f"
+      | _ -> "3a";
+    let nanos := match i & 7 with
+      | 0 -> "00000000"
+      | _ -> "${nanos}${high}";
+    harness.add "humantime.format" i "${seconds}${zeros}${nanos}00000000" out
+  )
+
+let pieces : u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i picks out when i < slice.len picks -> (
+    builder.add (piece (u32 picks[i])) out;
+    pieces (i + 1) picks out
+  )
+  | _ _ _ -> ()
+
+let mixed : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | most d -> (
+    let picks := dice.text "0123456789abcdefghijkl" most d;
+    let room  := arena 4294967295;
+    let out   := mut (builder.empty_in room);
+    pieces 0 (str.bytes (string.view picks)) out;
+    builder.text out
+  )
+
+let piece : u32 -> str :=
+  | 48  -> "1"
+  | 49  -> "23"
+  | 50  -> "h"
+  | 51  -> "min"
+  | 52  -> "s"
+  | 53  -> " "
+  | 54  -> ".5"
+  | 55  -> ".25 "
+  | 56  -> "ms"
+  | 57  -> "us"
+  | 97  -> "µs"
+  | 98  -> "ns"
+  | 99  -> "0"
+  | 100 -> "month"
+  | 101 -> "M"
+  | 102 -> "years"
+  | 103 -> "weeks"
+  | 104 -> "d"
+  | 105 -> "99999999999999999"
+  | 106 -> "\u{3000}"
+  | 107 -> "0.000000001s"
+  | 108 -> "x"
+  | _   -> " "
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "humantime.parse_only" 1 "2years 5months 12days 7h 25min 13s 250ms" out;
+    harness.add "humantime.parse_only" 2 "1.5h" out;
+    harness.add "humantime.format" 1 "a1b2c3d4000000004e61bc0000000000" out
+  )

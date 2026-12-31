@@ -1,0 +1,118 @@
+// The operations and cases of quoted_printable.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  quoted_printable, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (quoted_printable.encode (vec.view data))
+    )
+  | "encode_binary" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (quoted_printable.encode_binary (vec.view data))
+    )
+  | "decode" runs data ->
+    harness.maybe_bytes runs (
+      | (_ : u32) -> some (quoted_printable.decode (vec.view data))
+    )
+  | "decode_strict" runs data ->
+    harness.maybe_bytes runs (| (_ : u32) -> strict (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+let strict : bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | data -> (
+    let done := with attempt quoted_printable.malformed
+      quoted_printable.decode_strict data;
+    match done with
+      | ok made -> some made
+      | err _   -> none
+  )
+
+let hexed : ref string -> string / alloc, fail oom :=
+  | text -> harness.digits_of (str.bytes (string.view text))
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let line := match i & 3 with
+      | 0 -> dice.text "abcdefgh =é\t"   200 d
+      | 1 -> dice.text "ab \t=\r\n\u{0}" 100 d
+      | 2 -> dice.text "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz \r\n" 300 d
+      | _ -> dice.text "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz =" 300 d;
+    let data := hexed line;
+    harness.add "quoted_printable.encode" i "${data}" out;
+    harness.add "quoted_printable.encode_binary" i "${data}" out;
+    let made := quoted_printable.encode (str.bytes (string.view line));
+    let made := harness.digits_of (vec.view made);
+    let made := match dice.below 4 d with
+      | 0 -> made
+      | 1 -> harness.damaged (string.view made) d
+      | 2 -> short_lines d
+      | _ -> (
+        let text := dice.text "a=4Ff \t\r\n\u{1}é" 40 d;
+        hexed text
+      );
+    harness.add "quoted_printable.decode" i "${made}" out;
+    harness.add "quoted_printable.decode_strict" i made out
+  )
+
+// Lines that end as they should, for the most part.
+let short_lines : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let picks := dice.text "012345678" 8 d;
+    let room  := arena 4294967295;
+    let out   := mut (builder.empty_in room);
+    pieces 0 (str.bytes (string.view picks)) out;
+    let text := builder.text out;
+    hexed text
+  )
+
+let pieces : u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i picks out when i < slice.len picks -> (
+    builder.add (
+      match picks[i] with
+        | 48 -> "ab\r\n"
+        | 49 -> "ab=\r\n"
+        | 50 -> "=\r\n"
+        | 51 -> "=41"
+        | 52 -> "ab \r\n"
+        | 53 -> "\r\n"
+        | 54 -> "ab= \t\r\n"
+        | 55 -> "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx"
+        | _  -> "="
+    ) out;
+    pieces (i + 1) picks out
+  )
+  | _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let line :=
+      dice.exactly
+        "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 .,=é" 2000 d;
+    harness.add "quoted_printable.encode" 2000 (hexed line) out;
+    let made := quoted_printable.encode (str.bytes (string.view line));
+    let made := harness.digits_of (vec.view made);
+    harness.add "quoted_printable.decode" 2000 "${made}" out;
+    harness.add "quoted_printable.decode_strict" 2000 made out
+  )

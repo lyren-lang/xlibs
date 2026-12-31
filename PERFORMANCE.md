@@ -19,12 +19,17 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 - Keep large tables in a text and read them with `str.bytes`. A constant array of some kilobytes is copied to the stack each time it is used.
 
+- The check of an index goes away in a fixed array of up to 1024 items of 32 bits. A larger table is faster as several arrays of that size. See [crc](pkgs/crc/crc.lyr).
+- A `match` on numbers asks for one after the other. Split many cases into groups first, as [humantime](pkgs/humantime/humantime.lyr) does by the length of a name.
+
 ## Loops
 
 - A loop with many inputs keeps some of them on the stack. Move an inner loop into a function that takes only what it needs.
 - Where a branch cannot be foreseen, compute both sides and choose with a mask.
 - A search with `simd.eq` and `simd.any` looks at 16 bytes at a time.
 
+- Where the next hit is a few bytes away, look for it byte by byte. The processor guesses the branch and goes on, while a place counted from the bits of `simd.bitmask` makes all that follows wait. See [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr).
+- Let a small record be a value and not a `mut` one. Then it stays in registers. See [rand_xoshiro](pkgs/rand_xoshiro/rand_xoshiro.lyr).
 - In a chain of sums, add what comes last last. The compiler moves constants behind the other terms, so split an expression with `+` where no bit is in both parts.
 - Sums of bytes fit four to a word: mask every second byte and add the words. See [adler2](pkgs/adler2/adler2.lyr).
 - Divide by the square of a base first and split the two halves then, so that no quotient waits for all others.

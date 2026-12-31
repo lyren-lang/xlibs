@@ -1,0 +1,116 @@
+// The operations and cases of json_strip_comments.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  json_strip_comments, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "strip" runs input -> harness.maybe_text runs (| (_ : u32) -> stripped input)
+  | "strip_in_place" runs input ->
+    harness.maybe_bytes runs (| (_ : u32) -> in_place (str.bytes input))
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+let stripped : str -> option string / alloc, fail oom, state, diverge :=
+  | input -> (
+    let done := with attempt json_strip_comments.malformed
+      json_strip_comments.strip input;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+// The crate changes a text of its own as well, so both sides start with a copy.
+let in_place : bytes -> option (vec u8) / alloc, fail oom, state, diverge :=
+  | input -> (
+    let out := mut (vec.empty ());
+    match vec.append input out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let done := with attempt json_strip_comments.malformed
+      json_strip_comments.strip_in_place out;
+    match done with
+      | ok _  -> some out
+      | err _ -> none
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := mixed 14 d;
+    harness.add "json_strip_comments.strip" i "${text}" out;
+    harness.add "json_strip_comments.strip_in_place" i text out
+  )
+
+let pieces : u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i picks out when i < slice.len picks -> (
+    builder.add (piece (u32 picks[i])) out;
+    pieces (i + 1) picks out
+  )
+  | _ _ _ -> ()
+
+let mixed : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | most d -> (
+    let picks := dice.text "0123456789abcdefghijkl" most d;
+    let room  := arena 4294967295;
+    let out   := mut (builder.empty_in room);
+    pieces 0 (str.bytes (string.view picks)) out;
+    builder.text out
+  )
+
+let piece : u32 -> str :=
+  | 48  -> "\"a//b\""
+  | 49  -> "\"\\\"/*\""
+  | 50  -> "\""
+  | 51  -> ","
+  | 52  -> ",  \n"
+  | 53  -> "}"
+  | 54  -> "]"
+  | 55  -> "// line é\n"
+  | 56  -> "// no end"
+  | 57  -> "/* block */"
+  | 97  -> "/* a * / ** é\n */"
+  | 98  -> "/*/"
+  | 99  -> "# sign\n"
+  | 100 -> " \t\r\n"
+  | 101 -> "{\"key\": [1, 2, 3"
+  | 102 -> "/"
+  | 103 -> "*/"
+  | 104 -> "\\"
+  | 105 -> "/***/"
+  | 106 -> ", // more\n"
+  | 107 -> "日本"
+  | 108 -> "true, false"
+  | _   -> " "
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    let room := arena 4294967295;
+    let text := mut (builder.empty_in room);
+    rows 20 text;
+    let text := builder.text text;
+    harness.add "json_strip_comments.strip" 20 "${text}" out;
+    harness.add "json_strip_comments.strip_in_place" 20 text out
+  )
+
+let rows : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _    -> ()
+  | n text -> (
+    builder.add
+      "{\n  // The name of the package, as it stands in the registry\n  \"name\": \"some-package\",\n  \"version\": \"1.20.3\", /* bump me */\n  \"files\": [\"dist\", \"src/index.ts\", \"README.md\",],\n  \"private\": true,\n}\n"
+      text;
+    rows (n - 1) text
+  )
