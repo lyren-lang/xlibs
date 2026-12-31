@@ -7,7 +7,7 @@ use std::process::Command;
 
 use super::certificate::{Clause, Step, show_literal};
 
-const PROOFS: [&str; 7] = [
+const PROOFS: [&str; 9] = [
     "smt_terms",
     "smt_folding",
     "smt_clauses",
@@ -15,6 +15,8 @@ const PROOFS: [&str; 7] = [
     "sat_refutation",
     "sat_refutation_law",
     "smt_refutation_law",
+    "smt_formula",
+    "smt_formula_law",
 ];
 
 pub fn name(l: usize) -> String {
@@ -53,11 +55,7 @@ fn facts(all: &mut Declarations, root: &str, from: usize, to: usize) {
             format!("one_of {root} c{from} w{here}"),
         );
     }
-    parts(all, root, (from, usize::midpoint(from, to), to));
-}
-
-fn parts(all: &mut Declarations, root: &str, (from, half, to): (usize, usize, usize)) {
-    let here = node(from, to);
+    let half = usize::midpoint(from, to);
     let (a, b) = (node(from, half), node(half, to));
     for (law, part, from, to) in [("left_of", &a, from, half), ("right_of", &b, half, to)] {
         all.add(format!("w{part}"), format!("within {root} {part}"), format!("{law} {root} {a} {b} w{here}"));
@@ -76,16 +74,10 @@ pub fn literals(said: &mut Declarations, given: &[Clause], steps: &[Step]) {
 }
 
 /// That each of the given clauses holds if all do, and then each clause of the steps.
-///
-/// The tree of the given clauses has its first two parts at the second place.
-pub fn refutation(said: &mut Declarations, given: &[Clause], (from, half, to): (usize, usize, usize), steps: &[Step]) {
-    let root = &node(from, to);
+pub fn refutation(said: &mut Declarations, given: &[Clause], steps: &[Step]) {
+    let root = &node(0, given.len());
     said.add(format!("w{root}"), format!("within {root} {root}"), format!("all_given {root}"));
-    if half == to {
-        facts(said, root, from, to);
-    } else {
-        parts(said, root, (from, half, to));
-    }
+    facts(said, root, 0, given.len());
     for (k, (clause, why)) in steps.iter().enumerate() {
         // The newest clause is number 0, and the given ones come last.
         let fact = |at: usize| match at.checked_sub(k) {
@@ -180,8 +172,19 @@ impl Declarations {
             ("smt_cycles", "short whole"),
             (
                 "smt_refutation_law",
-                "agrees all_limits always both_always first_limits if_false if_true inside limit limits more no_numbers \
-                 onward other_limits round says stand tells walk",
+                "all_limits always first_limits if_false if_true inside limit limits more onward other_limits round says \
+                 stand tells walk",
+            ),
+            (
+                "smt_formula",
+                "alike also apart at_most choose deny either fact formula implies join no not source sure truth unlike \
+                 value yes",
+            ),
+            (
+                "smt_formula_law",
+                "backs blank both_copy both_fit both_held copies copy cycles_held first_part fits gate_down gate_up held \
+                 last_back limit_fits next_back no_solution node part root_any root_one second_part stands stands_false \
+                 stands_true sure_held table whole_part",
             ),
         ];
         let mut file = String::new();
@@ -214,7 +217,9 @@ impl Declarations {
         let save =
             |name: &str, text: &str| std::fs::write(dir.join(format!("{name}.lyr")), text).expect("a file in .work");
         for name in PROOFS {
-            save(name, &std::fs::read_to_string(format!("proofs/{name}.lyr")).expect("the proofs"));
+            let text = std::fs::read_to_string(format!("proofs/{name}.lyr")).expect("the proofs");
+            // All files together have a limit, so these go without their comments.
+            save(name, &text.lines().filter(|l| !l.starts_with("//")).fold(String::new(), |all, l| all + l + "\n"));
         }
         // A large file is past the budget, and many small ones are too much together. Which of
         // the two comes first differs, so this tries some sizes.

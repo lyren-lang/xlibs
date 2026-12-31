@@ -11,7 +11,7 @@ let env.smt_terms.(one, when_true)
 let env.smt_clauses.(absurd, and, inverse, or, together)
 let env.smt_cycles.(negative, no_step, not_below, sum, two_steps, whole, within)
 let env.sat_refutation.(clause, empty, holds, literal, name, one_holds, opposite, with_)
-let env.sat_refutation_law.(all_of, both, entails, fit, no_values, single)
+let env.sat_refutation_law.(all_of, both, fit, single)
 
 // The number at the second place is at most so much above the one at the first place.
 let {pub} limit : type 0 := ((nat, nat), whole)
@@ -143,7 +143,7 @@ let use_walk :
           ) -> h
         ) h
 
-let use_always :
+let {pub} use_always :
   ∀ {all : limits} {g : all_of} ->
     always all g ->
     ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true :=
@@ -305,14 +305,4 @@ let {pub} both_always :
         ever {all := all} {g := both (g, h)} (
           | (x : nat -> whole) (v : name -> bool) (a : agrees x v all) ->
             together (fit v g) (fit v h) (use_always p x v a) (use_always q x v a)
-        )
-
-let {pub} no_numbers :
-  ∀ (all : limits) (given cycles : all_of) ->
-    always all cycles -> entails (both (given, cycles)) empty ->
-    ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
-    agrees x v all -> fit v given = true -> claim := opaque
-      | all given cycles c h x v claim a f ->
-        no_values (both (given, cycles)) h v claim (
-          together (fit v given) (fit v cycles) f (use_always c x v a)
         )

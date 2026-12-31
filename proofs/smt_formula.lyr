@@ -1,0 +1,394 @@
+// Formulas over truth values and differences of whole numbers, as they are written and with
+// less to choose from. core_law proves that both have the same value.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.smt_folding.(both_same, trans)
+let env.smt_clauses.(and, inverse, or)
+let env.smt_cycles.(whole)
+let env.smt_refutation_law.(limit)
+
+// Formulas as they are written
+
+let {pub} source : type 0 := (
+  | yes
+  | no
+  | truth   (nat)
+  | at_most (limit)
+  | not     (source)
+  | also    (source, source)
+  | either  (source, source)
+  | implies (source, source)
+  | unlike  (source, source)
+  | alike   (source, source)
+  | choose  (source, (source, source))
+)
+
+let {pub} up_to : nat -> nat -> bool :=
+  | a ->
+    elim (| (a : nat) -> nat -> bool) (| (b : nat) -> true) (
+      | (a : nat) (r : nat -> bool) (b : nat) ->
+        elim (| (b : nat) -> bool) false (| (b : nat) (q : bool) -> r b) b
+    ) a
+
+// The number at the second place is at most so much above the one at the first place.
+let {pub} is_kept : (nat -> whole) -> limit -> bool :=
+  | x l -> up_to ((x l.0.1).0 + (x l.0.0).1 + l.1.1) ((x l.0.0).0 + (x l.0.1).1 + l.1.0)
+
+let same : bool -> bool -> bool :=
+  | a b -> or (and a b) (and (inverse a) (inverse b))
+
+// The value of a formula for some numbers and truth values.
+let {pub} value : (nat -> whole) -> (nat -> bool) -> source -> bool :=
+  | x p s ->
+    elim (| (s : source) -> bool) true false (| (n : nat) -> p n) (
+      | (l : limit) -> is_kept x l
+    ) (| (s : source) (a : bool) -> inverse a) (
+      | (s : (source, source)) (a b : bool) -> and a b
+    ) (| (s : (source, source)) (a b : bool) -> or a b) (
+      | (s : (source, source)) (a b : bool) -> or (inverse a) b
+    ) (
+      | (s : (source, source)) (a b : bool) -> inverse (same a b)
+    ) (| (s : (source, source)) (a b : bool) -> same a b) (
+      | (s : (source, (source, source))) (c a b : bool) ->
+        or (and c a) (and (inverse c) b)
+    ) s
+
+// The same with less to choose from
+
+let {pub} formula : type 0 := (
+  | sure
+  | fact  (nat)
+  | apart (limit)
+  | deny  (formula)
+  | join  (formula, formula)
+)
+
+let {pub} meaning : (nat -> whole) -> (nat -> bool) -> formula -> bool :=
+  | x p f ->
+    elim (| (f : formula) -> bool) true (| (n : nat) -> p n) (
+      | (l : limit) -> is_kept x l
+    ) (| (f : formula) (a : bool) -> inverse a) (
+      | (f : (formula, formula)) (a b : bool) -> and a b
+    ) f
+
+let {pub} turn : formula -> formula :=
+  | f ->
+    elim (| (f : formula) -> formula) (deny sure) (| (n : nat) -> deny (fact n)) (
+      | (l : limit) -> deny (apart l)
+    ) (| (f r : formula) -> f) (
+      | (f : (formula, formula)) (r q : formula) -> deny (join f)
+    ) f
+
+let {pub} follow : formula -> formula -> formula :=
+  | a b -> turn (join (a, turn b))
+
+let {pub} core : source -> formula :=
+  | s ->
+    elim (
+      | (s : source) -> formula
+    ) sure (deny sure) (| (n : nat) -> fact n) (| (l : limit) -> apart l) (
+      | (s : source) (a : formula) -> turn a
+    ) (| (s : (source, source)) (a b : formula) -> join (a, b)) (
+      | (s : (source, source)) (a b : formula) -> follow (turn a) b
+    ) (| (s : (source, source)) (a b : formula) -> follow a b) (
+      | (s : (source, source)) (a b : formula) -> turn (join (follow a b, follow b a))
+    ) (| (s : (source, source)) (a b : formula) -> join (follow a b, follow b a)) (
+      | (s : (source, (source, source))) (c a b : formula) ->
+        join (follow c a, follow (turn c) b)
+    ) s
+
+let {pub} twice : ∀ (a : bool) -> inverse (inverse a) = a := opaque
+  | a -> elim (| (a : bool) -> inverse (inverse a) = a) refl refl a
+
+let turn_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (f : formula) ->
+    meaning x p (turn f) = inverse (meaning x p f) := opaque
+      | x p f ->
+        elim (
+          | (f : formula) -> meaning x p (turn f) = inverse (meaning x p f)
+        ) refl (| (n : nat) -> refl) (| (l : limit) -> refl) (
+          | (f : formula) (r : meaning x p (turn f) = inverse (meaning x p f)) ->
+            elim (
+              | (z : bool) (q : inverse (inverse (meaning x p f)) = z) ->
+                z = inverse (inverse (meaning x p f))
+            ) refl (twice (meaning x p f))
+        ) (
+          | (f : (formula, formula))
+            (r : meaning x p (turn f.0) = inverse (meaning x p f.0))
+            (q : meaning x p (turn f.1) = inverse (meaning x p f.1)) -> refl
+        ) f
+
+let {pub} one_same : ∀ (f : bool -> bool) (a b : bool) -> a = b -> f a = f b := opaque
+  | f a b q -> elim (| (z : bool) (q : a = z) -> f a = f z) refl q
+
+let {pub} back : ∀ (a b : bool) -> a = b -> b = a := opaque
+  | a b q -> elim (| (z : bool) (q : a = z) -> z = a) refl q
+
+let follow_bool : ∀ (a b : bool) -> inverse (and a (inverse b)) = or (inverse a) b :=
+  opaque
+    | a b ->
+      elim (
+        | (a : bool) -> inverse (and a (inverse b)) = or (inverse a) b
+      ) refl (twice b) a
+
+let follow_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (f g : formula) ->
+    meaning x p (follow f g) = or (inverse (meaning x p f)) (meaning x p g) := opaque
+      | x p f g ->
+        trans (meaning x p (follow f g)) (
+          inverse (and (meaning x p f) (meaning x p (turn g)))
+        ) (
+          or (inverse (meaning x p f)) (meaning x p g)
+        ) (turn_law x p (join (f, turn g))) (
+          trans (inverse (and (meaning x p f) (meaning x p (turn g)))) (
+            inverse (and (meaning x p f) (inverse (meaning x p g)))
+          ) (or (inverse (meaning x p f)) (meaning x p g)) (
+            one_same (
+              | (z : bool) -> inverse (and (meaning x p f) z)
+            ) (meaning x p (turn g)) (inverse (meaning x p g)) (turn_law x p g)
+          ) (follow_bool (meaning x p f) (meaning x p g))
+        )
+
+// The same with a negation in front, as either and choose have it.
+let otherwise_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (f g : formula) ->
+    meaning x p (follow (turn f) g) = or (meaning x p f) (meaning x p g) := opaque
+      | x p f g ->
+        trans (meaning x p (follow (turn f) g)) (
+          or (inverse (meaning x p (turn f))) (meaning x p g)
+        ) (or (meaning x p f) (meaning x p g)) (follow_law x p (turn f) g) (
+          trans (or (inverse (meaning x p (turn f))) (meaning x p g)) (
+            or (inverse (inverse (meaning x p f))) (meaning x p g)
+          ) (or (meaning x p f) (meaning x p g)) (
+            one_same (
+              | (z : bool) -> or (inverse z) (meaning x p g)
+            ) (meaning x p (turn f)) (inverse (meaning x p f)) (turn_law x p f)
+          ) (
+            one_same (
+              | (z : bool) -> or z (meaning x p g)
+            ) (
+              inverse (inverse (meaning x p f))
+            ) (meaning x p f) (twice (meaning x p f))
+          )
+        )
+
+let same_bool :
+  ∀ (a b : bool) -> and (or (inverse a) b) (or (inverse b) a) = same a b := opaque
+    | a b ->
+      elim (| (a : bool) -> and (or (inverse a) b) (or (inverse b) a) = same a b) (
+        elim (
+          | (b : bool) ->
+            and (or (inverse false) b) (or (inverse b) false) = same false b
+        ) refl refl b
+      ) (
+        elim (
+          | (b : bool) -> and (or (inverse true) b) (or (inverse b) true) = same true b
+        ) refl refl b
+      ) a
+
+let same_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (f g : formula) ->
+    meaning x p (join (follow f g, follow g f))
+      = same (meaning x p f) (meaning x p g) :=
+  opaque
+    | x p f g ->
+      trans (meaning x p (join (follow f g, follow g f))) (
+        and (or (inverse (meaning x p f)) (meaning x p g)) (
+          or (inverse (meaning x p g)) (meaning x p f)
+        )
+      ) (same (meaning x p f) (meaning x p g)) (
+        both_same and (meaning x p (follow f g)) (
+          or (inverse (meaning x p f)) (meaning x p g)
+        ) (meaning x p (follow g f)) (
+          or (inverse (meaning x p g)) (meaning x p f)
+        ) (follow_law x p f g) (follow_law x p g f)
+      ) (same_bool (meaning x p f) (meaning x p g))
+
+let choose_bool :
+  ∀ (c a b : bool) ->
+    and (or (inverse c) a) (or c b) = or (and c a) (and (inverse c) b) := opaque
+      | c a b ->
+        elim (
+          | (c : bool) ->
+            and (or (inverse c) a) (or c b) = or (and c a) (and (inverse c) b)
+        ) refl (
+          elim (
+            | (a : bool) ->
+              and (or (inverse true) a) (or true b)
+                = or (and true a) (and (inverse true) b)
+          ) refl refl a
+        ) c
+
+let choose_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (c f g : formula) ->
+    meaning x p (
+      join (follow c f, follow (turn c) g)
+    ) = or (and (meaning x p c) (meaning x p f)) (
+      and (inverse (meaning x p c)) (meaning x p g)
+    ) :=
+  opaque
+    | x p c f g ->
+      trans (meaning x p (join (follow c f, follow (turn c) g))) (
+        and (
+          or (inverse (meaning x p c)) (meaning x p f)
+        ) (or (meaning x p c) (meaning x p g))
+      ) (
+        or (and (meaning x p c) (meaning x p f)) (
+          and (inverse (meaning x p c)) (meaning x p g)
+        )
+      ) (
+        both_same and (meaning x p (follow c f)) (
+          or (inverse (meaning x p c)) (meaning x p f)
+        ) (meaning x p (follow (turn c) g)) (
+          or (meaning x p c) (meaning x p g)
+        ) (follow_law x p c f) (otherwise_law x p c g)
+      ) (choose_bool (meaning x p c) (meaning x p f) (meaning x p g))
+
+// A law about the values of the parts, for the parts themselves.
+let of_parts :
+  ∀ (op : bool -> bool -> bool) (x : nat -> whole) (p : nat -> bool) (s t : source)
+      (whole_ : formula) ->
+    meaning x p whole_ = op (meaning x p (core s)) (meaning x p (core t)) ->
+    value x p s = meaning x p (core s) -> value x p t = meaning x p (core t) ->
+    op (value x p s) (value x p t) = meaning x p whole_ := opaque
+      | op x p s t whole_ law r q ->
+        trans (op (value x p s) (value x p t)) (
+          op (meaning x p (core s)) (meaning x p (core t))
+        ) (meaning x p whole_) (
+          both_same op (value x p s) (meaning x p (core s)) (value x p t) (
+            meaning x p (core t)
+          ) r q
+        ) (
+          back (meaning x p whole_) (
+            op (meaning x p (core s)) (meaning x p (core t))
+          ) law
+        )
+
+let {pub} core_law :
+  ∀ (x : nat -> whole) (p : nat -> bool) (s : source) ->
+    value x p s = meaning x p (core s) := opaque
+      | x p s ->
+        elim (
+          | (s : source) -> value x p s = meaning x p (core s)
+        ) refl refl (| (n : nat) -> refl) (| (l : limit) -> refl) (
+          | (s : source) (r : value x p s = meaning x p (core s)) ->
+            trans (inverse (value x p s)) (
+              inverse (meaning x p (core s))
+            ) (meaning x p (turn (core s))) (
+              one_same inverse (value x p s) (meaning x p (core s)) r
+            ) (
+              back (meaning x p (turn (core s))) (
+                inverse (meaning x p (core s))
+              ) (turn_law x p (core s))
+            )
+        ) (
+          | (s : (source, source)) (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1 = meaning x p (core s.1)) ->
+              of_parts and x p s.0 s.1 (join (core s.0, core s.1)) refl r q
+        ) (
+          | (s : (source, source)) (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1 = meaning x p (core s.1)) ->
+              of_parts or x p s.0 s.1 (follow (turn (core s.0)) (core s.1)) (
+                otherwise_law x p (core s.0) (core s.1)
+              ) r q
+        ) (
+          | (s : (source, source)) (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1 = meaning x p (core s.1)) ->
+              of_parts (
+                | (a b : bool) -> or (inverse a) b
+              ) x p s.0 s.1 (follow (core s.0) (core s.1)) (
+                follow_law x p (core s.0) (core s.1)
+              ) r q
+        ) (
+          | (s : (source, source)) (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1 = meaning x p (core s.1)) ->
+              of_parts (| (a b : bool) -> inverse (same a b)) x p s.0 s.1 (
+                turn (join (follow (core s.0) (core s.1), follow (core s.1) (core s.0)))
+              ) (
+                trans (
+                  meaning x p (
+                    turn (
+                      join (follow (core s.0) (core s.1), follow (core s.1) (core s.0))
+                    )
+                  )
+                ) (
+                  inverse (
+                    meaning x p (
+                      join (follow (core s.0) (core s.1), follow (core s.1) (core s.0))
+                    )
+                  )
+                ) (inverse (same (meaning x p (core s.0)) (meaning x p (core s.1)))) (
+                  turn_law x p (
+                    join (follow (core s.0) (core s.1), follow (core s.1) (core s.0))
+                  )
+                ) (
+                  one_same inverse (
+                    meaning x p (
+                      join (follow (core s.0) (core s.1), follow (core s.1) (core s.0))
+                    )
+                  ) (
+                    same (meaning x p (core s.0)) (meaning x p (core s.1))
+                  ) (same_law x p (core s.0) (core s.1))
+                )
+              ) r q
+        ) (
+          | (s : (source, source)) (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1 = meaning x p (core s.1)) ->
+              of_parts same x p s.0 s.1 (
+                join (follow (core s.0) (core s.1), follow (core s.1) (core s.0))
+              ) (same_law x p (core s.0) (core s.1)) r q
+        ) (
+          | (s : (source, (source, source)))
+            (r : value x p s.0 = meaning x p (core s.0))
+            (q : value x p s.1.0 = meaning x p (core s.1.0))
+            (t : value x p s.1.1 = meaning x p (core s.1.1)) ->
+              trans (
+                or (and (value x p s.0) (value x p s.1.0)) (
+                  and (inverse (value x p s.0)) (value x p s.1.1)
+                )
+              ) (
+                or (and (meaning x p (core s.0)) (meaning x p (core s.1.0))) (
+                  and (inverse (meaning x p (core s.0))) (meaning x p (core s.1.1))
+                )
+              ) (
+                meaning x p (
+                  join (
+                    follow (core s.0) (core s.1.0),
+                    follow (turn (core s.0)) (core s.1.1)
+                  )
+                )
+              ) (
+                both_same or (and (value x p s.0) (value x p s.1.0)) (
+                  and (meaning x p (core s.0)) (meaning x p (core s.1.0))
+                ) (and (inverse (value x p s.0)) (value x p s.1.1)) (
+                  and (inverse (meaning x p (core s.0))) (meaning x p (core s.1.1))
+                ) (
+                  both_same and (value x p s.0) (
+                    meaning x p (core s.0)
+                  ) (value x p s.1.0) (meaning x p (core s.1.0)) r q
+                ) (
+                  both_same (
+                    | (a b : bool) -> and (inverse a) b
+                  ) (value x p s.0) (meaning x p (core s.0)) (value x p s.1.1) (
+                    meaning x p (core s.1.1)
+                  ) r t
+                )
+              ) (
+                back (
+                  meaning x p (
+                    join (
+                      follow (core s.0) (core s.1.0),
+                      follow (turn (core s.0)) (core s.1.1)
+                    )
+                  )
+                ) (
+                  or (and (meaning x p (core s.0)) (meaning x p (core s.1.0))) (
+                    and (inverse (meaning x p (core s.0))) (meaning x p (core s.1.1))
+                  )
+                ) (choose_law x p (core s.0) (core s.1.0) (core s.1.1))
+              )
+        ) s

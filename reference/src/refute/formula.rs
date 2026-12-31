@@ -1,22 +1,37 @@
-//! Clauses for a formula of SMT-LIB over truth values and differences of whole numbers.
+//! Formulas of SMT-LIB over truth values and differences of whole numbers.
 //!
-//! This shares nothing with `pkgs/smt`, so that a fault there does not come back here.
+//! This shares nothing with `pkgs/smt`, so that a fault there does not come back here. That
+//! `read` gives the formula of the file is the one thing that no proof looks at.
 
 use std::collections::HashMap;
 
-use super::certificate::Clause;
+/// The number at the second place is at most the difference of the pair above the one at the
+/// first place. The number at 0 is the zero that all others are measured from.
+pub type Limit = (usize, usize, (i64, i64));
 
-/// The number at the second place is at most so much above the one at the first place. The
-/// number at 0 is the zero that all others are measured from.
-pub type Limit = (usize, usize, i64);
-
-#[derive(Default)]
-pub struct Formula {
-    pub variables: usize,
-    pub clauses: Vec<Clause>,
-    /// A variable with what it says if it is true and if it is false.
-    pub limits: Vec<(usize, Limit, Limit)>,
+/// The opposite of a limit, as `beyond` in the proofs has it.
+pub fn beyond((a, b, (p, q)): Limit) -> Limit {
+    (b, a, (q, p + 1))
 }
+
+/// As the type `source` in the proofs.
+#[derive(Clone)]
+pub enum Source {
+    Yes,
+    No,
+    Truth(usize),
+    AtMost(Limit),
+    Not(Box<Source>),
+    Also(Box<[Source; 2]>),
+    Either(Box<[Source; 2]>),
+    Implies(Box<[Source; 2]>),
+    Unlike(Box<[Source; 2]>),
+    Alike(Box<[Source; 2]>),
+    Choose(Box<[Source; 3]>),
+}
+use Source::{Alike, Also, AtMost, Choose, Either, Implies, No, Not, Truth, Unlike, Yes};
+
+type Pair = fn(Box<[Source; 2]>) -> Source;
 
 enum Tree {
     Word(String),
@@ -28,17 +43,17 @@ use Tree::{List, Word};
 type Sum = HashMap<usize, i64>;
 
 enum Value {
-    Truth(usize),
-    Number(Sum),
+    Bool(usize),
+    Int(Sum),
 }
-use Value::{Number, Truth};
+use Value::{Bool, Int};
 
 #[derive(Default)]
 struct Reader {
-    out: Formula,
     names: HashMap<String, Value>,
+    truths: usize,
     numbers: usize,
-    known: HashMap<Limit, usize>,
+    known: HashMap<Limit, Source>,
 }
 
 type Read<T> = Result<T, String>;
@@ -62,37 +77,40 @@ fn trees(text: &str) -> Read<Vec<Tree>> {
     if open.is_empty() { Ok(all) } else { Err("a ) is missing".into()) }
 }
 
-pub fn read(text: &str) -> Read<Formula> {
+/// What the file asserts, one after the other.
+pub fn read(text: &str) -> Read<Vec<Source>> {
     let mut r = Reader::default();
+    let mut all = vec![];
     for command in trees(text)? {
-        let List(parts) = command else {
-            return Err("a word outside of a command".into());
-        };
+        let List(parts) = command else { return Err("a word outside of a command".into()) };
         match &parts[..] {
             [Word(w), ..] if ["set-logic", "set-info", "set-option", "check-sat", "exit"].contains(&w.as_str()) => {}
             [Word(w), Word(name), Word(sort)] if w == "declare-const" => r.declare(name, sort)?,
             [Word(w), Word(name), List(none), Word(sort)] if w == "declare-fun" && none.is_empty() => {
                 r.declare(name, sort)?;
             }
-            [Word(w), t] if w == "assert" => r.hold(t)?,
+            [Word(w), t] if w == "assert" => all.push(r.truth(t)?),
             _ => return Err("a command that this does not know".into()),
         }
     }
-    Ok(r.out)
+    Ok(all)
+}
+
+/// a and (b and c), and so on.
+fn row(how: Pair, all: Vec<Source>) -> Source {
+    all.into_iter().rev().reduce(|rest, one| how(Box::new([one, rest]))).unwrap_or(Yes)
 }
 
 impl Reader {
-    fn fresh(&mut self) -> usize {
-        self.out.variables += 1;
-        self.out.variables * 2 - 2
-    }
-
     fn declare(&mut self, name: &str, sort: &str) -> Read<()> {
         let value = match sort {
-            "Bool" => Truth(self.fresh()),
+            "Bool" => {
+                self.truths += 1;
+                Bool(self.truths - 1)
+            }
             "Int" => {
                 self.numbers += 1;
-                Number(Sum::from([(self.numbers, 1)]))
+                Int(Sum::from([(self.numbers, 1)]))
             }
             _ => return Err(format!("the sort {sort}")),
         };
@@ -102,102 +120,53 @@ impl Reader {
         }
     }
 
-    fn hold(&mut self, t: &Tree) -> Read<()> {
-        if let List(parts) = t
-            && let [Word(w), kids @ ..] = &parts[..]
-        {
-            if w == "and" {
-                return kids.iter().try_for_each(|k| self.hold(k));
-            }
-            if w == "or" {
-                let clause = self.truths(kids)?;
-                self.out.clauses.push(clause);
-                return Ok(());
-            }
-        }
-        let l = self.truth(t)?;
-        self.out.clauses.push(vec![l]);
-        Ok(())
-    }
-
-    fn truths(&mut self, kids: &[Tree]) -> Read<Clause> {
+    fn all(&mut self, kids: &[Tree]) -> Read<Vec<Source>> {
         kids.iter().map(|k| self.truth(k)).collect()
     }
 
-    /// A literal that holds just if all of these do.
-    fn all(&mut self, kids: Clause) -> usize {
-        if let [one] = kids[..] {
-            return one;
-        }
-        let g = self.fresh();
-        self.out.clauses.extend(kids.iter().map(|k| vec![g ^ 1, *k]));
-        self.out.clauses.push(kids.iter().map(|k| k ^ 1).chain([g]).collect());
-        g
-    }
-
-    fn any(&mut self, kids: Clause) -> usize {
-        self.all(kids.into_iter().map(|k| k ^ 1).collect()) ^ 1
-    }
-
-    fn alike(&mut self, a: usize, b: usize) -> usize {
-        let (p, q) = (self.any(vec![a ^ 1, b]), self.any(vec![a, b ^ 1]));
-        self.all(vec![p, q])
-    }
-
-    fn truth(&mut self, t: &Tree) -> Read<usize> {
+    fn truth(&mut self, t: &Tree) -> Read<Source> {
         let parts = match t {
-            Word(w) if w == "true" || w == "false" => {
-                let l = self.fresh();
-                self.out.clauses.push(vec![l]);
-                return Ok(l ^ usize::from(w == "false"));
-            }
+            Word(w) if w == "true" => return Ok(Yes),
+            Word(w) if w == "false" => return Ok(No),
             Word(w) => {
                 return match self.names.get(w) {
-                    Some(Truth(l)) => Ok(*l),
+                    Some(Bool(n)) => Ok(Truth(*n)),
                     _ => Err(format!("{w} is no truth value")),
                 };
             }
             List(parts) => parts,
         };
-        let [Word(w), kids @ ..] = &parts[..] else {
-            return Err("a list without an operator".into());
-        };
+        let [Word(w), kids @ ..] = &parts[..] else { return Err("a list without an operator".into()) };
         if kids.is_empty() {
             return Err(format!("{w} without anything"));
         }
         match w.as_str() {
-            "not" if kids.len() == 1 => Ok(self.truth(&kids[0])? ^ 1),
-            "and" => self.truths(kids).map(|k| self.all(k)),
-            "or" => self.truths(kids).map(|k| self.any(k)),
-            "=>" => {
-                let mut k = self.truths(kids)?;
-                let last = k.len() - 1;
-                k[..last].iter_mut().for_each(|l| *l ^= 1);
-                Ok(self.any(k))
-            }
+            "not" if kids.len() == 1 => Ok(Not(Box::new(self.truth(&kids[0])?))),
+            "and" => Ok(row(Also, self.all(kids)?)),
+            "or" => Ok(row(Either, self.all(kids)?)),
+            "=>" => Ok(row(Implies, self.all(kids)?)),
             "xor" => {
-                let k = self.truths(kids)?;
-                Ok(k[1..].iter().fold(k[0], |a, b| self.alike(a, *b) ^ 1))
+                let all = self.all(kids)?;
+                Ok(all.into_iter().reduce(|a, b| Unlike(Box::new([a, b]))).expect("one at least"))
             }
             "ite" if kids.len() == 3 => {
-                let k = self.truths(kids)?;
-                let (p, q) = (self.any(vec![k[0] ^ 1, k[1]]), self.any(vec![k[0], k[2]]));
-                Ok(self.all(vec![p, q]))
+                let all: Box<[Source; 3]> = self.all(kids)?.try_into().map_err(|_| "ite")?;
+                Ok(Choose(all))
             }
             "=" | "distinct" if self.sum(&kids[0]).is_err() => {
-                let k = self.truths(kids)?;
-                self.pairs(w, &k, |r, a, b| Ok(r.alike(*a, *b)))
+                let k = self.all(kids)?;
+                pairs(w, &k, |a, b, same| Ok((if same { Alike } else { Unlike })(Box::new([a.clone(), b.clone()]))))
             }
             "=" | "distinct" => {
                 let k = self.sums(kids)?;
-                self.pairs(w, &k, |r, a, b| {
-                    let both = vec![r.at_most(a, b, 0)?, r.at_most(b, a, 0)?];
-                    Ok(r.all(both))
+                pairs(w, &k, |a, b, same| {
+                    let both = Also(Box::new([self.at_most(a, b, 0)?, self.at_most(b, a, 0)?]));
+                    Ok(if same { both } else { Not(Box::new(both)) })
                 })
             }
             "<=" | "<" | ">=" | ">" => {
                 let k = self.sums(kids)?;
-                let next: Read<Clause> = k
+                let next: Read<Vec<Source>> = k
                     .windows(2)
                     .map(|p| match w.as_str() {
                         "<=" => self.at_most(&p[0], &p[1], 0),
@@ -206,25 +175,10 @@ impl Reader {
                         _ => self.at_most(&p[1], &p[0], -1),
                     })
                     .collect();
-                Ok(self.all(next?))
+                Ok(row(Also, next?))
             }
             _ => Err(format!("the operator {w}")),
         }
-    }
-
-    /// All alike one after the other, or no two alike.
-    fn pairs<T>(&mut self, how: &str, k: &[T], alike: impl Fn(&mut Self, &T, &T) -> Read<usize>) -> Read<usize> {
-        let mut all = vec![];
-        for i in 0..k.len() {
-            for j in i + 1..k.len() {
-                if how == "distinct" {
-                    all.push(alike(self, &k[i], &k[j])? ^ 1);
-                } else if j == i + 1 {
-                    all.push(alike(self, &k[i], &k[j])?);
-                }
-            }
-        }
-        Ok(self.all(all))
     }
 
     fn sums(&self, kids: &[Tree]) -> Read<Vec<Sum>> {
@@ -236,7 +190,7 @@ impl Reader {
             Word(w) => {
                 return match (w.parse::<i32>(), self.names.get(w)) {
                     (Ok(n), _) if n >= 0 => Ok(Sum::from([(0, n.into())])),
-                    (_, Some(Number(s))) => Ok(s.clone()),
+                    (_, Some(Int(s))) => Ok(s.clone()),
                     _ => Err(format!("{w} is no number")),
                 };
             }
@@ -255,7 +209,7 @@ impl Reader {
     }
 
     /// Whether a is at most so much above b.
-    fn at_most(&mut self, a: &Sum, b: &Sum, above: i64) -> Read<usize> {
+    fn at_most(&mut self, a: &Sum, b: &Sum, above: i64) -> Read<Source> {
         let d = plus(a, b, -1);
         let most = above - d.get(&0).copied().unwrap_or(0);
         let mut parts: Vec<(i64, usize)> =
@@ -268,16 +222,29 @@ impl Reader {
             [(-1, y), (1, x)] => (y, x),
             _ => return Err("a sum that is no difference of two variables".into()),
         };
-        let (yes, no) = ((from, to, most), (to, from, -most - 1));
-        if let Some(l) = self.known.get(&yes) {
-            return Ok(*l);
-        }
-        let l = self.fresh();
-        self.known.insert(yes, l);
-        self.known.insert(no, l ^ 1);
-        self.out.limits.push((l >> 1, yes, no));
-        Ok(l)
+        let pair = |w: i64| (w.max(0), (-w).max(0));
+        let yes = (from, to, pair(most));
+        // The opposite of what is there already is that with a not, so that both share a variable.
+        let no = (to, from, pair(-most - 1));
+        let known = self.known.entry(yes).or_insert(AtMost(yes)).clone();
+        self.known.entry(no).or_insert(Not(Box::new(AtMost(yes))));
+        Ok(known)
     }
+}
+
+/// All alike one after the other, or no two alike.
+fn pairs<T>(how: &str, k: &[T], mut pair: impl FnMut(&T, &T, bool) -> Read<Source>) -> Read<Source> {
+    let mut all = vec![];
+    for i in 0..k.len() {
+        for j in i + 1..k.len() {
+            if how == "distinct" {
+                all.push(pair(&k[i], &k[j], false)?);
+            } else if j == i + 1 {
+                all.push(pair(&k[i], &k[j], true)?);
+            }
+        }
+    }
+    Ok(row(Also, all))
 }
 
 fn plus(a: &Sum, b: &Sum, times: i64) -> Sum {
