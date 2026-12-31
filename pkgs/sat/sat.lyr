@@ -75,7 +75,7 @@ let {pub} book := (
 
 // Memory
 
-let get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+let {package} get : u32 -> mut {r} (slice u32) -> u32 / state r :=
   | i m when i < slice.len m -> m[i]
   | _ _ -> 0
 
@@ -1182,7 +1182,8 @@ let restarted :
 
 // Forgets the half of the learnt clauses that was least in conflicts of late, but none of
 // two literals and none that is a reason. The rest moves together and the watches are made anew.
-let reduced : mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+let {package} reduced :
+  mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
   | s mem -> (
     let n    := s.size;
     let base := n * 21 + 4;
@@ -1224,16 +1225,16 @@ let without_reasons :
   )
   | _ _ _ _ -> ()
 
-let word : u32 -> slice u32 -> u32 :=
+let {package} word : u32 -> slice u32 -> u32 :=
   | i xs when i < slice.len xs -> xs[i]
   | _ _ -> 0
 
-let by_size : ref u32 -> ref u32 -> ordering :=
+let {package} by_size : ref u32 -> ref u32 -> ordering :=
   | a b when a < b -> less
   | a b when b < a -> greater
   | _ _            -> equal
 
-let listed :
+let {package} listed :
   u32 -> u32 -> slice u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
   | 0 _ _ _ -> ()
   | clause base old worths -> (
@@ -1306,7 +1307,8 @@ let certain : mut book -> mut (vec u32) -> () / state, diverge :=
 
 // The variable for which a clause is the reason and 1, or 0. What does not hold may still
 // have a reason from before.
-let needed : u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r :=
+let {package} needed :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r :=
   | clause a b n m -> (
     let x := get (n * 10 + (a >> 1) * 4 + 1) m ^ clause * 2;
     let y := get (n * 10 + (b >> 1) * 4 + 1) m ^ clause * 2;

@@ -4,6 +4,8 @@
 // If none of the literals of a clause holds, what follows has to end in a conflict. That
 // needs no trust in the solver, which only says which clauses to look at.
 //
+// A clause that the solver has forgotten is watched no longer, but it may still be a reason.
+//
 // The memory, for n variables and all clauses:
 //
 //   from          for each   words
@@ -13,7 +15,8 @@
 //   5 n           variable   1 its reason, a clause plus 1, or 0
 //   6 n           variable   1 its mark
 //   7 n           clause     8 place, size, the next clause of either watch, place and
-//                              number of its reasons, whether it is needed, its number
+//                              number of its reasons, whether it is needed, its number;
+//                              before the listing the last one says that it is forgotten
 //   7 n + 8 all              literals
 //
 // A watch is 2 * clause + side + 1, and side says which of the first two literals it is.
@@ -29,7 +32,8 @@ let env.core.(
 )
 let env.std.vec
 
-// Both lists have the clauses one after the other, each with its size in front. The answer
+// Both lists have the clauses one after the other, each with its size in front, and the
+// second one all ones and the number of one of its clauses to forget that one. The answer
 // has the clauses that are needed, and for each of them its size, its literals, how many
 // clauses it follows from, and these: the number of a clause and the one literal that it
 // leaves if none of the new clause holds. The last of them leaves none and has all ones
@@ -42,16 +46,19 @@ let {pub} certificate :
     let all    := givens + counted 0 0 learnt;
     let start  := n * 7 + all * 8;
     let mem    := mut (vec.empty ());
+    let gone   := mut (vec.empty ());
     zeros (start + slice.len given + slice.len learnt) mem;
     let hints := mut (vec.empty ());
-    let place := laid 0 given 0 start n (mut mem[0..vec.len mem]);
+    let place := laid 0 given 0 0 start n (mut mem[0..vec.len mem]) gone;
     let place := match place with
       | 0xffffffff -> place
-      | _          -> laid 0 learnt givens place n (mut mem[0..vec.len mem]);
+      | _ -> laid 0 learnt givens givens place n (mut mem[0..vec.len mem]) gone;
     match place with
       | 0xffffffff -> none
       | _ -> (
-        let (done, from) := checked 0 givens all n 0 (mut mem[0..vec.len mem]) hints;
+        let (done, from) := checked 0 0 givens all n 0 (vec.view gone) (
+          mut mem[0..vec.len mem]
+        ) hints;
         match done with
           | 0 -> none
           | _ -> (
@@ -114,20 +121,28 @@ let end_of : u32 -> slice u32 -> u32 :=
 
 let counted : u32 -> u32 -> slice u32 -> u32 / diverge :=
   | at count words when at < slice.len words -> (
-    match end_of at words with
-      | 0   -> count
-      | end -> counted end (count + 1) words
+    match (word at words, end_of at words) with
+      | (0xffffffff, _) when at + 1 < slice.len words -> counted (at + 2) count words
+      | (_, 0)   -> count
+      | (_, end) -> counted end (count + 1) words
   )
   | _ count _ -> count
 
 // Copies the clauses and gives the end of the copy. All ones if something is wrong.
+// Adds the number of the next clause and that of the forgotten one to gone.
 let laid :
-  u32 -> slice u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
-    u32 / state r, diverge :=
-  | at words i place n m when at < slice.len words -> (
-    match end_of at words with
-      | 0   -> 0xffffffff
-      | end -> (
+  u32 -> slice u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    mut {t} (vec u32) -> u32 / alloc, fail oom, state r, state t, diverge :=
+  | at words first i place n m gone when at < slice.len words -> (
+    match (word at words, end_of at words) with
+      | (0xffffffff, _) when at + 1 < slice.len words -> (
+        push i gone;
+        let clause := first + word (at + 1) words;
+        push clause gone;
+        laid (at + 2) words first i place n m gone
+      )
+      | (_, 0)   -> 0xffffffff
+      | (_, end) -> (
         match once (at + 1) end words place 0 n m with
           | 0xffffffff -> 0xffffffff
           | size -> (
@@ -136,11 +151,11 @@ let laid :
             put (entry + 1) size m;
             let next  := i + 1;
             let place := place + size;
-            laid end words next place n m
+            laid end words first next place n m gone
           )
       )
   )
-  | _ _ _ place _ _ -> place
+  | _ _ _ _ place _ _ _ -> place
 
 // Copies the literals of a clause, each once, and gives their number.
 let once :
@@ -171,9 +186,10 @@ let found : u32 -> u32 -> u32 -> mut {r} (slice u32) -> bool / state r, diverge 
 // Adds the clauses one by one and looks at the learnt ones first. Gives how many there
 // were at the conflict and the place of its reasons, or 0.
 let checked :
-  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
-    (u32, u32) / alloc, fail oom, state r, state t, diverge :=
-  | i givens all n tail m hints when i < all -> (
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+    mut {t} (vec u32) -> (u32, u32) / alloc, fail oom, state r, state t, diverge :=
+  | i out givens all n tail gone m hints when i < all -> (
+    let out  := forgotten i out (n * 7) all gone m;
     let fine := match i < givens with
       | true  -> true
       | false -> follows i n tail m hints;
@@ -182,7 +198,7 @@ let checked :
       | true  -> (
         let (bad, tail) := joined i n tail m;
         match bad with
-          | 0 -> checked (i + 1) givens all n tail m hints
+          | 0 -> checked (i + 1) out givens all n tail gone m hints
           | _ -> (
             let from := vec.len hints;
             explained bad 0xffffffff n tail m hints;
@@ -190,7 +206,20 @@ let checked :
           )
       )
   )
-  | _ _ _ _ _ _ _ -> (0, 0)
+  | _ _ _ _ _ _ _ _ _ -> (0, 0)
+
+// Marks the clauses that the solver had forgotten before it learnt this one.
+let forgotten :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | i at table all gone m when at < slice.len gone ∧ word at gone ≤ i -> (
+    let clause := word (at + 1) gone;
+    match clause < all with
+      | true  -> put (table + clause * 8 + 7) 1 m
+      | false -> ();
+    forgotten i (at + 2) table all gone m
+  )
+  | _ at _ _ _ _ -> at
 
 let follows :
   u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (vec u32) ->
@@ -324,12 +353,13 @@ let visited :
     let start := get entry m;
     let after := get (entry + 2 + side) m;
     let other := get (start + (side ^ 1)) m;
-    match get other m with
-      | 1     -> (
+    match (get other m, get (entry + 7) m) with
+      | (_, 1)     -> visited after lit n tail m
+      | (1, _)     -> (
         again watch side entry lit n m;
         visited after lit n tail m
       )
-      | value -> (
+      | (value, _) -> (
         match in_front (start + 2) (start + get (entry + 1) m) (start + side) m with
           | true  -> (
             watch_moved start side i entry n m;

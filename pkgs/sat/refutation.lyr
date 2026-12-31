@@ -12,8 +12,9 @@ let env.std.vec
 let env.package.sat
 
 // As sat.solve for clauses that stand one after the other, each with its size in front. Adds
-// each clause that the solver learns to a list like that. If there is no answer, the last
-// one is empty, and proof.certificate can tell whether they show it.
+// each clause that the solver learns to a list like that, and all ones and a number for a
+// clause of this list that it forgets, counted from 0. If there is no answer, the last
+// clause is empty, and proof.certificate can tell whether they show it.
 let {pub} refute :
   u32 -> slice u32 -> mut (vec u32) ->
     option (vec u32) / alloc, fail oom, state, diverge :=
@@ -25,7 +26,8 @@ let {pub} refute :
       | false -> (
         sat.begin s;
         sat.primed s.now s.mem s.act;
-        told s.now s.mem s.act learnt
+        let live := mut (vec.empty ());
+        told 0 s.now s.mem s.act learnt live
       );
     match holds with
       | true  -> (
@@ -53,10 +55,12 @@ let filled :
   )
   | _ _ _ -> ()
 
+// The clauses that the solver still has are in live, the newest one last, by their numbers
+// in the list.
 let told :
-  mut sat.book -> mut (vec u32) -> mut (vec f64) -> mut (vec u32) ->
-    bool / alloc, fail oom, state, diverge :=
-  | s mem act learnt -> (
+  u32 -> mut sat.book -> mut (vec u32) -> mut (vec f64) -> mut (vec u32) ->
+    mut (vec u32) -> bool / alloc, fail oom, state, diverge :=
+  | count s mem act learnt live -> (
     let (reason, lit, head, tail, top) :=
       sat.propagated s.size s.level s.head s.tail s.top (
         mut mem[0..vec.len mem]
@@ -66,27 +70,31 @@ let told :
     s.top := top;
     match (reason, s.level) with
       | (0, _) -> (
+        let before := s.learnts;
+        match s.most + f64 s.size * 4 < f64 before with
+          | true  -> thinned s mem learnt live
+          | false -> ();
         match sat.guessed s mem act with
-          | true  -> told s mem act learnt
+          | true  -> told count s mem act learnt live
           | false -> true
       )
       | (0xffffffff, _) -> (
         sat.room (vec.len mem * 2) mem;
-        told s mem act learnt
+        told count s mem act learnt live
       )
       | (_, 0) -> false
       | _ -> (
         sat.learn reason lit s mem act;
-        last_learnt s mem learnt;
-        told s mem act learnt
+        last_learnt count s mem learnt live;
+        told (count + 1) s mem act learnt live
       )
   )
 
 // Only a clause of one literal leaves no guess.
 let last_learnt :
-  mut sat.book -> mut (vec u32) -> mut (vec u32) ->
+  u32 -> mut sat.book -> mut (vec u32) -> mut (vec u32) -> mut (vec u32) ->
     () / alloc, fail oom, state, diverge :=
-  | s mem learnt -> match s.level with
+  | count s mem learnt live -> match s.level with
     | 0 -> (
       sat.push 1 learnt;
       sat.push (sat.one (s.size * 14 + s.tail - 1) mem) learnt
@@ -94,7 +102,8 @@ let last_learnt :
     | _ -> (
       let size := sat.one s.learnt mem;
       sat.push size learnt;
-      noted_down (s.learnt + 3) (s.learnt + 3 + size) mem learnt
+      noted_down (s.learnt + 3) (s.learnt + 3 + size) mem learnt;
+      sat.push count live
     )
 
 let noted_down :
@@ -105,3 +114,73 @@ let noted_down :
     noted_down (at + 1) end mem learnt
   )
   | _ _ _ _ -> ()
+
+// Has the solver forget clauses and notes which, by the rule that reduced has. If that
+// does not give as many as there are then, nothing is noted, and the check has more to do.
+let thinned :
+  mut sat.book -> mut (vec u32) -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | s mem learnt live -> (
+    let worths := mut (vec.empty ());
+    sat.listed s.learnt 0 (vec.view mem) worths;
+    vec.sort_unstable sat.by_size worths;
+    let limit := sat.word (vec.len worths >> 1) (vec.view worths);
+    let stay  := mut (vec.empty ());
+    let gone  := mut (vec.empty ());
+    sorted s.learnt (vec.len live) limit s.size mem live stay gone;
+    sat.reduced s mem;
+    match s.learnts ^ vec.len stay with
+      | 0 -> (
+        all_gone 0 gone learnt;
+        vec.truncate 0 live;
+        turned (vec.len stay) stay live
+      )
+      | _ -> ()
+  )
+
+// The list of the solver has the newest clause first.
+let sorted :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> mut (vec u32) ->
+    mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _ _ _ _ _ -> ()
+  | _ 0 _ _ _ _ _ _ -> ()
+  | clause left limit n mem live stay gone -> (
+    let size  := sat.one clause mem;
+    let worth := sat.one (clause + 1) mem;
+    let a     := sat.one (clause + 3) mem;
+    let b     := sat.one (clause + 4) mem;
+    let holds := sat.needed clause a b n (mut mem[0..vec.len mem]);
+    let goes  := worth < limit ∧ 2 < size ∧ holds < 1;
+    let id    := sat.one (left - 1) live;
+    match goes ∨ always (clause + 3) (clause + 3 + size) n mem with
+      | true  -> sat.push id gone
+      | false -> sat.push id stay;
+    sorted (sat.one (clause + 2) mem) (left - 1) limit n mem live stay gone
+  )
+
+// Whether a literal holds without any guess.
+let always : u32 -> u32 -> u32 -> mut (vec u32) -> bool / state, diverge :=
+  | at end n mem when at < end -> (
+    let lit := sat.one at mem;
+    match (sat.one lit mem, sat.one (n * 10 + (lit >> 1) * 4) mem) with
+      | (1, 0) -> true
+      | _      -> always (at + 1) end n mem
+  )
+  | _ _ _ _ -> false
+
+let all_gone :
+  u32 -> mut (vec u32) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i gone learnt when i < vec.len gone -> (
+    sat.push 0xffffffff learnt;
+    sat.push (sat.one i gone) learnt;
+    all_gone (i + 1) gone learnt
+  )
+  | _ _ _ -> ()
+
+let turned :
+  u32 -> mut (vec u32) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _     -> ()
+  | i from to -> (
+    sat.push (sat.one (i - 1) from) to;
+    turned (i - 1) from to
+  )
