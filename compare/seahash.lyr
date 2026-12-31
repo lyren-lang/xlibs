@@ -1,0 +1,36 @@
+// The operations and cases of seahash.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.std.host.(exit)
+let env.deps.(
+  seahash, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes hashed name runs input
+
+let hashed :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "hash" runs data ->
+    harness.numbers runs (| (_ : u32) -> seahash.hash (vec.view data))
+  | name runs _ -> harness.wrong runs "unknown hash ${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> harness.add "seahash.hash" i (dice.octets (dice.below 150 d) 6 d) out
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "seahash.hash" 16   (dice.octets 16   256 d) out;
+    harness.add "seahash.hash" 4096 (dice.octets 4096 256 d) out
+  )

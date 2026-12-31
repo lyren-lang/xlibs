@@ -1,0 +1,28 @@
+// FNV-1a with 64 bits, a port of the crate fnv 1.0.7.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+
+let {pub} fnv1a : bytes -> u64 :=
+  | data -> with_key 0xcbf29ce484222325 data
+
+// Start from another key, or go on from the hash of what came before.
+let {pub} with_key : u64 -> bytes -> u64 :=
+  | key data -> eights (slice.len data) 0 key data
+
+let eights : u32 -> u32 -> u64 -> bytes -> u64 :=
+  | left at h data when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let h := step (step h data[at]) data[at + 1];
+    let h := step (step h data[at + 2]) data[at + 3];
+    let h := step (step h data[at + 4]) data[at + 5];
+    let h := step (step h data[at + 6]) data[at + 7];
+    eights (left - 1) (at + 8) h data
+  )
+  | left at h data when 0 < left ∧ at < slice.len data ->
+    eights (left - 1) (at + 1) (step h data[at]) data
+  | _ _ h _ -> h
+
+let step : u64 -> u8 -> u64 :=
+  | h byte -> (h ^ u64 byte) * 0x100000001b3

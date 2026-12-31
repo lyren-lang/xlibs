@@ -3,6 +3,7 @@
 //! Request:  `op TAB runs TAB hex(input)`
 //! Answer:   `elapsed_ns TAB kind TAB hex(payload)`
 
+use std::hash::Hasher;
 use std::hint::black_box;
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
@@ -10,9 +11,11 @@ use std::time::Instant;
 use heck::*;
 use md5::Md5;
 use semver::{Version, VersionReq};
+use ripemd::Ripemd160;
 use sha2::{Digest, Sha256};
 use siphasher::sip;
 use ulid::Ulid;
+use wildmatch::WildMatch;
 
 struct Reading {
     elapsed: u128,
@@ -183,6 +186,41 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "sha2.sha256" => {
             let data = unhex(input)?;
             timed(runs, || Sha256::digest(black_box(&data)), hex)
+        }
+        "ripemd.ripemd160" => {
+            let data = unhex(input)?;
+            timed(runs, || Ripemd160::digest(black_box(&data)), hex)
+        }
+        "seahash.hash" => {
+            let data = unhex(input)?;
+            timed(runs, || seahash::hash(black_box(&data)), |h| h.to_string())
+        }
+        "fnv.fnv1a" => {
+            let data = unhex(input)?;
+            let hash = || {
+                let mut hasher = fnv::FnvHasher::default();
+                hasher.write(black_box(&data));
+                hasher.finish()
+            };
+            timed(runs, hash, |h| h.to_string())
+        }
+        "adler2.adler32" => {
+            let data = unhex(input)?;
+            timed(runs, || adler2::adler32_slice(black_box(&data)), |h| h.to_string())
+        }
+        "wildmatch.matches" => {
+            let (pattern, text) = pair()?;
+            let pattern = WildMatch::new(pattern);
+            timed(runs, || black_box(&pattern).matches(black_box(text)), |m| {
+                if m { "1" } else { "2" }.to_string()
+            })
+        }
+        "z85.encode" => {
+            let data = unhex(input)?;
+            timed(runs, || z85::encode(black_box(&data)), |s| s)
+        }
+        "z85.decode" => {
+            timed(runs, || z85::decode(black_box(input)), |out| out.map_or("malformed".into(), hex))
         }
         "md5.md5" => {
             let data = unhex(input)?;

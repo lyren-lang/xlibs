@@ -1,0 +1,48 @@
+// Published values of the smaller hashes, and edges of wildmatch.
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(adler2, fnv, ripemd, seahash, wildmatch)
+
+let main :=
+  | () -> with suite
+    with it "fnv"
+      expect "${fnv.fnv1a (str.bytes "")}" "14695981039346656037"
+      expect "${fnv.fnv1a (str.bytes "foobar")}" "9625390261332436968"
+      expect
+        "${fnv.with_key (fnv.fnv1a (str.bytes "foo")) (str.bytes "bar")}"
+        "9625390261332436968"
+    with it "seahash"
+      expect "${seahash.hash (str.bytes "to be or not to be")}" "1988685042348123509"
+    with it "adler2"
+      expect "${adler2.adler32 (str.bytes "")}" "1"
+      expect "${adler2.adler32 (str.bytes "Wikipedia")}" "300286872"
+      expect
+        "${adler2.resumed (adler2.adler32 (str.bytes "Wiki")) (str.bytes "pedia")}"
+        "300286872"
+    with it "ripemd"
+      expect (
+        ripemd.hex_of (ripemd.ripemd160 (str.bytes ""))
+      ) "9c1185a5c5e9fc54612808977ee8f548b2258d31"
+      expect (
+        ripemd.hex_of (ripemd.ripemd160 (str.bytes "abc"))
+      ) "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"
+    with it "wildmatch"
+      expect (fits "a*c"  "abbc")  "yes"
+      expect (fits "a*c"  "abcd")  "no"
+      expect (fits "?"    "é")     "yes"
+      expect (fits "*?*"  "")      "no"
+      expect (fits ""     "")      "yes"
+      expect (fits "**"   "")      "yes"
+      expect (fits "*ab?" "aabab") "no"
+      expect (fits "*a?"  "éaaé")  "yes"
+
+let fits : str -> str -> string / alloc, fail oom, diverge :=
+  | pattern text -> match wildmatch.matches pattern text with
+    | true  -> "yes"
+    | false -> "no"

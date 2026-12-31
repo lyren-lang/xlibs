@@ -1,0 +1,51 @@
+// Published values and edges of z85.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), text.builder, text.builder.(builder), vec)
+let env.deps.z85
+
+let main :=
+  | () -> with suite
+    with it "z85"
+      expect (z85.encode (str.bytes "")) ""
+      expect (opened    "HelloWorld") "134 79 210 111 181 89 247 91 "
+      expect (both_ways "abcde")      "97 98 99 100 101 "
+      expect (opened    "Hello1")     "malformed"
+      expect (opened    "Hell~")      "malformed"
+      expect (opened    "####0")      "malformed"
+      expect (opened    "%nSc1")      "malformed"
+
+let opened : str -> string / alloc, fail oom, state :=
+  | text -> (
+    let done := with attempt z85.malformed
+      z85.decode text;
+    match done with
+      | ok data -> (
+        let room := arena 4294967295;
+        let out  := mut (builder.empty_in room);
+        numbers 0 data out;
+        builder.text out
+      )
+      | err _   -> "malformed"
+  )
+
+let numbers : u32 -> ref (vec u8) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i data out when i < vec.len data -> (
+    builder.add_u64 (u64 data[i]) out;
+    builder.add " " out;
+    numbers (i + 1) data out
+  )
+  | _ _ _ -> ()
+
+let both_ways : str -> string / alloc, fail oom, state :=
+  | text -> (
+    let made := z85.encode (str.bytes text);
+    opened (string.view made)
+  )

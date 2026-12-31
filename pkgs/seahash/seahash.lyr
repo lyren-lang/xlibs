@@ -1,0 +1,99 @@
+// SeaHash, a port of the crate seahash 4.1.0.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+
+let {pub} hash : bytes -> u64 :=
+  | data ->
+    hash_seeded (
+      0x16f11fe89b0d677c, 0xb480a793d8e6c86c, 0x6fe2e5aaf078ebc9, 0x14f994a4c5259381
+    ) data
+
+let {pub} hash_seeded : (u64, u64, u64, u64) -> bytes -> u64 :=
+  | (a, b, c, d) data -> stripes (slice.len data) 0 a b c d data
+
+// left only shrinks to show that the loop ends.
+let stripes : u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | left at a b c d data
+    when 0 < left ∧ 32 ≤ slice.len data ∧ at ≤ slice.len data - 32 -> (
+      let a := diffuse (
+        a ^ word (four data[at] data[at + 1] data[at + 2] data[at + 3]) (
+          four data[at + 4] data[at + 5] data[at + 6] data[at + 7]
+        )
+      );
+      let b := diffuse (
+        b ^ word (four data[at + 8] data[at + 9] data[at + 10] data[at + 11]) (
+          four data[at + 12] data[at + 13] data[at + 14] data[at + 15]
+        )
+      );
+      let c := diffuse (
+        c ^ word (four data[at + 16] data[at + 17] data[at + 18] data[at + 19]) (
+          four data[at + 20] data[at + 21] data[at + 22] data[at + 23]
+        )
+      );
+      let d := diffuse (
+        d ^ word (four data[at + 24] data[at + 25] data[at + 26] data[at + 27]) (
+          four data[at + 28] data[at + 29] data[at + 30] data[at + 31]
+        )
+      );
+      stripes (left - 1) (at + 32) a b c d data
+    )
+  | _ at a b c d data -> first at a b c d data
+
+// The rest goes into a, b, c and d in turn, each of which then goes behind the others.
+// A loop would cost short inputs about as much as the hash.
+let first : u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | at a b c d data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let next := word (four data[at] data[at + 1] data[at + 2] data[at + 3]) (
+      four data[at + 4] data[at + 5] data[at + 6] data[at + 7]
+    );
+    second (at + 8) b c d (diffuse (a ^ next)) data
+  )
+  | at a b c d data -> last at a b c d data
+
+let second : u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | at a b c d data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let next := word (four data[at] data[at + 1] data[at + 2] data[at + 3]) (
+      four data[at + 4] data[at + 5] data[at + 6] data[at + 7]
+    );
+    third (at + 8) b c d (diffuse (a ^ next)) data
+  )
+  | at a b c d data -> last at a b c d data
+
+let third : u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | at a b c d data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let next := word (four data[at] data[at + 1] data[at + 2] data[at + 3]) (
+      four data[at + 4] data[at + 5] data[at + 6] data[at + 7]
+    );
+    last (at + 8) b c d (diffuse (a ^ next)) data
+  )
+  | at a b c d data -> last at a b c d data
+
+let last : u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | at a b c d data when at < slice.len data ->
+    sealed (diffuse (a ^ short 0 0 at data)) b c d data
+  | _ a b c d data -> sealed a b c d data
+
+// The order of the four does not matter here.
+let sealed : u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | a b c d data -> diffuse (a ^ b ^ c ^ d ^ u64 (slice.len data))
+
+let short : u32 -> u64 -> u32 -> bytes -> u64 :=
+  | i sum at data when i < 8 ∧ at < slice.len data ->
+    short (i + 1) (sum | (u64 data[at] << (i * 8 & 63))) (at + 1) data
+  | _ sum _ _ -> sum
+
+let diffuse : u64 -> u64 :=
+  | x -> (
+    let x := x * 0x6eed0e9da4d94a4f;
+    let x := x ^ ((x >> 32) >> (x >> 60));
+    x * 0x6eed0e9da4d94a4f
+  )
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let word : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))

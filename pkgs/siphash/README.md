@@ -17,10 +17,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| siphash.sip13/64 | 15.8 ns | 17.5 ns | 0.90 |
-| siphash.sip13/4096 | 1.02 µs | 815 ns | 1.26 |
-| siphash.sip24/64 | 31.3 ns | 30.2 ns | 1.03 |
-| siphash.sip24/4096 | 1.90 µs | 1.41 µs | 1.34 |
+| siphash.sip13/64 | 13.7 ns | 16.3 ns | 0.85 |
+| siphash.sip13/4096 | 903 ns | 769 ns | 1.17 |
+| siphash.sip24/64 | 27.8 ns | 28.4 ns | 0.98 |
+| siphash.sip24/4096 | 1.69 µs | 1.30 µs | 1.30 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

@@ -17,8 +17,8 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| sha2.sha256/64 | 50.7 ns | 605 ns | 0.08 |
-| sha2.sha256/4096 | 1.96 µs | 18.1 µs | 0.11 |
+| sha2.sha256/64 | 35.2 ns | 378 ns | 0.09 |
+| sha2.sha256/4096 | 1.51 µs | 12.0 µs | 0.13 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

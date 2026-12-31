@@ -19,10 +19,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| semver.version/5 | 69.0 ns | 70.4 ns | 0.98 |
-| semver.version/pre/27 | 219 ns | 155 ns | 1.41 |
-| semver.requirement/15 | 189 ns | 139 ns | 1.36 |
-| semver.matches/22 | 60.0 ns | 78.6 ns | 0.76 |
+| semver.version/5 | 60.7 ns | 58.2 ns | 1.04 |
+| semver.version/pre/27 | 189 ns | 127 ns | 1.49 |
+| semver.requirement/15 | 165 ns | 118 ns | 1.40 |
+| semver.matches/22 | 51.9 ns | 62.9 ns | 0.83 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

@@ -19,10 +19,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| cobs.encode/sparse/4096 | 2.58 µs | 615 ns | 4.20 |
-| cobs.decode/sparse/4096 | 3.40 µs | 385 ns | 8.84 |
-| cobs.encode/dense/4096 | 2.89 µs | 1.89 µs | 1.53 |
-| cobs.decode/dense/4096 | 3.29 µs | 2.11 µs | 1.56 |
+| cobs.encode/sparse/4096 | 2.31 µs | 551 ns | 4.20 |
+| cobs.decode/sparse/4096 | 3.52 µs | 353 ns | 9.97 |
+| cobs.encode/dense/4096 | 2.67 µs | 1.70 µs | 1.57 |
+| cobs.decode/dense/4096 | 3.83 µs | 1.87 µs | 2.05 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

@@ -18,10 +18,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| murmur3.hash32/64 | 70.9 ns | 16.0 ns | 4.43 |
-| murmur3.hash32/4096 | 4.04 µs | 1.47 µs | 2.74 |
-| murmur3.hash128/64 | 21.2 ns | 9.51 ns | 2.23 |
-| murmur3.hash128/4096 | 964 ns | 600 ns | 1.61 |
+| murmur3.hash32/64 | 61.0 ns | 14.1 ns | 4.33 |
+| murmur3.hash32/4096 | 3.46 µs | 1.28 µs | 2.70 |
+| murmur3.hash128/64 | 18.4 ns | 8.73 ns | 2.11 |
+| murmur3.hash128/4096 | 849 ns | 526 ns | 1.61 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

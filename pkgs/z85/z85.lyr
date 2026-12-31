@@ -1,0 +1,298 @@
+// Base85 of ZeroMQ with the padding of the crate z85 3.0.7, which this is a port of.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The offset of the fault.
+let {pub} malformed := new u32
+
+// With ~ behind them up to 128, so that seven bits always name a place.
+let letters :
+  str :=
+  "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+
+// The value of each letter from the blank on, as the character 40 behind it. ~ is none.
+let values :
+  str :=
+  "~l~|{zp~stni~gfm()*+,-./01h~qjroyLMNOPQRSTUVWXYZ[\\]^_`abcdeu~vk~~23456789:;<=>?@ABCDEFGHIJKw~x~~"
+
+// Text of any size: a last group of less than four bytes begins with #.
+let {pub} encode : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let size := slice.len data;
+    let out  := mut (vec.empty ());
+    room (size + (size >> 2) + 5) out;
+    let block := mut (stack.array u8 40);
+    let at    := blocks size 0 data block[0..40] out;
+    let at    := fours 7 at data block[0..40] out;
+    let left  := size - at;
+    match 0 < left ∧ left < 4 with
+      | true  -> (
+        spell 0 (tail_from at 0 data) block[0..40];
+        pad (4 - left) block[0..40];
+        append block[0..5] out
+      )
+      | false -> ();
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let blocks :
+  u32 -> u32 -> bytes -> mut {s} (slice u8 40) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state s :=
+  | left at data block out
+    when 0 < left ∧ 32 ≤ slice.len data ∧ at ≤ slice.len data - 32 -> (
+      spell_two 0 (four data[at] data[at + 1] data[at + 2] data[at + 3]) (
+        four data[at + 4] data[at + 5] data[at + 6] data[at + 7]
+      ) block;
+      spell_two 10 (four data[at + 8] data[at + 9] data[at + 10] data[at + 11]) (
+        four data[at + 12] data[at + 13] data[at + 14] data[at + 15]
+      ) block;
+      spell_two 20 (four data[at + 16] data[at + 17] data[at + 18] data[at + 19]) (
+        four data[at + 20] data[at + 21] data[at + 22] data[at + 23]
+      ) block;
+      spell_two 30 (four data[at + 24] data[at + 25] data[at + 26] data[at + 27]) (
+        four data[at + 28] data[at + 29] data[at + 30] data[at + 31]
+      ) block;
+      append block[0..40] out;
+      blocks (left - 1) (at + 32) data block out
+    )
+  | _ at _ _ _ -> at
+
+let fours :
+  u32 -> u32 -> bytes -> mut {s} (slice u8 40) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state s :=
+  | left at data block out when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    spell 0 (four data[at] data[at + 1] data[at + 2] data[at + 3]) block;
+    append block[0..5] out;
+    match left with
+      | 0 -> at + 4
+      | _ -> fours (left - 1) (at + 4) data block out
+  )
+  | _ at _ _ _ -> at
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> ((u32 a << 24) | (u32 b << 16) | (u32 c << 8) | u32 d)
+
+let tail_from : u32 -> u32 -> bytes -> u32 :=
+  | at sum data when at < slice.len data ->
+    tail_from (at + 1) (sum * 256 + u32 data[at]) data
+  | _ sum _ -> sum
+
+let pad : u32 -> mut {r} (slice u8 40) -> () / state r :=
+  | n out when 0 < n ∧ n < 40 -> (
+    out[n - 1] := 35;
+    pad (n - 1) out
+  )
+  | _ _ -> ()
+
+let spell : u32 -> u32 -> mut {r} (slice u8 40) -> () / state r :=
+  | at n out when at ≤ 35 -> (
+    let table := str.bytes letters;
+    // In pairs, so that no quotient waits for more than one other.
+    let abc := div n 7225;
+    let de  := n - abc * 7225;
+    let d   := over_85 de;
+    let e   := de - d * 85;
+    let a   := div abc 7225;
+    let bc  := abc - a * 7225;
+    let b   := over_85 bc;
+    let c   := bc - b * 85;
+    out[at] := letter a table;
+    out[at + 1] := letter b table;
+    out[at + 2] := letter c table;
+    out[at + 3] := letter d table;
+    out[at + 4] := letter e table;
+  )
+  | _ _ _ -> ()
+
+// Two groups in one call, as a call costs a good part of a group.
+let spell_two : u32 -> u32 -> u32 -> mut {r} (slice u8 40) -> () / state r :=
+  | at n m out when at ≤ 30 -> (
+    let table := str.bytes letters;
+    let abc   := div n 7225;
+    let de    := n - abc * 7225;
+    let d     := over_85 de;
+    let e     := de - d * 85;
+    let a     := div abc 7225;
+    let bc    := abc - a * 7225;
+    let b     := over_85 bc;
+    let c     := bc - b * 85;
+    let abc2  := div m 7225;
+    let de2   := m - abc2 * 7225;
+    let d2    := over_85 de2;
+    let e2    := de2 - d2 * 85;
+    let a2    := div abc2 7225;
+    let bc2   := abc2 - a2 * 7225;
+    let b2    := over_85 bc2;
+    let c2    := bc2 - b2 * 85;
+    out[at] := letter a table;
+    out[at + 1] := letter b table;
+    out[at + 2] := letter c table;
+    out[at + 3] := letter d table;
+    out[at + 4] := letter e table;
+    out[at + 5] := letter a2 table;
+    out[at + 6] := letter b2 table;
+    out[at + 7] := letter c2 table;
+    out[at + 8] := letter d2 table;
+    out[at + 9] := letter e2 table;
+  )
+  | _ _ _ _ -> ()
+
+// n / 85 for n below 7225, with a constant that fits in one instruction.
+let over_85 : u32 -> u32 :=
+  | n -> ((n + 1) * 771) >> 16
+
+let letter : u32 -> bytes -> u8 :=
+  | i table when i & 127 < slice.len table -> table[i & 127]
+  | _ _ -> 126
+
+let byte : u32 -> bytes -> u8 :=
+  | i table when i < slice.len table -> table[i]
+  | _ _ -> 126
+
+let {pub} decode : str -> vec u8 / alloc, fail oom, fail malformed :=
+  | text -> (
+    let data := str.bytes text;
+    let size := slice.len data;
+    match mod size 5 with
+      | 0 -> ()
+      | _ -> fail (malformed size);
+    let tail := match size with
+      | 0 -> size
+      | _ -> match byte (size - 5) data with
+        | 35 -> size - 5
+        | _  -> size;
+    let out := mut (vec.empty ());
+    room (size - div size 5) out;
+    let block := mut (stack.array u8 32);
+    groups size 0 tail data block[0..32] out;
+    match tail < size with
+      | true  -> (
+        let pads := pads_at 0 tail data;
+        let n    := short (tail + pads) (5 - pads) 0 data;
+        let most := u64 1 << (32 - 8 * (pads & 3));
+        match (pads, 3 < pads, n < most) with
+          | (_, false, true) -> (
+            write 0 (u32 (n & 0xffffffff)) block[0..32];
+            match pads < 4 with
+              | true  -> append block[pads..4] out
+              | false -> ()
+          )
+          | _                -> fail (malformed tail)
+      )
+      | false -> ();
+    out
+  )
+
+let pads_at : u32 -> u32 -> bytes -> u32 :=
+  | n at data when n < 5 ∧ at < slice.len data ∧ (data[at] = 35) ->
+    pads_at (n + 1) (at + 1) data
+  | n _ _ -> n
+
+// Whole groups up to an end.
+let groups :
+  u32 -> u32 -> u32 -> bytes -> mut {s} (slice u8 32) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail malformed, state r, state s :=
+  | left at end data block out
+    when 0 < left ∧ 40 ≤ slice.len data ∧ at ≤ slice.len data - 40 ∧ at + 40 ≤ end -> (
+      let a := group data[at] data[at + 1] data[at + 2] data[at + 3] data[at + 4];
+      let b := group data[at + 5] data[at + 6] data[at + 7] data[at + 8] data[at + 9];
+      let c := group data[
+        at + 10
+      ] data[at + 11] data[at + 12] data[at + 13] data[at + 14];
+      let d := group data[
+        at + 15
+      ] data[at + 16] data[at + 17] data[at + 18] data[at + 19];
+      let e := group data[
+        at + 20
+      ] data[at + 21] data[at + 22] data[at + 23] data[at + 24];
+      let f := group data[
+        at + 25
+      ] data[at + 26] data[at + 27] data[at + 28] data[at + 29];
+      let g := group data[
+        at + 30
+      ] data[at + 31] data[at + 32] data[at + 33] data[at + 34];
+      let h := group data[
+        at + 35
+      ] data[at + 36] data[at + 37] data[at + 38] data[at + 39];
+      match (a | b | c | d | e | f | g | h) < 4294967296 with
+        | true  -> (
+          write 0  (low a) block;
+          write 4  (low b) block;
+          write 8  (low c) block;
+          write 12 (low d) block;
+          write 16 (low e) block;
+          write 20 (low f) block;
+          write 24 (low g) block;
+          write 28 (low h) block;
+          append block[0..32] out;
+          groups (left - 1) (at + 40) end data block out
+        )
+        | false -> fail (malformed at)
+    )
+  | left at end data block out
+    when 0 < left ∧ 5 ≤ slice.len data ∧ at ≤ slice.len data - 5 ∧ at < end -> (
+      let n := group data[at] data[at + 1] data[at + 2] data[at + 3] data[at + 4];
+      match n < 4294967296 with
+        | true  -> (
+          write 0 (low n) block;
+          append block[0..4] out;
+          groups (left - 1) (at + 5) end data block out
+        )
+        | false -> fail (malformed at)
+    )
+  | _ _ _ _ _ _ -> ()
+
+// The number that five letters stand for. It has 33 bits or more if they are wrong.
+let group : u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
+  | a b c d e -> (
+    let (a, b, c, d, e) := (value a, value b, value c, value d, value e);
+    let n := (((a * 85 + b) * 85 + c) * 85 + d) * 85 + e;
+    match 0 with
+      | _ when a < 85 ∧ b < 85 ∧ c < 85 ∧ d < 85 ∧ e < 85 -> n
+      | _                                                 -> 4294967296
+  )
+
+let value : u8 -> u64 :=
+  | letter -> u64 (byte (u32 letter - 32) (str.bytes values)) - 40
+
+let low : u64 -> u32 :=
+  | n -> u32 (n & 0xffffffff)
+
+let short : u32 -> u32 -> u64 -> bytes -> u64 :=
+  | at left sum data when 0 < left ∧ at < slice.len data -> (
+    match value data[at] with
+      | v when v < 85 -> short (at + 1) (left - 1) (sum * 85 + v) data
+      | _             -> 4294967296
+  )
+  | _ _ sum _ -> sum
+
+let write : u32 -> u32 -> mut {r} (slice u8 32) -> () / state r :=
+  | at n out when at ≤ 28 -> (
+    out[at] := u8 (n >> 24);
+    out[at + 1] := u8 ((n >> 16) & 255);
+    out[at + 2] := u8 ((n >> 8) & 255);
+    out[at + 3] := u8 (n & 255);
+  )
+  | _ _ _ -> ()
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

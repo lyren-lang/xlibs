@@ -1,0 +1,93 @@
+// Patterns with the wildcards * and ?, a port of the crate wildmatch 2.7.0.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u8, u32),
+  simd.(simd),
+  text.(bytes, str),
+)
+let env.std.num.u32
+
+// A * stands for any text, also an empty one, and a ? for one character.
+let {pub} matches : str -> str -> bool / diverge :=
+  | pattern text -> exact 0 0 (str.bytes pattern) (str.bytes text)
+
+// Up to the first *, nothing can move.
+let exact : u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | p at pattern text when p < slice.len pattern -> (
+    match pattern[p] with
+      | 42 -> starred (p + 1) at pattern text
+      | want when at < slice.len text -> (
+        let same := decide_bool (want = text[at]);
+        match (same, want) with
+          | (_, 63)   -> exact (p + 1) (at + width text[at]) pattern text
+          | (true, _) -> exact (p + 1) (at + 1) pattern text
+          | _         -> false
+      )
+      | _                             -> false
+  )
+  | _ at _ text -> slice.len text ≤ at
+
+// The pattern goes on at p behind a *, and the text that it stands for ends at the
+// earliest place where the rest fits up to the next *. No later one can fit better.
+let starred : u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | p at pattern text when p < slice.len pattern -> (
+    match pattern[p] with
+      | 42   -> starred (p + 1) at pattern text
+      | 63   -> (
+        match at < slice.len text with
+          | true  -> piece p at p at pattern text
+          | false -> false
+      )
+      | want -> (
+        let at := find want at text;
+        match at < slice.len text with
+          | true  -> piece p at (p + 1) (at + 1) pattern text
+          | false -> false
+      )
+  )
+  | _ _ _ _ -> true
+
+// Try what stands from p to the next * at a place, and move that on if it does not fit.
+let piece : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | p from q at pattern text when q < slice.len pattern -> (
+    match pattern[q] with
+      | 42 -> starred (q + 1) at pattern text
+      | want when at < slice.len text -> (
+        let same := decide_bool (want = text[at]);
+        match (same, want) with
+          | (_, 63)   -> piece p from (q + 1) (at + width text[at]) pattern text
+          | (true, _) -> piece p from (q + 1) (at + 1) pattern text
+          | _         -> starred p (from + width_at from text) pattern text
+      )
+      | _                             -> false
+  )
+  | p from _ at pattern text -> match slice.len text ≤ at with
+    | true  -> true
+    | false -> starred p (from + width_at from text) pattern text
+
+let width_at : u32 -> bytes -> u32 :=
+  | at text when at < slice.len text -> width text[at]
+  | _ _ -> 1
+
+// How many bytes the character has that begins with a byte.
+let width : u8 -> u32 :=
+  | byte when byte < 192 -> 1
+  | byte when byte < 224 -> 2
+  | byte when byte < 240 -> 3
+  | _                    -> 4
+
+// The place of a byte from at on, or the end.
+let find : u8 -> u32 -> bytes -> u32 / diverge :=
+  | want at text when 16 ≤ slice.len text ∧ at ≤ slice.len text - 16 -> (
+    let hits := simd.bitmask (
+      simd.eq (simd.load text[at..at + 16]) (simd.splat 16 want)
+    );
+    match hits with
+      | 0 -> find want (at + 16) text
+      | _ -> at + u32.trailing_zeros hits
+  )
+  | want at text when at < slice.len text ∧ ¬(text[at] = want) ->
+    find want (at + 1) text
+  | _ at _ -> at

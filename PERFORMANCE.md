@@ -25,9 +25,13 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - Where a branch cannot be foreseen, compute both sides and choose with a mask.
 - A search with `simd.eq` and `simd.any` looks at 16 bytes at a time.
 
+- In a chain of sums, add what comes last last. The compiler moves constants behind the other terms, so split an expression with `+` where no bit is in both parts.
+- Sums of bytes fit four to a word: mask every second byte and add the words. See [adler2](pkgs/adler2/adler2.lyr).
+- Divide by the square of a base first and split the two halves then, so that no quotient waits for all others.
+
 ## Out of reach
 
-Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind.
+Lyren has no access to the instructions for SHA-2, AES or carry-less products, so ports of crates that use them stay far behind. It also cannot read bytes as lanes of 32 bits, which costs `xxh32` its vectors for short inputs.
 
 ## Limits
 

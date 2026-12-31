@@ -28,5 +28,11 @@ let {pub} compare := package (
     binary (name := "md5", deps := [core, dice, harness, external (package := "md5", name := "md5")]),
     binary (name := "snap", deps := [core, dice, harness, external (package := "snap", name := "snap")]),
     binary (name := "ulid", deps := [core, dice, harness, external (package := "ulid", name := "ulid")]),
+    binary (name := "seahash", deps := [core, dice, harness, external (package := "seahash", name := "seahash")]),
+    binary (name := "fnv", deps := [core, dice, harness, external (package := "fnv", name := "fnv")]),
+    binary (name := "adler2", deps := [core, dice, harness, external (package := "adler2", name := "adler2")]),
+    binary (name := "ripemd", deps := [core, dice, harness, external (package := "ripemd", name := "ripemd")]),
+    binary (name := "wildmatch", deps := [core, dice, harness, external (package := "wildmatch", name := "wildmatch")]),
+    binary (name := "z85", deps := [core, dice, harness, external (package := "z85", name := "z85")]),
   ],
 )

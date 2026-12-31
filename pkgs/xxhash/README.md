@@ -19,10 +19,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| xxhash.xxh32/64 | 3.40 ns | 6.67 ns | 0.51 |
-| xxhash.xxh32/4096 | 684 ns | 514 ns | 1.33 |
-| xxhash.xxh64/64 | 5.76 ns | 5.98 ns | 0.96 |
-| xxhash.xxh64/4096 | 260 ns | 259 ns | 1.00 |
+| xxhash.xxh32/64 | 3.07 ns | 6.09 ns | 0.50 |
+| xxhash.xxh32/4096 | 599 ns | 455 ns | 1.32 |
+| xxhash.xxh64/64 | 5.30 ns | 5.59 ns | 0.95 |
+| xxhash.xxh64/4096 | 227 ns | 230 ns | 0.99 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

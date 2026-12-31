@@ -17,8 +17,8 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| md5.md5/64 | 170 ns | 198 ns | 0.86 |
-| md5.md5/4096 | 5.73 µs | 6.77 µs | 0.85 |
+| md5.md5/64 | 150 ns | 173 ns | 0.87 |
+| md5.md5/4096 | 4.99 µs | 5.93 µs | 0.84 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

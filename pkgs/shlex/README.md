@@ -18,10 +18,10 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| shlex.split/plain/41 | 259 ns | 131 ns | 1.97 |
-| shlex.split/quoted/42 | 216 ns | 183 ns | 1.18 |
-| shlex.quote/plain/24 | 53.5 ns | 28.6 ns | 1.87 |
-| shlex.quote/quoted/24 | 103 ns | 108 ns | 0.95 |
+| shlex.split/plain/41 | 212 ns | 117 ns | 1.80 |
+| shlex.split/quoted/42 | 182 ns | 156 ns | 1.17 |
+| shlex.quote/plain/24 | 40.7 ns | 24.9 ns | 1.63 |
+| shlex.quote/quoted/24 | 83.3 ns | 90.9 ns | 0.92 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->

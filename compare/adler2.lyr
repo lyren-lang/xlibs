@@ -1,0 +1,42 @@
+// The operations and cases of adler2.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  text.(str, string),
+)
+let env.std.host.(exit)
+let env.deps.(
+  adler2, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes hashed name runs input
+
+let hashed :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "adler32" runs data ->
+    harness.numbers runs (| (_ : u32) -> u64 (adler2.adler32 (vec.view data)))
+  | name runs _ -> harness.wrong runs "unknown hash ${name}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> harness.add "adler2.adler32" i (drawn i d) out
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "adler2.adler32" 16   (dice.octets 16   256 d) out;
+    harness.add "adler2.adler32" 4096 (dice.octets 4096 256 d) out
+  )
+
+// The highest bytes only, to see that no sum runs over.
+let drawn : u32 -> mut dice -> string / alloc, fail oom, state :=
+  | 0 d             -> dice.exactly "f" 40000 d
+  | i d when i < 20 -> dice.exactly "f" (dice.below 900 d * 2) d
+  | _ d             -> dice.octets (dice.below 900 d) 6 d

@@ -1,0 +1,54 @@
+// The operations and cases of wildmatch.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str),
+)
+let env.std.(host.(exit), text)
+let env.deps.(
+  wildmatch, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "matches" runs input -> (
+    match text.cut_ascii 10 input with
+      | some (pattern, line) ->
+        harness.numbers runs (| (_ : u32) -> counted (wildmatch.matches pattern line))
+      | none -> harness.wrong runs "expected two lines"
+  )
+  | name runs _ -> harness.wrong runs "unknown operation wildmatch.${name}"
+
+let counted : bool -> u64 :=
+  | true  -> 1
+  | false -> 2
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let pattern := dice.text "ab*?*é" 8 d;
+    let line    := dice.text "aabbéè" 9 d;
+    harness.add "wildmatch.matches" i "${pattern}\n${line}" out;
+    let start := dice.text "ab?"  2  d;
+    let end   := dice.text "ab?*" 4  d;
+    let line  := dice.text "ab"   40 d;
+    harness.add "wildmatch.matches/long" i "${start}*${end}\n${line}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let some_path := "src/components/navigation/sidebar_item.test.tsx";
+    harness.add
+      "wildmatch.matches/path" 47 "src/*/sidebar_????.test.*\n${some_path}" out;
+    let line := dice.exactly "abcdefgh ijklm nop" 400 d;
+    harness.add
+      "wildmatch.matches/line" 420 "*needle*stack\n${line} needle in a haystack" out
+  )
