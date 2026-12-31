@@ -1,0 +1,105 @@
+// The operations and cases of shell_words.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), text, text.builder, text.builder.(builder))
+let env.deps.(
+  shell_words, oracle, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading, timed, value),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> shelled name runs input
+
+let shelled : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "split" runs input -> (
+    let first := split input;
+    timed runs (value (listed first)) (load first) (| (_ : u32) -> load (split input))
+  )
+  | "quote" runs input -> harness.texts runs (| (_ : u32) -> shell_words.quote input)
+  | "join" runs input  -> (
+    let all := mut (vec.empty ());
+    lines (str.len input + 1) input all;
+    harness.texts runs (| (_ : u32) -> shell_words.join all)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation shell_words.${name}"
+
+let split :
+  str -> result (vec string) shell_words.unclosed / alloc, fail oom, diverge :=
+  | input -> with attempt shell_words.unclosed
+    shell_words.split input
+
+let lines : u32 -> str -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left input out -> match text.cut_ascii 10 input with
+    | some (one, more) -> (
+      keep "${one}" out;
+      lines (left - 1) more out
+    )
+    | none -> keep "${input}" out
+
+let keep : string -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Each word in base 16 with a comma behind it, so that no two lists look alike.
+let listed :
+  ref (result (vec string) shell_words.unclosed) -> string / alloc, fail oom :=
+  | err _  -> "unclosed"
+  | ok all -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    list_words 0 all out;
+    builder.text out
+  )
+
+let list_words :
+  u32 -> ref (vec string) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i all out when i < vec.len all -> (
+    let word := harness.digits_of (str.bytes (string.view all[i]));
+    builder.add (string.view word) out;
+    builder.add "," out;
+    list_words (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let load : ref (result (vec string) shell_words.unclosed) -> u64 :=
+  | ok all -> load_words 0 0 all
+  | err _  -> 1
+
+let load_words : u32 -> u64 -> ref (vec string) -> u64 :=
+  | i sum all when i < vec.len all ->
+    load_words (i + 1) (sum + oracle.mark (string.view all[i])) all
+  | _ sum all -> sum + u64 (vec.len all)
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    harness.add "shell_words.split" i (dice.text "abé \t\n\"\"''\\\\#$x " 16 d) out;
+    harness.add "shell_words.quote" i (
+      dice.text "ab.@/+=~ é^^''\"\\$`!*\t\n?[]#%&;" 8 d
+    ) out;
+    harness.add "shell_words.join" i (dice.text "ab ^'\\$\n\n" 12 d) out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add
+      "shell_words.split/plain" 41 "cargo build --release --target aarch64 -p x" out;
+    harness.add
+      "shell_words.split/quoted" 42
+      "git commit -m \"it's a \\\"fix\\\"\" --author 'A B'" out;
+    harness.add "shell_words.quote/plain"  24 "target/release/xlibs-ref"  out;
+    harness.add "shell_words.quote/quoted" 24 "it's $HOME and \"quoted\"" out
+  )

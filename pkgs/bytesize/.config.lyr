@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} bytesize := package (targets := [lib (name := "bytesize")],)

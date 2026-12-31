@@ -1,0 +1,89 @@
+// What bytesize, polyline and shell_words give and what they turn down.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(f64, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.(
+  bytesize, polyline, shell_words,
+  polyline.(bad_latitude, bad_letter, bad_longitude, no_longitude, place),
+)
+
+let main :=
+  | () -> with suite
+    with it "bytesize"
+      expect (bytesize.shown bytesize.iec      1 0)       "0 B"
+      expect (bytesize.shown bytesize.iec      1 1500000) "1.4 MiB"
+      expect (bytesize.shown bytesize.si       2 1500000) "1.50 MB"
+      expect (bytesize.shown bytesize.si_short 0 1500)    "2k"
+      expect (bytesize.shown bytesize.iec      1 1048575) "1.0 MiB"
+      expect (bytesize.shown bytesize.si_bits  1 125)     "1.0 kb"
+      expect (bytesize.shown bytesize.iec 1 0xffffffffffffffff) "16.0 EiB"
+      expect (size "1.5 GiB") "1610612736"
+      expect (size " 10kb ")  "10000"
+      expect (size "+7")      "7"
+      expect (size "99999999999999999999") "18446744073709551615"
+      expect (size "+7 kb")    "malformed"
+      expect (size "1.2.3 kb") "malformed"
+      expect (size "1 parsec") "malformed"
+    with it "polyline"
+      expect (line 38.5 (-120.2)) "_p~iF~ps|U"
+      expect (line 90.5 0.0)   "bad latitude 0"
+      expect (line 0.0  180.5) "bad longitude 0"
+      expect (places "_p~iF~ps|U_ulLnnqC_mqNvxq`@") "3"
+      expect (places "_p~iF")  "no longitude 0"
+      expect (places "_p~iF>") "bad letter 5"
+    with it "shell words"
+      expect (joined "a  'b c'\t\"d\\\"e\" f\\ g # h") "a 'b c' 'd\"e' 'f g'"
+      expect (joined "'' a#b") "'' 'a#b'"
+      expect (joined "don't")  "unclosed"
+      expect (shell_words.quote "it's")  "'it'\\''s'"
+      expect (shell_words.quote "plain") "plain"
+
+let size : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt bytesize.malformed
+      bytesize.parse text;
+    match done with
+      | ok n  -> "${n}"
+      | err _ -> "malformed"
+  )
+
+let line : f64 -> f64 -> string / alloc, fail oom, state, diverge :=
+  | y x -> (
+    let all  := [place (x := x, y := y)];
+    let done := with attempt polyline.problem
+      polyline.encode 5 all[0..1];
+    match done with
+      | ok text -> text
+      | err why -> shown why
+  )
+
+let places : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt polyline.problem
+      polyline.decode 5 text;
+    match done with
+      | ok all  -> "${vec.len all}"
+      | err why -> shown why
+  )
+
+let shown : polyline.problem -> string / alloc, fail oom :=
+  | bad_longitude i -> "bad longitude ${i}"
+  | bad_latitude  i -> "bad latitude ${i}"
+  | no_longitude i  -> "no longitude ${i}"
+  | bad_letter i    -> "bad letter ${i}"
+
+let joined : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt shell_words.unclosed
+      shell_words.split text;
+    match done with
+      | ok words -> shell_words.join words
+      | err _    -> "unclosed"
+  )

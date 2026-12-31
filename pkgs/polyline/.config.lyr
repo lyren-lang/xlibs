@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} polyline := package (targets := [lib (name := "polyline")],)

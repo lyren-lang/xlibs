@@ -1,0 +1,269 @@
+// Words as a shell reads and quotes them, a port of the crate shell-words 1.1.1.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// A quotation has no end.
+let {pub} unclosed := new ()
+
+let {pub} split : str -> vec string / alloc, fail oom, fail unclosed, diverge :=
+  | text -> (
+    let out := mut (vec.empty ());
+    words 0 text out;
+    out
+  )
+
+let words :
+  u32 -> str -> mut {r} (vec string) ->
+    () / alloc, fail oom, fail unclosed, state r, diverge :=
+  | at text out when at < str.len text -> (
+    let data := str.bytes text;
+    match (peek at data, peek (at + 1) data) with
+      | (c, _) when blank c -> words (at + 1) text out
+      | (35, _)             -> words (line_end (slice.len data) at data) text out
+      | (92, 10)            -> words (at + 2) text out
+      | _ -> (
+        let end := run_end (slice.len data) at data;
+        match (end < slice.len data, blank (peek end data)) with
+          | (true, false) -> (
+            let word := mut (vec.empty ());
+            append at end data word;
+            let next := plain end data word;
+            push_word (text_of (vec.view word)) out;
+            words next text out
+          )
+          | _ -> (
+            push_word (piece at end text) out;
+            words (end + 1) text out
+          )
+      )
+  )
+  | _ _ _ -> ()
+
+// The end of the bytes that stand for themselves outside of quotations.
+let run_end : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ (special[u32 data[at]] = 0) ->
+    run_end (left - 1) (at + 1) data
+  | _ at _ -> at
+
+let peek : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+let piece : u32 -> u32 -> str -> string / alloc, fail oom :=
+  | from end text -> "${part from end text}"
+
+let part : u32 -> u32 -> str -> str :=
+  | from end text -> match str.slice from end text with
+    | ok one -> one
+    | err _  -> ""
+
+let blank : u32 -> bool :=
+  | 32 -> true
+  | 9  -> true
+  | 10 -> true
+  | _  -> false
+
+let line_end : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ ¬(data[at] = 10) ->
+    line_end (left - 1) (at + 1) data
+  | _ at _ -> at
+
+// Read on outside of quotations and answer where the next word can start.
+let plain :
+  u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail unclosed, state r, diverge :=
+  | at data word when at < slice.len data -> (
+    match u32 data[at] with
+      | c when blank c -> at + 1
+      | 34             -> plain (double (at + 1) data word) data word
+      | 39             -> plain (single (at + 1) data word) data word
+      | 92 -> (
+        taken (at + 1) data word;
+        plain (at + 2) data word
+      )
+      | _  -> (
+        let end := run_end (slice.len data) at data;
+        append at end data word;
+        plain end data word
+      )
+  )
+  | at _ _ -> at
+
+// What stands behind a backslash. A backslash at the end stands for itself.
+let taken : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | at data word when at < slice.len data -> (
+    match u32 data[at] with
+      | 10 -> ()
+      | c  -> push c word
+  )
+  | _ _ word -> push 92 word
+
+let double :
+  u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail unclosed, state r, diverge :=
+  | at data word when at < slice.len data -> (
+    match u32 data[at] with
+      | 34 -> at + 1
+      | 92 when at + 1 < slice.len data -> (
+        let c := peek (at + 1) data;
+        escaped c word;
+        double (at + 2) data word
+      )
+      | 92 -> fail (unclosed ())
+      | _  -> (
+        let end := find (slice.len data) at 34 92 data;
+        append at end data word;
+        double end data word
+      )
+  )
+  | _ _ _ -> fail (unclosed ())
+
+// Between double quotes a backslash stays unless it is before $, `, ", \ or a newline.
+let escaped : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 10 _                 -> ()
+  | c word when marked c -> push c word
+  | c word -> (
+    push 92 word;
+    push c  word
+  )
+
+let marked : u32 -> bool :=
+  | 36 -> true
+  | 96 -> true
+  | 34 -> true
+  | 92 -> true
+  | _  -> false
+
+let single :
+  u32 -> bytes -> mut {r} (vec u8) -> u32 / alloc, fail oom, fail unclosed, state r :=
+  | at data word -> (
+    let end := find (slice.len data) at 39 39 data;
+    append at end data word;
+    match end < slice.len data with
+      | true  -> end + 1
+      | false -> fail (unclosed ())
+  )
+
+// The first of two bytes from at on, or the end.
+let find : u32 -> u32 -> u8 -> u8 -> bytes -> u32 :=
+  | left at a b data
+    when 0 < left ∧ at < slice.len data ∧ ¬(data[at] = a) ∧ ¬(data[at] = b) ->
+      find (left - 1) (at + 1) a b data
+  | _ at _ _ _ -> at
+
+// Quote the words and put a space between each two.
+let {pub} join : ref (vec string) -> string / alloc, fail oom, state, diverge :=
+  | all -> (
+    let out := mut (vec.empty ());
+    joined 0 all out;
+    text_of (vec.view out)
+  )
+
+let joined :
+  u32 -> ref (vec string) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i all out when i < vec.len all -> (
+    match i with
+      | 0 -> ()
+      | _ -> push 32 out;
+    add_quoted (str.bytes (string.view all[i])) out;
+    joined (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let {pub} quote : str -> string / alloc, fail oom, state, diverge :=
+  | text -> match needs_quotes 0 (str.bytes text) with
+    | false -> "${text}"
+    | true  -> (
+      let out := mut (vec.empty ());
+      quoted 0 (str.bytes text) out;
+      text_of (vec.view out)
+    )
+
+let add_quoted : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | data out -> match needs_quotes 0 data with
+    | false -> append 0 (slice.len data) data out
+    | true  -> quoted 0 data out
+
+let needs_quotes : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match quotable[u32 data[at]] with
+      | 0 -> needs_quotes (at + 1) data
+      | _ -> true
+  )
+  | at _ -> at < 1
+
+let quoted :
+  u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at data out -> (
+    push 39 out;
+    let end := find (slice.len data) at 39 39 data;
+    append at end data out;
+    push 39 out;
+    match end < slice.len data with
+      | true  -> (
+        push 92 out;
+        push 39 out;
+        quoted (end + 1) data out
+      )
+      | false -> ()
+  )
+
+// 1 for what needs quotes.
+let quotable : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// Blanks, quotes and the backslash.
+let special : array u8 256 := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+let append : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from end data out when from ≤ end ∧ end ≤ slice.len data -> (
+    match vec.append data[from..end] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> ()
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | c out -> match vec.push (u8 (c & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push_word : string -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | word out -> match vec.push word out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Only ASCII is ever left out or put in, so the bytes stay UTF-8.
+let text_of : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> ""

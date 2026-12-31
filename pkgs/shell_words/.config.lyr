@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} shell_words := package (targets := [lib (name := "shell_words")],)

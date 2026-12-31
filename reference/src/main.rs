@@ -1172,6 +1172,76 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "roman.read_lower" => {
             timed(runs, || roman::from_lower(black_box(input)), |n| n.unwrap_or(0).to_string())
         }
+        "bytesize.shown" => {
+            let data = unhex(input)?;
+            let ns = u64s(&data);
+            let &[head, size] = &ns[..] else { return Err("expected two numbers".into()) };
+            let precision = (head >> 8 & 15) as usize;
+            let size = bytesize::ByteSize(size >> (head >> 16 & 63));
+            let shown = || {
+                let size = black_box(size).display();
+                let size = match head & 7 {
+                    0 => size.iec(),
+                    1 => size.iec_short(),
+                    2 => size.si(),
+                    3 => size.si_short(),
+                    4 => size.iec_bits(),
+                    _ => size.si_bits(),
+                };
+                format!("{size:.precision$}")
+            };
+            timed(runs, shown, |text| text)
+        }
+        "bytesize.parse" => {
+            let read = || black_box(input).parse::<bytesize::ByteSize>().map_or(7, |n| n.0);
+            timed(runs, read, |n| n.to_string())
+        }
+        "polyline.encode" | "polyline.encode_near" => {
+            let data = unhex(input)?;
+            let ns = u64s(&data);
+            let share = |n: u64| f64::from_bits(n >> 12 | 0x3ff0000000000000) - 1.5;
+            let (precision, wide, x, y) = match op {
+                "polyline.encode" => (ns[0] as u32 & 7, 362.0, 0.0, 0.0),
+                _ => (5, 0.05, 139.7, 35.6),
+            };
+            let places: Vec<geohash::Coord> = ns[1..]
+                .chunks_exact(2)
+                .map(|n| geohash::Coord {
+                    x: share(n[0]) * wide + x,
+                    y: share(n[1]) * wide * 0.5 + y,
+                })
+                .collect();
+            let made = || polyline::encode_coordinates(black_box(&places).iter().copied(), precision);
+            timed(runs, made, |made| made.map_or("malformed".into(), |text| format!(":{text}")))
+        }
+        "polyline.decode" | "polyline.decode6" => {
+            use polyline::errors::PolylineError::*;
+            let precision = if op == "polyline.decode" { 5 } else { 6 };
+            let sum = || match polyline::decode_polyline(black_box(input), precision) {
+                Ok(line) => line.0.iter().fold(7u64, |sum, at| {
+                    let sum = sum.wrapping_mul(31).wrapping_add(at.x.to_bits());
+                    sum.wrapping_mul(31).wrapping_add(at.y.to_bits())
+                }),
+                Err(LongitudeCoordError { idx, .. }) => idx as u64 * 8 + 1,
+                Err(LatitudeCoordError { idx, .. }) => idx as u64 * 8 + 2,
+                Err(NoLongError { idx }) => idx as u64 * 8 + 3,
+                Err(DecodeError { idx }) => idx as u64 * 8 + 4,
+                Err(_) => 5,
+            };
+            timed(runs, sum, |n| n.to_string())
+        }
+        "shell_words.split" => timed(runs, || shell_words::split(black_box(input)), |words| {
+            words.map_or("unclosed".into(), |words| {
+                words.iter().map(|word| hex(word) + ",").collect()
+            })
+        }),
+        "shell_words.quote" => {
+            timed(runs, || shell_words::quote(black_box(input)).into_owned(), |text| text)
+        }
+        "shell_words.join" => {
+            let words: Vec<&str> = input.split('\n').collect();
+            timed(runs, || shell_words::join(black_box(&words)), |text| text)
+        }
         op if op.starts_with("fastrand.") => {
             let data = unhex(input)?;
             let ns = u64s(&data[..data.len().min(16)]);

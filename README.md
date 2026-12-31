@@ -15,6 +15,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [bech32](pkgs/bech32) | [bech32](https://crates.io/crates/bech32) 0.12.0 | Bech32 and Bech32m | 1.22 to 1.41 |
 | [blowfish](pkgs/blowfish) | [blowfish](https://crates.io/crates/blowfish) 0.10.0 | the block cipher Blowfish | 0.80 to 0.81 |
 | [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.33 to 10.43 |
+| [bytesize](pkgs/bytesize) | [bytesize](https://crates.io/crates/bytesize) 2.9.0 | numbers of bytes as people write them | 1.06 to 5.16 |
 | [cesu8](pkgs/cesu8) | [cesu8](https://crates.io/crates/cesu8) 1.1.0 | CESU-8 and the modified UTF-8 of Java | 1.04 to 4.41 |
 | [cityhash](pkgs/cityhash) | [cityhash-rs](https://crates.io/crates/cityhash-rs) 1.0.1 | CityHash with 128 bits in the versions 1.0.2, 1.0.3 and 1.1.0 | 0.85 to 0.91 |
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
@@ -38,6 +39,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
+| [polyline](pkgs/polyline) | [polyline](https://crates.io/crates/polyline) 0.11.0 | encoded polylines as Google Maps has them | 0.83 to 0.89 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [primal_check](pkgs/primal_check) | [primal-check](https://crates.io/crates/primal-check) 0.3.4 | whether a number of 64 bits is prime, or a power | 0.98 to 11.55 |
 | [punycode](pkgs/punycode) | [punycode](https://crates.io/crates/punycode) 0.4.1 | Punycode of RFC 3492, for a label of a host name in other letters than ASCII | 0.87 to 1.37 |
@@ -54,6 +56,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [seahash](pkgs/seahash) | [seahash](https://crates.io/crates/seahash) 4.1.0 | `hash` and `hash_seeded` over bytes | 0.81 to 0.92 |
 | [semver](pkgs/semver) | [semver](https://crates.io/crates/semver) 1.0.28 | versions, their order, requirements and matching | 0.83 to 1.49 |
 | [sha2](pkgs/sha2) | [sha2](https://crates.io/crates/sha2) 0.11.3 | SHA-256 over bytes | 0.09 to 0.13 |
+| [shell_words](pkgs/shell_words) | [shell-words](https://crates.io/crates/shell-words) 1.1.1 | words as a shell reads and quotes them | 1.33 to 1.98 |
 | [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.92 to 1.80 |
 | [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.85 to 1.30 |
 | [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.72 to 1.56 |
@@ -120,4 +123,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base62`, `bech32`, `http_range_header`, `natord`, `pretty_hex`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `json_strip_comments` is Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `fletcher`, `http_range_header`, `iso8601`, `luhn`, `metrohash`, `natord`, `pretty_hex`, `punycode`, `roman`, `seahash`, `strsim`, `termtree`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

@@ -1,0 +1,125 @@
+// The operations and cases of polyline.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  polyline, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  polyline.(bad_latitude, bad_letter, bad_longitude, no_longitude, place),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "decode" runs input  -> harness.numbers runs (| (_ : u32) -> summed 5 input)
+  | "decode6" runs input -> harness.numbers runs (| (_ : u32) -> summed 6 input)
+  | name runs input      -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs data -> (
+    let precision := u32 (harness.key_at 0 (vec.view data) & 7);
+    let places    := mut (vec.empty ());
+    each_place 362.0 0.0 0.0 (harness.behind 8 (vec.view data)) places;
+    harness.maybe_text runs (| (_ : u32) -> encoded precision (vec.view places))
+  )
+  // Like a road, where one place is close to the next.
+  | "encode_near" runs data -> (
+    let places := mut (vec.empty ());
+    each_place 0.05 139.7 35.6 (harness.behind 8 (vec.view data)) places;
+    harness.maybe_text runs (| (_ : u32) -> encoded 5 (vec.view places))
+  )
+  | name runs _ -> harness.wrong runs "unknown operation polyline.${name}"
+
+let each_place :
+  f64 -> f64 -> f64 -> bytes -> mut {r} (vec place) ->
+    () / alloc, fail oom, state r, diverge :=
+  | wide x y data out when 16 ≤ slice.len data -> (
+    let a := share (harness.key_at 0 data) * wide + x;
+    let b := share (harness.key_at 8 data) * wide * 0.5 + y;
+    match vec.push (place (x := a, y := b)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    each_place wide x y (harness.behind 16 data) out
+  )
+  | _ _ _ _ _ -> ()
+
+// From -0.5 to 0.5.
+let share : u64 -> f64 :=
+  | n -> bits.f64 ((n >> 12) | 0x3ff0000000000000) - 1.5
+
+let encoded : u32 -> slice place -> option string / alloc, fail oom, state, diverge :=
+  | precision places -> (
+    let done := with attempt polyline.problem
+      polyline.encode precision places;
+    match done with
+      | ok text -> some text
+      | err _   -> none
+  )
+
+let summed : u32 -> str -> u64 / alloc, fail oom, state, diverge :=
+  | precision text -> (
+    let done := with attempt polyline.problem
+      polyline.decode precision text;
+    match done with
+      | ok places             -> sum 0 7 (vec.view places)
+      | err (bad_longitude i) -> u64 i * 8 + 1
+      | err (bad_latitude  i) -> u64 i * 8 + 2
+      | err (no_longitude  i) -> u64 i * 8 + 3
+      | err (bad_letter    i) -> u64 i * 8 + 4
+  )
+
+let sum : u32 -> u64 -> slice place -> u64 / diverge :=
+  | i made places when i < slice.len places -> (
+    let made := made * 31 + bits.u64 places[i].x;
+    sum (i + 1) (made * 31 + bits.u64 places[i].y) places
+  )
+  | _ made _ -> made
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let near := dice.octets (8 + 16 * dice.below 9 d) 256 d;
+    harness.add
+      "polyline.encode" i
+      "${dice.octets 1 8 d}${dice.octets 7 1 d}${dice.octets (16 * dice.below 5 d) 256 d}"
+      out;
+    harness.add "polyline.encode_near" i "${near}" out;
+    let road := road_of near;
+    let more := dice.text "?@_`gG~>~~~~" 12 d;
+    let text := match dice.below 6 d with
+      | 0 -> more
+      | 1 -> "${road}${more}"
+      | 2 -> dice.exactly "~}|_?" 14 d
+      | _ -> road;
+    harness.add "polyline.decode" i "${text}" out;
+    harness.add "polyline.decode6" i text out
+  )
+
+let road_of : string -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let data   := harness.octets (string.view digits);
+    let places := mut (vec.empty ());
+    each_place 0.05 139.7 35.6 (harness.behind 8 (vec.view data)) places;
+    match encoded 5 (vec.view places) with
+      | some text -> text
+      | none      -> ""
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let road := dice.octets 1608 256 d;
+    harness.add "polyline.encode_near" 100 "${road}" out;
+    harness.add "polyline.encode" 100 "0500000000000000${dice.octets 1600 181 d}" out;
+    harness.add "polyline.decode" 100 (road_of road) out
+  )

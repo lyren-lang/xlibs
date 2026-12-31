@@ -1,0 +1,180 @@
+// Encoded polylines as Google Maps has them, a port of the crate polyline 0.11.0.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(f64, u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(num.f64, vec)
+
+// Degrees to the east and to the north.
+let {pub} place := (
+  x : f64,
+  y : f64
+)
+
+// Each has the place in the list or in the text.
+let {pub} problem := (
+  | bad_longitude u32
+  | bad_latitude  u32
+  | no_longitude  u32
+  | bad_letter    u32
+)
+
+// precision is how many digits stay behind the point, at most 9 and usually 5.
+let {pub} encode :
+  u32 -> slice place -> string / alloc, fail oom, fail problem, state, diverge :=
+  | precision places -> (
+    let out := mut (vec.empty ());
+    room (slice.len places * 4 + 16) out;
+    let row := mut (stack.array u8 256);
+    each_place 0 0 0 0 (factor precision 1) places row[0..256] out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let factor : u32 -> u64 -> f64 / diverge :=
+  | n made when 0 < n ∧ made < 1000000000 -> factor (n - 1) (made * 10)
+  | _ made -> f64.round made
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The row holds what goes out next. A place takes at most 26 letters.
+let each_place :
+  u32 -> u32 -> u64 -> u64 -> f64 -> slice place -> mut {s} (slice u8 256) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r, state s, diverge :=
+  | i at x y scale places row out when 224 < at ∧ at ≤ 256  -> (
+    append row[0..at] out;
+    each_place i 0 x y scale places row out
+  )
+  | i at x y scale places row out when i < slice.len places -> (
+    let a := places[i].x;
+    let b := places[i].y;
+    match -90.0 ≤ b ∧ b ≤ 90.0 with
+      | true  -> ()
+      | false -> fail (bad_latitude i);
+    match -180.0 ≤ a ∧ a ≤ 180.0 with
+      | true  -> ()
+      | false -> fail (bad_longitude i);
+    let u  := whole (a * scale);
+    let v  := whole (b * scale);
+    let at := write at (zigzag (v - y)) row;
+    let at := write at (zigzag (u - x)) row;
+    each_place (i + 1) at u v scale places row out
+  )
+  | _ at _ _ _ _ row out when at ≤ 256 -> append row[0..at] out
+  | _ _ _ _ _ _ _ _ -> ()
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The nearest whole number as the bits of an i64, and of two the one further from 0.
+let whole : f64 -> u64 :=
+  | n -> (
+    let word := bits.u64 n;
+    let size := bits.f64 (word & 0x7fffffffffffffff);
+    let near := size + 0x1p52;
+    let up   := match 0.5 ≤ size - (near - 0x1p52) with
+      | true  -> 1
+      | false -> 0;
+    let made := (bits.u64 near & 0xfffffffffffff) + up;
+    let sign := 0 - (word >> 63);
+    (made ^ sign) - sign
+  )
+
+let zigzag : u64 -> u64 :=
+  | n -> (n << 1) ^ (0 - (n >> 63))
+
+// Two letters at a time, since that halves the tests.
+let write : u32 -> u64 -> mut {s} (slice u8 256) -> u32 / state s, diverge :=
+  | at n row when at ≤ 252 -> (
+    let low  := u32 (n & 31) + 63;
+    let high := u32 (n >> 5 & 31) + 63;
+    match (n < 32, n < 1024) with
+      | (true, _) -> (
+        row[at] := u8 (low & 255);
+        at + 1
+      )
+      | (_, true) -> (
+        row[at] := u8 (low + 32 & 255);
+        row[at + 1] := u8 (high & 255);
+        at + 2
+      )
+      | _ -> (
+        row[at] := u8 (low + 32 & 255);
+        row[at + 1] := u8 (high + 32 & 255);
+        write (at + 2) (n >> 10) row
+      )
+  )
+  | at _ _ -> at
+
+let {pub} decode :
+  u32 -> str -> vec place / alloc, fail oom, fail problem, state, diverge :=
+  | precision text -> (
+    let out := mut (vec.empty ());
+    each_pair 0 0 0 (factor precision 1) (str.bytes text) out;
+    out
+  )
+
+let each_pair :
+  u32 -> u64 -> u64 -> f64 -> bytes -> mut {r} (vec place) ->
+    () / alloc, fail oom, fail problem, state r, diverge :=
+  | at x y scale data out when at < slice.len data -> (
+    let (step, next) := read at 0 0 data;
+    let v := y + step;
+    let b := real v / scale;
+    match -90.0 ≤ b ∧ b ≤ 90.0 with
+      | true  -> ()
+      | false -> fail (bad_latitude at);
+    match next < slice.len data with
+      | true  -> ()
+      | false -> fail (no_longitude at);
+    let (step, end) := read next 0 0 data;
+    let u := x + step;
+    let a := real u / scale;
+    match -180.0 ≤ a ∧ a ≤ 180.0 with
+      | true  -> ()
+      | false -> fail (bad_longitude next);
+    match vec.push (place (x := a, y := b)) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    each_pair end u v scale data out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The bits of an i64 as a float.
+let real : u64 -> f64 :=
+  | n -> (
+    let sign := n >> 63;
+    let size := f64.round ((n ^ (0 - sign)) + sign);
+    bits.f64 (bits.u64 size | (sign << 63))
+  )
+
+// As in the crate, the text may end before the last letter of a number.
+let read : u32 -> u32 -> u64 -> bytes -> (u64, u32) / fail problem, diverge :=
+  | at shift sum data when at < slice.len data -> (
+    let n := u32 data[at] - 63;
+    match n < 193 ∧ shift < 60 with
+      | false -> fail (bad_letter at)
+      | true  -> (
+        let sum := sum | (u64 (n & 31) << u64 (shift & 63));
+        match n & 0xe0 with
+          | 0 -> (unzigzag sum, at + 1)
+          | _ -> read (at + 1) (shift + 5) sum data
+      )
+  )
+  | at _ sum _ -> (unzigzag sum, at)
+
+let unzigzag : u64 -> u64 :=
+  | n -> (n >> 1) ^ (0 - (n & 1))

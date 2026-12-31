@@ -106,6 +106,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "bytesize"
+version = "2.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91f31660ea130ce1816a0025f078cc9805aa40e6d4bf9e6f464effaea7c4c6fc"
+
+[[package]]
 name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -505,6 +511,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "polyline"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f19cbf429afe5a5186d4c6ca7b246b446b2d18919eefdddb521792d57c874f67"
+dependencies = [
+ "geo-types",
+]
+
+[[package]]
 name = "pretty-hex"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -716,6 +731,12 @@ dependencies = [
  "cpufeatures",
  "digest",
 ]
+
+[[package]]
+name = "shell-words"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
 
 [[package]]
 name = "shlex"
@@ -951,6 +972,7 @@ dependencies = [
  "bech32",
  "blowfish",
  "bs58",
+ "bytesize",
  "cesu8",
  "cityhash-rs",
  "cobs",
@@ -974,6 +996,7 @@ dependencies = [
  "murmur3",
  "natord",
  "num-format",
+ "polyline",
  "pretty-hex",
  "primal-check",
  "punycode",
@@ -990,6 +1013,7 @@ dependencies = [
  "seahash",
  "semver",
  "sha2",
+ "shell-words",
  "shlex",
  "siphasher",
  "snap",

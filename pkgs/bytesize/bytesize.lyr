@@ -1,0 +1,334 @@
+// Numbers of bytes as people write them, a port of the crate bytesize 2.9.0.
+let env.core.(
+  arith.(bits, div),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(f64, u8, u32, u64, u128),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.num.f64
+
+let {pub} format := (
+  | iec
+  | iec_short
+  | si
+  | si_short
+  | iec_bits
+  | si_bits
+)
+
+// The text is no size.
+let {pub} malformed := new ()
+
+// precision is how many digits stand behind the point, at most 15 and usually 1.
+let {pub} shown : format -> u32 -> u64 -> string / alloc, fail oom, state, diverge :=
+  | iec precision size       -> text_of 1024 1 "BiKMGTPE" 3 " " precision size
+  | iec_short precision size -> text_of 1024 1 "BiKMGTPE" 1 ""  precision size
+  | si precision size        -> text_of 1000 1 "BikMGTPE" 2 " " precision size
+  | si_short precision size  -> text_of 1000 1 "BikMGTPE" 1 ""  precision size
+  | iec_bits precision size  -> text_of 1024 8 "biKMGTPE" 3 " " precision size
+  | si_bits precision size   -> text_of 1000 8 "bikMGTPE" 2 " " precision size
+
+// letters has the last letter, the i and then the prefixes. parts says how many letters a
+// unit with a prefix has.
+let text_of :
+  u64 -> u64 -> str -> u32 -> str -> u32 -> u64 ->
+    string / alloc, fail oom, state, diverge :=
+  | unit times letters parts gap precision size -> (
+    let row := mut (stack.array u8 48);
+    let few := match times with
+      | 1 -> size < unit
+      | _ -> size < 125 ∨ (size < 128 ∧ 1000 < unit);
+    let at := match few with
+      | true  -> (
+        let at := put 48 (letter 0 letters) row[0..48];
+        let at := spaced gap at row[0..48];
+        digits 1 at (size * times) row[0..48]
+      )
+      | false -> (
+        let precision := match precision < 16 with
+          | true  -> precision
+          | false -> 15;
+        let whole := f64.round size * f64.round times;
+        let scale := f64.round unit;
+        let (value, power, i) := scaled 1 scale scale whole;
+        let (value, i) := match i < 6 ∧ scale - margin precision 0.5 scale ≤ value with
+          | true  -> (whole / (power * scale), i + 1)
+          | false -> (value, i);
+        let at := match parts with
+          | 1 -> 48
+          | 2 -> put 48 (letter 0 letters) row[0..48]
+          | _ -> put (put 48 (letter 0 letters) row[0..48]) 105 row[0..48];
+        let at := put at (letter (i + 1) letters) row[0..48];
+        let at := spaced gap at row[0..48];
+        number precision (rounded precision value) at row[0..48]
+      );
+    match at ≤ 48 with
+      | true  -> (
+        match str.from_utf8 row[at..48] with
+          | ok text -> "${text}"
+          | err _   -> ""
+      )
+      | false -> ""
+  )
+
+let spaced : str -> u32 -> mut {s} (slice u8 48) -> u32 / state s :=
+  | "" at _  -> at
+  | _ at row -> put at 32 row
+
+let letter : u32 -> str -> u32 :=
+  | i letters -> (
+    let data := str.bytes letters;
+    match i with
+      | i when i < slice.len data -> u32 data[i]
+      | _                         -> 63
+  )
+
+// Write in front of at and answer the new start.
+let put : u32 -> u32 -> mut {s} (slice u8 48) -> u32 / state s :=
+  | at c row when 0 < at ∧ at ≤ 48 -> (
+    row[at - 1] := u8 (c & 255);
+    at - 1
+  )
+  | at _ _ -> at
+
+let digits : u32 -> u32 -> u64 -> mut {s} (slice u8 48) -> u32 / state s, diverge :=
+  | least at n row when 9 < n ∨ 1 < least -> (
+    let next  := div n 10;
+    let at    := put at (u32 (n - next * 10 & 15) + 48) row;
+    let least := match least with
+      | 0 -> 0
+      | k -> k - 1;
+    digits least at next row
+  )
+  | _ at n row -> put at (u32 (n & 15) + 48) row
+
+let number : u32 -> u64 -> u32 -> mut {s} (slice u8 48) -> u32 / state s, diverge :=
+  | 0 n at row         -> digits 1 at n row
+  | precision n at row -> behind precision n at row
+
+let behind : u32 -> u64 -> u32 -> mut {s} (slice u8 48) -> u32 / state s, diverge :=
+  | 0 n at row    -> digits 1 (put at 46 row) n row
+  | left n at row -> (
+    let next := div n 10;
+    behind (left - 1) next (put at (u32 (n - next * 10 & 15) + 48) row) row
+  )
+
+// The size in the largest unit of which there is one, that unit, and its place.
+let scaled : u32 -> f64 -> f64 -> f64 -> (f64, f64, u32) / diverge :=
+  | i power scale whole -> (
+    let value := whole / power;
+    match value < scale with
+      | true  -> (value, power, i)
+      | false -> scaled (i + 1) (power * scale) scale whole
+  )
+
+// Half of the last digit. Whatever comes closer to the next unit would round up to it.
+let margin : u32 -> f64 -> f64 -> f64 / diverge :=
+  | 0 half _ -> half
+  | left half scale -> (
+    let half := half / 10.0;
+    match scale - half < scale with
+      | true  -> margin (left - 1) half scale
+      | false -> half
+  )
+
+// The nearest whole number to value * 10^precision, and of two the even one.
+let rounded : u32 -> f64 -> u64 / diverge :=
+  | precision value -> (
+    let word  := bits.u64 value;
+    let parts := (word & 0xfffffffffffff) | 0x10000000000000;
+    // The value is below 1024 and not far below 1, so this is between 42 and 54.
+    let shift := 1075 - (word >> 52) & 63;
+    let whole := u128 parts * u128 (ten precision 1);
+    let high  := u64 (whole >> 64);
+    let low   := u64 (whole & 0xffffffffffffffff);
+    let made  := (high << (64 - shift & 63)) | (low >> shift);
+    let unit  := u64 1 << shift;
+    let rest  := low & (unit - 1);
+    let half  := unit >> 1;
+    match half < rest ∨ (half ≤ rest ∧ 0 < made & 1) with
+      | true  -> made + 1
+      | false -> made
+  )
+
+let ten : u32 -> u64 -> u64 / diverge :=
+  | 0 made    -> made
+  | left made -> ten (left - 1) (made * 10)
+
+// What is too large gives the largest number of 64 bits.
+let {pub} parse : str -> u64 / fail malformed, diverge :=
+  | text -> (
+    let data := trimmed (str.bytes text);
+    let (whole, at) := count 0 0 data;
+    match (at, slice.len data - at) with
+      | (0, 0) -> fail (malformed ())
+      | (_, 0) -> whole
+      | _      -> longer whole at data
+  )
+
+let longer : u64 -> u32 -> bytes -> u64 / fail malformed, diverge :=
+  | whole at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 46 -> (
+        let end := run_end (at + 1) data;
+        match end with
+          | 1 -> fail (malformed ())
+          | _ -> ();
+        let unit := unit_at end data;
+        added (times whole unit) (share end (at + 1) unit 0 data)
+      )
+      | 43 when at < 1 -> signed data
+      | _ when at < 1  -> fail (malformed ())
+      | _              -> times whole (unit_at at data)
+  )
+  | whole _ _ -> whole
+
+let trimmed : bytes -> bytes / diverge :=
+  | data -> (
+    let from := first_solid 0 data;
+    let end  := last_solid (slice.len data) data;
+    match from ≤ end ∧ end ≤ slice.len data with
+      | true  -> data[from..end]
+      | false -> data[0..0]
+  )
+
+// A sign may stand only in front of a plain number that fits.
+let signed : bytes -> u64 / fail malformed, diverge :=
+  | data -> (
+    let (whole, end) := count 0 1 data;
+    match 1 < end ∧ slice.len data ≤ end ∧ (
+      whole < 0xffffffffffffffff ∨ is_largest 1 data
+    ) with
+      | true  -> whole
+      | false -> fail (malformed ())
+  )
+
+let is_largest : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 48 -> is_largest (at + 1) data
+      | _  -> match str.from_utf8 data[at..slice.len data] with
+        | ok text -> text ≤ "18446744073709551615" ∧ "18446744073709551615" ≤ text
+        | err _   -> false
+  )
+  | _ _ -> false
+
+let first_solid : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] with
+      | 32 -> first_solid (at + 1) data
+      | 9  -> first_solid (at + 1) data
+      | _  -> at
+  )
+  | at _ -> at
+
+let last_solid : u32 -> bytes -> u32 / diverge :=
+  | end data when 0 < end ∧ end ≤ slice.len data -> (
+    match u32 data[end - 1] with
+      | 32 -> last_solid (end - 1) data
+      | 9  -> last_solid (end - 1) data
+      | _  -> end
+  )
+  | end _ -> end
+
+let count : u64 -> u32 -> bytes -> (u64, u32) / diverge :=
+  | sum at data when at < slice.len data -> (
+    let n := u32 data[at] - 48;
+    match (n < 10, at < 19) with
+      | (true, true) -> count (sum * 10 + u64 n) (at + 1) data
+      | (false, _)   -> (sum, at)
+      | _            -> careful sum at data
+  )
+  | sum at _ -> (sum, at)
+
+// From the place on where one more digit can be too much.
+let careful : u64 -> u32 -> bytes -> (u64, u32) / diverge :=
+  | sum at data when at < slice.len data -> (
+    let n := u32 data[at] - 48;
+    match n < 10 with
+      | false -> (sum, at)
+      | true  -> match added (times sum 10) (u64 n) with
+        | 0xffffffffffffffff -> (0xffffffffffffffff, run_end at data)
+        | next               -> careful next (at + 1) data
+  )
+  | sum at _ -> (sum, at)
+
+let run_end : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ u32 data[at] - 48 < 10 -> run_end (at + 1) data
+  | at _ -> at
+
+// The digits behind the point, from the last to the first.
+let share : u32 -> u32 -> u64 -> u64 -> bytes -> u64 / diverge :=
+  | at from unit sum data when from < at ∧ at ≤ slice.len data -> (
+    let n := u64 (u32 data[at - 1] - 48);
+    share (at - 1) from unit (div (n * unit + sum) 10) data
+  )
+  | _ _ _ sum _ -> sum
+
+let times : u64 -> u64 -> u64 :=
+  | n unit -> (
+    let made := u128 n * u128 unit;
+    match u64 (made >> 64) with
+      | 0 -> u64 (made & 0xffffffffffffffff)
+      | _ -> 0xffffffffffffffff
+  )
+
+let added : u64 -> u64 -> u64 :=
+  | a b -> (
+    let sum := a + b;
+    match sum < a with
+      | true  -> 0xffffffffffffffff
+      | false -> sum
+  )
+
+let unit_at : u32 -> bytes -> u64 / fail malformed, diverge :=
+  | at data -> (
+    let at := first_solid at data;
+    let a  := letter_at at data;
+    let b  := letter_at (at + 1) data;
+    let c  := letter_at (at + 2) data;
+    match (slice.len data - at, b, c) with
+      | (0, _, _)    -> 1
+      | (1, _, _)    -> (
+        match a with
+          | 98 -> 1
+          | _  -> decimal a
+      )
+      | (2, 98,  _)  -> decimal a
+      | (2, 105, _)  -> binary a
+      | (3, 105, 98) -> binary a
+      | _            -> fail (malformed ())
+  )
+
+// As a small letter, and 0 behind the end.
+let letter_at : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    let c := u32 data[at];
+    match c - 65 < 26 with
+      | true  -> c + 32
+      | false -> c
+  )
+  | _ _ -> 0
+
+let decimal : u32 -> u64 / fail malformed :=
+  | 107 -> 1000
+  | 109 -> 1000000
+  | 103 -> 1000000000
+  | 116 -> 1000000000000
+  | 112 -> 1000000000000000
+  | 101 -> 1000000000000000000
+  | _   -> fail (malformed ())
+
+let binary : u32 -> u64 / fail malformed :=
+  | 107 -> 0x400
+  | 109 -> 0x100000
+  | 103 -> 0x40000000
+  | 116 -> 0x10000000000
+  | 112 -> 0x4000000000000
+  | 101 -> 0x1000000000000000
+  | _   -> fail (malformed ())

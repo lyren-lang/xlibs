@@ -1,0 +1,88 @@
+// The operations and cases of bytesize.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(host.(exit), vec)
+let env.deps.(
+  bytesize, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "parse" runs input -> harness.numbers runs (| (_ : u32) -> size_of input)
+  | name runs input    -> harness.on_bytes act name runs input
+
+// The input has the format, the precision, how far to shift the size, and the size.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "shown" runs data -> (
+    let head      := harness.key_at 0 (vec.view data);
+    let precision := u32 (head >> 8 & 15);
+    let size      := harness.key_at 8 (vec.view data) >> (head >> 16 & 63);
+    let how       := match head & 7 with
+      | 0 -> bytesize.iec
+      | 1 -> bytesize.iec_short
+      | 2 -> bytesize.si
+      | 3 -> bytesize.si_short
+      | 4 -> bytesize.iec_bits
+      | _ -> bytesize.si_bits;
+    harness.texts runs (| (_ : u32) -> bytesize.shown how precision size)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation bytesize.${name}"
+
+let size_of : str -> u64 / diverge :=
+  | input -> (
+    let done := with attempt bytesize.malformed
+      bytesize.parse input;
+    match done with
+      | ok n  -> n
+      | err _ -> 7
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let how       := dice.octets 1 6 d;
+    let precision := match i & 1 with
+      | 0 -> "01"
+      | _ -> dice.octets 1 16 d;
+    let far  := dice.octets 1 64  d;
+    let rest := dice.octets 5 256 d;
+    let size := match i & 7 with
+      // Just below a unit, where rounding reaches it.
+      | 5 -> "ffff${dice.exactly "0f" 2 d}ffffffffff"
+      | 6 -> "0000${dice.octets 1 256 d}0000000000"
+      | _ -> dice.octets 8 256 d;
+    harness.add "bytesize.shown" i "${how}${precision}${far}${rest}${size}" out;
+    let digits := dice.text "0123456789" 21 d;
+    let unit   := dice.text "kMGTPEibB"  3  d;
+    let text   := match dice.below 8 d with
+      | 0 -> dice.text "+0.1 9\tkiBé" 8 d
+      | 1 -> "+${digits}"
+      | 2 -> "${digits}.${digits} ${unit}"
+      | 3 -> "1844674407370955161${dice.exactly "0456789" 1 d}"
+      | 4 -> "${dice.below 2000 d}.${dice.below 1000 d}${unit}"
+      | 5 -> " ${dice.below 2000 d} ${dice.exactly "kmgtpeKMGTPE" 1 d}iB\t"
+      | 6 -> "+1844674407370955161${dice.exactly "456" 1 d}"
+      | _ -> "${dice.below 2000 d}${dice.exactly "kmgtpeKMGTPE" 1 d}b";
+    harness.add "bytesize.parse" i text out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    harness.add "bytesize.shown/bytes" 1 "0001000000000000fb00000000000000" out;
+    harness.add "bytesize.shown/iec"   1 "0001000000000000b168de3a00000000" out;
+    harness.add "bytesize.shown/si"    3 "0203000000000000b168de3a0a000000" out;
+    harness.add "bytesize.parse/bytes" 7 "1500000" out;
+    harness.add "bytesize.parse/unit"  7 "1.5 GiB" out
+  )
