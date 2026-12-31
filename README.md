@@ -9,6 +9,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
 | [base32](pkgs/base32) | [base32](https://crates.io/crates/base32) 1.0.0 | Base32 of RFC 4648 with and without padding, of Crockford, z-base-32 and Nix | 1.06 to 2.57 |
+| [base45](pkgs/base45) | [base45](https://crates.io/crates/base45) 3.2.0 | Base45 of RFC 9285, as QR codes hold it | 0.83 to 11.71 |
 | [base62](pkgs/base62) | [base62](https://crates.io/crates/base62) 2.3.0 | numbers of up to 64 bits with 62 letters | 0.86 to 1.01 |
 | [bech32](pkgs/bech32) | [bech32](https://crates.io/crates/bech32) 0.12.0 | Bech32 and Bech32m | 1.22 to 1.41 |
 | [blowfish](pkgs/blowfish) | [blowfish](https://crates.io/crates/blowfish) 0.10.0 | the block cipher Blowfish | 0.80 to 0.81 |
@@ -20,6 +21,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [data_url](pkgs/data_url) | [data-url](https://crates.io/crates/data-url) 0.3.2 | the type and the bytes of `data:` URLs, by the rules of browsers | 1.03 to 4.41 |
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
 | [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.90 to 3.24 |
+| [fastrand](pkgs/fastrand) | [fastrand](https://crates.io/crates/fastrand) 2.5.0 | fast random numbers of the generator wyrand | 0.76 to 1.11 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.93 to 1.61 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |

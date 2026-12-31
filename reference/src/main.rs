@@ -839,6 +839,81 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             };
             timed(runs, hash, |n| n.to_string())
         }
+        "base45.encode" => {
+            let data = unhex(input)?;
+            timed(runs, || base45::encode(black_box(&data)), |text| text)
+        }
+        "base45.decode" => timed(runs, || base45::decode(black_box(input)).ok(), |made| {
+            made.map_or("malformed".into(), hex)
+        }),
+        op if op.starts_with("fastrand.") => {
+            let data = unhex(input)?;
+            let ns = u64s(&data[..data.len().min(16)]);
+            let &[seed, limit] = &ns[..] else { return Err("expected two numbers".into()) };
+            let rng = || fastrand::Rng::with_seed(black_box(seed));
+            fn many(rng: &mut fastrand::Rng, mut one: impl FnMut(&mut fastrand::Rng) -> u64) -> u64 {
+                (0..1000).fold(0u64, |sum, _| sum.rotate_left(1) ^ one(rng))
+            }
+            let shown = |n: u64| n.to_string();
+            match op {
+                "fastrand.next" => timed(runs, || many(&mut rng(), |r| r.u64(..)), shown),
+                "fastrand.below_u32" => {
+                    let limit = (limit as u32).max(1);
+                    timed(runs, || many(&mut rng(), |r| r.u32(..black_box(limit)).into()), shown)
+                }
+                "fastrand.below_u64" => {
+                    let limit = limit.max(1);
+                    timed(runs, || many(&mut rng(), |r| r.u64(..black_box(limit))), shown)
+                }
+                "fastrand.f64" => timed(runs, || many(&mut rng(), |r| r.f64().to_bits()), shown),
+                "fastrand.alphanumeric" => {
+                    timed(runs, || many(&mut rng(), |r| r.alphanumeric() as u64), shown)
+                }
+                "fastrand.fill" => {
+                    let size = (limit % 5000) as usize;
+                    let filled = || {
+                        let mut out = vec![0; size];
+                        rng().fill(&mut out);
+                        out
+                    };
+                    timed(runs, filled, hex)
+                }
+                "fastrand.shuffle" => {
+                    let size = (limit % 300) as u32;
+                    let shuffled = || {
+                        let mut items: Vec<u32> = (0..size).collect();
+                        rng().shuffle(&mut items);
+                        items.iter().fold(0u64, |sum, &n| sum.rotate_left(5) ^ u64::from(n))
+                    };
+                    timed(runs, shuffled, shown)
+                }
+                "fastrand.refill" => {
+                    let size = (limit % 5000) as usize;
+                    let refilled = || {
+                        let mut out = vec![0; size];
+                        let mut rng = rng();
+                        for _ in 0..100 {
+                            rng.fill(black_box(&mut out));
+                        }
+                        rng.get_seed()
+                    };
+                    timed(runs, refilled, shown)
+                }
+                "fastrand.reshuffle" => {
+                    let size = (limit % 300) as u32;
+                    let reshuffled = || {
+                        let mut items: Vec<u32> = (0..size).collect();
+                        let mut rng = rng();
+                        for _ in 0..100 {
+                            rng.shuffle(black_box(&mut items));
+                        }
+                        items.iter().fold(rng.get_seed(), |sum, &n| sum.rotate_left(5) ^ u64::from(n))
+                    };
+                    timed(runs, reshuffled, shown)
+                }
+                _ => return Err(format!("unknown operation {op}")),
+            }
+        }
         "data_url.mime_type" => timed(
             runs,
             || match data_url::DataUrl::process(black_box(input)) {

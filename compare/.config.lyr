@@ -63,5 +63,7 @@ let {pub} compare := package (
     binary (name := "wyhash", deps := [core, dice, harness, external (package := "wyhash", name := "wyhash")]),
     binary (name := "leb128", deps := [core, dice, harness, external (package := "leb128", name := "leb128")]),
     binary (name := "rustc_hash", deps := [core, dice, harness, external (package := "rustc_hash", name := "rustc_hash")]),
+    binary (name := "base45", deps := [core, dice, harness, external (package := "base45", name := "base45")]),
+    binary (name := "fastrand", deps := [core, dice, harness, external (package := "fastrand", name := "fastrand")]),
   ],
 )

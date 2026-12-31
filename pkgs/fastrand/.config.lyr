@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} fastrand := package (targets := [lib (name := "fastrand")],)

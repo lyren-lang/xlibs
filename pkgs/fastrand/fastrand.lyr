@@ -1,0 +1,167 @@
+// Fast random numbers of the generator wyrand, a port of the crate fastrand 2.5.0. The
+// state is a number, and any number can be the first one. No secret may depend on them.
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(f64, u8, u32, u64, u128),
+  text.(bytes, str),
+)
+let env.std.num.f64
+
+// A number and the state to go on with. The number can be the seed of another generator.
+let {pub} next : u64 -> (u64, u64) :=
+  | seed -> (
+    let seed  := seed + 0x2d358dccaa6c78a5;
+    let whole := u128 seed * u128 (seed ^ 0x8bb84b93962eacc9);
+    (u64 (whole & 0xffffffffffffffff) ^ u64 (whole >> 64), seed)
+  )
+
+let {pub} next_u32 : u64 -> (u32, u64) :=
+  | seed -> (
+    let (n, seed) := next seed;
+    (u32 (n & 0xffffffff), seed)
+  )
+
+// A number below a limit. All are equally likely. The limit 0 stands for 2 to the power
+// of 32, as in the crate for a range of all numbers.
+let {pub} below_u32 : u32 -> u64 -> (u32, u64) / diverge :=
+  | limit seed when 0 < limit -> (
+    let (n, seed) := next seed;
+    let product := (n & 0xffffffff) * u64 limit;
+    match product & 0xffffffff < u64 limit with
+      | false -> (u32 (product >> 32), seed)
+      | true  -> again_u32 (mod (0 - limit) limit) limit product seed
+  )
+  | _ seed -> next_u32 seed
+
+// Numbers in the first part of a stretch would come more often, so these are drawn again.
+let again_u32 : u32 -> u32 -> u64 -> u64 -> (u32, u64) / diverge :=
+  | least limit product seed when product & 0xffffffff < u64 least -> (
+    let (n, seed) := next seed;
+    again_u32 least limit ((n & 0xffffffff) * u64 limit) seed
+  )
+  | _ _ product seed -> (u32 (product >> 32), seed)
+
+// The limit 0 stands for 2 to the power of 64.
+let {pub} below_u64 : u64 -> u64 -> (u64, u64) / diverge :=
+  | limit seed when 0 < limit -> (
+    let (n, seed) := next seed;
+    let product := u128 n * u128 limit;
+    match u64 (product & 0xffffffffffffffff) < limit with
+      | false -> (u64 (product >> 64), seed)
+      | true  -> again_u64 (mod (0 - limit) limit) limit product seed
+  )
+  | _ seed -> next seed
+
+let again_u64 : u64 -> u64 -> u128 -> u64 -> (u64, u64) / diverge :=
+  | least limit product seed when u64 (product & 0xffffffffffffffff) < least -> (
+    let (n, seed) := next seed;
+    again_u64 least limit (u128 n * u128 limit) seed
+  )
+  | _ _ product seed -> (u64 (product >> 64), seed)
+
+// From 0 up to 1, without 1.
+let {pub} next_f64 : u64 -> (f64, u64) / diverge :=
+  | seed -> (
+    let (n, seed) := next seed;
+    let made := f64.round (n >> 1) * 0x1p-63;
+    match made < 1.0 with
+      | true  -> (made, seed)
+      | false -> next_f64 seed
+  )
+
+// Letters of ASCII and digits.
+let {pub} alphanumeric : u64 -> (u32, u64) / diverge :=
+  | seed -> (
+    let (i, seed) := below_u64 62 seed;
+    (one_of (u32 (i & 63)) (str.bytes characters), seed)
+  )
+
+let characters : str := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+let one_of : u32 -> bytes -> u32 :=
+  | i table when i < slice.len table -> u32 table[i]
+  | _ _ -> 0
+
+// Fill all bytes, and answer the state to go on with.
+let {pub} fill : u64 -> mut {r} (slice u8) -> u64 / state r, diverge :=
+  | seed out -> filled 0 seed out
+
+let filled : u32 -> u64 -> mut {r} (slice u8) -> u64 / state r, diverge :=
+  | at seed out when 64 ≤ slice.len out ∧ at ≤ slice.len out - 64 -> (
+    let (a, seed) := next seed;
+    let (b, seed) := next seed;
+    let (c, seed) := next seed;
+    let (d, seed) := next seed;
+    let (e, seed) := next seed;
+    let (f, seed) := next seed;
+    let (g, seed) := next seed;
+    let (h, seed) := next seed;
+    let row := mut out[at..at + 64];
+    put a row[0..8];
+    put b row[8..16];
+    put c row[16..24];
+    put d row[24..32];
+    put e row[32..40];
+    put f row[40..48];
+    put g row[48..56];
+    put h row[56..64];
+    filled (at + 64) seed out
+  )
+  | at seed out when 8 ≤ slice.len out ∧ at ≤ slice.len out - 8   -> (
+    let (n, seed) := next seed;
+    put n out[at..at + 8];
+    filled (at + 8) seed out
+  )
+  | at seed out when at < slice.len out -> (
+    let (n, seed) := next seed;
+    ended at n out;
+    seed
+  )
+  | _ seed _ -> seed
+
+// The compiler makes one store of two halves, but eight of a u64.
+let put : u64 -> mut {r} (slice u8 8) -> () / state r :=
+  | n out -> (
+    let low  := u32 (n & 0xffffffff);
+    let high := u32 (n >> 32);
+    out[0] := u8 (low & 255);
+    out[1] := u8 (low >> 8 & 255);
+    out[2] := u8 (low >> 16 & 255);
+    out[3] := u8 (low >> 24 & 255);
+    out[4] := u8 (high & 255);
+    out[5] := u8 (high >> 8 & 255);
+    out[6] := u8 (high >> 16 & 255);
+    out[7] := u8 (high >> 24 & 255);
+  )
+
+let ended : u32 -> u64 -> mut {r} (slice u8) -> () / state r, diverge :=
+  | at n out when at < slice.len out -> (
+    out[at] := u8 (n & 255);
+    ended (at + 1) (n >> 8) out
+  )
+  | _ _ _ -> ()
+
+// Put the numbers into another order, and answer the state to go on with.
+let {pub} shuffle : u64 -> mut {r} (slice u32) -> u64 / state r, diverge :=
+  | seed items -> shuffled 1 seed items
+
+let shuffled : u32 -> u64 -> mut {r} (slice u32) -> u64 / state r, diverge :=
+  | i seed items when i < slice.len items -> (
+    let (j, seed) := below_u64 (u64 i + 1) seed;
+    swap i (u32 (j & 0xffffffff)) items;
+    shuffled (i + 1) seed items
+  )
+  | _ seed _ -> seed
+
+let swap : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i j items when i < slice.len items ∧ j < slice.len items -> (
+    let a := items[i];
+    let b := items[j];
+    items[i] := b;
+    items[j] := a;
+  )
+  | _ _ _ -> ()

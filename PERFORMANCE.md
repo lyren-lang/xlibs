@@ -57,6 +57,7 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - A vector of bytes cannot turn into one of words. `simd.shuffle` of `simd.splat` puts single words into a vector, but each word costs two instructions or more. For `xxh32` with 64 bytes this took 5.2 ns instead of 6.1, and 4.6 with two lanes as numbers and two in a vector, which keeps the units for both kinds of products busy. The crate loads whole vectors and needs 3.0.
 - `trailing_zeros` does not become an instruction. The length of a match in `snap` depends on it, and all steps after that wait for the answer. `low_zeros` in [snap](pkgs/snap/snap.lyr) needs seven steps with a product, and the version of the standard library is slower: 6.7 µs instead of 5.9.
 - A single call of `rustc_hash` with 8 bytes takes 1.1 ns, and the crate 0.8. The loop that times the port loads the inputs again for each call and tests which operation it has, which is a good part of so short a time. With 100 such keys in a row the port has 0.95 times the speed of the crate.
+- `shuffle` of `fastrand` stays between 0.75 and 0.77 times the speed of the crate. Two items at a time, and the rare division outside of the loop, changed nothing, so the simple loop stands. What the processor waits for is not known.
 - The crate `half` uses the instructions of the processor for floating point numbers with 16 bits. Lyren does not have them, so there is no port.
 
 ## Limits

@@ -1,0 +1,186 @@
+// The operations and cases of fastrand.
+let env.core.(
+  arith.(bits, mod),
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), num.u32, num.u64, vec)
+let env.deps.(
+  fastrand, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs data -> (
+    let seed  := harness.key_at 0 (vec.view data);
+    let limit := harness.key_at 8 (vec.view data);
+    named name runs seed limit
+  )
+
+let named :
+  str -> u32 -> u64 -> u64 -> reading / clock, alloc, fail oom, state, diverge :=
+  | "next" runs seed _ -> harness.numbers runs (| (_ : u32) -> nexts 1000 0 seed)
+  | "below_u32" runs seed limit -> (
+    let limit := u32.greatest 1 (u32 (limit & 0xffffffff));
+    harness.numbers runs (| (_ : u32) -> belows_u32 1000 limit 0 seed)
+  )
+  | "below_u64" runs seed limit -> (
+    let limit := u64.greatest 1 limit;
+    harness.numbers runs (| (_ : u32) -> belows_u64 1000 limit 0 seed)
+  )
+  | "f64" runs seed _ -> harness.numbers runs (| (_ : u32) -> floats 1000 0 seed)
+  | "alphanumeric" runs seed _ ->
+    harness.numbers runs (| (_ : u32) -> characters 1000 0 seed)
+  | "fill" runs seed limit     -> (
+    let size := u32 (mod limit 5000);
+    harness.maybe_bytes runs (| (_ : u32) -> some (filled size seed))
+  )
+  | "shuffle" runs seed limit  -> (
+    let size := u32 (mod limit 300);
+    harness.numbers runs (| (_ : u32) -> shuffled size seed)
+  )
+  // A hundred times in the same room, so that making it does not count much.
+  | "refill" runs seed limit   -> (
+    let size := u32 (mod limit 5000);
+    harness.numbers runs (| (_ : u32) -> refilled size seed)
+  )
+  | "reshuffle" runs seed limit -> (
+    let size := u32 (mod limit 300);
+    harness.numbers runs (| (_ : u32) -> reshuffled size seed)
+  )
+  | name runs _ _ -> harness.wrong runs "unknown operation fastrand.${name}"
+
+let nexts : u32 -> u64 -> u64 -> u64 / diverge :=
+  | left sum seed when 0 < left -> (
+    let (n, seed) := fastrand.next seed;
+    nexts (left - 1) (u64.rotate_left 1 sum ^ n) seed
+  )
+  | _ sum _ -> sum
+
+let belows_u32 : u32 -> u32 -> u64 -> u64 -> u64 / diverge :=
+  | left limit sum seed when 0 < left -> (
+    let (n, seed) := fastrand.below_u32 limit seed;
+    belows_u32 (left - 1) limit (u64.rotate_left 1 sum ^ u64 n) seed
+  )
+  | _ _ sum _ -> sum
+
+let belows_u64 : u32 -> u64 -> u64 -> u64 -> u64 / diverge :=
+  | left limit sum seed when 0 < left -> (
+    let (n, seed) := fastrand.below_u64 limit seed;
+    belows_u64 (left - 1) limit (u64.rotate_left 1 sum ^ n) seed
+  )
+  | _ _ sum _ -> sum
+
+let floats : u32 -> u64 -> u64 -> u64 / diverge :=
+  | left sum seed when 0 < left -> (
+    let (n, seed) := fastrand.next_f64 seed;
+    floats (left - 1) (u64.rotate_left 1 sum ^ bits.u64 n) seed
+  )
+  | _ sum _ -> sum
+
+let characters : u32 -> u64 -> u64 -> u64 / diverge :=
+  | left sum seed when 0 < left -> (
+    let (n, seed) := fastrand.alphanumeric seed;
+    characters (left - 1) (u64.rotate_left 1 sum ^ u64 n) seed
+  )
+  | _ sum _ -> sum
+
+let filled : u32 -> u64 -> vec u8 / alloc, fail oom, state, diverge :=
+  | size seed -> (
+    let out : vec u8 := mut (vec.empty ());
+    vec.fill (u8 0) size out;
+    let end := vec.len out;
+    let _   := fastrand.fill seed out[0..end];
+    out
+  )
+
+let shuffled : u32 -> u64 -> u64 / alloc, fail oom, state, diverge :=
+  | size seed -> (
+    let items : vec u32 := mut (vec.empty ());
+    counted 0 size items;
+    let end := vec.len items;
+    let _   := fastrand.shuffle seed items[0..end];
+    folded 0 0 items
+  )
+
+let refilled : u32 -> u64 -> u64 / alloc, fail oom, state, diverge :=
+  | size seed -> (
+    let out : vec u8 := mut (vec.empty ());
+    vec.fill (u8 0) size out;
+    let end := vec.len out;
+    fills 100 seed out[0..end]
+  )
+
+let fills : u32 -> u64 -> mut {r} (slice u8) -> u64 / state r, diverge :=
+  | left seed out when 0 < left -> fills (left - 1) (fastrand.fill seed out) out
+  | _ seed _ -> seed
+
+let reshuffled : u32 -> u64 -> u64 / alloc, fail oom, state, diverge :=
+  | size seed -> (
+    let items : vec u32 := mut (vec.empty ());
+    counted 0 size items;
+    let end  := vec.len items;
+    let seed := shuffles 100 seed items[0..end];
+    folded 0 seed items
+  )
+
+let shuffles : u32 -> u64 -> mut {r} (slice u32) -> u64 / state r, diverge :=
+  | left seed items when 0 < left ->
+    shuffles (left - 1) (fastrand.shuffle seed items) items
+  | _ seed _ -> seed
+
+let counted :
+  u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | i size items when i < size -> (
+    match vec.push i items with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    counted (i + 1) size items
+  )
+  | _ _ _ -> ()
+
+let folded : u32 -> u64 -> ref (vec u32) -> u64 / diverge :=
+  | i sum items when i < vec.len items ->
+    folded (i + 1) (u64.rotate_left 5 sum ^ u64 items[i]) items
+  | _ sum _ -> sum
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let seed := dice.octets 16 9 d;
+    harness.add "fastrand.next"      i "${seed}" out;
+    harness.add "fastrand.below_u32" i "${seed}" out;
+    harness.add "fastrand.below_u64" i "${seed}" out;
+    harness.add "fastrand.f64"       i "${seed}" out;
+    harness.add "fastrand.alphanumeric" i "${seed}" out;
+    harness.add "fastrand.fill"         i "${seed}" out;
+    harness.add "fastrand.shuffle"      i "${seed}" out;
+    harness.add "fastrand.refill"       i "${seed}" out;
+    harness.add "fastrand.reshuffle"    i "${seed}" out;
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let seed := dice.octets 8 256 d;
+    // The limits are 1000, 4096 bytes and 256 items.
+    harness.add "fastrand.next"      1000 "${seed}e803000000000000" out;
+    harness.add "fastrand.below_u32" 1000 "${seed}e803000000000000" out;
+    harness.add "fastrand.below_u64" 1000 "${seed}e803000000000000" out;
+    harness.add "fastrand.f64"       1000 "${seed}e803000000000000" out;
+    harness.add "fastrand.alphanumeric" 1000 "${seed}e803000000000000" out;
+    harness.add "fastrand.refill"       4096 "${seed}0010000000000000" out;
+    harness.add "fastrand.reshuffle"    256  "${seed}0001000000000000" out;
+  )

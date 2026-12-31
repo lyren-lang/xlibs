@@ -1,0 +1,37 @@
+// Values from RFC 9285 and the tests of the crate, and ways to fail, of base45.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec)
+let env.deps.base45
+
+let main :=
+  | () -> with suite
+    with it "base45"
+      expect (base45.encode (str.bytes ""))        ""
+      expect (base45.encode (str.bytes "AB"))      "BB8"
+      expect (base45.encode (str.bytes "Hello!!")) "%69 VD92EX0"
+      expect (base45.encode (str.bytes "base-45")) "UJCLQE7W581"
+      expect (base45.encode (str.bytes "ietf!"))   "QED8WEX0"
+      expect (
+        base45.encode (str.bytes "The quick brown fox jumps over the lazy dog")
+      ) "8UADZCKFEOEDJOD2KC54EM-DX.CH8FSKDQ\$D.OE44E5\$CS44+8DK44OEC3EFGVCD2"
+      expect (read "QED8WEX0") "ietf!"
+      expect (read ":::")      "malformed"
+      expect (read "bb8")      "malformed"
+      expect (read "BB8B")     "malformed"
+
+let read : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt base45.malformed
+      base45.decode text;
+    match done with
+      | err _   -> "malformed"
+      | ok data -> match str.from_utf8 (vec.view data) with
+        | ok text -> "${text}"
+        | err _   -> "no text"
+  )

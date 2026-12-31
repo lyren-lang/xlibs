@@ -1,0 +1,183 @@
+// Base45 of RFC 9285, a port of the crate base45 3.2.0.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// The text has another character, a group that is too large or one letter too many.
+let {pub} malformed := new ()
+
+// Six bits always name a place here.
+let letters : str := "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:~~~~~~~~~~~~~~~~~~~"
+
+// The value of each letter as the character 48 behind it. ~ is none.
+let values :
+  str :=
+  "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~T~~~UV~~~~WX~YZ[0123456789\\~~~~~~:;<=>?@ABCDEFGHIJKLMNOPQRS~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+
+let {pub} encode : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> (
+    let size := slice.len data;
+    let out  := mut (vec.empty ());
+    room (size + (size >> 1) + 8) out;
+    let block := mut (stack.array u8 48);
+    let table := str.bytes letters;
+    let at    := pairs 0 0 table data block[0..48] out;
+    match at < size with
+      | true  -> (
+        let n := byte at data;
+        let d := div n 45;
+        block[0] := letter (n - d * 45) table;
+        block[1] := letter d table;
+        append block[0..2] out
+      )
+      | false -> ();
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Spell 2 bytes at a time into the block, which goes out once it is full.
+let pairs :
+  u32 -> u32 -> bytes -> bytes -> mut {s} (slice u8 48) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state s, diverge :=
+  | at 48 table data block out -> (
+    append block[0..48] out;
+    pairs at 0 table data block out
+  )
+  | at to table data block out
+    when to ≤ 36
+      ∧ 64 ≤ slice.len table
+      ∧ 8 ≤ slice.len data
+      ∧ at ≤ slice.len data - 8 -> (
+        let n0 := (u32 data[at] << 8) | u32 data[at + 1];
+        let n1 := (u32 data[at + 2] << 8) | u32 data[at + 3];
+        let n2 := (u32 data[at + 4] << 8) | u32 data[at + 5];
+        let n3 := (u32 data[at + 6] << 8) | u32 data[at + 7];
+        let e0 := div n0 2025;
+        let e1 := div n1 2025;
+        let e2 := div n2 2025;
+        let e3 := div n3 2025;
+        let r0 := n0 - e0 * 2025;
+        let r1 := n1 - e1 * 2025;
+        let r2 := n2 - e2 * 2025;
+        let r3 := n3 - e3 * 2025;
+        let d0 := div r0 45;
+        let d1 := div r1 45;
+        let d2 := div r2 45;
+        let d3 := div r3 45;
+        block[to] := table[r0 - d0 * 45 & 63];
+        block[to + 1] := table[d0 & 63];
+        block[to + 2] := table[e0 & 63];
+        block[to + 3] := table[r1 - d1 * 45 & 63];
+        block[to + 4] := table[d1 & 63];
+        block[to + 5] := table[e1 & 63];
+        block[to + 6] := table[r2 - d2 * 45 & 63];
+        block[to + 7] := table[d2 & 63];
+        block[to + 8] := table[e2 & 63];
+        block[to + 9] := table[r3 - d3 * 45 & 63];
+        block[to + 10] := table[d3 & 63];
+        block[to + 11] := table[e3 & 63];
+        pairs (at + 8) (to + 12) table data block out
+      )
+  | at to table data block out
+    when to ≤ 45 ∧ 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+      let n    := (u32 data[at] << 8) | u32 data[at + 1];
+      let e    := div n 2025;
+      let rest := n - e * 2025;
+      let d    := div rest 45;
+      block[to] := letter (rest - d * 45) table;
+      block[to + 1] := letter d table;
+      block[to + 2] := letter e table;
+      pairs (at + 2) (to + 3) table data block out
+    )
+  | at to _ _ block out when to ≤ 48 -> (
+    append block[0..to] out;
+    at
+  )
+  | at _ _ _ _ _ -> at
+
+let letter : u32 -> bytes -> u8 :=
+  | n table when 64 ≤ slice.len table -> table[n & 63]
+  | _ _ -> 0
+
+let {pub} decode : str -> vec u8 / alloc, fail oom, fail malformed, state, diverge :=
+  | text -> (
+    let data := str.bytes text;
+    // The output is shorter than the input, so this makes room at once.
+    let out := mut (vec.empty ());
+    append data out;
+    let (at, to) := triples 0 0 (str.bytes values) data out;
+    let made := match slice.len data - at with
+      | 0 -> to
+      | 2 -> (
+        let table := str.bytes values;
+        let a     := value (byte at data) table;
+        let b     := value (byte (at + 1) data) table;
+        match (a | b) < 64 with
+          | true  -> put to (a + b * 45 & 255) out
+          | false -> fail (malformed ())
+      )
+      | _ -> fail (malformed ());
+    vec.truncate made out;
+    out
+  )
+
+let triples :
+  u32 -> u32 -> bytes -> bytes -> mut {r} (vec u8) ->
+    (u32, u32) / fail malformed, state r, diverge :=
+  | at to table data out
+    when 3 ≤ slice.len data
+      ∧ at ≤ slice.len data - 3
+      ∧ 2 ≤ vec.len out
+      ∧ to ≤ vec.len out - 2 -> (
+        let a := value (u32 data[at]) table;
+        let b := value (u32 data[at + 1]) table;
+        let c := value (u32 data[at + 2]) table;
+        let n := a + b * 45 + c * 2025;
+        match (a | b | c) < 64 ∧ n < 65536 with
+          | false -> fail (malformed ())
+          | true  -> (
+            out[to] := u8 (n >> 8 & 255);
+            out[to + 1] := u8 (n & 255);
+            triples (at + 3) (to + 2) table data out
+          )
+      )
+  | at to _ _ _ -> (at, to)
+
+// 64 or more for a character that is no letter.
+let value : u32 -> bytes -> u32 :=
+  | c table when 128 ≤ slice.len table -> (
+    let known := u32 table[c & 127] - 48;
+    known | (c & 128)
+  )
+  | _ _ -> 64
+
+let put : u32 -> u32 -> mut {r} (vec u8) -> u32 / state r :=
+  | at n out when at < vec.len out -> (
+    out[at] := u8 (n & 255);
+    at + 1
+  )
+  | at _ _ -> at
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

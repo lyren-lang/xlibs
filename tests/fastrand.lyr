@@ -1,0 +1,13 @@
+// Limits of fastrand, besides the comparison with the crate.
+let env.std.testing.(expect, it, suite)
+let env.deps.fastrand
+
+let main :=
+  | () -> with suite
+    with it "fastrand"
+      let (one, _) := fastrand.below_u32 1 7
+      let (wide, _) := fastrand.below_u64 1 7
+      expect "${one} ${wide}" "0 0"
+      let (all, _) := fastrand.below_u64 0 7
+      let (next, _) := fastrand.next 7
+      expect "${all}" "${next}"
