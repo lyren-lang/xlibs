@@ -1,0 +1,104 @@
+// The operations and cases of base62.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  base62, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "encode" runs input -> (
+    let data := harness.octets input;
+    let n    := harness.key_at 0 (vec.view data);
+    harness.texts runs (| (_ : u32) -> base62.encode n)
+  )
+  | "encode_alternative" runs input -> (
+    let data := harness.octets input;
+    let n    := harness.key_at 0 (vec.view data);
+    harness.texts runs (| (_ : u32) -> base62.encode_alternative n)
+  )
+  | "decode" runs input -> harness.numbers runs (| (_ : u32) -> read input)
+  | "decode_alternative" runs input ->
+    harness.numbers runs (| (_ : u32) -> read_other input)
+  | "decode_shown" runs input -> harness.texts runs (| (_ : u32) -> shown input)
+  | name runs _               -> harness.wrong runs "unknown operation ${name}"
+
+let read : str -> u64 / diverge :=
+  | text -> (
+    let done := with attempt base62.malformed
+      with attempt base62.too_large
+        base62.decode (str.bytes text);
+    match done with
+      | ok (ok n) -> n
+      | _         -> 7
+  )
+
+let read_other : str -> u64 / diverge :=
+  | text -> (
+    let done := with attempt base62.malformed
+      with attempt base62.too_large
+        base62.decode_alternative (str.bytes text);
+    match done with
+      | ok (ok n) -> n
+      | _         -> 7
+  )
+
+let shown : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let done := with attempt base62.malformed
+      with attempt base62.too_large
+        base62.decode (str.bytes text);
+    match done with
+      | ok (ok  n) -> "${n}"
+      | ok (err _) -> "too large"
+      | err _      -> "malformed"
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let count := dice.below 9 d;
+    let bytes := dice.octets count 256 d;
+    let zeros := dice.octets (8 - count) 1 d;
+    harness.add "base62.encode" i "${bytes}${zeros}" out;
+    harness.add "base62.encode_alternative" i "${bytes}${zeros}" out;
+    let room := arena 4294967295;
+    let made := mut (builder.empty_in room);
+    match i & 7 with
+      | 0 -> builder.add "000"         made
+      | 1 -> builder.add "LygHa16AH"   made
+      | 2 -> builder.add "0LygHa16AHY" made
+      | _ -> ();
+    let some_letters := dice.exactly letters (dice.below 13 d) d;
+    builder.add (string.view some_letters) made;
+    match i & 63 with
+      | 5 -> builder.add "\u{e9}" made
+      | 6 -> builder.add "-"      made
+      | 7 -> builder.add "@Z"     made
+      | _ -> ();
+    let text := builder.text made;
+    harness.add "base62.decode_shown" i "${text}" out;
+    harness.add "base62.decode_alternative" i text out
+  )
+
+let letters : str := "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "base62.encode" 11 "efcdab8967452301" out;
+    harness.add "base62.encode" 6  "87d6120000000000" out;
+    harness.add "base62.decode" 11 "LygHa16AHYF"      out;
+    harness.add "base62.decode" 6 "a7Bz9Q" out
+  )

@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} pretty_hex := package (targets := [lib (name := "pretty_hex")],)

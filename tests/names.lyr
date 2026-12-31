@@ -1,0 +1,62 @@
+// Values from the documents of the crates, and edges, of base62, pretty_hex and
+// version_compare.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), vec, cmp.(equal, greater, less))
+let env.deps.(base62, pretty_hex, version_compare)
+
+let main :=
+  | () -> with suite
+    with it "base62"
+      expect (base62.encode 1337) "LZ"
+      expect (base62.encode_alternative 1337) "lz"
+      expect (base62.encode 0) "0"
+      expect (base62.encode 18446744073709551615) "LygHa16AHYF"
+      expect (number "LygHa16AHYF")    "18446744073709551615"
+      expect (number "000LygHa16AHYF") "18446744073709551615"
+      expect (number "LygHa16AHYG")    "too large"
+      expect (number "zzzzzzzzzzzz")   "too large"
+      expect (number "LygHa16AHY-")    "malformed"
+      expect (number "12345678")       "3638023796362"
+      expect (number "")  "malformed"
+      expect (number "@") "malformed"
+      expect (number "é") "malformed"
+    with it "pretty_hex"
+      expect (pretty_hex.pretty (str.bytes "")) "Length: 0 (0x0) bytes\n"
+      expect (pretty_hex.simple (str.bytes "kitten")) "6b 69 74 74  65 6e"
+      expect (
+        pretty_hex.pretty (str.bytes "kitten\n")
+      ) "Length: 7 (0x7) bytes\n0000:   6b 69 74 74  65 6e 0a                                kitten."
+    with it "version_compare"
+      expect (compared "1.2.3"   "1.10")     "less"
+      expect (compared "1.2.0.0" "1.2")      "equal"
+      expect (compared "1.0-RC1" "1.0-rc1")  "equal"
+      expect (compared "1.0"     "1.0-beta") "greater"
+      expect (compared "none"    "1")        "no version"
+
+let number : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt base62.malformed
+      with attempt base62.too_large
+        base62.decode (str.bytes text);
+    match done with
+      | err _      -> "malformed"
+      | ok (err _) -> "too large"
+      | ok (ok  n) -> "${n}"
+  )
+
+let compared : str -> str -> string / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let done := with attempt version_compare.no_version
+      version_compare.order a b;
+    match done with
+      | err _      -> "no version"
+      | ok less    -> "less"
+      | ok equal   -> "equal"
+      | ok greater -> "greater"
+  )

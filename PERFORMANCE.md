@@ -22,6 +22,8 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - The check of an index goes away in a fixed array of up to 1024 items of 32 bits. A larger table is faster as several arrays of that size. See [crc](pkgs/crc/crc.lyr).
 - A `match` on numbers asks for one after the other. Split many cases into groups first, as [humantime](pkgs/humantime/humantime.lyr) does by the length of a name.
 
+- Up to eight letters fit in a word, and sums and masks work on all of them at once. This needs no table and no branch, and the next vector load does not wait for eight small stores. See [base62](pkgs/base62/base62.lyr).
+
 ## Loops
 
 - A loop with many inputs keeps some of them on the stack. Move an inner loop into a function that takes only what it needs.

@@ -8,6 +8,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | Package | Port of | Covers | Speed |
 | --- | --- | --- | ---: |
 | [adler2](pkgs/adler2) | [adler2](https://crates.io/crates/adler2) 2.0.1 | Adler-32 over bytes | 1.92 to 2.33 |
+| [base62](pkgs/base62) | [base62](https://crates.io/crates/base62) 2.3.0 | numbers of up to 64 bits with 62 letters | 0.78 to 0.96 |
 | [bech32](pkgs/bech32) | [bech32](https://crates.io/crates/bech32) 0.12.0 | Bech32 and Bech32m | 1.22 to 1.41 |
 | [blowfish](pkgs/blowfish) | [blowfish](https://crates.io/crates/blowfish) 0.10.0 | the block cipher Blowfish | 0.80 to 0.81 |
 | [bs58](pkgs/bs58) | [bs58](https://crates.io/crates/bs58) 0.5.1 | the Bitcoin alphabet without a checksum | 2.33 to 10.43 |
@@ -22,6 +23,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [md5](pkgs/md5) | [md-5](https://crates.io/crates/md-5) 0.11.0 | MD5 over bytes | 0.84 to 0.87 |
 | [murmur3](pkgs/murmur3) | [murmur3](https://crates.io/crates/murmur3) 0.6.1 | `hash32` and `hash128` (x64) over bytes | 1.61 to 4.33 |
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
+| [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
 | [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |
@@ -34,11 +36,12 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [sha2](pkgs/sha2) | [sha2](https://crates.io/crates/sha2) 0.11.3 | SHA-256 over bytes | 0.09 to 0.13 |
 | [shlex](pkgs/shlex) | [shlex](https://crates.io/crates/shlex) 2.0.1 | `split`, `quote` and `join` of UTF-8 text | 0.92 to 1.80 |
 | [siphash](pkgs/siphash) | [siphasher](https://crates.io/crates/siphasher) 1.0.6 | `sip13` and `sip24` with 64 bits over bytes | 0.85 to 1.30 |
-| [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.70 to 1.62 |
+| [snap](pkgs/snap) | [snap](https://crates.io/crates/snap) 1.1.2 | the raw format of Snappy | 0.72 to 1.56 |
 | [strsim](pkgs/strsim) | [strsim](https://crates.io/crates/strsim) 0.11.1 | Hamming, Levenshtein, normalized Levenshtein, Jaro and Jaro-Winkler | 0.91 to 7.84 |
 | [ulid](pkgs/ulid) | [ulid](https://crates.io/crates/ulid) 3.0.0 | texts and parts of ULIDs | 0.90 to 1.18 |
 | [unescaper](pkgs/unescaper) | [unescaper](https://crates.io/crates/unescaper) 0.2.0 | texts with escapes behind a backslash | 2.30 to 26.14 |
 | [unsigned_varint](pkgs/unsigned_varint) | [unsigned-varint](https://crates.io/crates/unsigned-varint) 0.8.0 | numbers in groups of 7 bits, as Multiformats has them | 0.85 to 1.20 |
+| [version_compare](pkgs/version_compare) | [version-compare](https://crates.io/crates/version-compare) 0.2.2 | the order of version numbers | 2.73 to 3.24 |
 | [wildmatch](pkgs/wildmatch) | [wildmatch](https://crates.io/crates/wildmatch) 2.7.0 | `*` and `?` in UTF-8 text | 1.42 to 1.67 |
 | [xxhash](pkgs/xxhash) | [xxhash-rust](https://crates.io/crates/xxhash-rust) 0.8.21 | `xxh32` and `xxh64` over bytes | 0.50 to 1.32 |
 | [z85](pkgs/z85) | [z85](https://crates.io/crates/z85) 3.0.7 | Base85 of ZeroMQ, with the padding of the crate | 0.84 to 1.30 |
@@ -91,4 +94,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `bech32`, `http_range_header`, `natord`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `json_strip_comments` is Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base62`, `bech32`, `http_range_header`, `natord`, `pretty_hex`, `seahash`, `strsim`, `ulid`, `unescaper`, `unsigned_varint`, `version_compare` and `wildmatch` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `quoted_printable` is 0BSD, `json_strip_comments` is Apache-2.0, `snap` is BSD-3-Clause, `xxhash` is BSL-1.0, and the others are MIT or Apache-2.0 at your choice.

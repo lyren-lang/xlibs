@@ -1,0 +1,74 @@
+// The operations and cases of pretty_hex.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), num.u64, text.builder, vec, text.builder.(builder))
+let env.deps.(
+  pretty_hex, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes act name runs input
+
+// The first bytes choose a style where the operation asks for one.
+let act :
+  str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, state, diverge :=
+  | "pretty" runs data ->
+    harness.texts runs (| (_ : u32) -> pretty_hex.pretty (vec.view data))
+  | "simple" runs data ->
+    harness.texts runs (| (_ : u32) -> pretty_hex.simple (vec.view data))
+  | _ runs data -> (
+    let flags := number_at 0 data;
+    let style := pretty_hex.style (
+      title   := flags & 1 < 1,
+      ascii   := flags & 2 < 1,
+      width   := number_at 1 data,
+      group   := number_at 2 data,
+      chunk   := number_at 3 data,
+      most    := number_at 4 data,
+      address := harness.key_at 5 (vec.view data),
+      skip    := flags & 4 < 1
+    );
+    let rest := harness.behind 13 (vec.view data);
+    harness.texts runs (| (_ : u32) -> pretty_hex.styled style rest)
+  )
+
+let number_at : u32 -> ref (vec u8) -> u32 :=
+  | at data when at < vec.len data -> u32 data[at]
+  | _ _ -> 0
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let data    := dice.octets (dice.below 70 d) 256 d;
+    let flags   := dice.octets 1 8  d;
+    let numbers := dice.octets 3 6  d;
+    let most    := dice.octets 1 90 d;
+    let few     := dice.octets (dice.below 9 d) 256 d;
+    let size    := str.len (string.view few) >> 1;
+    let zeros   := dice.octets (8 - size) 1 d;
+    let sparse  := dice.octets (dice.below 50 d) 1 d;
+    harness.add "pretty_hex.pretty" i "${data}" out;
+    harness.add "pretty_hex.simple" i "${data}" out;
+    harness.add
+      "pretty_hex.styled" i "${flags}${numbers}${most}${few}${zeros}${sparse}${data}"
+      out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | d out -> (
+    let data := dice.octets 1024 256 d;
+    harness.add "pretty_hex.pretty" 1024 "${data}" out;
+    harness.add "pretty_hex.simple" 1024 "${data}" out
+  )

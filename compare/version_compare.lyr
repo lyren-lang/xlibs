@@ -1,0 +1,99 @@
+// The operations and cases of version_compare.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  host.(exit),
+  num.u64, text, text.builder, vec,
+  text.builder.(builder),
+  cmp.(equal, greater, less),
+)
+let env.deps.(
+  version_compare, oracle.dice, oracle.harness,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "order" runs input -> (
+    match text.cut "\n" input with
+      | some (a, b) -> harness.numbers runs (| (_ : u32) -> number a b)
+      | none        -> harness.wrong runs "expected two lines"
+  )
+  | name runs _ -> harness.wrong runs "unknown operation ${name}"
+
+let number : str -> str -> u64 / diverge :=
+  | a b -> (
+    let done := with attempt version_compare.no_version
+      version_compare.order a b;
+    match done with
+      | err _      -> 0
+      | ok less    -> 1
+      | ok equal   -> 2
+      | ok greater -> 3
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let room := arena 4294967295;
+    let made := mut (builder.empty_in room);
+    let same := dice.below 4 d;
+    let seed := u64 i * 7 + 1;
+    let e    := mut (dice.seeded seed);
+    let f    := mut (dice.seeded seed);
+    parts same e made;
+    parts (dice.below 4 d) d made;
+    builder.add "\n" made;
+    parts same f made;
+    parts (dice.below 4 d) d made;
+    let text := builder.text made;
+    harness.add "version_compare.order" i text out
+  )
+
+let parts :
+  u32 -> mut {s} dice -> mut {r} builder -> () / alloc, fail oom, state s, state r :=
+  | 0 _ _   -> ()
+  | n d out -> (
+    builder.add (
+      match dice.below 24 d with
+        | 0  -> "alpha"
+        | 1  -> "Beta."
+        | 2  -> "beta"
+        | 3  -> "rc1"
+        | 4  -> "-RC2-"
+        | 5  -> "0"
+        | 6  -> ".0"
+        | 7  -> ".0.0"
+        | 8  -> "2147483647."
+        | 9  -> "2147483648."
+        | 10 -> "99999999999x."
+        | 11 -> "007"
+        | 12 -> "..+_"
+        | 13 -> "1.2.3"
+        | 14 -> "v"
+        | 15 -> " 4"
+        | 16 -> "10."
+        | 17 -> "9."
+        | 18 -> "1a2b"
+        | 19 -> "z["
+        | 20 -> "5@A"
+        | _  -> "1."
+    ) out;
+    parts (n - 1) d out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "version_compare.order" 1 "1.2.3\n1.2.4" out;
+    harness.add "version_compare.order" 2 "2024.10.12-beta.3\n2024.10.12-Beta.12" out
+  )

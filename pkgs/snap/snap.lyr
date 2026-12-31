@@ -243,9 +243,9 @@ let same : u32 -> u32 -> bytes -> u32 / diverge :=
 // answer cannot be foreseen: below the lowest bit, count the bytes whose top bit is there.
 let low_zeros : u64 -> u32 :=
   | bits -> (
-    let below := (bits & (0 - bits)) - 1;
-    let ones  := (below & 0x8080808080808080) >> 7;
-    u32 ((ones * 0x0101010101010101) >> 56)
+    let below := bits ^ (bits - 1);
+    let ones  := below & 0x0101010101010101;
+    u32 ((ones * 0x0101010101010101) >> 56) - 1
   )
 
 let copy :

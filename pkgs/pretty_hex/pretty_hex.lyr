@@ -1,0 +1,263 @@
+// Bytes as people read them, a port of the crate pretty-hex 0.5.2.
+let env.core.(
+  arith.(div, mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// width is the number of bytes in a line, and 0 puts all in one line without an
+// address. A blank stands between chunks and one more between groups of chunks. With
+// skip a line like the ones before it with nothing but zeros is left out, and * says so.
+let {pub} style := (
+  title   : bool,
+  ascii   : bool,
+  width   : u32,
+  group   : u32,
+  chunk   : u32,
+  most    : u32,
+  address : u64,
+  skip    : bool
+)
+
+let {pub} lines : style := style (
+  title   := true,
+  ascii   := true,
+  width   := 16,
+  group   := 4,
+  chunk   := 1,
+  most    := 4294967295,
+  address := 0,
+  skip    := false
+)
+
+let {pub} line : style := style (
+  title   := false,
+  ascii   := false,
+  width   := 0,
+  group   := 4,
+  chunk   := 1,
+  most    := 4294967295,
+  address := 0,
+  skip    := false
+)
+
+// Lines with addresses and the characters of ASCII, below a title.
+let {pub} pretty : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> styled lines data
+
+// All in one line.
+let {pub} simple : bytes -> string / alloc, fail oom, state, diverge :=
+  | data -> styled line data
+
+let {pub} styled : style -> bytes -> string / alloc, fail oom, state, diverge :=
+  | s data -> (
+    let out := mut (vec.empty ());
+    room (slice.len data * 5 + 80) out;
+    match s.title with
+      | true  -> title (slice.len data) out
+      | false -> ();
+    match slice.len data with
+      | 0    -> ()
+      | size -> (
+        let shown := match s.most < size with
+          | true  -> s.most
+          | false -> size;
+        let width := match s.width with
+          | 0 -> shown
+          | w -> w;
+        let last := match shown < s.width with
+          | true  -> s.address
+          | false -> u64 (shown - s.width) + s.address;
+        rows 0 0 width shown (digits_for last) s data out;
+        match shown < size with
+          | true  -> omitted (size - shown) shown out
+          | false -> ()
+      );
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> match vec.reserve n out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let add : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part out -> match vec.append part out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let title : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    add (str.bytes "Length: ") out;
+    size_of n out;
+    add (str.bytes " bytes\n") out
+  )
+
+let omitted : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n shown out -> (
+    match shown with
+      | 0 -> ()
+      | _ -> add (str.bytes "\n") out;
+    add (str.bytes "... ") out;
+    size_of n out;
+    add (str.bytes " bytes not shown ...") out
+  )
+
+let size_of : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n out -> (
+    let text := "${n} (0x";
+    add (str.bytes (string.view text)) out;
+    hex (hex_size 1 (u64 n)) (u64 n) out;
+    add (str.bytes ")") out
+  )
+
+let hex_size : u32 -> u64 -> u32 :=
+  | size n when size < 16 ∧ 0 < n >> (size * 4 & 63) -> hex_size (size + 1) n
+  | size _ -> size
+
+let digits_for : u64 -> u32 :=
+  | n when n < 0x10000     -> 4
+  | n when n < 0x1000000   -> 6
+  | n when n < 0x100000000 -> 8
+  | _                      -> 16
+
+let hex : u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left n out -> (
+    let shift := (left - 1) * 4 & 63;
+    let digit := digit_of (u32 (n >> shift & 15));
+    let row   := [digit];
+    add row[0..1] out;
+    hex (left - 1) n out
+  )
+
+let digit_of : u32 -> u8 :=
+  | n -> (
+    let past := (9 - n) >> 31;
+    u8 (48 + n + past * 39 & 255)
+  )
+
+// run counts the lines of zeros that came just before.
+let rows :
+  u32 -> u32 -> u32 -> u32 -> u32 -> style -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | at run width shown digits s data out when at < shown ∧ 0 < width -> (
+    let end := match shown - at < width with
+      | true  -> shown
+      | false -> at + width;
+    let zero := match s.skip ∧ 0 < s.width ∧ width ≤ end - at with
+      | true  -> all_zero at end data
+      | false -> false;
+    let run := match zero with
+      | true  -> run + 1
+      | false -> 0;
+    match run with
+      | 0 -> row at end digits s data out
+      | 1 -> row at end digits s data out
+      | 2 -> add (str.bytes "\n*") out
+      | _ -> ();
+    match end < shown with
+      | true  -> rows end run width shown digits s data out
+      | false -> ()
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let all_zero : u32 -> u32 -> bytes -> bool / diverge :=
+  | at end data when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 0 -> all_zero (at + 1) end data
+      | _ -> false
+  )
+  | _ _ _ -> true
+
+let row :
+  u32 -> u32 -> u32 -> style -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | at end digits s data out -> (
+    match at with
+      | 0 -> ()
+      | _ -> add (str.bytes "\n") out;
+    match s.width with
+      | 0 -> ()
+      | _ -> (
+        hex digits (u64 at + s.address) out;
+        add (str.bytes ":   ") out
+      );
+    pairs 0 0 0 at end s data out;
+    match s.ascii with
+      | true  -> (
+        gaps (end - at) s out;
+        add (str.bytes "   ") out;
+        letters at end data out
+      )
+      | false -> ()
+  )
+
+// chunk and group count what stands since the last blanks.
+let pairs :
+  u32 -> u32 -> u32 -> u32 -> u32 -> style -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, diverge :=
+  | i chunk group at end s data out when at < end ∧ at < slice.len data -> (
+    let c    := u32 data[at];
+    let pair := [digit_of (c >> 4), digit_of (c & 15), 32, 32];
+    let (chunk, group) := match (chunk + 1) ^ s.chunk with
+      | 0 -> (0, group + 1)
+      | _ -> (chunk + 1, group);
+    let (group, blanks) := match (chunk, at + 1 < end) with
+      | (0, true) -> (
+        match group ^ s.group with
+          | 0 -> (0, 2)
+          | _ -> (group, 1)
+      )
+      | _         -> (group, 0);
+    add pair[0..2] out;
+    match blanks with
+      | 0 -> ()
+      | 1 -> add pair[2..3] out
+      | _ -> add pair[2..4] out;
+    pairs (i + 1) chunk group (at + 1) end s data out
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// The place of bytes that the last line does not have.
+let gaps : u32 -> style -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | i s out when i < s.width -> (
+    add (str.bytes (blanks_at i s)) out;
+    add (str.bytes "  ") out;
+    gaps (i + 1) s out
+  )
+  | _ _ _ -> ()
+
+let blanks_at : u32 -> style -> str :=
+  | i s when 0 < i ∧ 0 < s.chunk -> (
+    match (mod i s.chunk, s.group) with
+      | (0, 0)     -> " "
+      | (0, group) -> (
+        match mod (div i s.chunk) group with
+          | 0 -> "  "
+          | _ -> " "
+      )
+      | _          -> ""
+  )
+  | _ _ -> ""
+
+let letters :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r, diverge :=
+  | at end data out when at < end ∧ at < slice.len data -> (
+    let c := match data[at] - 32 < 95 with
+      | true  -> data[at]
+      | false -> 46;
+    let row := [c];
+    add row[0..1] out;
+    letters (at + 1) end data out
+  )
+  | _ _ _ _ -> ()

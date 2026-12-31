@@ -1,0 +1,228 @@
+// Numbers of 64 bits with 62 letters, a port of the crate base62 2.3.0.
+let env.core.(
+  arith.(div),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+
+// There is no text or a letter that is none of the 62.
+let {pub} malformed := new ()
+
+// The number needs more than 64 bits.
+let {pub} too_large := new ()
+
+// The letters are 0 to 9, A to Z and a to z.
+let {pub} encode : u64 -> string / alloc, fail oom :=
+  | n -> spelled n 7 6
+
+// Here the small letters come before the large ones.
+let {pub} encode_alternative : u64 -> string / alloc, fail oom :=
+  | n -> spelled n 39 18446744073709551558
+
+// All steps are done on eight letters in a word. Zeros in front make 16 letters, which
+// are checked at once as text.
+let spelled : u64 -> u64 -> u64 -> string / alloc, fail oom :=
+  | n first second -> (
+    let top  := div n 839299365868340224;
+    let rest := n - top * 839299365868340224;
+    let high := div rest 916132832;
+    let a    := five (u32 (high & 0xffffffff));
+    let b    := five (u32 (rest - high * 916132832 & 0xffffffff));
+    let low  := (top << 40) | (a << 48);
+    let more := (a >> 16) | (b << 24);
+    let from := match low with
+      | 0 -> 8 + zero_bytes (more | 0x0100000000000000)
+      | _ -> zero_bytes low;
+    let out := mut (stack.array u8 16);
+    put (letters low first second) (letters more first second) out;
+    match str.from_utf8 out[0..16] with
+      | err _   -> ""
+      | ok made -> match str.slice from 16 made with
+        | ok part -> "${part}"
+        | err _   -> ""
+  )
+
+// The five digits of a number, one in each byte, the first in the lowest.
+let five : u32 -> u64 :=
+  | n -> (
+    let abc := div n 3844;
+    let de  := n - abc * 3844;
+    let a   := div abc 3844;
+    let bc  := abc - a * 3844;
+    let b   := over_62 bc;
+    let d   := over_62 de;
+    let low := a | (b << 8) | (bc - b * 62 << 16) | (d << 24);
+    u64 low | (u64 (de - d * 62) << 32)
+  )
+
+// n / 62 for n below 3844, with a constant that fits in one instruction.
+let over_62 : u32 -> u32 :=
+  | n -> n * 8457 >> 19
+
+// Behind 9 and behind 35 the letters go on somewhere else.
+let letters : u64 -> u64 -> u64 -> u64 :=
+  | word first second -> (
+    let past := (word + 0x7676767676767676) >> 7 & 0x0101010101010101;
+    let far  := (word + 0x5c5c5c5c5c5c5c5c) >> 7 & 0x0101010101010101;
+    word + 0x3030303030303030 + past * first + far * second
+  )
+
+// How many of the low bytes are zero, for a word that is not.
+let zero_bytes : u64 -> u32 :=
+  | word -> (
+    let ones := (word ^ (word - 1)) & 0x0101010101010101;
+    u32 ((ones * 0x0101010101010101) >> 56) - 1
+  )
+
+let put : u64 -> u64 -> mut {r} (array u8 16) -> () / state r :=
+  | low high out -> (
+    out[0] := u8 (low >> 0 & 255);
+    out[1] := u8 (low >> 8 & 255);
+    out[2] := u8 (low >> 16 & 255);
+    out[3] := u8 (low >> 24 & 255);
+    out[4] := u8 (low >> 32 & 255);
+    out[5] := u8 (low >> 40 & 255);
+    out[6] := u8 (low >> 48 & 255);
+    out[7] := u8 (low >> 56 & 255);
+    out[8] := u8 (high >> 0 & 255);
+    out[9] := u8 (high >> 8 & 255);
+    out[10] := u8 (high >> 16 & 255);
+    out[11] := u8 (high >> 24 & 255);
+    out[12] := u8 (high >> 32 & 255);
+    out[13] := u8 (high >> 40 & 255);
+    out[14] := u8 (high >> 48 & 255);
+    out[15] := u8 (high >> 56 & 255);
+  )
+
+let {pub} decode : bytes -> u64 / fail malformed, fail too_large, diverge :=
+  | data -> read data 7 6
+
+let {pub} decode_alternative : bytes -> u64 / fail malformed, fail too_large, diverge :=
+  | data -> read data 18446744073709551597 58
+
+let read : bytes -> u64 -> u64 -> u64 / fail malformed, fail too_large, diverge :=
+  | data first second when 12 ≤ slice.len data -> long 0 data first second
+  | data first second -> read_short data first second
+
+let read_short : bytes -> u64 -> u64 -> u64 / fail malformed, fail too_large, diverge :=
+  | data first second when 9 ≤ slice.len data -> (
+    let left := slice.len data - 8;
+    let low  := u64 (four data[0] data[1] data[2] data[3]);
+    let high := word left data;
+    // The letters in front of the last eight, with zeros before them.
+    let bits := left * 8 & 63;
+    let few  := (low << (64 - bits & 63)) | (zeros >> bits);
+    let (a, right) := digits few first second;
+    let (b, fine) := digits high first second;
+    match right & fine with
+      | 0x8080808080808080 -> joined (quads a >> 32) (whole (quads b))
+      | _                  -> fail (malformed ())
+  )
+  | data first second -> (
+    let left := slice.len data;
+    match left with
+      | 0 -> fail (malformed ())
+      | 8 -> (
+        let (each, plain) := digits (word 0 data) first second;
+        match plain with
+          | 0x8080808080808080 -> whole (quads each)
+          | _                  -> fail (malformed ())
+      )
+      | _ -> (
+        let text := (zeros >> (left * 8 & 63)) | (short data << (64 - left * 8 & 63));
+        let (each, plain) := digits text first second;
+        match plain with
+          | 0x8080808080808080 -> whole (quads each)
+          | _                  -> fail (malformed ())
+      )
+  )
+
+let zeros : u64 := 0x3030303030303030
+
+let joined : u64 -> u64 -> u64 / fail too_large :=
+  | high low when high < 84486          -> high * 218340105584896 + low
+  | 84486 low when low ≤ 61913264028159 -> 18446682160445523456 + low
+  | _ _ -> fail (too_large ())
+
+// Eight letters, the first one in the lowest byte.
+let word : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    u64 (
+      four data[at] data[at + 1] data[at + 2] data[at + 3]
+    ) | (u64 (four data[at + 4] data[at + 5] data[at + 6] data[at + 7]) << 32)
+  )
+  | _ _ -> 0
+
+let four : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// One to seven letters. Two words of four may share some.
+let short : bytes -> u64 :=
+  | data when 4 ≤ slice.len data ∧ slice.len data ≤ 7 -> (
+    let end  := slice.len data - 4;
+    let low  := four data[0] data[1] data[2] data[3];
+    let high := four data[end] data[end + 1] data[end + 2] data[end + 3];
+    u64 low | (u64 high << (end * 8 & 63))
+  )
+  | data when 3 ≤ slice.len data ->
+    u64 (u32 data[0] | (u32 data[1] << 8) | (u32 data[2] << 16))
+  | data when 2 ≤ slice.len data -> u64 (u32 data[0] | (u32 data[1] << 8))
+  | data when 1 ≤ slice.len data -> u64 data[0]
+  | _                            -> 0
+
+// The values of eight letters, and the highest bit of each byte for whether it is one.
+// That bit changes at each end of the three ranges, and the starts of the last two also
+// give the value.
+let digits : u64 -> u64 -> u64 -> (u64, u64) :=
+  | text first second -> (
+    let low   := text & 0x7f7f7f7f7f7f7f7f;
+    let large := low + 0x3f3f3f3f3f3f3f3f;
+    let small := low + 0x1f1f1f1f1f1f1f1f;
+    let a     := (low + 0x5050505050505050) ^ (low + 0x4646464646464646);
+    let b     := large ^ (low + 0x2525252525252525);
+    let c     := small ^ (low + 0x0505050505050505);
+    let past  := (large >> 7 & 0x0101010101010101) * first;
+    let far   := (small >> 7 & 0x0101010101010101) * second;
+    let plain := (a ^ b ^ c) & (text ^ 0xffffffffffffffff) & 0x8080808080808080;
+    (low - 0x3030303030303030 - past - far, plain)
+  )
+
+// Neighbours join, first in four pairs and then in two.
+let quads : u64 -> u64 :=
+  | each -> (
+    let two := (each & 0x00ff00ff00ff00ff) * 62 + (each >> 8 & 0x00ff00ff00ff00ff);
+    (two & 0x0000ffff0000ffff) * 3844 + (two >> 16 & 0x0000ffff0000ffff)
+  )
+
+let whole : u64 -> u64 :=
+  | four -> (four & 0xffffffff) * 14776336 + (four >> 32)
+
+// Zeros in front do not count. Behind them there are too many letters for 64 bits if they
+// are letters, or a number that is not long.
+let long :
+  u32 -> bytes -> u64 -> u64 -> u64 / fail malformed, fail too_large, diverge :=
+  | at data first second when at < slice.len data ∧ data[at] - 48 < 1 ->
+    long (at + 1) data first second
+  | at data first second when at ≤ slice.len data -> (
+    match slice.len data - at with
+      | 0 -> 0
+      | n -> match n < 12 with
+        | true  -> read_short data[at..slice.len data] first second
+        | false -> no_number at data
+  )
+  | _ _ _ _ -> 0
+
+let no_number : u32 -> bytes -> u64 / fail malformed, fail too_large, diverge :=
+  | at data when at < slice.len data -> (
+    let (_, plain) := digits (u64 data[at] | 0x3030303030303000) 7 6;
+    match plain with
+      | 0x8080808080808080 -> no_number (at + 1) data
+      | _                  -> fail (malformed ())
+  )
+  | _ _ -> fail (too_large ())

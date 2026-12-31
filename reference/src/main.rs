@@ -68,6 +68,11 @@ fn u64s(data: &[u8]) -> Vec<u64> {
     data.chunks(8).map(|row| row.iter().rev().fold(0, |n, &b| n << 8 | u64::from(b))).collect()
 }
 
+/// What does not fit in 64 bits is a failure like the others.
+fn short(n: Result<u128, base62::DecodeError>) -> u64 {
+    n.ok().and_then(|n| n.try_into().ok()).unwrap_or(7)
+}
+
 fn ranges(
     header: &str,
     size: u64,
@@ -611,6 +616,60 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 };
                 timed(runs, changed, hex)
             }
+        }
+        "base62.encode" | "base62.encode_alternative" => {
+            let n = u64s(&unhex(input)?)[0];
+            let make = if op == "base62.encode" {
+                base62::encode::<u64>
+            } else {
+                base62::encode_alternative::<u64>
+            };
+            timed(runs, || make(black_box(n)), |text| text)
+        }
+        "base62.decode" => {
+            timed(runs, || short(base62::decode(black_box(input))), |n| n.to_string())
+        }
+        "base62.decode_alternative" => {
+            timed(runs, || short(base62::decode_alternative(black_box(input))), |n| n.to_string())
+        }
+        "base62.decode_shown" => timed(runs, || base62::decode(black_box(input)), |n| {
+            let letters = input.bytes().all(|b| b.is_ascii_alphanumeric()) && !input.is_empty();
+            match n.map(u64::try_from) {
+                Ok(Ok(n)) => n.to_string(),
+                _ if letters => "too large".into(),
+                _ => "malformed".into(),
+            }
+        }),
+        "version_compare.order" => {
+            let (a, b) = pair()?;
+            let number = || match version_compare::compare(black_box(a), black_box(b)) {
+                Ok(order) => order.factor() + 2,
+                Err(()) => 0,
+            };
+            timed(runs, number, |n| n.to_string())
+        }
+        "pretty_hex.pretty" | "pretty_hex.simple" => {
+            let data = unhex(input)?;
+            let show = if op == "pretty_hex.pretty" {
+                pretty_hex::pretty_hex::<Vec<u8>>
+            } else {
+                pretty_hex::simple_hex::<Vec<u8>>
+            };
+            timed(runs, || show(black_box(&data)), |text| text)
+        }
+        "pretty_hex.styled" => {
+            let data = unhex(input)?;
+            let mut style = pretty_hex::HexConfig::default();
+            style.title = data[0] & 1 == 0;
+            style.ascii = data[0] & 2 == 0;
+            style.autoskip = data[0] & 4 == 0;
+            style.width = data[1].into();
+            style.group = data[2].into();
+            style.chunk = data[3].into();
+            style.max_bytes = data[4].into();
+            style.display_offset = u64s(&data[5..13])[0] as usize;
+            let rest = &data[13..];
+            timed(runs, || pretty_hex::config_hex(&rest, style), |text| text)
         }
         "rlp.encode" => {
             let steps = unhex(input)?;

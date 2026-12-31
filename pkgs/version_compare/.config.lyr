@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} version_compare := package (targets := [lib (name := "version_compare")],)

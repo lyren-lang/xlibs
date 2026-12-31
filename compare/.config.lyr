@@ -50,5 +50,8 @@ let {pub} compare := package (
     binary (name := "rand_pcg", deps := [core, dice, harness, external (package := "rand_pcg", name := "rand_pcg")]),
     binary (name := "blowfish", deps := [core, dice, harness, external (package := "blowfish", name := "blowfish")]),
     binary (name := "http_range_header", deps := [core, dice, harness, external (package := "http_range_header", name := "http_range_header")]),
+    binary (name := "base62", deps := [core, dice, harness, external (package := "base62", name := "base62")]),
+    binary (name := "version_compare", deps := [core, dice, harness, external (package := "version_compare", name := "version_compare")]),
+    binary (name := "pretty_hex", deps := [core, dice, harness, external (package := "pretty_hex", name := "pretty_hex")]),
   ],
 )

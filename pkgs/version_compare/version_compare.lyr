@@ -1,0 +1,141 @@
+// The order of version numbers as people write them, a port of the crate version-compare
+// 0.2.2 for text in ASCII.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  num.(u8, u32),
+  text.(bytes, str),
+)
+let env.std.cmp.(ordering, equal, greater, less)
+
+// There is text but no number.
+let {pub} no_version := new ()
+
+// Numbers, and letters without their case, are compared one by one. A number and
+// letters at the same place count as equal, and zeros at the end count as nothing.
+let {pub} order : str -> str -> ordering / fail no_version, diverge :=
+  | a b -> (
+    let a := str.bytes a;
+    let b := str.bytes b;
+    match some_number 0 a ∧ some_number 0 b with
+      | true  -> step 0 0 a b
+      | false -> fail (no_version ())
+  )
+
+// A part of the text: kind 0 is the end, 1 a number and 2 letters.
+let part := (
+  kind   : u32,
+  number : u32,
+  from   : u32,
+  end    : u32
+)
+
+let some_number : u32 -> bytes -> bool / diverge :=
+  | at data -> (
+    let one := next at data;
+    match one.kind with
+      | 1 -> true
+      | 0 -> empty 0 data
+      | _ -> some_number one.end data
+  )
+
+let empty : u32 -> bytes -> bool / diverge :=
+  | at data -> (
+    let one := next at data;
+    match one.kind with
+      | 0 -> true
+      | _ -> false
+  )
+
+let next : u32 -> bytes -> part / diverge :=
+  | at data when at < slice.len data -> (
+    match kind_of data[at] with
+      | 0 -> next (at + 1) data
+      | 1 -> number at 0 at data
+      | _ -> word at (at + 1) data
+  )
+  | at _ -> part (kind := 0, number := 0, from := at, end := at)
+
+// Letters behind the digits are a part of their own. But if the number is too large
+// for 31 bits, all of it counts as letters.
+let number : u32 -> u32 -> u32 -> bytes -> part / diverge :=
+  | from n at data when at < slice.len data ∧ data[at] - 48 < 10 -> (
+    let digit := u32 (data[at] - 48);
+    match n < 214748364 with
+      | true  -> number from (n * 10 + digit) (at + 1) data
+      | false -> match (n ^ 214748364, digit < 8) with
+        | (0, true) -> number from (n * 10 + digit) (at + 1) data
+        | _         -> word from (at + 1) data
+  )
+  | from n at _ -> part (kind := 1, number := n, from := from, end := at)
+
+let word : u32 -> u32 -> bytes -> part / diverge :=
+  | from at data when at < slice.len data -> (
+    match kind_of data[at] with
+      | 0 -> part (kind := 2, number := 0, from := from, end := at)
+      | _ -> word from (at + 1) data
+  )
+  | from at _ -> part (kind := 2, number := 0, from := from, end := at)
+
+// 1 for a digit, 2 for a letter and 0 for all else. What is not ASCII counts as a letter.
+let kind_of : u8 -> u32 :=
+  | c when c - 48 < 10        -> 1
+  | c when (c | 32) - 97 < 26 -> 2
+  | c when 127 < c            -> 2
+  | _                         -> 0
+
+let step : u32 -> u32 -> bytes -> bytes -> ordering / diverge :=
+  | i j a b -> (
+    let one := next i a;
+    let two := next j b;
+    match (one.kind, two.kind) with
+      | (1, 1) -> (
+        match one.number ^ two.number with
+          | 0 -> step one.end two.end a b
+          | _ -> match one.number < two.number with
+            | true  -> less
+            | false -> greater
+      )
+      | (0, 0) -> equal
+      | (1, 0) -> (
+        match one.number with
+          | 0 -> step one.end j a b
+          | _ -> greater
+      )
+      | (0, 1) -> (
+        match two.number with
+          | 0 -> step i two.end a b
+          | _ -> less
+      )
+      | (2, 0) -> less
+      | (0, 2) -> greater
+      | (2, 2) -> words one two one.from two.from a b
+      | _      -> step one.end two.end a b
+  )
+
+let words : part -> part -> u32 -> u32 -> bytes -> bytes -> ordering / diverge :=
+  | one two i j a b -> (
+    match (i < one.end, j < two.end) with
+      | (false, false) -> step i j a b
+      | (false, true)  -> less
+      | (true, false)  -> greater
+      | (true, true)   -> (
+        let c := lower i a;
+        let d := lower j b;
+        match c ^ d with
+          | 0 -> words one two (i + 1) (j + 1) a b
+          | _ -> match c < d with
+            | true  -> less
+            | false -> greater
+      )
+  )
+
+let lower : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    let c := u32 data[at];
+    match c - 65 < 26 with
+      | true  -> c + 32
+      | false -> c
+  )
+  | _ _ -> 0
