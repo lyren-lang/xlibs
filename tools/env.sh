@@ -7,6 +7,6 @@ if [ "$(uname -s)" = Darwin ] && ! xcrun --show-sdk-path >/dev/null 2>&1; then
 fi
 
 lyr() {
-    [ -s vendor/lyren/.work/boot-path ] || { echo "Run pkf run boot first." >&2; return 1; }
+    [ -s vendor/lyren/.work/boot-path ] || { echo "Run just boot first." >&2; return 1; }
     "$(cat vendor/lyren/.work/boot-path)" "$@"
 }

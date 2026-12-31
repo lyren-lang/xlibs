@@ -1,8 +1,8 @@
 [tools]
-"github:mizchi/pkfire" = { version = "0.16.0", version_prefix = "pkfire@", matching = "pkf-" }
+just = "1.59.0"
 
 [settings]
 experimental = true
 
 [hooks]
-enter = "pkf hooks install >/dev/null 2>&1 || true"
+enter = "just hooks >/dev/null 2>&1 || true"

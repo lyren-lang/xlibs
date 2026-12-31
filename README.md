@@ -14,20 +14,20 @@ Rust crates ported to [Lyren](https://github.com/lyren-lang/lyren), each compare
 
 ## Use
 
-You need cargo, [pkf](https://github.com/mizchi/pkfire) and pkl. Run everything from the root.
+You need cargo and [just](https://github.com/casey/just). Run everything from the root.
 
 ```sh
-pkf run boot    # once: fetch the pinned Lyren and build its compiler
-pkf run check   # equal answers
-pkf run bench   # equal answers, then times
-pkf run ci      # layout, types, tests and check
+just boot    # once: fetch the pinned Lyren and build its compiler
+just check   # equal answers
+just bench   # equal answers, then times
+just ci      # layout, types, tests and check
 ```
 
-To compare some packages only, build with `pkf run check` once, then:
+To compare some packages only, name them: `just bench cobs heck`.
 
-```sh
-.work/release/compare/compare bench cobs heck
-```
+`just hooks` makes `git push` look for secrets first, which needs `pnpm install`. With mise, entering the directory runs `just hooks` for you.
+
+`compare` ends with one of these codes. `just` passes them on.
 
 | Exit code | Meaning |
 | ---: | --- |
@@ -54,7 +54,7 @@ To compare some packages only, build with `pkf run check` once, then:
 1. Write `pkgs/<name>/<name>.lyr` and its `.config.lyr`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
 2. Pin the crate with `=` in `reference/Cargo.toml` and answer its operations in `reference/src/main.rs`.
 3. Answer the same operations in `compare/ports.lyr` and add cases to `compare/cases.lyr`.
-4. Run `pkf run ci`, then `pkf run bench`.
+4. Run `just ci`, then `just bench`.
 
 ## Licence
 
