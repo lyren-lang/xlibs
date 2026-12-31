@@ -1,0 +1,123 @@
+// The operations and cases of primal_check.
+let env.core.(
+  array.(array, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(host.(exit), num.u64)
+let env.deps.(
+  oracle.dice, oracle.harness, primal_check,
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | name runs input -> harness.on_bytes about name runs input
+
+let about : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | "miller_rabin" runs data     -> (
+    let n := harness.key_at 0 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> prime n)
+  )
+  | "as_perfect_power" runs data -> (
+    let n := harness.key_at 0 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> perfect n)
+  )
+  | "as_prime_power" runs data   -> (
+    let n := harness.key_at 0 (vec.view data);
+    harness.numbers runs (| (_ : u32) -> prime_power n)
+  )
+  | name runs _ -> harness.wrong runs "unknown operation primal_check.${name}"
+
+let prime : u64 -> u64 / diverge :=
+  | n -> match primal_check.miller_rabin n with
+    | true  -> 1
+    | false -> 0
+
+let perfect : u64 -> u64 / diverge :=
+  | n -> (
+    let (y, k) := primal_check.as_perfect_power n;
+    y * 64 + u64 k
+  )
+
+let prime_power : u64 -> u64 / diverge :=
+  | n -> match primal_check.as_prime_power n with
+    | some (y, k) -> y * 64 + u64 k
+    | none        -> 0
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let digits := digits_of (drawn d);
+    harness.add "primal_check.miller_rabin"     i "${digits}" out;
+    harness.add "primal_check.as_perfect_power" i "${digits}" out;
+    harness.add "primal_check.as_prime_power"   i digits      out
+  )
+
+let digits_of : u64 -> string / alloc, fail oom :=
+  | n -> (
+    let row := u64.bytes_le n;
+    harness.digits_of row[0..8]
+  )
+
+let drawn : mut dice -> u64 / state, diverge :=
+  | d -> match dice.below 8 d with
+    | 0 -> u64 (dice.below 3000 d)
+    | 1 -> odd_number d
+    | 2 -> odd_number d >> (u64 (dice.below 64 d) & 63)
+    | 3 -> 0xffffffffffffffff - u64 (dice.below 400 d)
+    | 4 -> (
+      // Two factors with little between them, which some bases take for a prime.
+      let a := u64 (dice.below 2147483647 d) | 1;
+      a * (2 * a - 1)
+    )
+    | 5 -> special[dice.below 32 d & 31]
+    | _ -> (
+      let k    := 2 + dice.below 40 d;
+      let most := match k < 5 with
+        | true  -> 70000
+        | false -> 60;
+      raised k (u64 (2 + dice.below most d)) 1
+    )
+
+let odd_number : mut dice -> u64 / state :=
+  | d -> (
+    let high := u64 (dice.below 4294967295 d);
+    let low  := u64 (dice.below 4294967295 d);
+    (high << 32) | low | 1
+  )
+
+let raised : u32 -> u64 -> u64 -> u64 :=
+  | 0 _ done -> done
+  | k x done -> raised (k - 1) x (done * x)
+
+// The least numbers that fool the first bases, large primes, and large powers.
+let special : array u64 32 := [
+  2047, 1373653, 25326001, 3215031751, 2152302898747, 3474749660383, 341550071728321,
+  3825123056546413051, 4759123141, 4759123140, 4759123151, 1122004669633, 9080191,
+  4294967291, 4294967311, 18446744073709551557, 18446744073709551615,
+  18446744065119617025, 18446744030759878681, 18446724184312856125,
+  18446744073709551533, 9223372036854775808, 4611686018427387904, 12157665459056928801,
+  9223372036854775783, 11920928955078125, 7450580596923828125, 1000000000000000003,
+  1000000000000000000, 561, 3, 5,
+]
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "primal_check.miller_rabin" 64 (digits_of 18446744073709551557) out;
+    harness.add "primal_check.miller_rabin" 32 (digits_of 4294967291) out;
+    harness.add "primal_check.miller_rabin/composite" 64 (
+      digits_of 18446744030759878681
+    ) out;
+    harness.add "primal_check.as_perfect_power" 64 (digits_of 18446744073709551557) out;
+    harness.add "primal_check.as_perfect_power/power" 63 (
+      digits_of 12157665459056928801
+    ) out
+  )

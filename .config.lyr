@@ -49,6 +49,8 @@ let {pub} root := workspace (
     member (name := "cityhash",            path := "pkgs/cityhash"),
     member (name := "num_format",          path := "pkgs/num_format"),
     member (name := "des",                 path := "pkgs/des"),
+    member (name := "email_address",       path := "pkgs/email_address"),
+    member (name := "primal_check",        path := "pkgs/primal_check"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

@@ -1,0 +1,493 @@
+// Whether an email address is right, and its parts, a port of the crate email_address 0.3.1.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(num.u32, text.builder, text.builder.(builder), encoding.hex)
+let env.package.kinds
+
+// least_labels is how many parts between dots the domain needs. literal allows an IP address
+// in brackets as the domain, display a name in front of the address in angle brackets, and
+// long a local part of more than 64 bytes.
+let {pub} options := (
+  least_labels : u32,
+  literal      : bool,
+  display      : bool,
+  long         : bool
+)
+
+let {pub} usual : options := options (
+  least_labels := 0,
+  literal      := true,
+  display      := true,
+  long         := false
+)
+
+// The parts of an address. display is empty where there is no name in front.
+let {pub} address := (
+  local   : str,
+  domain  : str,
+  display : str
+)
+
+let {pub} problem := (
+  | invalid_character
+  | missing_separator
+  | local_empty
+  | local_too_long
+  | domain_empty
+  | domain_too_long
+  | label_empty
+  | label_too_long
+  | too_few_labels
+  | invalid_ip
+  | unsupported_literal
+  | unsupported_display
+  | missing_display
+  | missing_end_bracket
+)
+
+let {pub} is_valid : str -> bool / diverge :=
+  | text -> (
+    let done := with attempt problem
+      checked usual (str.bytes text);
+    match done with
+      | ok _  -> true
+      | err _ -> false
+  )
+
+let {pub} parse : options -> str -> address / fail problem, diverge :=
+  | options text -> (
+    let place := checked options (str.bytes text);
+    address (
+      local   := part place.from place.at text,
+      domain  := part (place.at + 1) place.end text,
+      display := part place.name place.name_end text
+    )
+  )
+
+let part : u32 -> u32 -> str -> str :=
+  | from end text -> match str.slice from end text with
+    | ok part -> part
+    | err _   -> ""
+
+// Where the name, the local part and the domain are. at is the place of the @.
+let place := (
+  name     : u32,
+  name_end : u32,
+  from     : u32,
+  at       : u32,
+  end      : u32
+)
+
+let checked : options -> bytes -> place / fail problem, diverge :=
+  | options data -> (
+    let place := split (scanned 0 (slice.len data) false data) data;
+    let named := place.name < place.name_end;
+    match (named, byte place.from data, options.display) with
+      | (true, _, false)  -> fail unsupported_display
+      | (false, 60, true) -> fail missing_display
+      | (false, 60, _)    -> fail invalid_character
+      | _                 -> ();
+    local place.from place.at options data;
+    domain (place.at + 1) place.end options data;
+    place
+  )
+
+// The last @, or the end, and whether there is a <.
+let scanned : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
+  | at last angle data when at < slice.len data -> (
+    match data[at] with
+      | 64 -> scanned (at + 1) at   angle data
+      | 60 -> scanned (at + 1) last true  data
+      | _  -> scanned (at + 1) last angle data
+  )
+  | _ last angle _ -> (last, angle)
+
+let split : (u32, bool) -> bytes -> place / fail problem, diverge :=
+  | (last, false) data -> whole last data
+  | (last, true)  data -> (
+    let size := slice.len data;
+    match separator 0 false false size data with
+      | cut when cut < size -> (
+        let from := trimmed_front (cut + 2) size data;
+        let end  := trimmed_back from size data;
+        match (from < end, byte (end - 1) data) with
+          | (true, 62) -> ()
+          | _          -> fail missing_end_bracket;
+        let name := trimmed_front 0 cut data;
+        place (
+          name     := name,
+          name_end := trimmed_back name cut data,
+          from     := from,
+          at       := last_at from (end - 1) data,
+          end      := end - 1
+        )
+      )
+      | _                   -> whole last data
+  )
+
+let whole : u32 -> bytes -> place / fail problem :=
+  | last data when last < slice.len data ->
+    place (name := 0, name_end := 0, from := 0, at := last, end := slice.len data)
+  | _ _ -> fail missing_separator
+
+let last_at : u32 -> u32 -> bytes -> u32 / fail problem :=
+  | from end data when from < end ∧ (byte (end - 1) data = 64) -> end - 1
+  | from end data when from < end -> last_at from (end - 1) data
+  | _ _ _ -> fail missing_separator
+
+// The last " <" outside of quotes, or size.
+let separator : u32 -> bool -> bool -> u32 -> bytes -> u32 :=
+  | at quoted escaped found data when at < slice.len data -> (
+    let c     := u32 data[at];
+    let found := match (quoted, c, byte (at + 1) data) with
+      | (false, 32, 60) -> at
+      | _               -> found;
+    match (escaped, quoted, c) with
+      | (true, _, _)   -> separator (at + 1) quoted false found data
+      | (_, true,  92) -> separator (at + 1) quoted true  found data
+      | (_, true,  34) -> separator (at + 1) false  false found data
+      | (_, false, 34) -> separator (at + 1) true   false found data
+      | _              -> separator (at + 1) quoted false found data
+  )
+  | _ _ _ found _ -> found
+
+// Leave out white space as Unicode has it.
+let trimmed_front : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data when from < end -> (
+    let size := blank from data;
+    match (size, from + size ≤ end) with
+      | (0, _)    -> from
+      | (_, true) -> trimmed_front (from + size) end data
+      | _         -> from
+  )
+  | from _ _ -> from
+
+let trimmed_back : u32 -> u32 -> bytes -> u32 / diverge :=
+  | from end data when from < end -> (
+    let start := start_of (end - 1) data;
+    match (blank start data, from ≤ start) with
+      | (0, _)    -> end
+      | (_, true) -> trimmed_back from start data
+      | _         -> end
+  )
+  | _ end _ -> end
+
+// How many bytes the white space here has, or 0 for anything else.
+let blank : u32 -> bytes -> u32 :=
+  | at data -> match (byte at data, byte (at + 1) data, byte (at + 2) data) with
+    | (32, _, _) -> 1
+    | (c, _, _) when 9 ≤ c ∧ c ≤ 13 -> 1
+    | (0xc2, 0x85, _)               -> 2
+    | (0xc2, 0xa0, _)               -> 2
+    | (0xe1, 0x9a, 0x80)            -> 3
+    | (0xe2, 0x80, c) when c ≤ 0x8a -> 3
+    | (0xe2, 0x80, 0xa8)            -> 3
+    | (0xe2, 0x80, 0xa9)            -> 3
+    | (0xe2, 0x80, 0xaf)            -> 3
+    | (0xe2, 0x81, 0x9f)            -> 3
+    | (0xe3, 0x80, 0x80)            -> 3
+    | _                             -> 0
+
+// Where the character begins that has a byte here.
+let start_of : u32 -> bytes -> u32 :=
+  | at data when 0 < at ∧ (byte at data >> 6 = 2) -> start_of (at - 1) data
+  | at _ -> at
+
+let local : u32 -> u32 -> options -> bytes -> () / fail problem, diverge :=
+  | from end options data when from < end -> (
+    match (64 < end - from, options.long) with
+      | (true, false) -> fail local_too_long
+      | _             -> ();
+    match (byte from data, byte (end - 1) data) with
+      | (34, 34) when end - from ≤ 2 -> fail local_empty
+      | (34, 34) -> quoted (from + 1) (end - 1) data
+      | _        -> atoms from end 46 data
+  )
+  | _ _ _ _ -> fail local_empty
+
+// before is the byte in front. A dot must stand between two others.
+let atoms : u32 -> u32 -> u32 -> bytes -> () / fail problem, diverge :=
+  | at end before data when at < end -> (
+    let c := byte at data;
+    match (allowed c atom_low atom_high, c, before) with
+      | (1, _, _)   -> atoms (at + 1) end c data
+      | (_, 46, 46) -> fail invalid_character
+      | (_, 46, _)  -> atoms (at + 1) end c data
+      | _           -> fail invalid_character
+  )
+  | _ _ 46 _ -> fail invalid_character
+  | _ _ _ _  -> ()
+
+let quoted : u32 -> u32 -> bytes -> () / fail problem, diverge :=
+  | at end data when at < end -> (
+    let c    := byte at data;
+    let next := byte (at + 1) data;
+    match (c, allowed c quote_low quote_high) with
+      | (92, _) when at + 1 < end ∧ 33 ≤ next ∧ next ≤ 126 -> quoted (at + 2) end data
+      | (92, _) -> fail invalid_character
+      | (_, 1)  -> quoted (at + 1) end data
+      | _       -> fail invalid_character
+  )
+  | _ _ _ -> ()
+
+// 1 for a byte of a character beyond ASCII and for one whose bit is set.
+let allowed : u32 -> u64 -> u64 -> u32 :=
+  | c low _    when c < 64  -> u32 ((low  >> (c & 63)) & 1)
+  | c _   high when c < 128 -> u32 ((high >> (c & 63)) & 1)
+  | _ _ _ -> 1
+
+let atom_low : u64 := 0xa3ffacfa00000000
+
+let atom_high : u64 := 0x7fffffffc7fffffe
+
+let quote_low : u64 := 0xfffffffb00000200
+
+let quote_high : u64 := 0x7fffffffefffffff
+
+let label_low : u64 := 0x03ff200000000000
+
+let label_high : u64 := 0x07fffffe07fffffe
+
+let literal_low : u64 := 0xfffffffe00000000
+
+let literal_high : u64 := 0x7fffffffc7ffffff
+
+let reserved_low : u64 := 0xac009ffa00000000
+
+let reserved_high : u64 := 0x0000000028000000
+
+let domain : u32 -> u32 -> options -> bytes -> () / fail problem, diverge :=
+  | from end options data when from < end -> (
+    match 254 < end - from with
+      | true  -> fail domain_too_long
+      | false -> ();
+    match (byte from data, byte (end - 1) data, options.literal) with
+      | (91, 93, false) -> fail unsupported_literal
+      | (91, 93, true)  -> literal (from + 1) (end - 1) data
+      | _ -> match labels from from 0 1 end data < options.least_labels with
+        | true  -> fail too_few_labels
+        | false -> ()
+  )
+  | _ _ _ _ -> fail domain_empty
+
+// Count the labels. fine is 0 once a character in this label was wrong.
+let labels : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 / fail problem, diverge :=
+  | from at count fine end data -> (
+    let c := match at < end with
+      | true  -> byte at data
+      | false -> 46;
+    match c with
+      | 46 -> (
+        label from at fine data;
+        match at < end with
+          | true  -> labels (at + 1) (at + 1) (count + 1) 1 end data
+          | false -> count + 1
+      )
+      | _  -> (
+        let fine := fine & allowed c label_low label_high;
+        labels from (at + 1) count fine end data
+      )
+  )
+
+let label : u32 -> u32 -> u32 -> bytes -> () / fail problem, diverge :=
+  | from end fine data when from < end -> (
+    let last := start_of (end - 1) data;
+    match (letter from data, letter last data) with
+      | (true, true) -> ()
+      | _            -> fail invalid_character;
+    match (63 < end - from, fine) with
+      | (true, _) -> fail label_too_long
+      | (_, 0)    -> fail invalid_character
+      | _         -> ()
+  )
+  | _ _ _ _ -> fail label_empty
+
+// Whether the character here is a letter or a digit.
+let letter : u32 -> bytes -> bool :=
+  | at data -> (
+    let c := byte at data;
+    match (c < 128, c) with
+      | (true, 45) -> false
+      | (true, _)  -> 0 < allowed c label_low label_high
+      | _          -> 0 < kinds_of (scalar at data)
+  )
+
+let kinds_of : u32 -> u32 :=
+  | c -> (
+    let page := six_at (c >> 12) kinds.pages;
+    let row  := (page * 32 + ((c >> 7) & 31)) * 2;
+    let row  := six_at row kinds.rows_of * 64 + six_at (row + 1) kinds.rows_of;
+    let two  := six_at (row * 64 + ((c >> 1) & 63)) kinds.kinds;
+    (two >> ((c & 1) * 2)) & 3
+  )
+
+let six_at : u32 -> str -> u32 :=
+  | i table -> byte i (str.bytes table) - 48
+
+// The character of two bytes or more.
+let scalar : u32 -> bytes -> u32 :=
+  | at data -> (
+    let two := six (at + 1) data;
+    match byte at data with
+      | c when c < 224 -> (c & 31) * 64 + two
+      | c when c < 240 -> ((c & 15) * 64 + two) * 64 + six (at + 2) data
+      | c -> (((c & 7) * 64 + two) * 64 + six (at + 2) data) * 64 + six (at + 3) data
+  )
+
+let six : u32 -> bytes -> u32 :=
+  | at data -> byte at data & 63
+
+// The bytes between brackets, an IP address with or without the tag IPv6.
+let literal : u32 -> u32 -> bytes -> () / fail problem, diverge :=
+  | from end data -> (
+    all_literal from end data;
+    let tagged := match (
+      byte from data | 32,
+      byte (from + 1) data | 32,
+      byte (from + 2) data | 32,
+      byte (from + 3) data,
+      byte (from + 4) data
+    ) with
+      | (105, 112, 118, 54, 58) -> from + 5 ≤ end
+      | _                       -> false;
+    let fine := match tagged with
+      | true  -> version_6 (from + 5) end data
+      | false -> match version_4 from end data ^ end with
+        | 0 -> true
+        | _ -> version_6 from end data;
+    match fine with
+      | true  -> ()
+      | false -> fail invalid_ip
+  )
+
+let all_literal : u32 -> u32 -> bytes -> () / fail problem, diverge :=
+  | at end data when at < end -> (
+    match allowed (byte at data) literal_low literal_high with
+      | 0 -> fail invalid_character
+      | _ -> all_literal (at + 1) end data
+  )
+  | _ _ _ -> ()
+
+// The place behind an IPv4 address, or none.
+let none : u32 := 0xffffffff
+
+let version_4 : u32 -> u32 -> bytes -> u32 :=
+  | at end data -> (
+    let at := octet at end data;
+    let at := octet (behind 46 at end data) end data;
+    let at := octet (behind 46 at end data) end data;
+    octet (behind 46 at end data) end data
+  )
+
+let behind : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | want at end data when at < end ∧ (byte at data = want) -> at + 1
+  | _ _ _ _ -> none
+
+// A number up to 255 without zeros in front.
+let octet : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end -> (
+    let a := digit at end data;
+    let b := digit (at + 1) end data;
+    let c := digit (at + 2) end data;
+    match (a, b, c) with
+      | (10, _, _) -> none
+      | (_, 10, _) -> at + 1
+      | (0, _, _)  -> none
+      | (_, _, 10) -> at + 2
+      | _ when digit (at + 3) end data < 10 -> none
+      | _ when 255 < (a * 10 + b) * 10 + c  -> none
+      | _                                   -> at + 3
+  )
+  | _ _ _ -> none
+
+// 10 for anything but a digit.
+let digit : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end -> u32.least 10 (byte at data - 48)
+  | _ _ _ -> 10
+
+let version_6 : u32 -> u32 -> bytes -> bool / diverge :=
+  | from end data -> (
+    let (count, at, dotted) := groups 0 8 from end data;
+    match (count, dotted) with
+      | (8, _)    -> end ≤ at
+      | (_, true) -> false
+      | _ -> match behind 58 (behind 58 at end data) end data with
+        | at when at ≤ end -> (
+          let (_, at, _) := groups 0 (7 - count) at end data;
+          end ≤ at
+        )
+        | _                -> false
+  )
+
+// How many groups of 16 bits stand here, the place behind them, and whether the last two
+// were an IPv4 address.
+let groups : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32, bool) / diverge :=
+  | i limit at end data when i < limit -> (
+    let from := match i with
+      | 0 -> at
+      | _ -> behind 58 at end data;
+    let dotted := match i + 1 < limit with
+      | true  -> version_4 from end data
+      | false -> none;
+    let after := hexadecimal 0 from end data;
+    match (dotted ≤ end, after ≤ end) with
+      | (true, _) -> (i + 2, dotted, true)
+      | (_, true) -> groups (i + 1) limit after end data
+      | _         -> (i, at, false)
+  )
+  | i _ at _ _ -> (i, at, false)
+
+// The place behind one to four digits, or none.
+let hexadecimal : u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | count at end data when at < end ∧ (is_hexadecimal (byte at data) = 1) -> (
+    match count with
+      | 4 -> none
+      | _ -> hexadecimal (count + 1) (at + 1) end data
+  )
+  | 0 _ _ _  -> none
+  | _ at _ _ -> at
+
+let is_hexadecimal : u32 -> u32 :=
+  | c when c - 48 < 10       -> 1
+  | c when (c | 32) - 97 < 6 -> 1
+  | _                        -> 0
+
+// The address as a link that opens a new mail.
+let {pub} to_uri : str -> string / alloc, fail oom, diverge :=
+  | text -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    builder.add "mailto:" out;
+    escaped 0 0 text out;
+    builder.text out
+  )
+
+// The bytes from from on wait to be copied.
+let escaped :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | from at text out when at < str.len text -> (
+    let c := byte at (str.bytes text);
+    match (c < 128, allowed c reserved_low reserved_high) with
+      | (true, 1) -> (
+        builder.add (part from at text) out;
+        builder.add "%" out;
+        let code := u8 (c & 255);
+        builder.add (hex.digit hex.upper (code >> 4)) out;
+        builder.add (hex.digit hex.upper code) out;
+        escaped (at + 1) (at + 1) text out
+      )
+      | _         -> escaped from (at + 1) text out
+  )
+  | from at text out -> builder.add (part from at text) out
+
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 0

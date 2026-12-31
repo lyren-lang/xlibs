@@ -17,6 +17,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [cobs](pkgs/cobs) | [cobs](https://crates.io/crates/cobs) 0.5.1 | whole packets with the sentinel 0 | 1.57 to 9.97 |
 | [crc](pkgs/crc) | [crc](https://crates.io/crates/crc) 3.4.0 | checksums by polynomial division with up to 32 bits | 1.21 to 1.97 |
 | [des](pkgs/des) | [des](https://crates.io/crates/des) 0.9.0 | the block ciphers DES and triple DES, for data that has them already | 1.04 to 3.05 |
+| [email_address](pkgs/email_address) | [email_address](https://crates.io/crates/email_address) 0.3.1 | whether an email address is right, and its parts | 0.84 to 3.36 |
 | [fnv](pkgs/fnv) | [fnv](https://crates.io/crates/fnv) 1.0.7 | FNV-1a with 64 bits over bytes | 1.00 to 1.03 |
 | [heck](pkgs/heck) | [heck](https://crates.io/crates/heck) 0.5.0 | all eight cases | 0.94 to 1.67 |
 | [http_range_header](pkgs/http_range_header) | [http-range-header](https://crates.io/crates/http-range-header) 1.1.0 | the ranges that the HTTP header Range asks for | 1.43 to 2.91 |
@@ -27,6 +28,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [natord](pkgs/natord) | [natord](https://crates.io/crates/natord) 1.0.9 | the order of names with numbers in them | 0.82 to 1.00 |
 | [num_format](pkgs/num_format) | [num-format](https://crates.io/crates/num-format) 0.4.4 | whole numbers with separators between groups of digits | 1.35 to 1.43 |
 | [pretty_hex](pkgs/pretty_hex) | [pretty-hex](https://crates.io/crates/pretty-hex) 0.5.2 | bytes as a table of hexadecimal digits | 1.34 to 1.88 |
+| [primal_check](pkgs/primal_check) | [primal-check](https://crates.io/crates/primal-check) 0.3.4 | whether a number of 64 bits is prime, or a power | 0.98 to 11.55 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
 | [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |

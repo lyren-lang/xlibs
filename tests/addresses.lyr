@@ -1,0 +1,108 @@
+// Values from the documents, and each way to fail, of email_address and primal_check.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(email_address, primal_check, email_address.(options, problem))
+
+let main :=
+  | () -> with suite
+    with it "email_address"
+      expect (parsed "simple@example.com") "simple|example.com|"
+      expect (parsed "John Smith <john@example.com>") "john|example.com|John Smith"
+      expect (parsed "\"a@b\"@example.com")  "\"a@b\"|example.com|"
+      expect (parsed "a@[127.0.0.1]")        "a|[127.0.0.1]|"
+      expect (parsed "a@[IPv6:2001:db8::1]") "a|[IPv6:2001:db8::1]|"
+      expect (parsed "a@[127.0.0.01]")       "ip"
+      expect (parsed "a@[1::2::3]")  "ip"
+      expect (parsed "a..b@c")       "character"
+      expect (parsed "example.com")  "separator"
+      expect (parsed "@example.com") "local empty"
+      expect (
+        parsed "1234567890123456789012345678901234567890123456789012345678901234x@a"
+      ) "local long"
+      expect (parsed "a@")     "domain empty"
+      expect (parsed "a@b..c") "label empty"
+      expect (
+        parsed "a@b1234567890123456789012345678901234567890123456789012345678901234"
+      ) "label long"
+      expect (parsed "a@-b")   "character"
+      expect (parsed "<a@b>")  "no display"
+      expect (parsed "a <a@b") "no bracket"
+      expect (strict "a@b")    "few labels"
+      expect (strict "a@[127.0.0.1]") "literal"
+      expect (strict "a <a@b.c>")     "display"
+      expect (email_address.to_uri "a+b@c.d") "mailto:a%2Bb@c.d"
+    with it "primal_check"
+      expect (prime 1) "no"
+      expect (prime 2) "yes"
+      expect (prime 22801763487) "no"
+      expect (prime 22801763489) "yes"
+      expect (prime 18446744073709551557) "yes"
+      expect (prime 18446744073709551615) "no"
+      expect (prime 3825123056546413051)  "no"
+      expect (power 0)    "0 1"
+      expect (power 1024) "2 10"
+      expect (power 1000) "10 3"
+      expect (power 15)   "15 1"
+      expect (power 18446744065119617025) "4294967295 2"
+      expect (power 9223372036854775808)  "2 63"
+      expect (prime_power 1024) "2 10"
+      expect (prime_power 1000) "none"
+
+let parsed : str -> string / alloc, fail oom, state, diverge :=
+  | text -> with_options email_address.usual text
+
+let strict : str -> string / alloc, fail oom, state, diverge :=
+  | text ->
+    with_options (
+      options (least_labels := 2, literal := false, display := false, long := false)
+    ) text
+
+let with_options : options -> str -> string / alloc, fail oom, state, diverge :=
+  | how text -> (
+    let done := with attempt problem
+      email_address.parse how text;
+    match done with
+      | ok made -> "${made.local}|${made.domain}|${made.display}"
+      | err why -> "${shown why}"
+  )
+
+let shown : problem -> str :=
+  | email_address.invalid_character   -> "character"
+  | email_address.missing_separator   -> "separator"
+  | email_address.local_empty         -> "local empty"
+  | email_address.local_too_long      -> "local long"
+  | email_address.domain_empty        -> "domain empty"
+  | email_address.domain_too_long     -> "domain long"
+  | email_address.label_empty         -> "label empty"
+  | email_address.label_too_long      -> "label long"
+  | email_address.too_few_labels      -> "few labels"
+  | email_address.invalid_ip          -> "ip"
+  | email_address.unsupported_literal -> "literal"
+  | email_address.unsupported_display -> "display"
+  | email_address.missing_display     -> "no display"
+  | email_address.missing_end_bracket -> "no bracket"
+
+let prime : u64 -> string / alloc, fail oom, diverge :=
+  | n -> match primal_check.miller_rabin n with
+    | true  -> "yes"
+    | false -> "no"
+
+let power : u64 -> string / alloc, fail oom, diverge :=
+  | n -> (
+    let (y, k) := primal_check.as_perfect_power n;
+    "${y} ${k}"
+  )
+
+let prime_power : u64 -> string / alloc, fail oom, diverge :=
+  | n -> match primal_check.as_prime_power n with
+    | some (y, k) -> "${y} ${k}"
+    | none        -> "none"

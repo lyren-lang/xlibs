@@ -48,6 +48,7 @@ fn main() {
     text(&mut out, "For each 128 scalars a block of 64 in kinds, as two digits.", "rows_of", halves);
     let halves = rows.iter().flat_map(|four| [four & 15, four >> 4]);
     text(&mut out, "Two bits for each scalar, two scalars to a digit.", "kinds", halves);
+    std::fs::write("pkgs/email_address/kinds.lyr", &out).unwrap();
     std::fs::write("pkgs/heck/kinds.lyr", out).unwrap();
     write_pairs();
     write_pi();

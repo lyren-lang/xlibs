@@ -56,5 +56,7 @@ let {pub} compare := package (
     binary (name := "cityhash", deps := [core, dice, harness, external (package := "cityhash", name := "cityhash")]),
     binary (name := "num_format", deps := [core, dice, harness, external (package := "num_format", name := "num_format")]),
     binary (name := "des", deps := [core, dice, harness, external (package := "des", name := "des")]),
+    binary (name := "email_address", deps := [core, dice, harness, external (package := "email_address", name := "email_address")]),
+    binary (name := "primal_check", deps := [core, dice, harness, external (package := "primal_check", name := "primal_check")]),
   ],
 )

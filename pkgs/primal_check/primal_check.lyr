@@ -1,0 +1,196 @@
+// Whether a number is prime or a power, a port of the crate primal-check 0.3.4.
+let env.core.(
+  arith.(bits, mod),
+  array.(array, slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(f64, u32, u64, u128),
+  option.(none, option, some),
+)
+let env.std.num.u64
+
+// Whether a number is prime, by the test of Miller and Rabin. The bases leave no doubt for
+// any number of 64 bits.
+let {pub} miller_rabin : u64 -> bool / diverge :=
+  | 2                -> true
+  | n when n < 2     -> false
+  | n when n & 1 = 0 -> false
+  | n                -> odd n
+
+let odd : u64 -> bool / diverge :=
+  | n when 1 < n -> (
+    let twos    := u64.trailing_zeros (n - 1);
+    let rest    := (n - 1) >> (twos & 63);
+    let inverse := inverted n;
+    // The products below leave out a factor of 2^64, so one stands for 2^64.
+    let one    := mod (0 - n) n;
+    let square := squared 5 (twice (twice one n) n) n inverse;
+    match n < 4759123141 with
+      | true  -> all_pass few[0..3]  n inverse one square rest twos
+      | false -> all_pass many[0..7] n inverse one square rest twos
+  )
+  | _            -> false
+
+let few : array u64 3 := [2, 7, 61]
+
+// The bases of Jim Sinclair, which are enough up to 2^64.
+let many : array u64 7 := [2, 325, 9375, 28178, 450775, 9780504, 1795265022]
+
+let all_pass : slice u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u32 -> bool / diverge :=
+  | bases n inverse one square rest twos when 0 < slice.len bases ∧ 0 < n -> (
+    let base := product (mod bases[0] n) square n inverse;
+    match passes base n inverse one rest twos with
+      | true  -> all_pass bases[1..slice.len bases] n inverse one square rest twos
+      | false -> false
+  )
+  | _ _ _ _ _ _ _ -> true
+
+let passes : u64 -> u64 -> u64 -> u64 -> u64 -> u32 -> bool / diverge :=
+  | 0 _ _ _ _ _ -> true
+  | base n inverse one rest twos -> (
+    let power := raised rest base one n inverse;
+    match power ^ one with
+      | 0 -> true
+      | _ -> reaches twos power (n - one) n inverse
+  )
+
+// Whether one of the next squares is the number that stands for n - 1.
+let reaches : u32 -> u64 -> u64 -> u64 -> u64 -> bool :=
+  | left power last _ _ when 0 < left ∧ (power = last) -> true
+  | left power last n inverse when 0 < left ->
+    reaches (left - 1) (product power power n inverse) last n inverse
+  | _ _ _ _ _ -> false
+
+let raised : u64 -> u64 -> u64 -> u64 -> u64 -> u64 / diverge :=
+  | 0 _ done _ _ -> done
+  | left base done n inverse -> (
+    let next := match left & 1 with
+      | 0 -> done
+      | _ -> product done base n inverse;
+    raised (left >> 1) (product base base n inverse) next n inverse
+  )
+
+let squared : u32 -> u64 -> u64 -> u64 -> u64 :=
+  | left x n inverse when 0 < left ->
+    squared (left - 1) (product x x n inverse) n inverse
+  | _ x _ _ -> x
+
+let twice : u64 -> u64 -> u64 :=
+  | x n when n - x ≤ x -> x - (n - x)
+  | x _                -> x + x
+
+// The product of Montgomery: a times b, divided by 2^64.
+let product : u64 -> u64 -> u64 -> u64 -> u64 :=
+  | a b n inverse -> (
+    let whole := u128 a * u128 b;
+    let low   := u64 (whole & 0xffffffffffffffff);
+    let high  := u64 (whole >> 64);
+    let away  := u64 ((u128 (low * inverse) * u128 n) >> 64);
+    match high < away with
+      | true  -> high - away + n
+      | false -> high - away
+  )
+
+// The inverse of an odd number for products of 64 bits. Each step doubles the right bits.
+let inverted : u64 -> u64 :=
+  | n -> (
+    let x := (n * 3) ^ 2;
+    let x := x * (2 - n * x);
+    let x := x * (2 - n * x);
+    let x := x * (2 - n * x);
+    x * (2 - n * x)
+  )
+
+// The y and the largest k for which y to the power of k is the number.
+let {pub} as_perfect_power : u64 -> (u64, u32) / diverge :=
+  | x when x < 4 -> (x, 1)
+  | x            -> powers x (logarithm x) 1 primes[0..18]
+
+let primes : array u32 18 := [
+  2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61,
+]
+
+// log is the logarithm of x to the base 2. It is only about right, so the root is a guess,
+// and the products of whole numbers decide.
+let powers : u64 -> f64 -> u32 -> slice u32 -> (u64, u32) / diverge :=
+  | x log times left when 0 < slice.len left -> (
+    let k := left[0];
+    match x >> (k & 63) with
+      | 0 -> (x, times)
+      | _ -> (
+        let part := log / small k;
+        let y    := guessed part;
+        match whole_power k y ^ x with
+          | 0 -> powers y part (times * k) left
+          | _ -> powers x log times left[1..slice.len left]
+      )
+  )
+  | x _ times _ -> (x, times)
+
+let small : u32 -> f64 :=
+  | k -> bits.f64 (u64 k + 0x4330000000000000) - 0x1p52
+
+// The series of the logarithm around the root of 2, right to about 11 digits.
+let logarithm : u64 -> f64 :=
+  | x -> (
+    let word  := bits.u64 (float x);
+    let part  := bits.f64 ((word & 0xfffffffffffff) | 0x3ff0000000000000);
+    let ratio := (part - 1.4142135623730951) / (part + 1.4142135623730951);
+    let both  := ratio * ratio;
+    let sum   := 0.2623081892525388;
+    let sum   := sum * both + 0.3205988979753252;
+    let sum   := sum * both + 0.4121985831111324;
+    let sum   := sum * both + 0.5770780163555853;
+    let sum   := sum * both + 0.9617966939259756;
+    let sum   := sum * both + 2.8853900817779268;
+    bits.f64 ((word >> 52) + 0x4330000000000000) - 0x1p52 - 1022.5 + sum * ratio
+  )
+
+// The whole number nearest to 2 to the power of log.
+let guessed : f64 -> u64 :=
+  | log -> (
+    let moved := log + 0x1.8p52;
+    let rest  := log - (moved - 0x1.8p52);
+    let scale := bits.f64 ((bits.u64 moved + 1023) << 52);
+    let sum   := 1.0178086009239696e-07;
+    let sum   := sum * rest + 1.3215486790144305e-06;
+    let sum   := sum * rest + 1.5252733804059838e-05;
+    let sum   := sum * rest + 0.00015403530393381606;
+    let sum   := sum * rest + 0.0013333558146428441;
+    let sum   := sum * rest + 0.009618129107628477;
+    let sum   := sum * rest + 0.055504108664821576;
+    let sum   := sum * rest + 0.2402265069591007;
+    let sum   := sum * rest + 0.6931471805599453;
+    let sum   := sum * rest + 1.0;
+    bits.u64 (sum * scale + 0x1p52) & 0xfffffffffffff
+  )
+
+// The nearest f64. The halves go into the fractions of 2^52 and 2^84, which come off again.
+let float : u64 -> f64 :=
+  | n -> (
+    let low  := bits.f64 ((n & 0xffffffff) + 0x4330000000000000);
+    let high := bits.f64 ((n >> 32) + 0x4530000000000000);
+    high - 0x1.00000001p84 + low
+  )
+
+let whole_power : u32 -> u64 -> u64 :=
+  | k x -> whole_from k x 1
+
+let whole_from : u32 -> u64 -> u64 -> u64 :=
+  | 0 _ done -> done
+  | k x done -> (
+    let next := match k & 1 with
+      | 0 -> done
+      | _ -> done * x;
+    whole_from (k >> 1) (x * x) next
+  )
+
+// The prime p and the k for which p to the power of k is the number. A prime is its own
+// first power.
+let {pub} as_prime_power : u64 -> option (u64, u32) / diverge :=
+  | x -> (
+    let (y, k) := as_perfect_power x;
+    match miller_rabin y with
+      | true  -> some (y, k)
+      | false -> none
+  )

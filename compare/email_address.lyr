@@ -1,0 +1,233 @@
+// The operations and cases of email_address.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), text.builder, text.builder.(builder))
+let env.deps.(
+  email_address, oracle.dice, oracle.harness,
+  email_address.(options, problem),
+  oracle.dice.(dice),
+  oracle.(case, reading),
+)
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "is_valid" runs input -> harness.numbers runs (| (_ : u32) -> valid input)
+  | "to_uri" runs input   ->
+    harness.texts runs (| (_ : u32) -> email_address.to_uri input)
+  | "parse" runs input    -> parse_run runs input
+  | name runs _ -> harness.wrong runs "unknown operation email_address.${name}"
+
+let parse_run : u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | runs input -> match str.slice 1 (str.len input) input with
+    | ok text -> (
+      let how := options_of (first input);
+      harness.texts runs (| (_ : u32) -> parts how text)
+    )
+    | err _   -> harness.wrong runs "expected the options"
+
+let valid : str -> u64 / diverge :=
+  | text -> match email_address.is_valid text with
+    | true  -> 1
+    | false -> 0
+
+let first : str -> u32 :=
+  | text -> (
+    let data := str.bytes text;
+    match 0 < slice.len data with
+      | true  -> u32 (byte_at data)
+      | false -> 0
+  )
+
+let byte_at : slice u8 -> u8 :=
+  | data when 0 < slice.len data -> data[0]
+  | _                            -> 0
+
+let options_of : u32 -> options :=
+  | 65 -> email_address.usual
+  | 66 -> options (least_labels := 2, literal := false, display := false, long := false)
+  | 67 -> options (least_labels := 3, literal := true,  display := false, long := true)
+  | _  -> options (least_labels := 0, literal := false, display := true,  long := true)
+
+let parts : options -> str -> string / alloc, fail oom, diverge :=
+  | how text -> (
+    let done := with attempt problem
+      email_address.parse how text;
+    match done with
+      | ok made -> "${made.local}\n${made.domain}\n${made.display}"
+      | err why -> "${shown why}"
+  )
+
+let shown : problem -> str :=
+  | email_address.invalid_character   -> "InvalidCharacter"
+  | email_address.missing_separator   -> "MissingSeparator"
+  | email_address.local_empty         -> "LocalPartEmpty"
+  | email_address.local_too_long      -> "LocalPartTooLong"
+  | email_address.domain_empty        -> "DomainEmpty"
+  | email_address.domain_too_long     -> "DomainTooLong"
+  | email_address.label_empty         -> "SubDomainEmpty"
+  | email_address.label_too_long      -> "SubDomainTooLong"
+  | email_address.too_few_labels      -> "DomainTooFew"
+  | email_address.invalid_ip          -> "InvalidIPAddress"
+  | email_address.unsupported_literal -> "UnsupportedDomainLiteral"
+  | email_address.unsupported_display -> "UnsupportedDisplayName"
+  | email_address.missing_display     -> "MissingDisplayName"
+  | email_address.missing_end_bracket -> "MissingEndBracket"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | i d out -> (
+    let text := address d;
+    harness.add "email_address.is_valid" i "${text}" out;
+    harness.add "email_address.to_uri"   i "${text}" out;
+    let how := dice.exactly "ABCD" 1 d;
+    harness.add "email_address.parse" i "${how}${text}" out
+  )
+
+let address : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let left  := local d;
+    let right := domain d;
+    match dice.below 12 d with
+      | 0 -> dice.text "a@.\"<> \\[]é" 20 d
+      | 1 -> "${left}${right}"
+      | 2 -> (
+        let name := dice.text "ab \" <\\é.　" 9 d;
+        let more := dice.exactly " \t　x>" 1 d;
+        "${name} <${left}@${right}>${more}"
+      )
+      | 3 -> (
+        let name := dice.text "ab c\"d" 9 d;
+        "${name} <${left}@${right}>"
+      )
+      | 4 -> (
+        let name := dice.text " a" 2 d;
+        "${name}<${left}@${right}"
+      )
+      | _ -> "${left}@${right}"
+  )
+
+let local : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 8 d with
+    | 0 -> dice.text "ab.!#$%&'*+-/=?^_`{|}~é漢09" 12 d
+    | 1 -> dice.text "abc.@,;:()[]" 5 d
+    | 2 -> (
+      let inner := dice.text "ab .@\\\"<é\t" 8 d;
+      "\"${inner}\""
+    )
+    | 3 -> dice.exactly "abcdefg"   (60 + dice.below 9 d) d
+    | 4 -> dice.exactly "abcdefg.é" (28 + dice.below 9 d) d
+    | _ -> dice.exactly "abcdefgXYZ019_+-" (1 + dice.below 12 d) d
+
+let domain : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> match dice.below 12 d with
+    | 0 -> dice.text "abc-.é_漢٣²́" 9 d
+    | 1 -> dice.text "ab.-" 6 d
+    | 2 -> (
+      let label := dice.exactly "abc-" (60 + dice.below 6 d) d;
+      "a${label}a.com"
+    )
+    | 3 -> long_domain (dice.below 9 d) d
+    | 4 -> (
+      let ip := four d;
+      "[${ip}]"
+    )
+    | 5 -> (
+      let ip := six d;
+      "[${ip}]"
+    )
+    | 6 -> (
+      let ip  := six d;
+      let tag := match dice.below 3 d with
+        | 0 -> "IPv6:"
+        | 1 -> "ipV6:"
+        | _ -> "IPv4:";
+      "[${tag}${ip}]"
+    )
+    | 7 -> (
+      let inner := dice.text "0123.:afIPv6:[]\\ é" 9 d;
+      "[${inner}]"
+    )
+    | _ -> (
+      let name := dice.exactly "abcdefghijk019" (2 + dice.below 12 d) d;
+      let last := match dice.below 3 d with
+        | 0 -> ".com"
+        | 1 -> ".co.jp"
+        | _ -> "";
+      "${name}${last}"
+    )
+
+let long_domain : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
+  | more d -> (
+    let label := dice.exactly "abcde" 60 d;
+    let last  := dice.exactly "abcde" (6 + more) d;
+    "${label}.${label}.${label}.${label}.${last}"
+  )
+
+let four : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let a    := dice.below 270 d;
+    let b    := dice.below 260 d;
+    let c    := dice.below 12  d;
+    let last := match dice.below 6 d with
+      | 0 -> "01"
+      | 1 -> "1000"
+      | 2 -> "1.2"
+      | 3 -> "0"
+      | _ -> "255";
+    "${a}.${b}.${c}.${last}"
+  )
+
+let six : mut dice -> string / alloc, fail oom, state, diverge :=
+  | d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    let much := match dice.below 3 d with
+      | 0 -> 8
+      | _ -> 1 + dice.below 9 d;
+    groups much out d;
+    match dice.below 5 d with
+      | 0 -> (
+        let ip := four d;
+        builder.add ":" out;
+        builder.add (string.view ip) out
+      )
+      | 1 -> builder.add "::" out
+      | _ -> ();
+    builder.text out
+  )
+
+let groups :
+  u32 -> mut {r} builder -> mut dice -> () / alloc, fail oom, state, diverge :=
+  | left out d when 0 < left -> (
+    let digits := dice.exactly "0123456789abcdefABCDEF" (1 + dice.below 4 d) d;
+    builder.add (string.view digits) out;
+    match (left, dice.below 14 d) with
+      | (1, _) -> ()
+      | (_, 0) -> builder.add "::" out
+      | (_, 1) -> builder.add "::" out
+      | (_, 2) -> builder.add "1:" out
+      | _      -> builder.add ":"  out;
+    groups (left - 1) out d
+  )
+  | _ _ _ -> ()
+
+let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
+  | _ out -> (
+    harness.add "email_address.is_valid" 24 "john.smith+news@mail.example.com" out;
+    harness.add
+      "email_address.is_valid/name" 40 "John \"J\" Smith <john.smith@example.com>" out;
+    harness.add
+      "email_address.is_valid/ip" 30 "john@[IPv6:2001:db8:85a3::8a2e:370:7334]" out;
+    harness.add
+      "email_address.parse/name" 40 "AJohn \"J\" Smith <john.smith@example.com>" out;
+    harness.add "email_address.to_uri" 24 "john.smith+news@mail.example.com" out
+  )

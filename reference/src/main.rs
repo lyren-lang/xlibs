@@ -668,6 +668,46 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 _ => timed(runs, || (), |()| "1".into()),
             }
         }
+        "email_address.is_valid" => timed(
+            runs,
+            || u64::from(email_address::EmailAddress::is_valid(black_box(input))),
+            |n| n.to_string(),
+        ),
+        "email_address.to_uri" => {
+            let address = email_address::EmailAddress::new_unchecked(input);
+            timed(runs, || black_box(&address).to_uri(), |text| text)
+        }
+        "email_address.parse" => {
+            use email_address::{EmailAddress, Options};
+            let how = Options::default();
+            let how = match input.as_bytes().first() {
+                Some(b'A') => how,
+                Some(b'B') => how.with_minimum_sub_domains(2).without_domain_literal().without_display_text(),
+                Some(b'C') => how.with_minimum_sub_domains(3).without_display_text().with_long_local_parts(),
+                _ => how.without_domain_literal().with_long_local_parts(),
+            };
+            let text = &input[1..];
+            let parts = || match EmailAddress::parse_with_options(black_box(text), how) {
+                Ok(made) => format!("{}\n{}\n{}", made.local_part(), made.domain(), made.display_part()),
+                Err(why) => format!("{why:?}"),
+            };
+            timed(runs, parts, |text| text)
+        }
+        "primal_check.miller_rabin" | "primal_check.as_perfect_power" | "primal_check.as_prime_power" => {
+            let data = unhex(input)?;
+            let n = u64::from_le_bytes(data.try_into().map_err(|_| "expected a number")?);
+            let joined = |(y, k): (u64, u8)| y.wrapping_mul(64).wrapping_add(u64::from(k));
+            let shown = |n: u64| n.to_string();
+            match op {
+                "primal_check.miller_rabin" => {
+                    timed(runs, || u64::from(primal_check::miller_rabin(black_box(n))), shown)
+                }
+                "primal_check.as_perfect_power" => {
+                    timed(runs, || joined(primal_check::as_perfect_power(black_box(n))), shown)
+                }
+                _ => timed(runs, || primal_check::as_prime_power(black_box(n)).map_or(0, joined), shown),
+            }
+        }
         "cityhash.hash_102" | "cityhash.hash_103" | "cityhash.hash_110" => {
             let data = unhex(input)?;
             let hash = match op {
