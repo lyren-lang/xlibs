@@ -39,7 +39,7 @@ let top : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
       | 256 -> ()
       | 34  -> (
         let end := string_end (at + 1) (vec.view out);
-        top end out
+        after end out
       )
       | 44  -> comma at (at + 1) out
       | _   -> (
@@ -47,6 +47,22 @@ let top : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
         top end out
       )
   )
+
+// Behind a string there is mostly a comma or a colon.
+let after : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
+  | at out -> match byte at (vec.view out) with
+    | 44 -> comma at (at + 1) out
+    | 58 -> value (at + 1) out
+    | _  -> top at out
+
+let value : u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
+  | at out -> match byte at (vec.view out) with
+    | 32 -> value (at + 1) out
+    | 34 -> (
+      let end := string_end (at + 1) (vec.view out);
+      after end out
+    )
+    | _  -> top at out
 
 // A comma waits for what comes behind it.
 let comma : u32 -> u32 -> mut {r} (vec u8) -> () / fail malformed, state r, diverge :=
@@ -70,6 +86,10 @@ let comma : u32 -> u32 -> mut {r} (vec u8) -> () / fail malformed, state r, dive
         comma from end out
       )
       | 44  -> top (at + 1) out
+      | 34  -> (
+        let end := string_end (at + 1) (vec.view out);
+        after end out
+      )
       | _   -> top at out
   )
 

@@ -17,8 +17,8 @@ A speed above 1 is faster than the crate.
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| ripemd.ripemd160/64 | 318 ns | 401 ns | 0.79 |
-| ripemd.ripemd160/4096 | 10.5 µs | 13.2 µs | 0.80 |
+| ripemd.ripemd160/64 | 318 ns | 232 ns | 1.37 |
+| ripemd.ripemd160/4096 | 10.5 µs | 7.77 µs | 1.36 |
 
 Apple M3 Pro, rustc 1.100.1, Lyren fc3ad461, 2026-12-31.
 <!-- /speed -->
