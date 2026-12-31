@@ -1,16 +1,24 @@
 // Published values and edges of the ports. It needs no crate, see compare for the rest.
 let env.core.(
   array.(vec),
+  bool.(false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, some),
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(encoding.hex, encoding.hex.(lower), testing.(expect, it, suite), vec)
-let env.deps.(bs58, cobs, heck, murmur3, strsim)
+let env.std.(
+  encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, suite),
+  text.builder,
+  text.builder.(builder),
+  vec,
+)
+let env.deps.(bs58, cobs, heck, murmur3, semver, shlex, siphash, strsim, xxhash)
 
 let main :=
   | () -> with suite
@@ -50,6 +58,100 @@ let main :=
       expect (heck.title       "xml http-request") "Xml Http Request"
       expect (heck.train       "ßtraße ΟΔΟΣ")      "SStraße-Οδος"
       expect (heck.snake "") ""
+    with it "xxhash"
+      expect "${xxhash.xxh32 0 (str.bytes "")}"    "46947589"
+      expect "${xxhash.xxh32 0 (str.bytes "abc")}" "852579327"
+      expect "${xxhash.xxh64 0 (str.bytes "")}"    "17241709254077376921"
+      expect "${xxhash.xxh64 0 (str.bytes "abc")}" "4952883123889572249"
+    with it "siphash"
+      expect (sip "")   "8246050544436514353"
+      expect (sip "00") "8428550223375919101"
+    with it "shlex"
+      expect (words "a 'b c' \"d \\\" e\" f\\ g # h") "[a][b c][d \" e][f g]"
+      expect (words  "''")     "[]"
+      expect (words  "a#b")    "[a#b]"
+      expect (words  "'a")     "unclosed at 2"
+      expect (quoted "")       "''"
+      expect (quoted "a/b.c")  "a/b.c"
+      expect (quoted "a b")    "'a b'"
+      expect (quoted "it's")   "\"it's\""
+      expect (quoted "a\u{0}") "nul at 1"
+    with it "semver reads versions"
+      expect (version "1.2.3-rc.1+b.01") "1.2.3-rc.1+b.01"
+      expect (version "1.2")      "malformed at 3"
+      expect (version "1.02.3")   "malformed at 3"
+      expect (version "1.2.3-01") "malformed at 6"
+      expect (version "18446744073709551616.0.0") "malformed at 19"
+    with it "semver matches requirements"
+      expect (fits "1.2"    "1.9.0") "yes"
+      expect (fits "1.2"    "2.0.0") "no"
+      expect (fits "0.2.3"  "0.3.0") "no"
+      expect (fits "~1.2.3" "1.2.9") "yes"
+      expect (fits ">=1.2.3, <1.8.0" "1.8.0") "no"
+      expect (fits "1.*.*"     "1.0.0")   "yes"
+      expect (fits "*"         "1.0.0-a") "no"
+      expect (fits ">=1.0.0-a" "1.0.0-b") "yes"
+      expect (fits ">=1.0.0-a" "1.0.1-b") "no"
+      expect (fits "1.0,"      "1.0.0")   "malformed"
+
+// The keys of the published vectors: the bytes from 0 to 15.
+let sip : str -> string / alloc, fail oom, state :=
+  | digits -> (
+    let data := octets digits;
+    "${siphash.sip24 0x0706050403020100 0x0f0e0d0c0b0a0908 (vec.view data)}"
+  )
+
+let words : str -> string / alloc, fail oom, state :=
+  | text -> (
+    let done := with attempt shlex.unclosed
+      shlex.split text;
+    match done with
+      | err (shlex.unclosed n) -> "unclosed at ${n}"
+      | ok all -> (
+        let room := arena 4294967295;
+        let out  := mut (builder.empty_in room);
+        framed 0 all out;
+        builder.text out
+      )
+  )
+
+let framed :
+  u32 -> ref (vec string) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i all out when i < vec.len all -> (
+    builder.add "[" out;
+    builder.add (string.view all[i]) out;
+    builder.add "]" out;
+    framed (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let quoted : str -> string / alloc, fail oom :=
+  | text -> (
+    let done := with attempt shlex.nul
+      shlex.quote text;
+    match done with
+      | ok made           -> made
+      | err (shlex.nul n) -> "nul at ${n}"
+  )
+
+let version : str -> string / alloc, fail oom :=
+  | text -> (
+    let done := with attempt semver.malformed
+      semver.parse text;
+    match done with
+      | ok v -> semver.show v
+      | err (semver.malformed n) -> "malformed at ${n}"
+  )
+
+let fits : str -> str -> string / alloc, fail oom :=
+  | wanted given -> (
+    let done := with attempt semver.malformed
+      semver.matches (semver.parse_requirement wanted) (semver.parse given);
+    match done with
+      | ok true  -> "yes"
+      | ok false -> "no"
+      | err _    -> "malformed"
+  )
 
 let distance : str -> str -> string / alloc, fail oom :=
   | a b -> match strsim.hamming a b with

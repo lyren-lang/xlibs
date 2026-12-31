@@ -1,0 +1,125 @@
+// xxHash with 32 and 64 bits, a port of the crate xxhash-rust 0.8.21.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.(num.u32, num.u64)
+
+let {pub} xxh32 : u32 -> bytes -> u32 :=
+  | seed data when slice.len data < 16 -> finish32 (seed + 0x165667b1) 0 data
+  | seed data -> (
+    let a := seed + 0x24234428;
+    let b := seed + 0x85ebca77;
+    stripes32 (slice.len data) 0 a b seed (seed + 0x61c8864f) data
+  )
+
+// left only shrinks to show that the loop ends.
+let stripes32 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at a b c d data
+    when 0 < left ∧ 16 ≤ slice.len data ∧ at ≤ slice.len data - 16 -> (
+      let a := round32 a (half at data);
+      let b := round32 b (half (at + 4)  data);
+      let c := round32 c (half (at + 8)  data);
+      let d := round32 d (half (at + 12) data);
+      stripes32 (left - 1) (at + 16) a b c d data
+    )
+  | _ at a b c d data -> (
+    let low  := u32.rotate_left 1  a + u32.rotate_left 7  b;
+    let high := u32.rotate_left 12 c + u32.rotate_left 18 d;
+    finish32 (low + high) at data
+  )
+
+let round32 : u32 -> u32 -> u32 :=
+  | acc word -> u32.rotate_left 13 (acc + word * 0x85ebca77) * 0x9e3779b1
+
+let finish32 : u32 -> u32 -> bytes -> u32 :=
+  | h at data -> (
+    let h := rest32 (slice.len data) at (h + slice.len data) data;
+    let h := (h ^ (h >> 15)) * 0x85ebca77;
+    let h := (h ^ (h >> 13)) * 0xc2b2ae3d;
+    h ^ (h >> 16)
+  )
+
+let rest32 : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at h data when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let h := u32.rotate_left 17 (h + half at data * 0xc2b2ae3d) * 0x27d4eb2f;
+    rest32 (left - 1) (at + 4) h data
+  )
+  | left at h data when 0 < left ∧ at < slice.len data -> (
+    let h := u32.rotate_left 11 (h + u32 data[at] * 0x165667b1) * 0x9e3779b1;
+    rest32 (left - 1) (at + 1) h data
+  )
+  | _ _ h _ -> h
+
+let {pub} xxh64 : u64 -> bytes -> u64 :=
+  | seed data when slice.len data < 32 -> finish64 (seed + 0x27d4eb2f165667c5) 0 data
+  | seed data -> (
+    let a := seed + 0x60ea27eeadc0b5d6;
+    let b := seed + 0xc2b2ae3d27d4eb4f;
+    stripes64 (slice.len data) 0 a b seed (seed + 0x61c8864e7a143579) data
+  )
+
+let stripes64 : u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | left at a b c d data
+    when 0 < left ∧ 32 ≤ slice.len data ∧ at ≤ slice.len data - 32 -> (
+      let a := round64 a (word at data);
+      let b := round64 b (word (at + 8)  data);
+      let c := round64 c (word (at + 16) data);
+      let d := round64 d (word (at + 24) data);
+      stripes64 (left - 1) (at + 32) a b c d data
+    )
+  | _ at a b c d data -> (
+    let low  := u64.rotate_left 1  a + u64.rotate_left 7  b;
+    let high := u64.rotate_left 12 c + u64.rotate_left 18 d;
+    let h    := merge (merge (low + high) a) b;
+    finish64 (merge (merge h c) d) at data
+  )
+
+let round64 : u64 -> u64 -> u64 :=
+  | acc word ->
+    u64.rotate_left 31 (acc + word * 0xc2b2ae3d27d4eb4f) * 0x9e3779b185ebca87
+
+let merge : u64 -> u64 -> u64 :=
+  | h lane -> (h ^ round64 0 lane) * 0x9e3779b185ebca87 + 0x85ebca77c2b2ae63
+
+let finish64 : u64 -> u32 -> bytes -> u64 :=
+  | h at data -> (
+    let h := rest64 (slice.len data) at (h + u64 (slice.len data)) data;
+    let h := (h ^ (h >> 33)) * 0xc2b2ae3d27d4eb4f;
+    let h := (h ^ (h >> 29)) * 0x165667b19e3779f9;
+    h ^ (h >> 32)
+  )
+
+let rest64 : u32 -> u32 -> u64 -> bytes -> u64 :=
+  | left at h data when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let mixed := u64.rotate_left 27 (h ^ round64 0 (word at data));
+    let h     := mixed * 0x9e3779b185ebca87 + 0x85ebca77c2b2ae63;
+    rest64 (left - 1) (at + 8) h data
+  )
+  | left at h data when 0 < left ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let mixed := u64.rotate_left 23 (h ^ (u64 (half at data) * 0x9e3779b185ebca87));
+    let h     := mixed * 0xc2b2ae3d27d4eb4f + 0x165667b19e3779f9;
+    rest64 (left - 1) (at + 4) h data
+  )
+  | left at h data when 0 < left ∧ at < slice.len data -> (
+    let mixed := u64.rotate_left 11 (h ^ (u64 data[at] * 0x27d4eb2f165667c5));
+    rest64 (left - 1) (at + 1) (mixed * 0x9e3779b185ebca87) data
+  )
+  | _ _ h _ -> h
+
+// Four bytes from at on as a little-endian number.
+let half : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] | (u32 data[at + 1] << 8);
+    let high := u32 data[at + 2] | (u32 data[at + 3] << 8);
+    low | (high << 16)
+  )
+  | _ _ -> 0
+
+let word : u32 -> bytes -> u64 :=
+  | at data -> (
+    let low  := u64 (half at data);
+    let high := u64 (half (at + 4) data);
+    low ^ (high << 32)
+  )

@@ -1,0 +1,252 @@
+// Words as a POSIX shell reads and quotes them, a port of the crate shlex 2.0.1.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// A quotation without an end, or a backslash as the last byte.
+let {pub} unclosed := new u32
+
+// The offset of a zero byte, which no argument can hold.
+let {pub} nul := new u32
+
+let {pub} split : str -> vec string / alloc, fail oom, fail unclosed :=
+  | text -> (
+    let data := str.bytes text;
+    let out  := mut (vec.empty ());
+    words (slice.len data) 0 data out;
+    out
+  )
+
+// Each step takes a byte or more, so a left of all bytes is enough here and below.
+let words :
+  u32 -> u32 -> bytes -> mut {r} (vec string) ->
+    () / alloc, fail oom, fail unclosed, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | c when blank c -> words (left - 1) (at + 1) data out
+      | 35             -> words (left - 1) (line_end (slice.len data) at data) data out
+      | _ -> (
+        let word := mut (vec.empty ());
+        let next := plain (slice.len data) at data word;
+        let made := text_of (vec.view word);
+        push_word made out;
+        words (left - 1) next data out
+      )
+  )
+  | _ _ _ _ -> ()
+
+let blank : u32 -> bool :=
+  | 32 -> true
+  | 9  -> true
+  | 10 -> true
+  | _  -> false
+
+let line_end : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ ¬(data[at] = 10) ->
+    line_end (left - 1) (at + 1) data
+  | _ at _ -> at
+
+// Read on outside of quotations and answer where the next word can start.
+let plain :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail unclosed, state r :=
+  | left at data word when 0 < left ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | c when blank c -> at + 1
+      | 34 -> plain (left - 1) (double (slice.len data) (at + 1) data word) data word
+      | 39 -> plain (left - 1) (single (slice.len data) (at + 1) data word) data word
+      | 92 -> (
+        match byte (at + 1) data with
+          | 10 -> ()
+          | c  -> push c word;
+        plain (left - 1) (at + 2) data word
+      )
+      | c  -> (
+        push c word;
+        plain (left - 1) (at + 1) data word
+      )
+  )
+  | _ at _ _ -> at
+
+let double :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail unclosed, state r :=
+  | left at data word when 0 < left ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | 34 -> at + 1
+      | 92 -> (
+        let c := byte (at + 1) data;
+        escaped c word;
+        double (left - 1) (at + 2) data word
+      )
+      | c  -> (
+        push c word;
+        double (left - 1) (at + 1) data word
+      )
+  )
+  | _ at _ _ -> fail (unclosed at)
+
+// Between double quotes a backslash stays unless it is before $, `, ", \ or a newline.
+let escaped : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 10 _                 -> ()
+  | c word when marked c -> push c word
+  | c word -> (
+    push 92 word;
+    push c  word
+  )
+
+let marked : u32 -> bool :=
+  | 36 -> true
+  | 96 -> true
+  | 34 -> true
+  | 92 -> true
+  | _  -> false
+
+let single :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail unclosed, state r :=
+  | left at data word when 0 < left ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | 39 -> at + 1
+      | c  -> (
+        push c word;
+        single (left - 1) (at + 1) data word
+      )
+  )
+  | _ at _ _ -> fail (unclosed at)
+
+let byte : u32 -> bytes -> u32 / fail unclosed :=
+  | at data when at < slice.len data -> u32 data[at]
+  | at _ -> fail (unclosed at)
+
+// Quote the words and put a space between each two.
+let {pub} join : ref (vec string) -> string / alloc, fail oom, fail nul :=
+  | all -> (
+    let out := mut (vec.empty ());
+    joined 0 all out;
+    text_of (vec.view out)
+  )
+
+let joined :
+  u32 -> ref (vec string) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail nul, state r :=
+  | i all out when i < vec.len all -> (
+    match i with
+      | 0 -> ()
+      | _ -> push 32 out;
+    add_quoted (string.view all[i]) out;
+    joined (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let {pub} quote : str -> string / alloc, fail oom, fail nul :=
+  | text -> (
+    let out := mut (vec.empty ());
+    add_quoted text out;
+    text_of (vec.view out)
+  )
+
+let add_quoted : str -> mut {r} (vec u8) -> () / alloc, fail oom, fail nul, state r :=
+  | "" out   -> (
+    push 39 out;
+    push 39 out
+  )
+  | text out -> chunks (str.len text) 0 (str.bytes text) out
+
+// No kind of quotation can hold all bytes, so a word can need more than one.
+let chunks :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, fail nul, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    let (end, kind) := match data[at] with
+      | 94 -> longest (slice.len data) (at + 1) (false, true, false) data
+      | _  -> longest (slice.len data) at (true, true, true) data;
+    match kind with
+      | (true, _, _) -> copy (slice.len data) at end data out
+      | (_, true, _) -> (
+        push 39 out;
+        copy (slice.len data) at end data out;
+        push 39 out
+      )
+      | _ -> (
+        push 34 out;
+        guarded (slice.len data) at end data out;
+        push 34 out
+      );
+    chunks (left - 1) end data out
+  )
+  | _ _ _ _ -> ()
+
+// How far one kind goes: bare, between single quotes or between double quotes.
+let longest :
+  u32 -> u32 -> (bool, bool, bool) -> bytes -> (u32, (bool, bool, bool)) / fail nul :=
+  | left at kind data when 0 < left ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | 0 -> fail (nul at)
+      | c -> match kept c kind with
+        | (false, false, false) -> (at, kind)
+        | next -> longest (left - 1) (at + 1) next data
+  )
+  | _ at kind _ -> (at, kind)
+
+let kept : u32 -> (bool, bool, bool) -> (bool, bool, bool) :=
+  | c (b, s, d) when bare c -> (b, s, d)
+  | 94 _         -> (false, false, false)
+  | 39 (_, _, d) -> (false, false, d)
+  | 92 (_, _, d) -> (false, false, d)
+  | 33 (_, s, _) -> (false, s,     false)
+  | 36 (_, s, _) -> (false, s,     false)
+  | 96 (_, s, _) -> (false, s,     false)
+  | _ (_, s, d)  -> (false, s,     d)
+
+// Letters, digits and + - . / : @ ] _
+let bare : u32 -> bool :=
+  | c when 97 ≤ c ∧ c ≤ 122 -> true
+  | c when 64 ≤ c ∧ c ≤ 90  -> true
+  | c when 45 ≤ c ∧ c ≤ 58  -> true
+  | 43 -> true
+  | 93 -> true
+  | 95 -> true
+  | _  -> false
+
+let copy :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at end data out when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    push (u32 data[at]) out;
+    copy (left - 1) (at + 1) end data out
+  )
+  | _ _ _ _ _ -> ()
+
+let guarded :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at end data out when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    match marked (u32 data[at]) with
+      | true  -> push 92 out
+      | false -> ();
+    push (u32 data[at]) out;
+    guarded (left - 1) (at + 1) end data out
+  )
+  | _ _ _ _ _ -> ()
+
+let push : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | c out -> match vec.push (u8 (c & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push_word : string -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | word out -> match vec.push word out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Only ASCII is ever left out or put in, so the bytes stay UTF-8.
+let text_of : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> ""

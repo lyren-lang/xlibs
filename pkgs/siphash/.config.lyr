@@ -1,0 +1,3 @@
+let env.std.build.(lib, package)
+
+let {pub} siphash := package (targets := [lib (name := "siphash")],)

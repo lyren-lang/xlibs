@@ -9,7 +9,11 @@ bs58 = "=0.5.1"
 cobs = { version = "=0.5.1", default-features = false, features = ["alloc"] }
 heck = "=0.5.0"
 murmur3 = "=0.6.1"
+semver = "=1.0.28"
+shlex = "=2.0.1"
+siphasher = "=1.0.6"
 strsim = "=0.11.1"
+xxhash-rust = { version = "=0.8.21", features = ["xxh32", "xxh64"] }
 
 [profile.release]
 codegen-units = 1

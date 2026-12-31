@@ -8,6 +8,8 @@ use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
 use heck::*;
+use semver::{Version, VersionReq};
+use siphasher::sip;
 
 struct Reading {
     elapsed: u128,
@@ -109,6 +111,72 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "heck.upper_camel" => timed(runs, || black_box(input).to_upper_camel_case(), |s| s),
         "heck.title" => timed(runs, || black_box(input).to_title_case(), |s| s),
         "heck.train" => timed(runs, || black_box(input).to_train_case(), |s| s),
+        "xxhash.xxh32" | "xxhash.xxh64" => {
+            let data = unhex(input)?;
+            let (seed, rest) = data.split_first_chunk().ok_or("expected a seed of 8 bytes")?;
+            let seed = u64::from_le_bytes(*seed);
+            if op == "xxhash.xxh32" {
+                timed(runs, || xxhash_rust::xxh32::xxh32(black_box(rest), seed as u32), |h| h.to_string())
+            } else {
+                timed(runs, || xxhash_rust::xxh64::xxh64(black_box(rest), seed), |h| h.to_string())
+            }
+        }
+        "siphash.sip13" | "siphash.sip24" => {
+            let data = unhex(input)?;
+            let (key, rest) = data.split_first_chunk().ok_or("expected keys of 16 bytes")?;
+            if op == "siphash.sip13" {
+                let made = || sip::SipHasher13::new_with_key(black_box(key));
+                timed(runs, || made().hash(black_box(rest)), |h| h.to_string())
+            } else {
+                let made = || sip::SipHasher24::new_with_key(black_box(key));
+                timed(runs, || made().hash(black_box(rest)), |h| h.to_string())
+            }
+        }
+        "shlex.split" => timed(
+            runs,
+            || shlex::split(black_box(input)),
+            |words| match words {
+                Some(words) => words.iter().map(|word| hex(word) + ",").collect(),
+                None => "unclosed".into(),
+            },
+        ),
+        "shlex.quote" => timed(
+            runs,
+            || shlex::try_quote(black_box(input)).map(|s| s.into_owned()),
+            |text| text.map_or("nul".into(), |s| format!(":{s}")),
+        ),
+        "shlex.join" => {
+            let words: Vec<&str> = input.split('\n').collect();
+            timed(
+                runs,
+                || shlex::try_join(black_box(&words).iter().copied()),
+                |text| text.map_or("nul".into(), |s| format!(":{s}")),
+            )
+        }
+        "semver.version" => {
+            let shown = || Version::parse(black_box(input)).map_or("malformed".into(), |v| v.to_string());
+            timed(runs, shown, |s| s)
+        }
+        "semver.requirement" => {
+            let shown = || VersionReq::parse(black_box(input)).map_or("malformed".into(), |r| r.to_string());
+            timed(runs, shown, |s| s)
+        }
+        "semver.order" => {
+            let (a, b) = pair()?;
+            let order = || match (Version::parse(black_box(a)), Version::parse(black_box(b))) {
+                (Ok(a), Ok(b)) => a.cmp(&b) as i8 + 2,
+                _ => 0,
+            };
+            timed(runs, order, |n| n.to_string())
+        }
+        "semver.matches" => {
+            let (req, version) = pair()?;
+            let matched = || match (VersionReq::parse(black_box(req)), Version::parse(black_box(version))) {
+                (Ok(req), Ok(version)) => 2 - req.matches(&version) as u8,
+                _ => 0,
+            };
+            timed(runs, matched, |n| n.to_string())
+        }
         _ => return Err(format!("unknown operation {op}")),
     })
 }

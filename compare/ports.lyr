@@ -1,17 +1,25 @@
 // The operations of all ports. Each one reads its input before the clock starts.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
+  bool.(false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, arena, mut, ref),
   num.(f64, u32, u64, u8),
   option.(none, option, some),
   result.(err, ok, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(encoding.hex, encoding.hex.(lower), num.f64, num.u64, text, vec)
+let env.std.(
+  cmp.(equal, greater, less),
+  encoding.hex,
+  encoding.hex.(lower),
+  num.f64, num.u64, text, text.builder,
+  text.builder.(builder),
+  vec,
+)
 let env.deps.(
-  bs58, cobs, heck, murmur3, oracle, strsim,
+  bs58, cobs, heck, murmur3, oracle, semver, shlex, siphash, strsim, xxhash,
   oracle.(broken, reading, timed, value),
 )
 
@@ -26,8 +34,12 @@ let {pub} run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, di
         | some (a, b) -> similar name runs a b
         | none        -> wrong runs "expected two lines"
     )
-    | some ("heck", name) -> cased name runs input
-    | _                   -> wrong runs "unknown operation ${op}"
+    | some ("heck",    name)     -> cased name runs input
+    | some ("xxhash",  name)     -> on_bytes xx  name runs input
+    | some ("siphash", name)     -> on_bytes sip name runs input
+    | some ("shlex",   name)     -> shelled name runs input
+    | some ("semver",  name)     -> versioned name runs input
+    | _                          -> wrong runs "unknown operation ${op}"
 
 let wrong : u32 -> string -> reading :=
   | runs why -> reading (seen := broken why, elapsed := 0, runs := runs)
@@ -179,6 +191,188 @@ let base58 : str -> result (vec u8) bs58.stray / alloc, fail oom :=
 let heft : result (vec u8) bs58.stray -> u64 :=
   | ok out -> oracle.mark_bytes (vec.view out)
   | err _  -> 1
+
+// The number in the eight bytes from at on, the lowest first. Cases give seeds so.
+let key_at : u32 -> bytes -> u64 :=
+  | at data -> key_from 8 at data
+
+let behind : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+let key_from : u32 -> u32 -> bytes -> u64 :=
+  | left at data when 0 < left ∧ at < slice.len data ->
+    u64 data[at] + key_from (left - 1) (at + 1) data * 256
+  | _ _ _ -> 0
+
+let xx : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | name runs data when 8 ≤ vec.len data -> (
+    let all  := vec.view data;
+    let seed := key_at 0 all;
+    let rest := behind 8 all;
+    match name with
+      | "xxh32" -> (
+        let seed := u32 (seed & 0xffffffff);
+        numbers runs (| (_ : u32) -> u64 (xxhash.xxh32 seed rest))
+      )
+      | "xxh64" -> numbers runs (| (_ : u32) -> xxhash.xxh64 seed rest)
+      | _       -> wrong runs "unknown operation xxhash.${name}"
+  )
+  | _ runs _ -> wrong runs "expected a seed of 8 bytes"
+
+let sip : str -> u32 -> ref (vec u8) -> reading / clock, alloc, fail oom, diverge :=
+  | name runs data when 16 ≤ vec.len data -> (
+    let all  := vec.view data;
+    let key0 := key_at 0 all;
+    let key1 := key_at 8 all;
+    let rest := behind 16 all;
+    match name with
+      | "sip13" -> numbers runs (| (_ : u32) -> siphash.sip13 key0 key1 rest)
+      | "sip24" -> numbers runs (| (_ : u32) -> siphash.sip24 key0 key1 rest)
+      | _       -> wrong runs "unknown operation siphash.${name}"
+  )
+  | _ runs _ -> wrong runs "expected keys of 16 bytes"
+
+let numbers : u32 -> (u32 -> u64 / e) -> reading / clock, alloc, fail oom, diverge, e :=
+  | runs body -> (
+    let n := body 0;
+    timed runs (value "${n}") n body
+  )
+
+let shelled : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=
+  | "split" runs input -> (
+    let first := split input;
+    timed runs (value (listed first)) (load first) (| (_ : u32) -> load (split input))
+  )
+  | "quote" runs input -> (
+    let first := quoted input;
+    timed runs (value (told first)) (told_mark first) (
+      | (_ : u32) -> told_mark (quoted input)
+    )
+  )
+  | "join" runs input  -> (
+    let all := mut (vec.empty ());
+    lines (str.len input + 1) input all;
+    let first := joined all;
+    timed runs (value (told first)) (told_mark first) (
+      | (_ : u32) -> told_mark (joined all)
+    )
+  )
+  | name runs _ -> wrong runs "unknown operation shlex.${name}"
+
+let split : str -> result (vec string) shlex.unclosed / alloc, fail oom :=
+  | input -> with attempt shlex.unclosed
+    shlex.split input
+
+let quoted : str -> result string shlex.nul / alloc, fail oom :=
+  | input -> with attempt shlex.nul
+    shlex.quote input
+
+let joined : ref (vec string) -> result string shlex.nul / alloc, fail oom :=
+  | all -> with attempt shlex.nul
+    shlex.join all
+
+let lines : u32 -> str -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left input out -> match text.cut_ascii 10 input with
+    | some (one, more) -> (
+      keep "${one}" out;
+      lines (left - 1) more out
+    )
+    | none -> keep "${input}" out
+
+let keep : string -> mut {r} (vec string) -> () / alloc, fail oom, state r :=
+  | one out -> match vec.push one out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let told : ref (result string shlex.nul) -> string / alloc, fail oom :=
+  | ok text -> ":${text}"
+  | err _   -> "nul"
+
+let told_mark : ref (result string shlex.nul) -> u64 :=
+  | ok text -> oracle.mark (string.view text)
+  | err _   -> 1
+
+// Each word in base 16 with a comma behind it, so that no two lists look alike.
+let listed : ref (result (vec string) shlex.unclosed) -> string / alloc, fail oom :=
+  | err _  -> "unclosed"
+  | ok all -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    list_words 0 all out;
+    builder.text out
+  )
+
+let list_words :
+  u32 -> ref (vec string) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i all out when i < vec.len all -> (
+    let word := hex.encode lower (str.bytes (string.view all[i]));
+    builder.add (string.view word) out;
+    builder.add "," out;
+    list_words (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let load : ref (result (vec string) shlex.unclosed) -> u64 :=
+  | ok all -> load_words 0 0 all
+  | err _  -> 1
+
+let load_words : u32 -> u64 -> ref (vec string) -> u64 :=
+  | i sum all when i < vec.len all ->
+    load_words (i + 1) (sum + oracle.mark (string.view all[i])) all
+  | _ sum all -> sum + u64 (vec.len all)
+
+let versioned : str -> u32 -> str -> reading / clock, alloc, fail oom, diverge :=
+  | "version" runs input     -> texts runs (| (_ : u32) -> version_text     input)
+  | "requirement" runs input -> texts runs (| (_ : u32) -> requirement_text input)
+  | "order" runs input       -> numbers runs (| (_ : u32) -> ordered input)
+  | "matches" runs input     -> numbers runs (| (_ : u32) -> matched input)
+  | name runs _              -> wrong runs "unknown operation semver.${name}"
+
+let version_text : str -> string / alloc, fail oom :=
+  | input -> match version_of input with
+    | ok v  -> semver.show v
+    | err _ -> "malformed"
+
+let requirement_text : str -> string / alloc, fail oom :=
+  | input -> match requirement_of input with
+    | ok wanted -> semver.show_requirement wanted
+    | err _     -> "malformed"
+
+let version_of : str -> result semver.version semver.malformed / alloc, fail oom :=
+  | input -> with attempt semver.malformed
+    semver.parse input
+
+let requirement_of :
+  str -> result semver.requirement semver.malformed / alloc, fail oom :=
+  | input -> with attempt semver.malformed
+    semver.parse_requirement input
+
+// 1, 2 and 3 for less, equal and greater, and 0 if a line is no version.
+let ordered : str -> u64 / alloc, fail oom :=
+  | input -> match text.cut_ascii 10 input with
+    | none -> 0
+    | some (a, b) -> match (version_of a, version_of b) with
+      | (ok a, ok b) -> (
+        match semver.order a b with
+          | less    -> 1
+          | equal   -> 2
+          | greater -> 3
+      )
+      | _            -> 0
+
+// 1 for a match and 2 for none, and 0 if a line cannot be read.
+let matched : str -> u64 / alloc, fail oom :=
+  | input -> match text.cut_ascii 10 input with
+    | none -> 0
+    | some (a, b) -> match (requirement_of a, version_of b) with
+      | (ok wanted, ok v) -> (
+        match semver.matches wanted v with
+          | true  -> 1
+          | false -> 2
+      )
+      | _                 -> 0
 
 // The digits of a packet for the bytes that some digits stand for.
 let {pub} encoded : str -> string / alloc, fail oom, state, diverge :=

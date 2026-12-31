@@ -1,0 +1,514 @@
+// Versions and the requirements of Cargo, a port of the crate semver 1.0.28.
+let env.core.(
+  arith.(mod),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  cmp, text, text.builder, vec,
+  cmp.(equal, greater, less, ordering),
+  text.builder.(builder),
+)
+
+// The offset where a text stops being a version or a requirement.
+let {pub} malformed := new u32
+
+let {pub} version   := (
+  major : u64,
+  minor : u64,
+  patch : u64,
+  pre   : string,
+  build : string
+)
+
+let {pub} operator := (
+  | exact
+  | above
+  | from
+  | below
+  | up_to
+  | tilde
+  | caret
+  | wildcard
+)
+
+let {pub} comparator := (
+  op    : operator,
+  major : u64,
+  minor : option u64,
+  patch : option u64,
+  pre   : string,
+)
+
+// All of the comparators have to hold. Without any, each release matches.
+let {pub} requirement := (all : vec comparator,)
+
+let {pub} parse : str -> version / alloc, fail oom, fail malformed :=
+  | text -> (
+    let data := str.bytes text;
+    let (major, at) := number 0 data;
+    let (minor, at) := number (after 46 at data) data;
+    let (patch, at) := number (after 46 at data) data;
+    let (pre, at) := tag 45 true at text;
+    let (build, at) := tag 43 false at text;
+    match at < slice.len data with
+      | true  -> fail (malformed at)
+      | false ->
+        version (
+          major := major,
+          minor := minor,
+          patch := patch,
+          pre   := pre,
+          build := build
+        )
+  )
+
+let {pub} parse_requirement : str -> requirement / alloc, fail oom, fail malformed :=
+  | text -> (
+    let data := str.bytes text;
+    let at   := spaces (slice.len data) 0 data;
+    match star (byte at data) with
+      | false -> (
+        let all := mut (vec.empty ());
+        comparators 32 at text all;
+        requirement (all := all,)
+      )
+      | true  -> (
+        let end := spaces (slice.len data) (at + 1) data;
+        match end < slice.len data with
+          | true  -> fail (malformed end)
+          | false -> requirement (all := vec.empty (),)
+      )
+  )
+
+// The crate takes at most 32 of them too.
+let comparators :
+  u32 -> u32 -> str -> mut {r} (vec comparator) ->
+    () / alloc, fail oom, fail malformed, state r :=
+  | 0 at _ _ -> fail (malformed at)
+  | left at text out -> (
+    let data := str.bytes text;
+    let (one, end) := comparator_at at text;
+    match vec.push one out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let end := spaces (slice.len data) end data;
+    match end < slice.len data with
+      | false -> ()
+      | true  -> (
+        let next := after 44 end data;
+        comparators (left - 1) (spaces (slice.len data) next data) text out
+      )
+  )
+
+let comparator_at : u32 -> str -> (comparator, u32) / alloc, fail oom, fail malformed :=
+  | at text -> (
+    let data := str.bytes text;
+    let (given, begin) := operator_at at data;
+    let (major, end) := number (spaces (slice.len data) begin data) data;
+    let (minor, end) := part end data;
+    let (patch, end) := match (minor, byte end data) with
+      | (starred, 46) when star (byte (end + 1) data) -> (starred, end + 2)
+      | (starred, 46) -> fail (malformed end)
+      | _             -> part end data;
+    let op := match (decide_bool (begin = at), minor, patch) with
+      | (true, starred, _) -> wildcard
+      | (true, _, starred) -> wildcard
+      | _                  -> given;
+    let (pre, end) := match patch with
+      | given_as _ -> (
+        let (pre, end) := tag 45 true end text;
+        let (_, end) := tag 43 false end text;
+        (pre, end)
+      )
+      | _          -> ("", end);
+    let one := comparator (
+      op    := op,
+      major := major,
+      minor := known minor,
+      patch := known patch,
+      pre   := pre
+    );
+    (one, end)
+  )
+
+let field := (
+  | missing
+  | starred
+  | given_as u64
+)
+
+let known : field -> option u64 :=
+  | given_as n -> some n
+  | _          -> none
+
+// A dot with a number or a wildcard behind it, or nothing.
+let part : u32 -> bytes -> (field, u32) / fail malformed :=
+  | at data -> match (byte at data, star (byte (at + 1) data)) with
+    | (46, true)  -> (starred, at + 2)
+    | (46, false) -> (
+      let (n, end) := number (at + 1) data;
+      (given_as n, end)
+    )
+    | _           -> (missing, at)
+
+let operator_at : u32 -> bytes -> (operator, u32) :=
+  | at data -> match (byte at data, byte (at + 1) data) with
+    | (61, _)  -> (exact, at + 1)
+    | (62, 61) -> (from,  at + 2)
+    | (62, _)  -> (above, at + 1)
+    | (60, 61) -> (up_to, at + 2)
+    | (60, _)  -> (below, at + 1)
+    | (126, _) -> (tilde, at + 1)
+    | _ -> (
+      caret,
+      at + (
+        match byte at data with
+          | 94 -> 1
+          | _  -> 0
+      )
+    )
+
+let star : u32 -> bool :=
+  | 42  -> true
+  | 120 -> true
+  | 88  -> true
+  | _   -> false
+
+let spaces : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ (data[at] = 32) ->
+    spaces (left - 1) (at + 1) data
+  | _ at _ -> at
+
+let after : u32 -> u32 -> bytes -> u32 / fail malformed :=
+  | sign at data when byte at data = sign -> at + 1
+  | _ at _ -> fail (malformed at)
+
+// The byte at an offset, and 256 behind the end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let number : u32 -> bytes -> (u64, u32) / fail malformed :=
+  | at data -> digits (slice.len data) at at 0 data
+
+let digits : u32 -> u32 -> u32 -> u64 -> bytes -> (u64, u32) / fail malformed :=
+  | left begin at n data when 0 < left ∧ digit (byte at data) -> (
+    let d := u64 (byte at data) - 48;
+    match 0 with
+      | _ when begin < at ∧ n < 1                -> fail (malformed at)
+      | _ when 1844674407370955161 < n           -> fail (malformed at)
+      | _ when 18446744073709551615 - d < n * 10 -> fail (malformed at)
+      | _ -> digits (left - 1) begin (at + 1) (n * 10 + d) data
+  )
+  | _ begin at n _ when begin < at -> (n, at)
+  | _ _ at _ _ -> fail (malformed at)
+
+let digit : u32 -> bool :=
+  | c -> 48 ≤ c ∧ c ≤ 57
+
+// The identifiers behind a sign, or an empty text if the sign is not there.
+let tag :
+  u32 -> bool -> u32 -> str -> (string, u32) / alloc, fail oom, fail malformed :=
+  | sign strict at text when byte at (str.bytes text) = sign -> (
+    let data := str.bytes text;
+    let end  := identifiers (slice.len data) strict (at + 1) data;
+    match str.slice (at + 1) end text with
+      | ok part -> ("${part}", end)
+      | err _   -> fail (malformed at)
+  )
+  | _ _ at _ -> ("", at)
+
+// A strict number has no zero in front.
+let identifiers : u32 -> bool -> u32 -> bytes -> u32 / fail malformed :=
+  | 0 _ at _ -> fail (malformed at)
+  | left strict at data -> (
+    let (end, plain) := identifier (slice.len data) at true data;
+    match (byte at data, byte end data) with
+      | _ when end ≤ at -> fail (malformed at)
+      | (48, _) when strict ∧ plain ∧ at + 1 < end -> fail (malformed at)
+      | (_, 46) -> identifiers (left - 1) strict (end + 1) data
+      | _       -> end
+  )
+
+let identifier : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
+  | left at plain data when 0 < left -> (
+    match byte at data with
+      | c when digit  c -> identifier (left - 1) (at + 1) plain data
+      | c when letter c -> identifier (left - 1) (at + 1) false data
+      | _               -> (at, plain)
+  )
+  | _ at plain _ -> (at, plain)
+
+let letter : u32 -> bool :=
+  | 45 -> true
+  | c when 65 ≤ c ∧ c ≤ 90  -> true
+  | c when 97 ≤ c ∧ c ≤ 122 -> true
+  | _                       -> false
+
+// Which version comes first. As in the crate, the build decides last.
+let {pub} order : ref version -> ref version -> ordering :=
+  | a b -> match order_numbers a b with
+    | equal ->
+      then_by (order_pre (string.view a.pre) (string.view b.pre)) (
+        | () -> order_tags (string.view a.build) (string.view b.build)
+      )
+    | first -> first
+
+let order_numbers : ref version -> ref version -> ordering :=
+  | a b -> match (numbers a.major b.major, numbers a.minor b.minor) with
+    | (equal, equal) -> numbers a.patch b.patch
+    | (equal, first) -> first
+    | (first, _)     -> first
+
+let then_by : ordering -> (() -> ordering) -> ordering :=
+  | equal next -> next ()
+  | first _    -> first
+
+let numbers : u64 -> u64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+// A release comes after all of its prereleases.
+let order_pre : str -> str -> ordering :=
+  | a b -> match (str.len a, str.len b) with
+    | (0, 0) -> equal
+    | (0, _) -> greater
+    | (_, 0) -> less
+    | _      -> order_tags a b
+
+let order_tags : str -> str -> ordering :=
+  | a b -> tags (str.len a + 1) a b
+
+let tags : u32 -> str -> str -> ordering :=
+  | 0 _ _    -> equal
+  | left a b -> (
+    let (x, more_a) := head a;
+    let (y, more_b) := head b;
+    then_by (order_one x y) (
+      | () -> match (more_a, more_b) with
+        | (some a, some b) -> tags (left - 1) a b
+        | (some _, none)   -> greater
+        | (none, some _)   -> less
+        | (none, none)     -> equal
+    )
+  )
+
+let head : str -> (str, option str) :=
+  | text -> match text.cut_ascii 46 text with
+    | some (one, more) -> (one, some more)
+    | none             -> (text, none)
+
+// Numbers come before names. A build may have zeros in front, so more of them come later.
+let order_one : str -> str -> ordering :=
+  | a b -> match (numeric a, numeric b) with
+    | (true, false)  -> less
+    | (false, true)  -> greater
+    | (false, false) -> cmp.texts a b
+    | (true, true)   -> (
+      let x := significant a;
+      let y := significant b;
+      then_by (cmp.words (str.len x) (str.len y)) (
+        | () -> then_by (cmp.texts x y) (| () -> cmp.words (str.len a) (str.len b))
+      )
+    )
+
+let numeric : str -> bool :=
+  | text -> (
+    let (_, plain) := identifier (str.len text) 0 true (str.bytes text);
+    plain
+  )
+
+let significant : str -> str :=
+  | text -> (
+    let at := zeros (str.len text) 0 (str.bytes text);
+    match str.slice at (str.len text) text with
+      | ok rest -> rest
+      | err _   -> text
+  )
+
+let zeros : u32 -> u32 -> bytes -> u32 :=
+  | left at data when 0 < left ∧ at < slice.len data ∧ (data[at] = 48) ->
+    zeros (left - 1) (at + 1) data
+  | _ at _ -> at
+
+// A prerelease matches only if a comparator names a prerelease of the same three numbers.
+let {pub} matches : ref requirement -> ref version -> bool :=
+  | wanted v -> match holds 0 wanted.all v with
+    | false -> false
+    | true  -> match str.len (string.view v.pre) with
+      | 0 -> true
+      | _ -> names_pre 0 wanted.all v
+
+let holds : u32 -> ref (vec comparator) -> ref version -> bool :=
+  | i all v when i < vec.len all -> (
+    match fits all[i] v with
+      | true  -> holds (i + 1) all v
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let names_pre : u32 -> ref (vec comparator) -> ref version -> bool :=
+  | i all v when i < vec.len all -> (
+    match names all[i] v with
+      | true  -> true
+      | false -> names_pre (i + 1) all v
+  )
+  | _ _ _ -> false
+
+let names : ref comparator -> ref version -> bool :=
+  | c v -> match (str.len (string.view c.pre), c.minor, c.patch) with
+    | (0, _, _) -> false
+    | (_, some minor, some patch) when (c.major = v.major) ∧ (minor = v.minor) ->
+      decide_bool (patch = v.patch)
+    | _                                                                        -> false
+
+let fits : ref comparator -> ref version -> bool :=
+  | c v -> match c.op with
+    | exact    -> same c v
+    | wildcard -> same c v
+    | above    -> is greater (relation c v)
+    | below    -> is less    (relation c v)
+    | from     -> same c v ∨ is greater (relation c v)
+    | up_to    -> same c v ∨ is less    (relation c v)
+    | tilde    -> fits_tilde c v
+    | caret    -> fits_caret c v
+
+let is : ordering -> ordering -> bool :=
+  | less less       -> true
+  | equal equal     -> true
+  | greater greater -> true
+  | _ _             -> false
+
+let same : ref comparator -> ref version -> bool :=
+  | c v -> is equal (relation c v) ∧ is equal (pre_of c v)
+
+let pre_of : ref comparator -> ref version -> ordering :=
+  | c v -> order_pre (string.view v.pre) (string.view c.pre)
+
+// Where the version stands to the numbers that the comparator has. Missing ones are equal.
+let relation : ref comparator -> ref version -> ordering :=
+  | c v -> match (numbers v.major c.major, c.minor) with
+    | (equal, none) -> equal
+    | (equal, some minor) ->
+      then_by (numbers v.minor minor) (| () -> patch_relation c v)
+    | (first, _) -> first
+
+let patch_relation : ref comparator -> ref version -> ordering :=
+  | c v -> match c.patch with
+    | none       -> equal
+    | some patch -> then_by (numbers v.patch patch) (| () -> pre_of c v)
+
+let fits_tilde : ref comparator -> ref version -> bool :=
+  | c v -> match (decide_bool (c.major = v.major), c.minor) with
+    | (false, _) -> false
+    | (_, none)  -> ¬(is less (pre_of c v))
+    | (_, some minor) when ¬(minor = v.minor) -> false
+    | _                                       -> late_enough c.patch c v
+
+let late_enough : option u64 -> ref comparator -> ref version -> bool :=
+  | given c v -> match given with
+    | some patch when ¬(patch = v.patch) -> patch < v.patch
+    | _                                  -> ¬(is less (pre_of c v))
+
+let fits_caret : ref comparator -> ref version -> bool :=
+  | c v -> match (decide_bool (c.major = v.major), c.minor, c.patch) with
+    | (false, _, _) -> false
+    | (_, none, _)  -> true
+    | (_, some minor, none) -> (
+      match c.major with
+        | 0 -> decide_bool (minor = v.minor)
+        | _ -> minor ≤ v.minor
+    )
+    | (_, some minor, some patch) -> (
+      match (c.major, minor) with
+        | (0, 0) when ¬(v.minor = 0) ∨ ¬(patch = v.patch) -> false
+        | (0, _) when ¬(minor = v.minor) -> false
+        | _ when ¬(minor = v.minor)      -> minor < v.minor
+        | _                              -> late_enough c.patch c v
+    )
+
+let {pub} show : ref version -> string / alloc, fail oom :=
+  | v -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    builder.add_u64 v.major out;
+    builder.add "." out;
+    builder.add_u64 v.minor out;
+    builder.add "." out;
+    builder.add_u64 v.patch out;
+    add_tag "-" (string.view v.pre)   out;
+    add_tag "+" (string.view v.build) out;
+    builder.text out
+  )
+
+let add_tag : str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ "" _ -> ()
+  | sign text out -> (
+    builder.add sign out;
+    builder.add text out
+  )
+
+let {pub} show_requirement : ref requirement -> string / alloc, fail oom :=
+  | wanted -> match vec.len wanted.all with
+    | 0 -> "*"
+    | _ -> (
+      let room := arena 4294967295;
+      let out  := mut (builder.empty_in room);
+      add_all 0 wanted.all out;
+      builder.text out
+    )
+
+let add_all :
+  u32 -> ref (vec comparator) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | i all out when i < vec.len all -> (
+    match i with
+      | 0 -> ()
+      | _ -> builder.add ", " out;
+    add_comparator all[i] out;
+    add_all (i + 1) all out
+  )
+  | _ _ _ -> ()
+
+let add_comparator :
+  ref comparator -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | c out -> (
+    builder.add (sign_of c.op) out;
+    builder.add_u64 c.major out;
+    match (c.minor, c.patch) with
+      | (some minor, some patch) -> (
+        builder.add     "."   out;
+        builder.add_u64 minor out;
+        builder.add     "."   out;
+        builder.add_u64 patch out;
+        add_tag "-" (string.view c.pre) out
+      )
+      | (some minor, none) -> (
+        builder.add     "."   out;
+        builder.add_u64 minor out;
+        add_star c.op out
+      )
+      | _                  -> add_star c.op out
+  )
+
+let add_star : operator -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | wildcard out -> builder.add ".*" out
+  | _ _          -> ()
+
+let sign_of : operator -> str :=
+  | exact    -> "="
+  | above    -> ">"
+  | from     -> ">="
+  | below    -> "<"
+  | up_to    -> "<="
+  | tilde    -> "~"
+  | caret    -> "^"
+  | wildcard -> ""

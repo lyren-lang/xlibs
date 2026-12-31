@@ -10,6 +10,10 @@ let packages := [
   external (package := "strsim",  name := "strsim"),
   external (package := "bs58",    name := "bs58"),
   external (package := "heck",    name := "heck"),
+  external (package := "xxhash",  name := "xxhash"),
+  external (package := "siphash", name := "siphash"),
+  external (package := "shlex",   name := "shlex"),
+  external (package := "semver",  name := "semver"),
 ]
 
 let {pub} compare := package (

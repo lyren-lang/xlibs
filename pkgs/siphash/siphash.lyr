@@ -1,0 +1,68 @@
+// SipHash with 64 bits, a port of the module sip of the crate siphasher 1.0.6.
+let env.core.(
+  array.(slice),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.num.u64
+
+let {pub} sip13 : u64 -> u64 -> bytes -> u64 :=
+  | key0 key1 data -> start 1 3 key0 key1 data
+
+let {pub} sip24 : u64 -> u64 -> bytes -> u64 :=
+  | key0 key1 data -> start 2 4 key0 key1 data
+
+let start : u32 -> u32 -> u64 -> u64 -> bytes -> u64 :=
+  | each last key0 key1 data -> (
+    let a := key0 ^ 0x736f6d6570736575;
+    let b := key1 ^ 0x646f72616e646f6d;
+    let c := key0 ^ 0x6c7967656e657261;
+    let d := key1 ^ 0x7465646279746573;
+    words (slice.len data) 0 each last a b c d data
+  )
+
+// left only shrinks to show that the loop ends.
+let words : u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> bytes -> u64 :=
+  | left at each last a b c d data
+    when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+      let word := word_at at data;
+      let (a, b, c, d) := rounds each a b c (d ^ word);
+      words (left - 1) (at + 8) each last (a ^ word) b c d data
+    )
+  | _ at each last a b c d data -> (
+    let size := u64 (slice.len data) << 56;
+    let word := tail 8 at 0 size data;
+    let (a, b, c, d) := rounds each a b c (d ^ word);
+    let (a, b, c, d) := rounds last (a ^ word) b (c ^ 0xff) d;
+    a ^ b ^ c ^ d
+  )
+
+let rounds : u32 -> u64 -> u64 -> u64 -> u64 -> (u64, u64, u64, u64) :=
+  | 0 a b c d    -> (a, b, c, d)
+  | left a b c d -> (
+    let a := a + b;
+    let b := u64.rotate_left 13 b ^ a;
+    let c := c + d;
+    let d := u64.rotate_left 16 d ^ c;
+    let a := u64.rotate_left 32 a + d;
+    let c := c + b;
+    let d := u64.rotate_left 21 d ^ a;
+    let b := u64.rotate_left 17 b ^ c;
+    rounds (left - 1) a b (u64.rotate_left 32 c) d
+  )
+
+// The bytes from at on as a little-endian number, at most seven of them.
+let tail : u32 -> u32 -> u32 -> u64 -> bytes -> u64 :=
+  | left at shift word data when 0 < left ∧ at < slice.len data ∧ shift < 56 ->
+    tail (left - 1) (at + 1) (shift + 8) (word | (u64 data[at] << shift)) data
+  | _ _ _ word _ -> word
+
+let word_at : u32 -> bytes -> u64 :=
+  | at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let a := u32 data[at] | (u32 data[at + 1] << 8);
+    let b := u32 data[at + 2] | (u32 data[at + 3] << 8);
+    let c := u32 data[at + 4] | (u32 data[at + 5] << 8);
+    let d := u32 data[at + 6] | (u32 data[at + 7] << 8);
+    u64 (a | (b << 16)) | (u64 (c | (d << 16)) << 32)
+  )
+  | _ _ -> 0
