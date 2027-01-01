@@ -1,0 +1,659 @@
+// Reads expressions. The stack has the parts that are not yet in a node.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_added, at_choosy, at_deep, at_place, at_swapped, changes, flag_as, kid_len,
+    kid_push, makes, model, name_at, note, now, reads, stack_at, stack_cut, stack_len,
+    stack_pop, stack_push, stack_set, tells, token_at
+  ),
+  cells.(at, push_two, work),
+  trees.(
+    arity, binary, binary_with, body, boxed, check_height, choice, declaration, domain,
+    first, kid, laid, listed, member, name, number, part, quantified, redeclared,
+    remade, tag, third, too_high, unary, width
+  ),
+  words.(fault, name_of, number_of),
+)
+
+// Words
+
+let {pub} peek : reads :=
+  | m -> token_at (now at_place m) m
+
+let {pub} peek_next : reads :=
+  | m -> token_at (now at_place m + 1) m
+
+let {pub} skip : mut model -> () / state :=
+  | m -> (
+    note at_place (now at_place m + 1) m;
+  )
+
+let {pub} take : u32 -> mut model -> bool / state :=
+  | word m -> match peek m ^ word with
+    | 0 -> (
+      skip m;
+      true
+    )
+    | _ -> false
+
+let {pub} expect : u32 -> changes :=
+  | word m -> match take word m with
+    | true  -> ()
+    | false -> (
+      let wanted := name_of word m;
+      let found  := name_of (peek m) m;
+      let place  := now at_place m + now at_added m;
+      fault "Syntax: expected ${wanted}, got ${found} at token ${place}" m
+    )
+
+let flags : u32 -> reads :=
+  | word m -> name_at (word * 4 + 2) m
+
+let {pub} named : makes :=
+  | m -> (
+    let word := peek m;
+    match (word < 49, flags word m) with
+      | (false, 2) -> (
+        skip m;
+        word
+      )
+      | _ -> (
+        let found := name_of word m;
+        fault "Unsupported: expected supported identifier, got ${found}" m;
+        0
+      )
+  )
+
+// How many: one, lone, some or set. 4 if none of these words is next.
+let {pub} how_many : u32 -> u32 :=
+  | 32 -> 1
+  | 26 -> 2
+  | 42 -> 3
+  | 39 -> 0
+  | _  -> 4
+
+let {pub} take_many : reads :=
+  | m -> match how_many (peek m) with
+    | 4 -> 0
+    | x -> (
+      skip m;
+      x
+    )
+
+// Blocks and declarations
+
+let {pub} block : mut model -> u32 / work :=
+  | m -> (
+    expect 74 m;
+    let from := stack_len m;
+    block_parts m;
+    listed 3 0 from m
+  )
+
+let block_parts : mut model -> () / work :=
+  | m -> match peek m with
+    | 75 -> skip m
+    | 0  -> fault "Syntax: unterminated block" m
+    | _  -> (
+      let part := sequence m;
+      stack_push part m;
+      block_parts m
+    )
+
+// Leaves the declarations on the stack.
+let {pub} declarations : bool -> mut model -> () / work :=
+  | of_arguments m -> (
+    let differ := match take 11 m with
+      | true  -> 1
+      | false -> 0;
+    let start := kid_len m;
+    names m;
+    let count := kid_len m - start;
+    expect 81 m;
+    match of_arguments with
+      | true  -> argument_kind m
+      | false -> ();
+    let over := expression 0 m;
+    let decl := declaration start count over differ m;
+    stack_push decl m;
+    match take 80 m with
+      | true  -> declarations of_arguments m
+      | false -> ()
+  )
+
+let {pub} names : mut model -> () / work :=
+  | m -> (
+    let word := named m;
+    kid_push word m;
+    match take 80 m with
+      | true  -> names m
+      | false -> ()
+  )
+
+let argument_kind : mut model -> () / state :=
+  | m -> match how_many (peek m) with
+    | 4 -> ()
+    | 1 -> skip m
+    | _ -> (
+      skip m;
+      flag_as at_choosy true m;
+    )
+
+// Whether names and a colon follow.
+let declaration_ahead : u32 -> tells :=
+  | place m -> match token_at place m with
+    | 11 -> names_ahead (place + 1) m
+    | _  -> names_ahead place m
+
+let names_ahead : u32 -> mut model -> bool / state, diverge :=
+  | place m -> match flags (token_at place m) m with
+    | 2 -> (
+      match token_at (place + 1) m with
+        | 81 -> true
+        | 80 -> names_ahead (place + 2) m
+        | _  -> false
+    )
+    | _ -> false
+
+// Expressions
+
+// a ; b is a and after b. Nothing binds less.
+let sequence : mut model -> u32 / work :=
+  | m -> (
+    let from := stack_len m;
+    sequence_parts from m;
+    let last  := stack_pop m;
+    let whole := chained last from m;
+    check_height whole m;
+    whole
+  )
+
+let sequence_parts : u32 -> mut model -> () / work :=
+  | from m -> (
+    match from + 32 < stack_len m with
+      | true  -> too_high m
+      | false -> ();
+    let part := expression 0 m;
+    stack_push part m;
+    match take 92 m with
+      | true  -> sequence_parts from m
+      | false -> ()
+  )
+
+let chained : u32 -> u32 -> mut model -> u32 / work :=
+  | last from m when from < vec.len m.stack -> (
+    let after  := unary 27 last m;
+    let before := stack_pop m;
+    chained (binary 33 before after m) from m
+  )
+  | last _ _ -> last
+
+let {pub} expression : u32 -> mut model -> u32 / work :=
+  | least m -> (
+    note at_deep (now at_deep m + 1) m;
+    match 48 < now at_deep m with
+      | true  -> fault "Resource: expression nesting exceeds 48" m
+      | false -> ();
+    let left  := operand (peek m) m;
+    let whole := operators left least 64 m;
+    note at_deep (now at_deep m - 1) m;
+    check_height whole m;
+    whole
+  )
+
+let operand : u32 -> mut model -> u32 / work :=
+  | word m -> match word with
+    | 76 -> (
+      skip m;
+      let inner := sequence m;
+      expect 77 m;
+      inner
+    )
+    | 74 -> (
+      match declaration_ahead (now at_place m + 1) m with
+        | true  -> collected m
+        | false -> block m
+    )
+    | 3  -> counted 0 m
+    | 28 -> counted 1 m
+    | 42 -> counted 2 m
+    | 32 -> counted 3 m
+    | 26 -> counted 4 m
+    | 25 -> (
+      skip m;
+      let_in m
+    )
+    | 30 -> prefixed 16 6  m
+    | 91 -> prefixed 16 6  m
+    | 4  -> prefixed 25 6  m
+    | 13 -> prefixed 26 6  m
+    | 2  -> prefixed 27 6  m
+    | 31 -> prefixed 28 6  m
+    | 19 -> prefixed 29 6  m
+    | 8  -> prefixed 30 6  m
+    | 88 -> prefixed 21 15 m
+    | 89 -> prefixed 22 15 m
+    | 90 -> prefixed 23 15 m
+    | 95 -> prefixed 24 14 m
+    | 29 -> plain word m
+    | 46 -> plain word m
+    | 20 -> plain word m
+    | 24 -> plain word m
+    | 43 -> plain word m
+    | 85 -> (
+      match flags (peek_next m) m with
+        | 1 -> (
+          skip m;
+          digits true m
+        )
+        | _ -> plain_name m
+    )
+    | _  -> (
+      match flags word m with
+        | 1 -> digits false m
+        | _ -> plain_name m
+    )
+
+let plain_name : makes :=
+  | m -> (
+    let word := named m;
+    name word m
+  )
+
+let plain : u32 -> makes :=
+  | word m -> (
+    skip m;
+    name word m
+  )
+
+let prefixed : u32 -> u32 -> mut model -> u32 / work :=
+  | kind least m -> (
+    skip m;
+    let inner := expression least m;
+    unary kind inner m
+  )
+
+let digits : bool -> makes :=
+  | negative m -> (
+    let (low, _, fits) := number_of (peek m) m;
+    match fits with
+      | true  -> ()
+      | false -> fault "Resource: integer literal too large" m;
+    skip m;
+    match negative with
+      | true  -> number (0 - low) m
+      | false -> number low m
+  )
+
+// { names : domain | body }
+let collected : mut model -> u32 / work :=
+  | m -> (
+    skip m;
+    let from := stack_len m;
+    declarations false m;
+    expect 82 m;
+    let holds := expression 0 m;
+    expect 75 m;
+    quantified 5 from holds m
+  )
+
+// all, no, some, one and lone stand before declarations or before a relation.
+let counted : u32 -> mut model -> u32 / work :=
+  | kind m -> match (declaration_ahead (now at_place m + 1) m, kind) with
+    | (true, _)  -> (
+      skip m;
+      let from := stack_len m;
+      declarations false m;
+      let holds := bar_or_block m;
+      quantified kind from holds m
+    )
+    | (false, 0) -> (
+      fault "Syntax: all needs a declaration" m;
+      0
+    )
+    | _          -> prefixed (kind + 16) 7 m
+
+let bar_or_block : mut model -> u32 / work :=
+  | m -> match peek m with
+    | 74 -> block m
+    | _  -> (
+      expect 82 m;
+      expression 0 m
+    )
+
+// Everything that binds at least so much.
+let operators : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | left least links m -> (
+    let word := peek m;
+    let next := match word with
+      | 96 -> (
+        skip m;
+        unary 31 left m
+      )
+      | 78 -> (
+        skip m;
+        bracket left m
+      )
+      | 66 -> arrow left least m
+      | _  -> (
+        match (how_many word, peek_next m) with
+          | (4, _)  -> operation left least m
+          | (_, 66) -> arrow left least m
+          | _       -> left
+      );
+    match (next ^ left, links) with
+      | (0, _) -> left
+      | (_, 0) -> (
+        too_high m;
+        next
+      )
+      | _      -> operators next least (links - 1) m
+  )
+
+// A call, or the arguments that are joined with an expression.
+let bracket : u32 -> mut model -> u32 / work :=
+  | left m -> (
+    let from := stack_len m;
+    let word := match tag left m with
+      | 1 -> first left m
+      | _ -> (
+        stack_push left m;
+        60
+      );
+    match take 79 m with
+      | true  -> ()
+      | false -> (
+        arguments m;
+        expect 79 m
+      );
+    listed 2 word from m
+  )
+
+let arguments : mut model -> () / work :=
+  | m -> (
+    let argument := expression 0 m;
+    stack_push argument m;
+    match take 80 m with
+      | true  -> arguments m
+      | false -> ()
+  )
+
+let arrow : u32 -> u32 -> mut model -> u32 / work :=
+  | left least m when least < 12 -> (
+    let from := take_many m;
+    expect 66 m;
+    let to    := take_many m;
+    let right := expression 11 m;
+    match from * 4 + to with
+      | 0    -> binary 48 left right m
+      | many -> binary_with 49 left right many m
+  )
+  | left _ _ -> left
+
+// The kind of the next operator, how much it binds, and 1 if it binds more on its right.
+let operator : mut model -> (u32, u32, u32) / state :=
+  | m -> match peek m with
+    | 34 -> (32, 1, 0)
+    | 70 -> (32, 1, 0)
+    | 21 -> (34, 2, 0)
+    | 61 -> (34, 2, 0)
+    | 22 -> (35, 3, 1)
+    | 62 -> (35, 3, 1)
+    | 5  -> (33, 4, 0)
+    | 69 -> (33, 4, 0)
+    | 47 -> (53, 5, 1)
+    | 37 -> (54, 5, 1)
+    | 41 -> (55, 5, 1)
+    | 45 -> (56, 5, 1)
+    | 87 -> (36, 6,  0)
+    | 71 -> (37, 6,  0)
+    | 23 -> (38, 6,  0)
+    | 72 -> (39, 6,  0)
+    | 93 -> (40, 6,  0)
+    | 63 -> (41, 6,  0)
+    | 64 -> (41, 6,  0)
+    | 94 -> (42, 6,  0)
+    | 65 -> (43, 6,  0)
+    | 84 -> (44, 8,  0)
+    | 85 -> (45, 8,  0)
+    | 73 -> (46, 9,  0)
+    | 86 -> (47, 10, 0)
+    | 67 -> (50, 12, 0)
+    | 68 -> (51, 13, 0)
+    | 83 -> (52, 14, 0)
+    | 30 -> (
+      match peek_next m with
+        | 23 -> (39, 6, 0)
+        | _  -> (0,  0, 0)
+    )
+    | _  -> (0, 0, 0)
+
+let operation : u32 -> u32 -> mut model -> u32 / work :=
+  | left least m -> (
+    let (kind, binds, to_right) := operator m;
+    match (kind, binds < least) with
+      | (0, _)    -> left
+      | (_, true) -> left
+      | _ -> (
+        match take 30 m with
+          | true  -> ()
+          | false -> ();
+        skip m;
+        let right := expression (binds + 1 - to_right) m;
+        match kind with
+          | 32 -> regrouped kind binds left right m
+          | 33 -> regrouped kind binds left right m
+          | 44 -> regrouped kind binds left right m
+          | 47 -> regrouped kind binds left right m
+          | 35 -> (
+            match take 12 m with
+              | true  -> (
+                let other := expression binds m;
+                choice left right other m
+              )
+              | false -> binary kind left right m
+          )
+          | _  -> binary kind left right m
+      )
+  )
+
+// Operators whose grouping does not matter. A long chain of them is split in halves, so
+// that its tree is not as high as the chain is long.
+let regrouped : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind binds left right m -> (
+    let from := stack_len m;
+    stack_push left  m;
+    stack_push right m;
+    same_again kind binds m;
+    let whole := balanced kind from (stack_len m) m;
+    stack_cut from m;
+    whole
+  )
+
+let same_again : u32 -> u32 -> mut model -> () / work :=
+  | kind binds m -> (
+    let (next, _, _) := operator m;
+    match next ^ kind with
+      | 0 -> (
+        skip m;
+        let right := expression (binds + 1) m;
+        stack_push right m;
+        same_again kind binds m
+      )
+      | _ -> ()
+  )
+
+let balanced : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind from end m when from + 16 < end -> (
+    let half  := from + (end - from >> 1);
+    let left  := balanced kind from half m;
+    let right := balanced kind half end  m;
+    binary kind left right m
+  )
+  | kind from end m -> nested kind (stack_at from m) (from + 1) end m
+
+let nested : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind left i end m when i < end -> (
+    let whole := binary kind left (stack_at i m) m;
+    nested kind whole (i + 1) end m
+  )
+  | _ left _ _ _ -> left
+
+// Let
+//
+// A name that let binds is replaced by its value.
+
+let let_in : mut model -> u32 / work :=
+  | m -> (
+    let from := stack_len m;
+    bindings from m;
+    let inner := bar_or_block m;
+    replaced_all from inner m
+  )
+
+let bindings : u32 -> mut model -> () / work :=
+  | from m -> (
+    let word := named m;
+    expect 87 m;
+    let value := expression 1 m;
+    let value := earlier from (stack_len m) value m;
+    push_two word value m.stack;
+    match take 80 m with
+      | true  -> bindings from m
+      | false -> ()
+  )
+
+let earlier : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end value m when i < end -> (
+    let value := replaced (stack_at i m) (stack_at (i + 1) m) value m;
+    earlier (i + 2) end value m
+  )
+  | _ _ value _ -> value
+
+let replaced_all : u32 -> u32 -> mut model -> u32 / work :=
+  | from inner m when from < vec.len m.stack -> (
+    let value := stack_pop m;
+    let word  := stack_pop m;
+    replaced_all from (replaced word value inner m) m
+  )
+  | _ inner _ -> inner
+
+let replaced : u32 -> u32 -> u32 -> makes :=
+  | _ _ i m when m.wrong -> i
+  | word value i m -> (
+    let uses   := seen word i m;
+    let copied := match uses with
+      | 0 -> 0
+      | _ -> (
+        let before := now at_swapped m;
+        let _      := seen word value m;
+        let size   := now at_swapped m - before;
+        note at_swapped before m;
+        times (u64 uses) (u64 size)
+      );
+    note at_swapped (now at_swapped m + copied) m;
+    match (1048576 < now at_swapped m, uses) with
+      | (true, _) -> (
+        fault "Resource: let substitution exceeds 1048576 nodes" m;
+        i
+      )
+      | (_, 0)    -> i
+      | _ -> (
+        let new := substituted word value i m;
+        check_height new m;
+        new
+      )
+  )
+
+// The product, or 2^21 if it is more.
+let times : u64 -> u64 -> u32 :=
+  | a b when a * b < 0x200000 -> u32 (a * b)
+  | _ _ -> 0x200000
+
+// How often the word is in the tree. Counts its nodes, too.
+let seen : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | word i m -> (
+    note at_swapped (now at_swapped m + 1) m;
+    let here := match (first i m ^ word, tag i m) with
+      | (0, 1) -> 1
+      | (0, 2) -> 1
+      | _      -> 0;
+    match 0x200000 < now at_swapped m with
+      | true  -> 0
+      | false -> seen_below word 0 (width i m) i here m
+  )
+
+let seen_below : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | word place count i uses m when place < count -> (
+    let more := seen word (part i place m) m;
+    seen_below word (place + 1) count i (uses + more) m
+  )
+  | _ _ _ _ uses _ -> uses
+
+// Puts the value in the place of the word where no quantifier binds it.
+let substituted : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | word value i m -> (
+    let same := first i m ^ word;
+    match (tag i m, same) with
+      | (1, 0) -> value
+      | (2, 0) -> (
+        let from := stack_len m;
+        laid i m;
+        all_substituted word value from (stack_len m) m;
+        let whole := boxed from (stack_len m) value m;
+        stack_cut from m;
+        whole
+      )
+      | (5, _) -> (
+        let from   := stack_len m;
+        let hidden := ranges word value 0 (third i m) i false m;
+        let old    := body i m;
+        let inner  := match hidden with
+          | true  -> old
+          | false -> substituted word value old m;
+        quantified (first i m) from inner m
+      )
+      | _ -> (
+        let from := stack_len m;
+        laid i m;
+        all_substituted word value from (stack_len m) m;
+        remade i from m
+      )
+  )
+
+let all_substituted : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | word value i end m when i < end -> (
+    stack_set i (substituted word value (stack_at i m) m) m;
+    all_substituted word value (i + 1) end m
+  )
+  | _ _ _ _ _ -> ()
+
+// Leaves the new declarations on the stack. True if one of them binds the word.
+let ranges : u32 -> u32 -> u32 -> u32 -> u32 -> bool -> mut model -> bool / work :=
+  | word value place count i hidden m when place < count -> (
+    let decl := kid i place m;
+    let old  := domain decl m;
+    let over := match hidden with
+      | true  -> old
+      | false -> substituted word value old m;
+    let new := redeclared decl over m;
+    stack_push new m;
+    let hidden := hidden ∨ binds_word word 0 (arity decl m) decl m;
+    ranges word value (place + 1) count i hidden m
+  )
+  | _ _ _ _ _ hidden _ -> hidden
+
+let binds_word : u32 -> u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word place count decl m when place < count -> (
+    match member decl place m ^ word with
+      | 0 -> true
+      | _ -> binds_word word (place + 1) count decl m
+  )
+  | _ _ _ _ _ -> false

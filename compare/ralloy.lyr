@@ -1,0 +1,186 @@
+// The operations of ralloy. Its cases are in ralloy_cases.lyr.
+//
+// The checker takes only so much as one program, and ralloy with its solver needs almost all
+// of it. So this has nothing of oracle and not the fast digits of std, and answers the
+// requests itself. wire.lyr of oracle says how they look.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  host,
+  host.(exit, failure, success),
+  num.u32, text, text.builder, vec,
+  text.builder.(builder),
+)
+let env.deps.ralloy
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+let main : () -> exit / work, clock, io :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty ());
+    let out  := mut (empty ());
+    let read := match host.gather_input data with
+      | ok _  -> true
+      | err _ -> false;
+    match (read, str.from_utf8 (vec.view data)) with
+      | (true, ok lines) -> (
+        each_request lines out;
+        match host.write_output (str.bytes (builder.view out)) with
+          | ok _  -> success
+          | err _ -> failure 1
+      )
+      | _                -> failure 1
+  )
+
+// A request is the operation, how often to run it and the digits of the input.
+let each_request : str -> mut builder -> () / work, clock :=
+  | left out -> match text.cut_ascii 10 left with
+    | none -> ()
+    | some (line, more) -> (
+      let (op, rest) := cut line;
+      let (runs, digits) := cut rest;
+      let input : vec u8 := mut (vec.empty ());
+      plain 0 (str.bytes digits) input;
+      match (u32.parse runs, str.from_utf8 (vec.view input)) with
+        | (ok runs, ok input) -> answer op input runs out
+        | _                   -> add "0\terror\t\n" out;
+      each_request more out
+    )
+
+let cut : str -> (str, str) :=
+  | line -> match text.cut_ascii 9 line with
+    | some parts -> parts
+    | none       -> (line, "")
+
+let plain : u32 -> bytes -> mut (vec u8) -> () / work :=
+  | i digits out when i < slice.len digits ∧ i + 1 < slice.len digits -> (
+    put (half digits[i] * 16 + half digits[i + 1]) out;
+    plain (i + 2) digits out
+  )
+  | _ _ _ -> ()
+
+let half : u8 -> u32 :=
+  | digit when digit < 58 -> u32 digit - 48
+  | digit                 -> u32 digit - 87
+
+let digits : u32 -> bytes -> mut (vec u8) -> () / work :=
+  | i data out when i < slice.len data -> (
+    digit (u32 data[i] >> 4) out;
+    digit (u32 data[i] & 15) out;
+    digits (i + 1) data out
+  )
+  | _ _ _ -> ()
+
+let digit : u32 -> mut (vec u8) -> () / work :=
+  | n out when n < 10 -> put (n + 48) out
+  | n out             -> put (n + 87) out
+
+let put : u32 -> mut (vec u8) -> () / work :=
+  | x out -> match vec.push (u8 (x & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The first answer is the one to compare. The others take the time.
+let answer : str -> str -> u32 -> mut builder -> () / work, clock :=
+  | op input runs out -> (
+    let first := run op input;
+    let size  := str.len (string.view first);
+    let start := host.now ();
+    let total := repeated op input runs 0;
+    let end   := host.now ();
+    let kind  := match decide_bool (total = u64 size * u64 runs) with
+      | true  -> "value"
+      | false -> "error";
+    add "${end - start}\t${kind}\t" out;
+    digits 0 (str.bytes (string.view first)) out.octets;
+    add "\n" out
+  )
+
+let repeated : str -> str -> u32 -> u64 -> u64 / work :=
+  | _ _ 0 sum -> sum
+  | op input runs sum -> (
+    let made := run op input;
+    repeated op input (runs - 1) (sum + u64 (str.len (string.view made)))
+  )
+
+// The crate asks for the solution and checks it.
+let run : str -> str -> string / work :=
+  | op input -> (
+    let m   := mut (ralloy.parse input);
+    let out := mut (empty ());
+    match (ralloy.trouble m, op) with
+      | (some text, _)         -> add text out
+      | (_, "ralloy.commands") -> each_command 0 m out
+      | (_, "ralloy.solution") -> each_answer 0 true  m out
+      | _                      -> each_answer 0 false m out;
+    builder.text out
+  )
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+let each_command : u32 -> mut ralloy.model -> mut builder -> () / work :=
+  | i m out -> match i < ralloy.commands m with
+    | false -> ()
+    | true  -> (
+      let label := ralloy.label i m;
+      let kind  := match ralloy.is_check i m with
+        | true  -> "check"
+        | false -> "run";
+      add "${label}: ${kind} for ${(ralloy.bits i m)} Int" out;
+      each_signature 0 i m out;
+      match ralloy.expects i m with
+        | 0 -> ()
+        | x -> add " expect ${x - 1}" out;
+      add "\n" out;
+      each_command (i + 1) m out
+    )
+
+let each_signature : u32 -> u32 -> mut ralloy.model -> mut builder -> () / work :=
+  | i command m out -> match i < ralloy.signatures m with
+    | false -> ()
+    | true  -> (
+      let (most, exact) := ralloy.scope command i m;
+      let how := match exact with
+        | true  -> "exactly "
+        | false -> "";
+      add ", ${how}${most} ${(ralloy.signature i m)}" out;
+      each_signature (i + 1) command m out
+    )
+
+let each_answer : u32 -> bool -> mut ralloy.model -> mut builder -> () / work :=
+  | i shows m out -> match i < ralloy.commands m with
+    | false -> ()
+    | true  -> (
+      add "${(ralloy.label i m)}: " out;
+      match ralloy.analyze i m with
+        | ralloy.instance c        -> solution "instance\n" c shows m out
+        | ralloy.counterexample c  -> solution "counterexample\n" c shows m out
+        | ralloy.no_instance       -> add "no instance\n" out
+        | ralloy.no_counterexample -> add "no counterexample\n" out;
+      each_answer (i + 1) shows m out
+    )
+
+let solution :
+  string -> ralloy.circuit -> bool -> mut ralloy.model -> mut builder -> () / work :=
+  | what c shows m out -> (
+    add what out;
+    match shows with
+      | true  -> (
+        let c := mut c;
+        add (ralloy.shown m c) out
+      )
+      | false -> ()
+  )

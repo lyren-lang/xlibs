@@ -1,0 +1,348 @@
+// The tables of a model.
+//
+// Each look at a field of this record costs the type checker steps for all fields, and a
+// program may take only so many. So every field that is used in several places has functions
+// here, which cost a tenth of that and nothing when the program runs.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  text.(string),
+  universe.(type),
+)
+let env.std.vec
+let env.package.cells.(at, pop, push, push_four, push_two, set, work)
+
+let {pub} model := (
+  letters : vec u8,
+  // The start and length of each word, its flags and its hash. The flags are 1 for digits
+  // alone and 2 for a letter or _ in front.
+  names : vec u32,
+  named : vec u32,
+  // For each word one more than the number of its signature, field, predicate, assertion and
+  // innermost variable, then marks of the passes: 1 for a field that means this.field here,
+  // and 1 for a predicate with several numbers of parameters. The last one is free.
+  info : vec u32,
+  // Words, with 0 for the end.
+  tokens : vec u32,
+  // Four numbers for each node, and its height. See trees.lyr.
+  nodes : vec u32,
+  highs : vec u32,
+  kids  : vec u32,
+  decls : vec u32,
+  // For each signature its word, how many it may have, 1 if it is abstract, the kind of its
+  // parent with 1 for extends and 2 for in, and the word of the parent. Then its parent and
+  // 1, 1 if it has its place in the order, and 1 if it has as many atoms as its scope says.
+  sigs : vec u32,
+  // The signatures with each parent before its children.
+  order : vec u32,
+  // For each field its word, the word of its owner, its columns in columns and how many they
+  // are, how many its one column has for each owner, its arrow and 1, the node of its range
+  // and 1, and the word before the range and 1.
+  fields  : vec u32,
+  columns : vec u32,
+  facts   : vec u32,
+  // The owner and the body of each fact of a signature.
+  sig_facts : vec u32,
+  // For each predicate its word, its first declaration and how many there are, its body, 1
+  // for a function, 1 if run may not choose its arguments, how many they are, and its word
+  // without a number.
+  preds : vec u32,
+  // For each predicate its type and 1, how deep it is, how high it is with what it calls,
+  // and 1 if it is being looked at, with 2 for a variable of several columns in it.
+  judged : vec u32,
+  // Where the formulas stand: those of the predicates by their names, of the facts, of the
+  // assertions by their names and of the commands. Each is 4 times its place in its table,
+  // and 0 for a fact, 1 for a predicate, 2 for an assertion or 3 for a command.
+  bodies : vec u32,
+  // The word and the body of each assertion.
+  asserts : vec u32,
+  // For each command its label, 1 for check, its body, the scope of all signatures and 1,
+  // the bits of an integer, its first scope in scopes and how many there are, and what it
+  // expects and 1.
+  commands : vec u32,
+  // Words of signatures, their scopes and 1 if they are exact.
+  scopes : vec u32,
+  // For each command and signature its scope and 1 if it is exact.
+  bounds : vec u32,
+  // The variables that are bound: their word, the number before them in info and two numbers
+  // for the pass.
+  locals : vec u32,
+  stack  : vec u32,
+  // The first variable that can be seen.
+  // How many expressions the types have seen, and the deepest of them. Then whether a
+  // variable of several columns was among them.
+  // How many nodes let has walked and copied.
+  // Whether a signature has several parents, and whether there is an enum.
+  wrong   : bool,
+  message : string,
+  // Single numbers, by the names below.
+  now : vec u32
+)
+
+// What a function does with a model: it changes it, makes something in it, reads a number,
+// looks for one, or tells whether something holds.
+let {pub} changes : type := mut model -> () / work
+
+let {pub} makes : type := mut model -> u32 / work
+
+let {pub} reads : type := mut model -> u32 / state
+
+let {pub} finds : type := mut model -> u32 / (state, diverge)
+
+let {pub} tells : type := mut model -> bool / (state, diverge)
+
+// The token that is read.
+let {pub} at_place := 0
+
+// How deep the parser is.
+let {pub} at_deep := 1
+
+// How many expressions the types have seen, and the deepest of them.
+let {pub} at_work    := 2
+
+let {pub} at_deepest := 3
+
+// How many variables arrows have made.
+let {pub} at_fresh := 4
+
+// How many nodes let has walked and copied.
+let {pub} at_swapped := 5
+
+// The first variable that can be seen.
+let {pub} at_base := 6
+
+// Whether a parameter stands for more than one atom.
+let {pub} at_choosy := 7
+
+// Whether a variable of several columns was among the expressions.
+let {pub} at_several_columns := 8
+
+// Whether a signature has several parents, and whether there is an enum.
+let {pub} at_several := 9
+
+let {pub} at_enums   := 10
+
+// How many tokens ralloy puts in front for the parameters of the model. Its faults count
+// them.
+let {pub} at_added := 11
+
+let {pub} empty : () -> model / alloc, fail oom :=
+  | () -> (
+    let m := mut (
+      model (
+        letters   := vec.empty (),
+        names     := vec.empty (),
+        named     := vec.empty (),
+        info      := vec.empty (),
+        tokens    := vec.empty (),
+        nodes     := vec.empty (),
+        highs     := vec.empty (),
+        kids      := vec.empty (),
+        decls     := vec.empty (),
+        sigs      := vec.empty (),
+        order     := vec.empty (),
+        fields    := vec.empty (),
+        columns   := vec.empty (),
+        facts     := vec.empty (),
+        sig_facts := vec.empty (),
+        preds     := vec.empty (),
+        judged    := vec.empty (),
+        bodies    := vec.empty (),
+        asserts   := vec.empty (),
+        commands  := vec.empty (),
+        scopes    := vec.empty (),
+        bounds    := vec.empty (),
+        locals    := vec.empty (),
+        stack     := vec.empty (),
+        wrong     := false,
+        message   := "",
+        now       := vec.empty (),
+      )
+    );
+    push_four 0 0 0 0 m.now;
+    push_four 0 0 0 0 m.now;
+    push_four 0 0 0 0 m.now;
+    m
+  )
+
+let {pub} now : u32 -> mut model -> u32 :=
+  | i m -> at i m.now
+
+let {pub} note : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.now
+
+let {pub} flag : u32 -> mut model -> bool :=
+  | i m -> match at i m.now with
+    | 0 -> false
+    | _ -> true
+
+let {pub} flag_as : u32 -> bool -> mut model -> () / state :=
+  | i b m -> (
+    let x := match b with
+      | true  -> 1
+      | false -> 0;
+    set i x m.now
+  )
+
+let {pub} failed : mut model -> bool :=
+  | m -> m.wrong
+
+let {pub} name_at : u32 -> reads :=
+  | i m -> at i m.names
+
+let {pub} named_len : reads :=
+  | m -> vec.len m.named
+
+let {pub} info_at : u32 -> reads :=
+  | i m -> at i m.info
+
+let {pub} info_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.info
+
+let {pub} token_at : u32 -> reads :=
+  | i m -> at i m.tokens
+
+let {pub} token_push : u32 -> changes :=
+  | x m -> push x m.tokens
+
+let {pub} token_len : reads :=
+  | m -> vec.len m.tokens
+
+let {pub} node_at : u32 -> reads :=
+  | i m -> at i m.nodes
+
+let {pub} kid_at : u32 -> reads :=
+  | i m -> at i m.kids
+
+let {pub} kid_push : u32 -> changes :=
+  | x m -> push x m.kids
+
+let {pub} kid_len : reads :=
+  | m -> vec.len m.kids
+
+let {pub} decl_at : u32 -> reads :=
+  | i m -> at i m.decls
+
+let {pub} sig_at : u32 -> reads :=
+  | i m -> at i m.sigs
+
+let {pub} sig_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.sigs
+
+let {pub} sig_len : reads :=
+  | m -> vec.len m.sigs
+
+let {pub} order_at : u32 -> reads :=
+  | i m -> at i m.order
+
+let {pub} field_at : u32 -> reads :=
+  | i m -> at i m.fields
+
+let {pub} field_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.fields
+
+let {pub} field_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.fields
+
+let {pub} field_len : reads :=
+  | m -> vec.len m.fields
+
+let {pub} column_at : u32 -> reads :=
+  | i m -> at i m.columns
+
+let {pub} pred_at : u32 -> reads :=
+  | i m -> at i m.preds
+
+let {pub} pred_len : reads :=
+  | m -> vec.len m.preds
+
+let {pub} judged_at : u32 -> reads :=
+  | i m -> at i m.judged
+
+let {pub} judged_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.judged
+
+let {pub} body_at : u32 -> reads :=
+  | i m -> at i m.bodies
+
+// The name of what has the formula, and the empty word for a fact or a command.
+let {pub} title : u32 -> reads :=
+  | one m -> match one & 3 with
+    | 1 -> pred_at ((one >> 2) - 3) m
+    | 2 -> assert_at ((one >> 2) - 1) m
+    | _ -> 0
+
+let {pub} formula_at : u32 -> reads :=
+  | one m -> match one & 3 with
+    | 0 -> at (one >> 2) m.facts
+    | 1 -> pred_at (one >> 2) m
+    | 2 -> assert_at (one >> 2) m
+    | _ -> command_at (one >> 2) m
+
+let {pub} formula_set : u32 -> u32 -> mut model -> () / state :=
+  | one x m -> match one & 3 with
+    | 0 -> set (one >> 2) x m.facts
+    | 1 -> set (one >> 2) x m.preds
+    | 2 -> set (one >> 2) x m.asserts
+    | _ -> command_set (one >> 2) x m
+
+let {pub} assert_at : u32 -> reads :=
+  | i m -> at i m.asserts
+
+let {pub} assert_len : reads :=
+  | m -> vec.len m.asserts
+
+let {pub} command_at : u32 -> reads :=
+  | i m -> at i m.commands
+
+let {pub} command_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.commands
+
+let {pub} command_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.commands
+
+let {pub} command_len : reads :=
+  | m -> vec.len m.commands
+
+let {pub} scope_at : u32 -> reads :=
+  | i m -> at i m.scopes
+
+let {pub} scope_push : u32 -> changes :=
+  | x m -> push x m.scopes
+
+let {pub} scope_len : reads :=
+  | m -> vec.len m.scopes
+
+let {pub} bound_at : u32 -> reads :=
+  | i m -> at i m.bounds
+
+let {pub} bound_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.bounds
+
+let {pub} local_at : u32 -> reads :=
+  | i m -> at i m.locals
+
+let {pub} local_len : reads :=
+  | m -> vec.len m.locals
+
+let {pub} stack_at : u32 -> reads :=
+  | i m -> at i m.stack
+
+let {pub} stack_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.stack
+
+let {pub} stack_push : u32 -> changes :=
+  | x m -> push x m.stack
+
+let {pub} stack_len : reads :=
+  | m -> vec.len m.stack
+
+let {pub} stack_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.stack
+
+let {pub} stack_pop : reads :=
+  | m -> pop m.stack

@@ -1,0 +1,61 @@
+// Answers that follow from the meaning of the models. Where several instances are right, this
+// is the one that the search finds first.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.ralloy
+
+let main :=
+  | () -> with suite
+    with it "an instance with every field"
+      expect (
+        found "one sig A { next: one A } run { some next } for 1"
+      ) "A: A$0\nnext: A$0->A$0\n"
+    with it "atoms of a child belong to its parent"
+      expect (
+        found "abstract sig A {} one sig B, C extends A {} run { no B & C } for 2"
+      ) "A: A$0 A$1\nB: A$0\nC: A$1\n"
+    with it "nothing is in an empty set"
+      expect (found "sig A {} run { some a: A | a in none } for 3") "no instance"
+    with it "an assertion that holds"
+      expect (
+        found "sig A { r: set A } assert t { r in ^r } check t for 3"
+      ) "no counterexample"
+    with it "an assertion that one atom breaks"
+      expect (
+        found "one sig A { r: set A } assert t { r.r in r => some r } check t for 1"
+      ) "A: A$0\nr:\n"
+    with it "integers go around"
+      expect (found "one sig A {} run { plus[3, 1] = -4 } for 1 but 3 Int") "A: A$0\n"
+      expect (
+        found "one sig A {} run { plus[3, 1] = -4 } for 1 but 4 Int"
+      ) "no instance"
+    with it "what is wrong with a model"
+      expect (found "sig A {} run { some B }") "Type: unknown predicate B"
+      expect (found "sig A {}") "Unsupported: at least one run/check is required"
+
+let found : str -> string / alloc, fail oom, state, diverge :=
+  | source -> (
+    let m := mut (ralloy.parse source);
+    match ralloy.trouble m with
+      | some text -> text
+      | none -> (
+        match ralloy.analyze 0 m with
+          | ralloy.instance c -> (
+            let c := mut c;
+            ralloy.shown m c
+          )
+          | ralloy.counterexample c -> (
+            let c := mut c;
+            ralloy.shown m c
+          )
+          | ralloy.no_instance       -> "no instance"
+          | ralloy.no_counterexample -> "no counterexample"
+      )
+  )

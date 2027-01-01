@@ -1,0 +1,138 @@
+// What a command finds, and the text of a solution.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(string),
+)
+let env.std.(text.builder, vec, text.builder.(builder))
+let env.package.(
+  atoms.(placed, span, span_end, symmetric),
+  cells.(at, work),
+  gates.(both, circuit, create, joins, require, row_at, solved, value_of),
+  meaning.(truth),
+  relations.(down, up),
+  tables.(command_at, field_at, model, sig_at, sig_len),
+  words.(name_of),
+)
+
+// 0 if nothing is found, 1 for an instance or a counterexample, and 2 if a check finds
+// nothing but some instance of the facts is there.
+let {pub} searched : u32 -> mut model -> (u32, circuit) / work :=
+  | i m -> (
+    let slot := i * 16;
+    let c    := mut (create (command_at (slot + 4) m));
+    placed i m c;
+    facts 0 m c;
+    let check    := command_at (slot + 1) m;
+    let property := truth (command_at (slot + 2) m) m c ^ check;
+    let found    := match (decided property m c, check) with
+      | (0, 1) -> decided 1 m c * 2
+      | (x, _) -> x;
+    (found, c)
+  )
+
+let facts : u32 -> mut model -> mut circuit -> () / work :=
+  | i m c when i < vec.len m.facts -> (
+    require 1 (truth (at i m.facts) m c) c;
+    facts (i + 1) m c
+  )
+  | _ _ _ -> ()
+
+// Most commands are easy. Only the others are worth the gates for the symmetry.
+let decided : u32 -> mut model -> joins :=
+  | property m c -> match solved (both c.holds property c) 2000 c with
+    | 2     -> (
+      symmetric 0 m c;
+      solved (both c.holds property c) 0xffffffff c
+    )
+    | found -> found
+
+// A line for each signature with its atoms and for each field with its tuples.
+let {pub} shown : mut model -> mut circuit -> string / work :=
+  | m c -> (
+    let out := mut (builder (octets := vec.empty (),));
+    signatures 0 m c out;
+    fields 0 m c out;
+    builder.text out
+  )
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+let signatures : u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | i m c out when i < vec.len m.sigs -> (
+    let name := name_of (sig_at i m) m;
+    add "${name}:" out;
+    tuples (span (i >> 3) c) (span_end (i >> 3) c) 1 m c out;
+    signatures (i + 8) m c out
+  )
+  | _ _ _ _ -> ()
+
+let fields : u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | i m c out when i < vec.len m.fields -> (
+    let name := name_of (field_at i m) m;
+    let id   := (sig_len m + i) >> 3;
+    add "${name}:" out;
+    tuples (span id c) (span_end id c) (field_at (i + 3) m + 1) m c out;
+    fields (i + 8) m c out
+  )
+  | _ _ _ _ -> ()
+
+let tuples :
+  u32 -> u32 -> u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | i end columns m c out when i < end -> (
+    match value_of (row_at (i + 1) c) c with
+      | 0 -> ()
+      | _ -> (
+        add " " out;
+        atoms (row_at i c) (columns * 6 - 6) m c out
+      );
+    tuples (i + 2) end columns m c out
+  )
+  | _ _ _ _ _ out -> add "\n" out
+
+let atoms : u32 -> u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | key shift m c out -> (
+    atom (down key shift & 63) m c out;
+    match shift with
+      | 0 -> ()
+      | _ -> (
+        add "->" out;
+        atoms key (shift - 6) m c out
+      )
+  )
+
+let atom : u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | atom m c out when atom * 2 < c.integers -> (
+    let half := up 1 (c.width - 1);
+    match atom < half with
+      | true  -> (
+        let n := half - atom;
+        add "-${n}" out
+      )
+      | false -> (
+        let n := atom - half;
+        add "${n}" out
+      )
+  )
+  | atom m c out -> of_root 0 (atom * 2) m c out
+
+// The atoms of a signature without a parent have its name and a number.
+let of_root : u32 -> u32 -> mut model -> mut circuit -> mut builder -> () / work :=
+  | i row m c out when i < vec.len m.sigs -> (
+    let start := span (i >> 3) c;
+    match (sig_at (i + 3) m, start ≤ row ∧ row < span_end (i >> 3) c) with
+      | (0, true) -> (
+        let name := name_of (sig_at i m) m;
+        let n    := (row - start) >> 1;
+        add name   out;
+        add "$"    out;
+        add "${n}" out
+      )
+      | _         -> of_root (i + 8) row m c out
+  )
+  | _ _ _ _ _ -> ()

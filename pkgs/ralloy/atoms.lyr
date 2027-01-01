@@ -1,0 +1,388 @@
+// The atoms of a command, and what the declarations say about them.
+//
+// The first atoms are the integers, the lowest one first. Then come the signatures without a
+// parent, each with as many as its scope. If a signature has a known number of atoms, they
+// are the first ones of its parent that no other signature is known to have: all solutions
+// can be renamed so. Any other atom may be there or not, which is an input.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+)
+let env.std.vec
+let env.package.(
+  cells.(at, set, work, zeros),
+  gates.(
+    both, circuit, constant, count, differ, input, less, require, row_at, row_cut,
+    row_len, row_push, tally, tuple, unequal, wires
+  ),
+  relations.(gate_of, up),
+  tables.(bound_at, column_at, field_at, info_at, model, order_at, sig_at, sig_len),
+)
+
+let {pub} placed : u32 -> mut model -> wires :=
+  | command m c -> (
+    let sigs   := sig_len m >> 3;
+    let row    := command * sigs * 2;
+    let counts := mut (vec.empty ());
+    zeros (sigs * 4) counts;
+    known sigs row m counts;
+    zeros (sigs * 2 + (vec.len m.fields >> 2)) c.spans;
+    zeros (sigs * 4) c.blocks;
+    match c.width with
+      | 0     -> ()
+      | width -> atoms 0 (up 1 width) true c;
+    c.integers := row_len c;
+    roots 0 (c.integers >> 1) row m counts c;
+    c.atoms := row_len c;
+    children 0 m counts c;
+    each_declared 0 row m c;
+    fields 0 (sigs * 2) m c
+  )
+
+// For each signature how many atoms it has and 1, or 0 if that is open, then the same for
+// all of its children together, how many they are and how many of them are open. Goes from
+// the last signature in the order to the first, so that children come before parents.
+let known : u32 -> u32 -> mut model -> mut (vec u32) -> () / state, diverge :=
+  | 0 _ _ _ -> ()
+  | i row m counts -> (
+    let id      := order_at (i - 1) m;
+    let sig     := id * 8;
+    let slot    := id * 4;
+    let kind    := sig_at (sig + 3) m;
+    let has_all := sig_at (sig + 2) m & at (slot + 2) counts;
+    let here    := match (
+      kind ^ 2,
+      bound_at (row + id * 2 + 1) m,
+      has_all,
+      at (slot + 3) counts
+    ) with
+      | (0, _, _, _) -> 0
+      | (_, 0, 0, _) -> 0
+      | (_, 0, _, 0) -> at (slot + 1) counts + 1
+      | (_, 0, _, _) -> 0
+      | _            -> bound_at (row + id * 2) m + 1;
+    set slot here counts;
+    match kind ^ 1 with
+      | 0 -> (
+        let up_slot := sig_at (sig + 5) m * 4 - 4;
+        set (up_slot + 2) 1 counts;
+        match here with
+          | 0 -> set (up_slot + 3) 1 counts
+          | _ -> set (up_slot + 1) (at (up_slot + 1) counts + here - 1) counts
+      )
+      | _ -> ();
+    known (i - 1) row m counts
+  )
+
+let atoms : u32 -> u32 -> bool -> mut circuit -> () / work :=
+  | atom end fixed c when atom < end -> (
+    match fixed with
+      | true  -> tuple atom 1 c
+      | false -> tuple atom (input c) c;
+    atoms (atom + 1) end fixed c
+  )
+  | _ _ _ _ -> ()
+
+let roots :
+  u32 -> u32 -> u32 -> mut model -> mut (vec u32) -> mut circuit -> () / work :=
+  | i next row m counts c when i < vec.len m.order -> (
+    let id := order_at i m;
+    match sig_at (id * 8 + 3) m with
+      | 0 -> (
+        let start := row_len c;
+        let end   := next + match at (id * 4) counts with
+          | 0 -> bound_at (row + id * 2) m
+          | n -> n - 1;
+        atoms next end (0 < at (id * 4) counts) c;
+        spanned id start c;
+        block id next end c;
+        roots (i + 1) end row m counts c
+      )
+      | _ -> roots (i + 1) next row m counts c
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The tuples from a start on are those of a signature.
+let spanned : u32 -> u32 -> mut circuit -> () / state :=
+  | id start c -> (
+    set (id * 2) start c.spans;
+    set (id * 2 + 1) (row_len c) c.spans
+  )
+
+let block : u32 -> u32 -> u32 -> mut circuit -> () / state :=
+  | id first end c -> (
+    set (id * 4) first c.blocks;
+    set (id * 4 + 1) end c.blocks;
+    set (id * 4 + 2) 1   c.blocks
+  )
+
+let children : u32 -> mut model -> mut (vec u32) -> mut circuit -> () / work :=
+  | i m counts c when i < vec.len m.order -> (
+    let id := order_at i m;
+    match sig_at (id * 8 + 5) m with
+      | 0 -> ()
+      | parent -> (
+        let parent := parent - 1;
+        let start  := row_len c;
+        let first  := at (parent * 4) c.blocks;
+        let end    := at (parent * 4 + 1) c.blocks;
+        let wanted := at (id * 4) counts;
+        match (wanted, at (parent * 4 + 2) c.blocks, end + 1 < first + wanted) with
+          | (0, _, _)     -> chosen (span parent c) (span_end parent c) c
+          | (_, 0, _)     -> chosen (span parent c) (span_end parent c) c
+          | (_, _, true)  -> chosen (span parent c) (span_end parent c) c
+          | (_, _, false) -> (
+            let next := first + wanted - 1;
+            atoms first next true c;
+            set (parent * 4) next c.blocks;
+            block id first next c
+          );
+        spanned id start c
+      );
+    children (i + 1) m counts c
+  )
+  | _ _ _ _ -> ()
+
+// Each atom of the parent may be in the signature.
+let chosen : u32 -> u32 -> mut circuit -> () / work :=
+  | i end c when i < end -> (
+    tuple (row_at i c) (input c) c;
+    chosen (i + 2) end c
+  )
+  | _ _ _ -> ()
+
+let {pub} span : u32 -> mut circuit -> u32 :=
+  | i c -> at (i * 2) c.spans
+
+let {pub} span_end : u32 -> mut circuit -> u32 :=
+  | i c -> at (i * 2 + 1) c.spans
+
+// Where the atoms of a signature start and end, which may be one that each model has.
+let {pub} range : u32 -> mut model -> mut circuit -> (u32, u32) / state :=
+  | word m c -> match (word, info_at (word * 8) m) with
+    | (24, _) -> (0, c.integers)
+    | (46, _) -> (0, c.atoms)
+    | (_, 0)  -> (0, 0)
+    | (_, id) -> (span (id - 1) c, span_end (id - 1) c)
+
+// Signatures
+
+let each_declared : u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | id row m c when id * 8 < vec.len m.sigs -> (
+    let sig   := id * 8;
+    let start := span id c;
+    let end   := span_end id c;
+    counted (sig_at (sig + 1) m) start end 1 c;
+    match sig_at (sig + 5) m with
+      | 0 -> ()
+      | parent -> (
+        let slot := row + id * 2;
+        limited (bound_at slot m) (bound_at (slot + 1) m) start end c;
+        inside start end (span (parent - 1) c) (span_end (parent - 1) c) c
+      );
+    apart start end (id + 1) (sig_at (sig + 2) m & 1) m c;
+    each_declared (id + 1) row m c
+  )
+  | _ _ _ _ -> ()
+
+// Asks for one of the tuples, at most one or some, or nothing, if a gate holds.
+let counted : u32 -> u32 -> u32 -> u32 -> wires :=
+  | 0 _ _ _ _            -> ()
+  | kind start end if_ c -> require if_ (tally kind (start + 1) end 2 c) c
+
+// Asks for at most so many atoms, or for as many. There are never more than 64.
+let limited : u32 -> u32 -> u32 -> u32 -> wires :=
+  | most exact start end c -> match (exact, most * 2 < end - start) with
+    | (0, false) -> ()
+    | _ -> (
+      let top := row_len c;
+      count (start + 1) end 2 8 c;
+      constant most 8 c;
+      let wrong := match exact with
+        | 0 -> less (top + 8) top 8 0 c
+        | _ -> unequal top (top + 8) 8 0 c;
+      row_cut top c;
+      require wrong 0 c
+    )
+
+let inside : u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | i end start stop c when i < end -> (
+    require (row_at (i + 1) c) (gate_of (row_at i c) start stop c) c;
+    inside (i + 2) end start stop c
+  )
+  | _ _ _ _ _ -> ()
+
+// An atom is in at most one of the signatures that extend its own, and if that is abstract,
+// in one of them.
+let apart : u32 -> u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i end parent abstract m c when i < end -> (
+    let top := row_len c;
+    in_children 0 (row_at i c) parent m c;
+    let stop := row_len c;
+    match stop - top with
+      | 0 -> ()
+      | _ -> (
+        require 1 (tally 2 top stop 1 c) c;
+        match abstract with
+          | 0 -> ()
+          | _ -> require (row_at (i + 1) c) (tally 3 top stop 1 c) c
+      );
+    row_cut top c;
+    match stop - top with
+      | 0 -> ()
+      | _ -> apart (i + 2) end parent abstract m c
+  )
+  | _ _ _ _ _ _ -> ()
+
+let in_children : u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i atom parent m c when i < vec.len m.sigs -> (
+    match (sig_at (i + 3) m ^ 1) | (sig_at (i + 5) m ^ parent) with
+      | 0 -> (
+        let id := i >> 3;
+        row_push (gate_of atom (span id c) (span_end id c) c) c
+      )
+      | _ -> ();
+    in_children (i + 8) atom parent m c
+  )
+  | _ _ _ _ _ -> ()
+
+// Fields
+
+let fields : u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i slot m c when i < vec.len m.fields -> (
+    let (owner, end) := range (field_at (i + 1) m) m c;
+    let start := row_len c;
+    owners owner end i m c;
+    spanned (slot >> 1) start c;
+    fields (i + 8) (slot + 2) m c
+  )
+  | _ _ _ _ -> ()
+
+let owners : u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | owner end i m c when owner < end -> (
+    let start   := row_len c;
+    let present := row_at (owner + 1) c;
+    let column  := field_at (i + 2) m;
+    tuples column (column + field_at (i + 3) m) (row_at owner c) present m c;
+    let stop := row_len c;
+    match field_at (i + 5) m with
+      | 0     -> counted (field_at (i + 4) m) start stop present c
+      | arrow -> (
+        let arrow := arrow - 1;
+        let (a, b) := range (column_at column m) m c;
+        let (x, y) := range (column_at (column + 1) m) m c;
+        let width := y - x;
+        each_end (arrow & 3) a b start width width 2 present c;
+        each_end (arrow >> 2) x y start 2 (stop - start) width present c
+      );
+    owners (owner + 2) end i m c
+  )
+  | _ _ _ _ _ -> ()
+
+// Makes an input for each combination of atoms in the columns. It needs all of its atoms.
+let tuples : u32 -> u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | column end key guard m c when column < end -> (
+    let (a, b) := range (column_at column m) m c;
+    each_atom a b column end key guard m c
+  )
+  | _ _ key guard _ c -> (
+    let gate := input c;
+    tuple key gate c;
+    require gate guard c
+  )
+
+let each_atom :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i stop column end key guard m c when i < stop -> (
+    let here := both guard (row_at (i + 1) c) c;
+    tuples (column + 1) end (key << 6 | row_at i c) here m c;
+    each_atom (i + 2) stop column end key guard m c
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// For each atom at one end of an arrow, asks for one of its tuples, at most one or some.
+// They lie step apart from first on, and those of the next atom start hop behind it.
+let each_end :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | kind i stop first hop reach step present c when 0 < kind ∧ i < stop -> (
+    let if_ := both present (row_at (i + 1) c) c;
+    require if_ (tally kind (first + 1) (first + reach) step c) c;
+    each_end kind (i + 2) stop (first + hop) hop reach step present c
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// Symmetry
+
+// Two atoms that the same signatures are known to have can change places in any solution.
+// So for each such pair one of the two solutions is enough: the one in which the gates, up
+// to 20 that change, are not greater than after the change.
+let {pub} symmetric : u32 -> mut model -> mut circuit -> () / work :=
+  | i m c when i < vec.len c.blocks -> (
+    each_pair (at i c.blocks) (at (i + 1) c.blocks) m c;
+    symmetric (i + 4) m c
+  )
+  | _ _ _ -> ()
+
+let each_pair : u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | atom end m c when atom + 1 < end -> (
+    let top := row_len c;
+    changes 0 atom (top + 40) m c;
+    not_greater top 1 c;
+    row_cut top c;
+    each_pair (atom + 1) end m c
+  )
+  | _ _ _ _ -> ()
+
+let changes : u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i atom full m c when i < vec.len c.spans -> (
+    let field   := i * 4 - sig_len m;
+    let columns := match i * 4 < sig_len m with
+      | true  -> 1
+      | false -> field_at (field + 3) m + 1;
+    let start := at i c.spans;
+    changes_in start start (at (i + 1) c.spans) columns atom full c;
+    changes (i + 2) atom full m c
+  )
+  | _ _ _ _ _ -> ()
+
+let changes_in : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | i start end columns atom full c when i < end ∧ vec.len c.rows < full -> (
+    let key   := row_at i c;
+    let image := changed key atom columns;
+    match image ^ key with
+      | 0 -> ()
+      | _ -> (
+        let gate  := row_at (i + 1) c;
+        let other := gate_of image start end c;
+        match gate ^ other with
+          | 0 -> ()
+          | _ -> tuple gate other c
+      );
+    changes_in (i + 2) start end columns atom full c
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// The atoms of a tuple after an atom and the next one have changed places.
+let changed : u32 -> u32 -> u32 -> u32 / diverge :=
+  | _ _ 0 -> 0
+  | key atom columns -> (
+    let last := match (key & 63) - atom with
+      | 0 -> atom + 1
+      | 1 -> atom
+      | _ -> key & 63;
+    changed (key >> 6) atom (columns - 1) << 6 | last
+  )
+
+// As long as all gates before are equal to their others, one may not hold alone.
+let not_greater : u32 -> u32 -> mut circuit -> () / work :=
+  | i equal c when i < vec.len c.rows -> (
+    let gate  := row_at i c;
+    let other := row_at (i + 1) c;
+    require (both equal gate c) other c;
+    let same := differ gate other c ^ 1;
+    not_greater (i + 2) (both equal same c) c
+  )
+  | _ _ _ -> ()

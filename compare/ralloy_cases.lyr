@@ -1,0 +1,625 @@
+// The cases of ralloy. They have a program of their own, since ralloy with its solver leaves
+// no room for them.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(exit), text.builder, vec, text.builder.(builder))
+let env.deps.(oracle.dice, oracle.harness, oracle.dice.(dice), oracle.(case, reading))
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom :=
+  | name runs _ -> harness.wrong runs "ralloy.${name} is in another program"
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+let one : slice str -> mut dice -> string / work :=
+  | words d -> (
+    let i := dice.below (slice.len words) d;
+    "${word i words}"
+  )
+
+let word : u32 -> slice str -> str :=
+  | i words when i < slice.len words -> words[i]
+  | _ _ -> ""
+
+// The model so far. Each field and each variable has its number of columns in columns, the
+// fields first. They are called f0, f1 and so on and x0, x1 and so on by their places.
+let sketch := (
+  signatures : u32,
+  // 1 with an enum, which is one more signature.
+  enums   : u32,
+  fields  : u32,
+  columns : vec u32,
+  // 1 with a predicate p, and 2 with a function g too.
+  calls : u32,
+)
+
+let letters := ["A", "B", "C", "D", "E"]
+
+let signature_name : mut dice -> mut sketch -> string / work :=
+  | d s -> (
+    let i := dice.below (s.signatures + s.enums) d;
+    match i < s.signatures with
+      | true  -> "${word i letters[0..5]}"
+      | false -> "E"
+  )
+
+let keep : u32 -> mut sketch -> () / work :=
+  | columns s -> match vec.push columns s.columns with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Expressions
+
+let sets        := ["univ", "none", "Int"]
+
+let closures    := ["~", "^", "*"]
+
+let signs       := ["+", "&", "-", "++"]
+
+let relations   := ["in", "in", "=", "!=", "not in", "!in"]
+
+let orders      := ["<", "<=", "=<", ">", ">=", "=", "!="]
+
+let tests       := ["some", "no", "one", "lone"]
+
+let joints      := ["and", "&&", "or", "||", "implies", "=>", "iff", "<=>"]
+
+let quantifiers := ["all", "all", "some", "some", "no", "lone", "one"]
+
+let some_columns : mut dice -> u32 / work :=
+  | d -> match dice.below 6 d with
+    | 5 -> 3
+    | 4 -> 2
+    | 3 -> 2
+    | _ -> 1
+
+// A name with so many columns, or what stands for it if none has so many.
+let leaf : u32 -> mut dice -> mut sketch -> string / work :=
+  | columns d s -> (
+    let count := vec.len s.columns;
+    let start := dice.below count d;
+    match (dice.below 3 d, columns) with
+      | (0, 1) -> signature_name d s
+      | (0, 2) -> "iden"
+      | _      -> named start count columns d s
+  )
+
+let named : u32 -> u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | i left columns d s when 0 < left ∧ i < vec.len s.columns -> (
+    match (s.columns[i] ^ columns, i < s.fields) with
+      | (0, true)  -> "f${i}"
+      | (0, false) -> "x${i}"
+      | _          -> named (i + 1) (left - 1) columns d s
+  )
+  | _ _ 1 d s -> (
+    match dice.below 8 d with
+      | 0 -> one sets[0..3] d
+      | _ -> signature_name d s
+  )
+  | _ _ columns d s -> (
+    let a := leaf 1 d s;
+    let b := leaf (columns - 1) d s;
+    "(${a} -> ${b})"
+  )
+
+let relation : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | columns 0     d s -> leaf columns d s
+  | columns depth d s -> (
+    let deep := depth - 1;
+    match (dice.below 12 d, columns) with
+      | (0, 3) -> two columns deep d s
+      | (1, 3) -> two columns deep d s
+      | (0, _) -> (
+        let a := relation 1 deep d s;
+        let b := relation (columns + 1) deep d s;
+        "(${a}.${b})"
+      )
+      | (1, _) -> (
+        let a := relation (columns + 1) deep d s;
+        let b := relation 1 deep d s;
+        "(${a}[${b}])"
+      )
+      | (2, _) -> two columns deep d s
+      | (3, _) -> two columns deep d s
+      | (4, _) -> two columns deep d s
+      | (5, _) -> (
+        let a := relation 1 deep d s;
+        let b := relation columns deep d s;
+        "(${a} <: ${b})"
+      )
+      | (6, _) -> (
+        let a := relation columns deep d s;
+        let b := relation 1 deep d s;
+        "(${a} :> ${b})"
+      )
+      | (7, 2) -> (
+        let sign := one closures[0..3] d;
+        let a    := relation 2 deep d s;
+        "${sign}(${a})"
+      )
+      | (7, 1) -> comprehension deep d s
+      | (8, 1) -> called deep d s
+      | (9, _) -> (
+        let a := formula 0 d s;
+        let b := two columns deep d s;
+        let c := relation columns deep d s;
+        "(${a} => ${b} else ${c})"
+      )
+      | _      -> leaf columns d s
+  )
+
+let two : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | columns depth d s -> (
+    let a    := relation columns depth d s;
+    let sign := match columns with
+      | 1 -> one signs[0..3] d
+      | _ -> one signs[0..4] d;
+    let b := relation columns depth d s;
+    "(${a} ${sign} ${b})"
+  )
+
+let comprehension : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let place := vec.len s.columns;
+    let range := relation 1 0 d s;
+    keep 1 s;
+    let body := formula depth d s;
+    vec.truncate place s.columns;
+    "{ x${place}: ${range} | ${body} }"
+  )
+
+let called : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let a := relation 1 depth d s;
+    match s.calls with
+      | 2 -> "g[${a}]"
+      | _ -> a
+  )
+
+let number : u32 -> mut dice -> mut sketch -> string / work :=
+  | 0 d s     -> counted 0 d s
+  | depth d s -> (
+    let deep := depth - 1;
+    match dice.below 8 d with
+      | 0 -> added "plus"  deep d s
+      | 1 -> added "minus" deep d s
+      | 2 -> added "mul"   deep d s
+      | 3 -> "${dice.below 4 d}"
+      | 4 -> "-${dice.below 4 d}"
+      | _ -> counted deep d s
+  )
+
+let counted : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let columns := some_columns d;
+    let inside  := relation columns depth d s;
+    "#(${inside})"
+  )
+
+let added : str -> u32 -> mut dice -> mut sketch -> string / work :=
+  | name depth d s -> (
+    let a := number depth d s;
+    let b := number depth d s;
+    "${name}[${a}, ${b}]"
+  )
+
+let formula : u32 -> mut dice -> mut sketch -> string / work :=
+  | 0 d s     -> compared 0 d s
+  | depth d s -> (
+    let deep := depth - 1;
+    match dice.below 10 d with
+      | 0 -> compared deep d s
+      | 1 -> compared deep d s
+      | 2 -> joined deep d s
+      | 3 -> joined deep d s
+      | 4 -> (
+        let a := formula deep d s;
+        "not (${a})"
+      )
+      | 5 -> (
+        let a := formula deep d s;
+        let b := formula deep d s;
+        let c := formula deep d s;
+        "(${a} => ${b} else ${c})"
+      )
+      | 6 -> (
+        let columns := some_columns d;
+        let a       := relation columns deep d s;
+        let place   := vec.len s.columns;
+        keep columns s;
+        let body := formula deep d s;
+        vec.truncate place s.columns;
+        "(let x${place} = ${a} | ${body})"
+      )
+      | _ -> quantified deep d s
+  )
+
+let compared : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let columns := some_columns d;
+    match (dice.below 8 d, s.calls) with
+      | (0, _) -> numbers depth d s
+      | (1, _) -> numbers depth d s
+      | (2, 0) -> numbers depth d s
+      | (2, _) -> (
+        let a := relation 1 depth d s;
+        "p[${a}]"
+      )
+      | (3, _) -> tested columns depth d s
+      | (4, _) -> tested columns depth d s
+      | _ -> (
+        let a    := relation columns depth d s;
+        let sign := one relations[0..6] d;
+        let b    := relation columns depth d s;
+        "${a} ${sign} ${b}"
+      )
+  )
+
+let numbers : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let a    := number depth d s;
+    let sign := one orders[0..7] d;
+    let b    := number depth d s;
+    "${a} ${sign} ${b}"
+  )
+
+let tested : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | columns depth d s -> (
+    let test := one tests[0..4] d;
+    let a    := relation columns depth d s;
+    "${test} ${a}"
+  )
+
+let joined : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let a    := formula depth d s;
+    let sign := one joints[0..8] d;
+    let b    := formula depth d s;
+    "(${a} ${sign} ${b})"
+  )
+
+let quantified : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let how   := one quantifiers[0..7] d;
+    let place := vec.len s.columns;
+    let range := relation 1 (dice.below 2 d) d s;
+    keep 1 s;
+    let more := match dice.below 4 d with
+      | 0 -> (
+        keep 1 s;
+        ", x${place + 1}: ${range}"
+      )
+      | 1 -> (
+        let next := relation 1 0 d s;
+        keep 1 s;
+        ", x${place + 1}: ${next}"
+      )
+      | _ -> "";
+    let body := formula depth d s;
+    vec.truncate place s.columns;
+    "(${how} x${place}: ${range}${more} | ${body})"
+  )
+
+// Declarations
+
+let hows := ["", "", "one ", "lone ", "some ", "set "]
+
+// The number of columns that a field gets with its owner.
+let field : mut dice -> mut sketch -> mut builder -> u32 / work :=
+  | d s out -> (
+    let how  := one hows[0..6] d;
+    let left := one hows[0..5] d;
+    let a    := signature_name d s;
+    let b    := signature_name d s;
+    match dice.below 10 d with
+      | 0 -> (
+        add "${how}Int" out;
+        2
+      )
+      | 1 -> (
+        add "(${a} + ${b})" out;
+        2
+      )
+      | 2 -> (
+        add "${a} ${left}-> ${b}" out;
+        3
+      )
+      | 3 -> (
+        let right := one hows[1..5] d;
+        add "${a} ${left}-> ${right}${b}" out;
+        3
+      )
+      | 4 -> (
+        add "${a} -> Int" out;
+        3
+      )
+      | 5 -> (
+        add "${a} -> ${b} -> ${b}" out;
+        4
+      )
+      | _ -> (
+        add "${how}${a}" out;
+        2
+      )
+  )
+
+let fields : u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | left d s out when 0 < left ∧ s.fields < 4 -> (
+    add " f${s.fields}: " out;
+    let columns := field d s out;
+    keep columns s;
+    s.fields := s.fields + 1;
+    add "," out;
+    fields (left - 1) d s out
+  )
+  | _ _ _ _ -> ()
+
+let ways := ["", "", "", "", "abstract ", "one ", "lone ", "some "]
+
+let signatures : u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i d s out when i < s.signatures -> (
+    let way    := one ways[0..8] d;
+    let parent := "${word (dice.below i d) letters[0..5]}";
+    add "${way}sig ${word i letters[0..5]}" out;
+    match (i, dice.below 6 d) with
+      | (0, _) -> ()
+      | (_, 0) -> add " extends ${parent}" out
+      | (_, 1) -> add " extends ${parent}" out
+      | (_, 2) -> add " in ${parent}"      out
+      | _      -> ();
+    add " {" out;
+    fields (dice.below 3 d) d s out;
+    add " }" out;
+    match dice.below 10 d with
+      | 0 -> (
+        let inside := formula 1 d s;
+        add " { ${inside} }" out
+      )
+      | _ -> ();
+    add "\n" out;
+    signatures (i + 1) d s out
+  )
+  | _ _ _ _ -> ()
+
+let helpers : mut dice -> mut sketch -> mut builder -> () / work :=
+  | d s out -> (
+    let count := dice.below 3 d;
+    let place := vec.len s.columns;
+    match count with
+      | 0 -> ()
+      | _ -> (
+        let range := relation 1 0 d s;
+        keep 1 s;
+        let body := formula 1 d s;
+        vec.truncate place s.columns;
+        s.calls := 1;
+        add "pred p[x${place}: ${range}] { ${body} }\n" out
+      );
+    match count with
+      | 2 -> (
+        let range := relation 1 0 d s;
+        let to    := signature_name d s;
+        keep 1 s;
+        let body := relation 1 2 d s;
+        vec.truncate place s.columns;
+        s.calls := 2;
+        add "fun g[x${place}: ${range}]: set ${to} { ${body} }\n" out
+      )
+      | _ -> ()
+  )
+
+let scope : mut dice -> string / work :=
+  | d -> (
+    let all   := 1 + dice.below 3 d;
+    let some_ := 1 + dice.below 3 d;
+    let bits  := dice.below 4 d;
+    match dice.below 4 d with
+      | 0 -> "for ${all} but exactly ${some_} A, ${bits} Int"
+      | 1 -> "for ${all} but ${some_} A, ${bits} Int"
+      | _ -> "for ${all} but ${bits} Int"
+  )
+
+let source : mut dice -> string / work :=
+  | d -> (
+    let count := 1 + dice.below 4 d;
+    let s     := mut (
+      sketch (
+        signatures := count,
+        enums      := 0,
+        fields     := 0,
+        columns    := vec.empty (),
+        calls      := 0,
+      )
+    );
+    let out := mut (empty ());
+    match dice.below 8 d with
+      | 0 -> (
+        s.enums := 1;
+        add "enum E { E0, E1 }\n" out
+      )
+      | _ -> ();
+    signatures 0 d s out;
+    helpers d s out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> (
+        let inside := formula 2 d s;
+        add "fact { ${inside} }\n" out
+      );
+    let wanted  := formula 3 d s;
+    let claimed := formula 2 d s;
+    let first   := scope d;
+    let second  := scope d;
+    add "run { ${wanted} } ${first}\n" out;
+    add "assert always_ { ${claimed} }\ncheck always_ ${second}\n" out;
+    builder.text out
+  )
+
+// Models with a fault
+
+let parts := [
+  "",
+  " ",
+  "{",
+  "}",
+  "(",
+  ")",
+  "]",
+  ",",
+  "|",
+  ":",
+  ".",
+  "#",
+  "~",
+  "+",
+  "=",
+  "3",
+  "//",
+  "/*",
+  "$",
+  " one ",
+  " no ",
+  " sig ",
+  " in ",
+  " A ",
+  " f0 ",
+  " x1 ",
+  " E ",
+  " this ",
+  " let ",
+  " disj ",
+  " for ",
+  " but ",
+  " fact ",
+  " some ",
+  " else ",
+  " not "
+]
+
+let damaged : mut dice -> string / work :=
+  | d -> (
+    let whole := source d;
+    let at    := dice.below (str.len (string.view whole)) d;
+    let part  := one parts[0..36] d;
+    cut_in at (string.view part) (string.view whole)
+  )
+
+let cut_in : u32 -> str -> str -> string / alloc, fail oom :=
+  | at part whole ->
+    match (str.slice 0 at whole, str.slice (at + 1) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${part}${after}"
+      | _                     -> "${whole}"
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
+  | i d out -> (
+    let first  := source d;
+    let second := source d;
+    let third  := source d;
+    let bad    := damaged d;
+    harness.add "ralloy.commands/random" i first  out;
+    harness.add "ralloy.analyze/random"  i second out;
+    harness.add "ralloy.instance/random" i third  out;
+    harness.add "ralloy.commands/odd"    i bad    out
+  )
+
+// A model as people write them: folders with files, and moves that should keep a tree.
+let folders : str := """
+  abstract sig Item {}
+  sig Folder extends Item {}
+  sig File extends Item {}
+  one sig Top extends Folder {}
+
+  sig Disk {
+    items: set Item,
+    inside: Item -> Item
+  }
+
+  pred tree[d: Disk] {
+    Top in d.items
+    d.inside in (d.items & Folder) -> (d.items - Top)
+    all i: d.items - Top | one d.inside.i
+    no i: Item | i in i.^(d.inside)
+  }
+
+  pred moves[d, e: Disk, i: Item, to: Folder] {
+    i in d.items - Top
+    to in d.items
+    e.items = d.items
+    e.inside = d.inside - Folder -> i + to -> i
+  }
+
+  pred moves_well[d, e: Disk, i: Item, to: Folder] {
+    moves[d, e, i, to]
+    to not in i.*(d.inside)
+  }
+
+  assert reached { all d: Disk | tree[d] => d.items in Top.*(d.inside) }
+  assert careless { all d, e: Disk, i: Item, to: Folder | tree[d] and moves[d, e, i, to] => tree[e] }
+  assert careful { all d, e: Disk, i: Item, to: Folder | tree[d] and moves_well[d, e, i, to] => tree[e] }
+
+  check reached for 4 but 1 Disk
+  check careless for 4 but 2 Disk
+  check careful for 4 but 2 Disk
+  run { some d, e: Disk, i: File, to: Folder - Top | tree[d] and moves_well[d, e, i, to] } for 4 but 2 Disk
+  """
+
+// Numbers and a ring.
+let ring : str := """
+  sig Place { next: one Place, weight: one Int }
+
+  fact { all p: Place | Place in p.^next }
+
+  assert turned { all p: Place | p in p.^next and p.next in p.^(~next) }
+
+  check turned for 5 but 3 Int
+  run { #Place = 5 and all p: Place | p.weight < p.next.weight or p.next.weight = -4 } for 5 but 4 Int
+  run { all disj p, q: Place | p.weight != q.weight } for exactly 5 Place, 3 Int
+  """
+
+let many : u32 -> mut builder -> () / work :=
+  | 0 _   -> ()
+  | n out -> (
+    add
+      "sig S${n} { a${n}: set S${n}, b${n}: S${n} -> lone S${n} } { some a${n} => one b${n} }\n"
+      out;
+    add
+      "pred p${n}[x: S${n}, y: set S${n}] { all z: y - x | z.a${n} in x.*(b${n}[z]) + y or #y > 2 }\n"
+      out;
+    add
+      "fact { all x: S${n} | p${n}[x, x.a${n}] => some y: S${n} | y in x.^a${n} }\n"
+      out;
+    many (n - 1) out
+  )
+
+let long : u32 -> string / work :=
+  | n -> (
+    let out := mut (empty ());
+    many n out;
+    add "run { some S1 } for 2\n" out;
+    builder.text out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / work :=
+  | d out -> (
+    let first := source d;
+    harness.add "ralloy.commands/long" 15 (long 15) out;
+    harness.add "ralloy.analyze/folders" 4 "${folders}" out;
+    harness.add "ralloy.analyze/ring"    5 "${ring}"    out;
+    harness.add "ralloy.analyze/random"  3 first        out
+  )

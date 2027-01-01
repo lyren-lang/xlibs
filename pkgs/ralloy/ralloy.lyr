@@ -1,0 +1,121 @@
+// Port of https://github.com/mizchi/idealis, crates/ralloy: bounded models in Alloy.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  option.(option),
+  text.(str, string),
+)
+let env.std.vec
+
+// The passes stand in the order that they run in. In other orders the checker of Lyren can
+// run out of types, see PERFORMANCE.md.
+let env.package.(
+  words.(create, name_of),
+  paragraphs.(read),
+  types.(checked),
+  scopes.(scoped),
+  calls.(arrows_expanded, called, measured, owned),
+  arrows.(resolved),
+  answers.(searched),
+  cells.(at, work, zeros),
+  tables.(bound_at, command_at, command_len, pred_len, reads, sig_at, sig_len),
+)
+let env.package.answers
+let env.package.gates
+let env.package.tables
+let env.package.words
+
+let {pub} model   := tables.model
+
+let {pub} circuit := gates.circuit
+
+// Reads a model and finds out what its names mean, its types and its scopes.
+let {pub} parse : str -> model / work :=
+  | source -> (
+    let m := mut (create ());
+    read source m;
+    zeros (pred_len m >> 1) m.judged;
+    passes 0 m;
+    m
+  )
+
+// Each pass needs what those before it found. Nothing goes on after a fault.
+let passes : u32 -> mut model -> () / work :=
+  | i m when m.wrong ∨ 6 < i -> ()
+  | i m -> (
+    match i with
+      | 0 -> resolved m
+      | 1 -> owned m
+      | 2 -> called m
+      | 3 -> measured m
+      | 4 -> arrows_expanded m
+      | 5 -> checked m
+      | _ -> scoped m;
+    passes (i + 1) m
+  )
+
+// What is wrong with the model, if anything is.
+let {pub} trouble : mut model -> option string / work :=
+  | m -> words.trouble m
+
+let {pub} commands : reads :=
+  | m -> command_len m >> 4
+
+// The label of a command.
+let {pub} label : u32 -> mut model -> string / work :=
+  | i m -> name_of (command_at (i * 16) m) m
+
+let {pub} is_check : u32 -> mut model -> bool / state :=
+  | i m -> match command_at (i * 16 + 1) m with
+    | 0 -> false
+    | _ -> true
+
+// What the command expects and 1, or 0.
+let {pub} expects : u32 -> reads :=
+  | i m -> command_at (i * 16 + 7) m
+
+let {pub} bits : u32 -> reads :=
+  | i m -> command_at (i * 16 + 4) m
+
+let {pub} signatures : reads :=
+  | m -> sig_len m >> 3
+
+let {pub} signature : u32 -> mut model -> string / work :=
+  | i m -> name_of (sig_at (i * 8) m) m
+
+// How many atoms a signature may have in a command, and whether it has as many.
+let {pub} scope : u32 -> u32 -> mut model -> (u32, bool) / state :=
+  | command i m -> (
+    let slot  := (command * (sig_len m >> 3) + i) * 2;
+    let exact := match bound_at (slot + 1) m with
+      | 0 -> false
+      | _ -> true;
+    (bound_at slot m, exact)
+  )
+
+// What a command finds.
+let {pub} answer := (
+  | instance       circuit
+  | counterexample circuit
+  | no_instance
+  | no_counterexample
+)
+
+// Looks for an instance or a counterexample within the scopes of a command.
+let {pub} analyze : u32 -> mut model -> answer / work :=
+  | i m -> (
+    let (found, c) := searched i m;
+    match (found, command_at (i * 16 + 1) m) with
+      | (0, _) -> no_instance
+      | (2, _) -> no_counterexample
+      | (_, 0) -> instance c
+      | _      -> counterexample c
+  )
+
+// A solution as text. Each signature has a line with its atoms, and each field one with its
+// tuples.
+let {pub} shown : mut model -> mut circuit -> string / work :=
+  | m c -> answers.shown m c

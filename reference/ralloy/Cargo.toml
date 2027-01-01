@@ -1,0 +1,12 @@
+# ralloy as it is in https://github.com/mizchi/idealis at the commit 2a0d17f8f, since the
+# published version is older and the repository is over a gigabyte. Only this file is new.
+[package]
+name = "ralloy"
+version = "0.0.2"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.154"

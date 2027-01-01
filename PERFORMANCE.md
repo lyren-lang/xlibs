@@ -64,6 +64,8 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 The checker has one budget for the proofs of a whole program. This is why each package has a program of its own in [compare](compare).
 
+The parser has a limit too: 65,520 nodes for a program with everything that it uses, except for what it never names of the library. `lyr build` compiles a larger program module by module, but `lyr check` refuses it. `ralloy` with its solver comes close to that, so [its program](compare/ralloy.lyr) has neither `harness` nor the digits of `encoding.hex`, which alone take a tenth of the room.
+
 ## To be investigated
 
 The README lists every case below 0.8 with its speed. For the ones that are not under "Out of reach", this is what is known.
@@ -86,3 +88,4 @@ The README lists every case below 0.8 with its speed. For the ones that are not 
 - The time that `sat` takes for a conflict goes mostly to branches that the processor cannot guess: whether the first literal of a watch holds, and whether a clause has a literal that is not false. Neither a look at the first literal before the loop nor to leave the watch in place, if the literal that was found holds, made it faster.
 - `smt` meets the goal. It computes with 64 bits where the crate has integers of any size, keeps one divisor for a whole row, and gets its guesses from `sat`. On 49 larger formulas of 13 kinds it was 7.8 times as fast in the mean: 2.3 for diamonds, 3.4 for long chains, 3.9 for pigeonholes, 4.1 for schedules that are too late and 5.8 for those that fit, 14 for queens and 74 for systems of random sums. Most of the time goes to reading if a formula needs no guesses, so words are hashed while a table tells where they end, and records of four numbers are appended at once.
 - To let the graph of `smt` tell the SAT solver what follows from its edges took at most 25 % of the conflicts away, mostly less than 10 %. Schedules, pigeonholes, queens and diamonds took 1.4 to 2.4 times as long with it, so it is not in the port. For diamonds it cannot help: each of the 2^n ways through them has to be refuted, since no atom of the formula says how far one diamond goes.
+- `ralloy` meets the goal. Its conditions for the symmetry of atoms cost more gates than easy commands are worth, so a search starts without them and gets them after 2,000 conflicts.

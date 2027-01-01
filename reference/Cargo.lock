@@ -911,6 +911,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
+name = "ralloy"
+version = "0.0.2"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rand"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1530,6 +1538,7 @@ dependencies = [
  "punycode",
  "qoi",
  "quoted_printable",
+ "ralloy",
  "rand_pcg",
  "rand_xorshift",
  "rand_xoshiro",

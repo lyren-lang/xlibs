@@ -50,7 +50,7 @@ refute file: (build "sat")
 
 # Build the programs that compare all ports, or the named ones
 build *packages=ports: build-reference
-    . tools/env.sh && for name in compare {{ packages }} {{ if packages =~ "\\bsmt\\b" { "smt_cases" } else { "" } }}; do lyr build "//compare:$name" --profile release; done
+    . tools/env.sh && for name in compare {{ packages }} {{ if packages =~ "\\bsmt\\b" { "smt_cases" } else { "" } }} {{ if packages =~ "\\bralloy\\b" { "ralloy_cases" } else { "" } }}; do lyr build "//compare:$name" --profile release; done
 
 [private]
 build-reference:
