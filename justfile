@@ -1,7 +1,7 @@
 compare := ".work/release/compare/compare"
 
-# Every package but the library that compares
-ports := `ls pkgs | grep -vxe oracle -e letters | tr '\n' ' '`
+# Every package with a crate to compare with
+ports := `ls pkgs | grep -vxe oracle -e letters -e kagura_core | tr '\n' ' '`
 
 # List the recipes
 default:

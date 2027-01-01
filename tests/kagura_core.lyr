@@ -1,0 +1,124 @@
+// Answers of the MoonBit version of kagura, which compares many more.
+let env.core.(
+  arith.(bits),
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
+  mem.(alloc, mut),
+  num.(f64, u32, u64),
+  text.(string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(
+  kagura_core.pathfind, kagura_core.physics2d, kagura_core.random, kagura_core.solver,
+  kagura_core.timestep,
+  kagura_core.grid.(nowhere),
+  kagura_core.physics2d.(body, constraint),
+  kagura_core.vector.(vec2,    zero2),
+)
+
+let at : f64 -> f64 -> vec2 :=
+  | x y -> vec2 (x := x, y := y)
+
+let blank : () -> constraint :=
+  | () ->
+    constraint (
+      a      := 0,
+      b      := 0,
+      owner  := 0,
+      next   := 0,
+      cx     := 0.0,
+      cy     := 0.0,
+      normal := zero2,
+      ra     := zero2,
+      rb     := zero2,
+      depth  := 0.0,
+      mass_n := 0.0,
+      mass_t := 0.0,
+      bounce := 0.0,
+      jn     := 0.0,
+      jt     := 0.0,
+      gamma  := 0.0,
+      beta   := 0.0
+    )
+
+// A ball of radius 0.5 falls from a height of 2 onto a floor. The contacts of a frame
+// warm up the next one.
+let fall :
+  mut (slice body) -> mut (slice constraint) -> mut (slice constraint) -> u32 -> u32 ->
+    () / state, diverge, fail bounds :=
+  | _ _ _ _ 0 -> ()
+  | bodies now before n frames -> (
+    let counts := solver.iterations (count := 4, velocity := 1, relax := 0);
+    let m      := solver.step_2d bodies now before[0..n] (
+      at 0.0 (-9.8)
+    ) (1.0 / 60.0) 30.0 1.0 counts false;
+    fall bodies before now m (frames - 1)
+  )
+
+let height : u32 -> u64 / state, diverge, fail bounds :=
+  | frames -> (
+    let bodies := mut [
+      physics2d.static_box (at 0.0 (-0.5)) (at 5.0 0.5),
+      physics2d.circle (at 0.0 2.0) zero2 0.5 1.0 0.4 0.0,
+    ];
+    let one := mut [blank ()];
+    let two := mut [blank ()];
+    fall (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) 0 frames;
+    bits.u64 bodies[1].p.y
+  )
+
+// A board of three by two with a wall at the top.
+let way :
+  () -> string / alloc, state, diverge, fail bounds, fail zero_divisor, fail oom :=
+  | () -> (
+    let empty := pathfind.visit (cost := 0, parent := 0);
+    let none_ := pathfind.entry (cell := 0, priority := 0, serial := 0);
+    let seen  := mut [empty, empty, empty, empty, empty, empty];
+    let heap  := mut [
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+      none_,
+    ];
+    let order := mut [u32 0, 0, 0, 0, 0, 0];
+    let board := [u32 1, 0, 1, 1, 1, 1];
+    let rules := pathfind.search (
+      width      := 3,
+      goal       := 2,
+      budget     := nowhere,
+      directions := 4
+    );
+    let steps := pathfind.search_grid rules board[0..6] 0 (mut seen[0..6]) (
+      mut heap[0..12]
+    ) (mut order[0..6]);
+    let n := pathfind.path seen[0..6] 2 true (mut order[0..6]);
+    "${steps} ${n}: ${order[0]} ${order[1]} ${order[2]} ${order[3]} ${order[4]}"
+  )
+
+let main :=
+  | () -> with suite
+    with it "random"
+      let (s, a) := random.rng_below (random.rng_seed 1) 1000
+      let (s, b) := random.rng_below s 1000
+      let (_, c) := random.rng_below s 1000
+      expect "${a} ${b} ${c}" "488 961 707"
+    with it "timestep"
+      let start := timestep.clock (accumulator := 0.0, tick := 0)
+      let rules := timestep.config (tps := 60, limit := 5)
+      let s     := timestep.step_fixed_timestep start 25.0 rules
+      expect "${s.updates} ${s.next.tick} ${bits.u64 s.alpha}" "1 1 4602678819172646910"
+    with it "pathfind"
+      expect (way ()) "5 5: 0 3 4 5 2"
+    with it "physics2d"
+      expect "${height 30}" "4605082679124715327"
+      expect "${height 60}" "4602559630032847242"

@@ -116,6 +116,7 @@ let {pub} root := workspace (
     member (name := "csv_core",            path := "pkgs/csv_core"),
     member (name := "content_inspector",   path := "pkgs/content_inspector"),
     member (name := "sat",                 path := "pkgs/sat"),
+    member (name := "kagura_core",         path := "pkgs/kagura_core"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

@@ -1,0 +1,43 @@
+let env.std.build.(lib, package)
+
+let numbers    := lib (name := "numbers")
+
+let random     := lib (name := "random",   deps := [numbers])
+
+let timestep   := lib (name := "timestep", deps := [numbers])
+
+let input      := lib (name := "input")
+
+let grid       := lib (name := "grid")
+
+let pathfind   := lib (name := "pathfind",   deps := [grid])
+
+let packing    := lib (name := "packing",    deps := [grid])
+
+let vector     := lib (name := "vector",     deps := [numbers])
+
+let polygon    := lib (name := "polygon",    deps := [vector])
+
+let math3d     := lib (name := "math3d",     deps := [numbers])
+
+let sweep      := lib (name := "sweep",      deps := [numbers, vector, math3d])
+
+let physics2d  := lib (name := "physics2d",  deps := [numbers, vector])
+
+let broadphase := lib (name := "broadphase", deps := [numbers, grid, physics2d])
+
+let ccd        := lib (name := "ccd",        deps := [numbers, vector, physics2d])
+
+let forces     := lib (name := "forces",     deps := [vector, physics2d])
+
+let sleep      := lib (name := "sleep",      deps := [vector, physics2d])
+
+let solver := lib (name := "solver", deps := [numbers, vector, physics2d, broadphase, ccd, forces, sleep])
+
+let ecs := lib (name := "ecs", deps := [vector])
+
+let {pub} kagura_core := package (
+  targets := [
+    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, sweep, physics2d, broadphase, ccd, forces, sleep, solver, ecs,
+  ],
+)
