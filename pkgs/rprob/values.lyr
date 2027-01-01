@@ -1,0 +1,692 @@
+// What an expression stands for, as four numbers: what it is, its sort, and two more.
+//
+//   0  none      nothing else is used
+//   1  number    an integer as a node, and 0
+//   2  set       a set as a node, and the condition that an integer outside of the scope is
+//                among it, which has no atom
+//   3  single    the same, but it has exactly one
+//   4  relation  the place of its rows, and 0. There is a set and such a condition for each
+//                atom, and 0 for a set is the empty one. The sort is that of the rows, and 16
+//                bits above is that of the keys
+//   5  function  the same, but each row that is not 0 has exactly one atom
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+  text.(str),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_atoms, changes, makes, model, now, row_at, row_len, row_set, row_zeros, sort_at,
+    stack_cut, stack_len, stack_push
+  ),
+  cells.(bit, down, lowest, work),
+  gates.(
+    all_from, and, any_from, both, constant, doubted, either, empty, few, has, inside,
+    is_constant, is_single, minus, missed, negate, or, pairs_node, same, set_if, some,
+    support, union
+  ),
+  numbers.(
+    arithmetic, at_most, count, equal, every_atom, literal, number_if, only, set_of
+  ),
+  words.(fault, name_of),
+)
+
+// The sort of none and of an empty set literal. It goes with every other one.
+let {pub} any := 0xffff
+
+// Sorts
+
+let {pub} is_integer : u32 -> mut model -> bool / state :=
+  | sort m -> match (sort, sort_at (sort + 1) m) with
+    | (0xffff, _) -> false
+    | (_, 3)      -> true
+    | _           -> false
+
+// Whether a sort is another one or a part of it.
+let {pub} is_part : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | sort whole m -> match (sort ^ whole, sort_at (sort + 4) m) with
+    | (0, _)    -> true
+    | (_, 0)    -> false
+    | (_, more) -> is_part (more - 1) whole m
+
+// The sort that two sorts have together.
+let {pub} agreed : u32 -> u32 -> makes :=
+  | 0xffff b _ -> b
+  | a 0xffff _ -> a
+  | a b m -> match (a ^ b, is_integer a m, is_integer b m) with
+    | (0, _, _)       -> a
+    | (_, true, true) -> a
+    | _               -> agreed_sum a b b m
+
+let agreed_sum : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | a b up m -> match (is_part a up m, sort_at (up + 4) m) with
+    | (true, _) -> up
+    | (_, 0)    -> (
+      let one   := name_of (sort_at a m) m;
+      let other := name_of (sort_at b m) m;
+      fault "${one} and ${other} do not go together" m;
+      a
+    )
+    | (_, more) -> agreed_sum a b (more - 1) m
+
+let keys_sort : u32 -> u32 :=
+  | sort -> sort >> 16
+
+let rows_sort : u32 -> u32 :=
+  | sort -> sort & 0xffff
+
+let sorts : u32 -> u32 -> u32 :=
+  | keys rows -> ((keys << 16) | rows)
+
+// Changing what a value is
+
+// A number has with it when it is missing. That is no error where a set may stand.
+
+let {pub} as_set : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | (1, sort, id, 0) m -> (
+    let (set, out) := set_of id m;
+    (3, sort, set, out)
+  )
+  | (1, sort, id, missing) m -> (
+    let (set, out) := set_of id m;
+    let there := negate missing m;
+    (2, sort, set_if there set 2 m, and there out m)
+  )
+  | (0, _, _, _) _ -> (2, any, 2, 0)
+  | (what, sort, a, b) m -> match what < 4 with
+    | true  -> (what, sort, a, b)
+    | false -> (
+      fault "a relation stands where a set is needed" m;
+      (2, any, 2, 0)
+    )
+
+// A relation, which none can be too.
+let {pub} as_relation :
+  (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | (0,    _,    _, _) m -> (5, sorts any any, new_rows m, 0)
+  | (what, sort, a, b) m -> match 3 < what with
+    | true  -> (what, sort, a, b)
+    | false -> (
+      fault "a set stands where a relation is needed" m;
+      (5, sorts any any, new_rows m, 0)
+    )
+
+let {pub} as_number : (u32, u32, u32, u32) -> makes :=
+  | (1, _, id, missing) m    -> (
+    missed missing m;
+    id
+  )
+  | (what, sort, set, out) m -> match (what, is_integer sort m, out) with
+    | (3, true, 0) -> only set m
+    | (2, true, 0) -> (
+      match is_single set m with
+        | true  -> ()
+        | false -> fault "a number may be several integers" m;
+      doubted set m;
+      only set m
+    )
+    | _ -> (
+      fault "unsupported: not known to be exactly one integer" m;
+      literal 0 m
+    )
+
+let {pub} is_relation : (u32, u32, u32, u32) -> bool :=
+  | (what, _, _, _) -> 3 < what
+
+// Rows
+
+let {pub} new_rows : makes :=
+  | m -> (
+    let start := row_len m;
+    row_zeros (now at_atoms m * 2) m;
+    start
+  )
+
+let {pub} row : u32 -> u32 -> mut model -> (u32, u32) / state :=
+  | start key m -> (
+    let set := match row_at (start + key * 2) m with
+      | 0 -> 2
+      | x -> x;
+    (set, row_at (start + key * 2 + 1) m)
+  )
+
+let {pub} row_to : u32 -> u32 -> u32 -> u32 -> mut model -> () / state :=
+  | start key set out m -> (
+    row_set (start + key * 2) set m;
+    row_set (start + key * 2 + 1) out m
+  )
+
+// Two values together
+
+// 1 for union, 2 for difference, 3 for what both have, 4 for ++, 5 for if. Gives the set and
+// whether it has an integer outside of the scope.
+let paired : u32 -> u32 -> (u32, u32) -> (u32, u32) -> mut model -> (u32, u32) / work :=
+  | op condition (a, x) (b, y) m -> match op with
+    | 1 -> (union a b m, or x y m)
+    | 2 -> (
+      outside_once x y m;
+      (minus a b m, x)
+    )
+    | 3 -> (
+      outside_once x y m;
+      (both a b m, 0)
+    )
+    | 4 -> (
+      let covers := or (some b m) y m;
+      (set_if covers b a m, either covers y x m)
+    )
+    | _ -> (set_if condition a b m, either condition x y m)
+
+let outside_once : u32 -> u32 -> changes :=
+  | 0 _ _ -> ()
+  | _ 0 _ -> ()
+  | _ _ m -> fault "unsupported: two sets that may leave the scope" m
+
+let {pub} together :
+  u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | op condition x y m -> match is_relation x ∨ is_relation y with
+    | true  -> (
+      let (what, sort, a, _) := as_relation x m;
+      let (other, more, b, _) := as_relation y m;
+      let keys := agreed (keys_sort sort) (keys_sort more) m;
+      let over := agreed (rows_sort sort) (rows_sort more) m;
+      let made := new_rows m;
+      let like := each_row 0 op condition a b made true m;
+      let what := match (what, other, like) with
+        | (5, 5, true) -> 5
+        | _            -> 4;
+      (what, sorts keys over, made, 0)
+    )
+    | false -> (
+      let (what, sort, a, out) := as_set x m;
+      let (other, more, b, beyond) := as_set y m;
+      let (set, out) := paired op condition (a, out) (b, beyond) m;
+      let what := match (op, what, other) with
+        | (5, 3, 3) -> 3
+        | _         -> 2;
+      (what, agreed sort more m, set, out)
+    )
+
+// Tells whether both relations have rows for the same keys, and whether it is not a union.
+let each_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> mut model -> bool / work :=
+  | key op condition a b made like m -> match key < now at_atoms m with
+    | false -> like
+    | true  -> (
+      let (x, out) := row a key m;
+      let (y, beyond) := row b key m;
+      let (set, out) := paired op condition (x, out) (y, beyond) m;
+      row_to made key set out m;
+      let like := match (op, x, y) with
+        | (5, 2, 2) -> like
+        | (5, 2, _) -> false
+        | (5, _, 2) -> false
+        | (5, _, _) -> like
+        | (4, 2, _) -> like
+        | (4, _, _) -> like
+        | (_, 2, _) -> like
+        | (_, _, 2) -> like
+        | _         -> false;
+      each_row (key + 1) op condition a b made like m
+    )
+
+// a if the condition holds and otherwise b.
+let {pub} chosen :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | _ (0, _, _, _) (0, _, _, _) _ -> (0, any, 0, 0)
+  | condition x y m -> (
+    let (what, sort, _, out) := x;
+    let (other, more, _, beyond) := y;
+    let numbers := is_integer sort m ∧ is_integer more m;
+    match (what, out, other, beyond) with
+      | (1, _, 1, _) when numbers -> number_chosen condition x y m
+      | (1, _, 3, 0) when numbers -> number_chosen condition x y m
+      | (3, 0, 1, _) when numbers -> number_chosen condition x y m
+      | _                         -> together 5 condition x y m
+  )
+
+let number_chosen :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | condition (what, sort, a, x) (other, _, b, y) m -> (
+    let a := match what with
+      | 1 -> a
+      | _ -> only a m;
+    let b := match other with
+      | 1 -> b
+      | _ -> only b m;
+    (1, sort, number_if condition a b m, either condition x y m)
+  )
+
+// Products and joins
+
+let {pub} product :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | x y m -> (
+    let (_, keys, a, out) := as_set x m;
+    let (what, over, b, beyond) := as_set y m;
+    let made := new_rows m;
+    match out with
+      | 0 -> ()
+      | _ -> fault "unsupported: integers as keys" m;
+    product_rows (support a m) a b beyond made m;
+    let what := match (is_constant a m, what) with
+      | (true, 3) -> 5
+      | _         -> 4;
+    (what, sorts keys over, made, 0)
+  )
+
+let product_rows : u64 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | 0 _ _ _ _ _ -> ()
+  | keys a b out made m -> (
+    let key   := lowest keys;
+    let holds := has (bit key) a m;
+    row_to made key (set_if holds b 2 m) (and holds out m) m;
+    product_rows (keys & (keys - 1)) a b out made m
+  )
+
+let {pub} join :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | x y m -> match (is_relation x, is_relation y) with
+    | (false, true) -> (
+      let (what, sort, a, out) := as_set x m;
+      let (other, more, b, _) := y;
+      let _ := agreed sort (keys_sort more) m;
+      let (set, beyond) := rows_of a b m;
+      match out with
+        | 0 -> ()
+        | _ -> fault "unsupported: integers as keys" m;
+      let what := match (what, other, full (support a m) b m) with
+        | (3, 5, true) -> 3
+        | _            -> 2;
+      (what, rows_sort more, set, beyond)
+    )
+    | (true, false) -> (
+      let (_, sort, a, _) := x;
+      let (_, more, b, out) := as_set y m;
+      let _    := agreed (rows_sort sort) more m;
+      let from := stack_len m;
+      let sure := keys_into 0 a b out 0 m;
+      (2, keys_sort sort, keys_node sure from m, 0)
+    )
+    | _ -> (
+      let (_, sort, a, _) := as_relation x m;
+      let (_, more, b, _) := as_relation y m;
+      let _    := agreed (rows_sort sort) (keys_sort more) m;
+      let made := new_rows m;
+      composed 0 a b made m;
+      (4, sorts (keys_sort sort) (rows_sort more), made, 0)
+    )
+
+// Whether every key of some has a row.
+let full : u64 -> u32 -> mut model -> bool / state, diverge :=
+  | 0 _ _ -> true
+  | keys start m -> match row start (lowest keys) m with
+    | (2, _) -> false
+    | _      -> full (keys & (keys - 1)) start m
+
+let composed : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key a b made m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (x, _) := row a key m;
+      let (set, out) := rows_of x b m;
+      row_to made key set out m;
+      composed (key + 1) a b made m
+    )
+
+// All rows of the atoms of a set.
+let {pub} rows_of : u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | set start m -> match is_constant set m with
+    | true  -> constant_rows (support set m) start 2 0 m
+    | false -> (
+      let from := stack_len m;
+      let (most, out) := open_rows (support set m) set start 0 0 m;
+      match most with
+        | 0 -> (
+          stack_cut from m;
+          (2, out)
+        )
+        | _ -> (pairs_node 38 most (u64 set) from m, out)
+    )
+
+let constant_rows : u64 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | 0 _ set out _ -> (set, out)
+  | keys start set out m -> (
+    let (more, beyond) := row start (lowest keys) m;
+    let set := union set more m;
+    constant_rows (keys & (keys - 1)) start set (or out beyond m) m
+  )
+
+// Leaves the rows on the stack.
+let open_rows : u64 -> u32 -> u32 -> u64 -> u32 -> mut model -> (u64, u32) / work :=
+  | 0 _ _ most out _ -> (most, out)
+  | keys set start most out m -> (
+    let key := lowest keys;
+    let (more, beyond) := row start key m;
+    match more with
+      | 2 -> ()
+      | _ -> (
+        stack_push key  m;
+        stack_push more m
+      );
+    let out := match beyond with
+      | 0 -> out
+      | _ -> or out (and (has (bit key) set m) beyond m) m;
+    open_rows (keys & (keys - 1)) set start (most | support more m) out m
+  )
+
+// Keys
+
+let {pub} keys : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | x m -> (
+    let (_, sort, a, _) := as_relation x m;
+    let from := stack_len m;
+    let all  := every_atom m;
+    let sure := keys_into 0 a (constant all m) 1 0 m;
+    (2, keys_sort sort, keys_node sure from m, 0)
+  )
+
+// Leaves the keys on the stack whose rows may meet a set, with what both have. Gives the keys
+// that always do.
+let keys_into : u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> u64 / work :=
+  | key a set out sure m -> match key < now at_atoms m with
+    | false -> sure
+    | true  -> (
+      let (x, beyond) := row a key m;
+      let met   := both x set m;
+      let holds := or (some met m) (and out beyond m) m;
+      let sure  := match (holds, beyond) with
+        | (1, _) -> (sure | bit key)
+        | (0, _) -> sure
+        | (_, 0) -> (
+          stack_push key m;
+          stack_push met m;
+          sure
+        )
+        | _ -> (
+          // An integer outside has no atom. All atoms stand for it.
+          let some_atom := constant 1 m;
+          stack_push key m;
+          stack_push (set_if holds some_atom 2 m) m;
+          sure
+        );
+      keys_into (key + 1) a set out sure m
+    )
+
+let keys_node : u64 -> u32 -> makes :=
+  | sure from m -> match stack_len m - from with
+    | 0 -> constant sure m
+    | _ -> pairs_node 39 (keys_from from sure m) sure from m
+
+let keys_from : u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | i all m when i < vec.len m.stack -> keys_from (i + 2) (all | bit (m.stack[i])) m
+  | _ all _ -> all
+
+let {pub} without_keys :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | x y m -> (
+    let (what, sort, a, _) := as_relation x m;
+    let (_, more, set, out) := as_set y m;
+    let _    := agreed (keys_sort sort) more m;
+    let made := new_rows m;
+    left_rows 0 a set made m;
+    match (out, what, is_constant set m) with
+      | (0, 5, true) -> (5, sort, made, 0)
+      | (0, _, _)    -> (4, sort, made, 0)
+      | _ -> (
+        fault "unsupported: integers as keys" m;
+        (4, sort, made, 0)
+      )
+  )
+
+let left_rows : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key a set made m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (x, out) := row a key m;
+      let gone := has (bit key) set m;
+      row_to made key (set_if gone 2 x m) (and (negate gone m) out m) m;
+      left_rows (key + 1) a set made m
+    )
+
+// What can be reached
+
+let {pub} reached_from :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | x y m -> (
+    let (_, sort, set, _) := as_set x m;
+    let (_, more, a, _) := as_relation y m;
+    let sort := agreed sort (agreed (keys_sort more) (rows_sort more) m) m;
+    (2, sort, reached set a m, 0)
+  )
+
+let {pub} closure : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | x m -> (
+    let (_, sort, a, _) := as_relation x m;
+    let _    := agreed (keys_sort sort) (rows_sort sort) m;
+    let made := new_rows m;
+    closed_rows 0 a made m;
+    (4, sort, made, 0)
+  )
+
+let closed_rows : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key a made m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (x, _) := row a key m;
+      row_to made key (reached x a m) 0 m;
+      closed_rows (key + 1) a made m
+    )
+
+let reached : u32 -> u32 -> mut model -> u32 / work :=
+  | set start m -> (
+    let most := spread_all (support set m) start m;
+    let from := stack_len m;
+    let open := reached_rows most start (is_constant set m) m;
+    match open with
+      | true  -> (
+        stack_cut from m;
+        constant most m
+      )
+      | false -> pairs_node 42 most (u64 set) from m
+  )
+
+// Leaves the rows on the stack, and tells whether all of them and the set are constant.
+let reached_rows : u64 -> u32 -> bool -> mut model -> bool / work :=
+  | 0 _ fixed _ -> fixed
+  | keys start fixed m -> (
+    let key := lowest keys;
+    let (x, _) := row start key m;
+    match x with
+      | 2 -> ()
+      | _ -> (
+        stack_push key m;
+        stack_push x   m
+      );
+    reached_rows (keys & (keys - 1)) start (fixed ∧ is_constant x m) m
+  )
+
+// All atoms that a set can lead to at most.
+let spread_all : u64 -> u32 -> mut model -> u64 / state, diverge :=
+  | atoms start m -> (
+    let more := atoms | spread atoms start 0 m;
+    match more ^ atoms with
+      | 0 -> atoms
+      | _ -> spread_all more start m
+  )
+
+let spread : u64 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | 0 _ all _ -> all
+  | keys start all m -> (
+    let (x, _) := row start (lowest keys) m;
+    spread (keys & (keys - 1)) start (all | support x m) m
+  )
+
+// Conditions
+
+let is_number : (u32, u32, u32, u32) -> bool :=
+  | (1, _, _, _) -> true
+  | _            -> false
+
+// Whether two values are the same.
+let {pub} equal_values :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x y m -> match (is_relation x ∨ is_relation y, is_number x ∨ is_number y) with
+    | (true, _) -> (
+      let (_, sort, a, _) := as_relation x m;
+      let (_, more, b, _) := as_relation y m;
+      let _    := agreed (keys_sort sort) (keys_sort more) m;
+      let _    := agreed (rows_sort sort) (rows_sort more) m;
+      let from := stack_len m;
+      compared 0 false a b m;
+      all_from from m
+    )
+    | (_, true) when are_single x y -> (
+      let (_, sort, _, _) := x;
+      let (_, more, _, _) := y;
+      let _ := agreed sort more m;
+      match (is_integer sort m, is_integer more m) with
+        | (true, true) -> (
+          let a := as_number x m;
+          equal a (as_number y m) m
+        )
+        | _            -> 0
+    )
+    | _ -> (
+      let (_, sort, a, out) := as_set x m;
+      let (_, more, b, beyond) := as_set y m;
+      let _ := agreed sort more m;
+      alike false a out b beyond m
+    )
+
+let are_single : (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> bool :=
+  | (1, _, _, 0) (1, _, _, 0) -> true
+  | (1, _, _, 0) (3, _, _, _) -> true
+  | (3, _, _, _) (1, _, _, 0) -> true
+  | _ _ -> false
+
+// Whether two sets are the same, or the first is inside of the second one.
+let alike : bool -> u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | only_inside a out b beyond m -> (
+    outside_once out beyond m;
+    match only_inside with
+      | true  -> and (inside a b m) (negate out m) m
+      | false -> and (and (same a b m) (negate out m) m) (negate beyond m) m
+  )
+
+let compared : u32 -> bool -> u32 -> u32 -> mut model -> () / work :=
+  | key only_inside a b m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (x, out) := row a key m;
+      let (y, beyond) := row b key m;
+      let one := alike only_inside x out y beyond m;
+      stack_push one m;
+      compared (key + 1) only_inside a b m
+    )
+
+// Whether the first value is inside of the second one.
+let {pub} inside_value :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x y m -> match is_relation x ∨ is_relation y with
+    | true  -> (
+      let (_, sort, a, _) := as_relation x m;
+      let (_, more, b, _) := as_relation y m;
+      let _    := agreed (keys_sort sort) (keys_sort more) m;
+      let _    := agreed (rows_sort sort) (rows_sort more) m;
+      let from := stack_len m;
+      compared 0 true a b m;
+      all_from from m
+    )
+    | false -> (
+      match (x, y) with
+        | ((1, _, _, 0), (1, _, _, 0)) -> equal_values x y m
+        | _ -> (
+          let (_, sort, a, out) := as_set x m;
+          let (_, more, b, beyond) := as_set y m;
+          let _ := agreed sort more m;
+          alike true a out b beyond m
+        )
+    )
+
+// How many atoms or pairs there are.
+let {pub} size : (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x m -> match x with
+    | (1, _, _, missing) -> (
+      let none := literal 0 m;
+      number_if missing none (literal 1 m) m
+    )
+    | (_, _, a, _) when is_relation x -> counted_rows 0 a (literal 0 m) m
+    | _ -> (
+      let (_, _, set, out) := as_set x m;
+      outside_once out 1 m;
+      count set m
+    )
+
+let counted_rows : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | key a all m -> match key < now at_atoms m with
+    | false -> all
+    | true  -> (
+      let (x, out) := row a key m;
+      outside_once out 1 m;
+      let all := arithmetic 67 all (count x m) m;
+      counted_rows (key + 1) a all m
+    )
+
+// Whether a value has one atom or pair (1), at most one (2), any (3) or none (4).
+let {pub} many : u32 -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | 3 x m   -> any_of x m
+  | 4 x m   -> negate (any_of x m) m
+  | how x m -> match (is_relation x, x) with
+    | (_, (1, _, _, missing)) -> (
+      match how with
+        | 1 -> negate missing m
+        | _ -> 1
+    )
+    | (true, _) -> (
+      let one := literal 1 m;
+      match how with
+        | 1 -> equal (size x m) one m
+        | _ -> at_most (size x m) one m
+    )
+    | _ -> (
+      let (_, _, set, out) := as_set x m;
+      outside_once out 1 m;
+      match how with
+        | 1 -> few 8 set m
+        | _ -> few 9 set m
+    )
+
+let any_of : (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x m -> match (is_relation x, x) with
+    | (_, (1, _, _, missing)) -> negate missing m
+    | (true, (_, _, a, _))    -> (
+      let from := stack_len m;
+      any_rows 0 a m;
+      any_from from m
+    )
+    | _ -> (
+      let (_, _, set, out) := as_set x m;
+      or (some set m) out m
+    )
+
+let any_rows : u32 -> u32 -> mut model -> () / work :=
+  | key a m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (x, out) := row a key m;
+      let one := or (some x m) out m;
+      stack_push one m;
+      any_rows (key + 1) a m
+    )

@@ -1,0 +1,615 @@
+// The ranges of fields, and arrows that say how many.
+//
+// A range that is a chain of signatures as in A, lone A, A one -> B and A -> B -> C says
+// with the field all there is. Any other one becomes columns and a fact of the signature:
+// e in A m -> n B holds if e is in the product, each tuple of A has n tuples of B in e, and
+// each tuple of B has m tuples of A. A side with arrows in it limits what each tuple of the
+// other side has in e.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_fresh, changes, failed, field_at, field_len, field_set, finds, info_at, kid_at,
+    kid_len, kid_push, local_at, local_len, makes, model, note, now, reads, sig_at,
+    stack_at, stack_cut, stack_len, stack_push, stack_set
+  ),
+  cells.(at, push, push_two, work),
+  trees.(
+    binary, bind_all, body, declaration, domain, first, kids_laid, laid, local, name,
+    part, quantified, remade, second, tag, third, unary, unbind, width
+  ),
+  words.(fault, intern, name_of),
+)
+
+let is_signature : u32 -> mut model -> bool / state :=
+  | word m -> match (word, info_at (word * 8) m) with
+    | (24, _) -> true
+    | (43, _) -> true
+    | (_, 0)  -> false
+    | _       -> true
+
+// Whether the tree has an arrow that says how many.
+let {pub} has_arrow : u32 -> mut model -> bool / state, diverge :=
+  | i m -> match tag i m with
+    | 49 -> true
+    | _  -> arrow_below 0 (width i m) i m
+
+let arrow_below : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | place count i m when place < count -> (
+    match has_arrow (part i place m) m with
+      | true  -> true
+      | false -> arrow_below (place + 1) count i m
+  )
+  | _ _ _ _ -> false
+
+// The range with plain arrows.
+let stripped : u32 -> mut model -> u32 / work :=
+  | i m -> match tag i m with
+    | 49 -> (
+      let a := stripped (first  i m) m;
+      let b := stripped (second i m) m;
+      binary 48 a b m
+    )
+    | kind when 31 < kind -> (
+      let from := stack_len m;
+      laid i m;
+      all_stripped from (stack_len m) m;
+      remade i from m
+    )
+    | _                   -> i
+
+let all_stripped : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_set i (stripped (stack_at i m) m) m;
+    all_stripped (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let both : u32 -> u32 -> makes :=
+  | 0 b _ -> b
+  | a b m -> binary 33 (a - 1) (b - 1) m + 1
+
+// How many tuples the relation has, and 1, or 0 for any.
+let limited : u32 -> u32 -> makes :=
+  | 0 _ _ -> 0
+  | 1 i m -> unary 19 i m + 1
+  | 2 i m -> unary 20 i m + 1
+  | _ i m -> unary 18 i m + 1
+
+// The relation is in the range. A range of a field, 0, finds its arities by the columns of
+// fields, and one in a formula by the variables.
+let contained : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i range way m -> match (has_arrow range m, tag range m) with
+    | (false, _) -> binary 38 i range m
+    | (_, 48)    -> contained_by i range 0 way m
+    | (_, 49)    -> contained_by i range (third range m) way m
+    | _ -> (
+      fault "Unsupported: multiplicity arrows under an operator other than ->" m;
+      i
+    )
+
+let contained_by : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i range many way m -> (
+    let left   := first range m;
+    let right  := second range m;
+    let whole  := stripped range m;
+    let inside := binary 38 i whole m;
+    let lefts  := stripped left  m;
+    let rights := stripped right m;
+    let on     := many & 3;
+    let inside := match (on, has_arrow right m) with
+      | (0, false) -> inside
+      | (_, deep)  -> (
+        let each := for_each lefts i right on deep 0 way m;
+        binary 33 inside each m
+      );
+    match (many >> 2, has_arrow left m) with
+      | (0, false)   -> inside
+      | (from, deep) -> (
+        let each := for_each rights i left from deep 1 way m;
+        binary 33 inside each m
+      )
+  )
+
+// For each tuple of one side, what it has on the other side in the relation. The tuple
+// stands on the left, 0, or on the right.
+let for_each :
+  u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> mut model -> u32 / work :=
+  | side i other many deep turn way m -> (
+    let arity := match way with
+      | 0 -> width_of side m
+      | _ -> arity_of side m;
+    match arity with
+      | 99 ->
+        fault
+          "Unsupported: a multiplicity arrow on a side whose arity ralloy cannot tell" m
+      | _  -> ();
+    let arity := match m.wrong with
+      | true  -> 1
+      | false -> arity;
+    let start := kid_len m;
+    fresh_names arity m;
+    let image := match turn with
+      | 0 -> after_each start (start + arity) i m
+      | _ -> before_each start (start + arity) i m;
+    let limit := limited many image m;
+    let holds := match deep with
+      | true  -> both limit (contained image other way m + 1) m - 1
+      | false -> limit - 1;
+    let from := stack_len m;
+    match arity with
+      | 1 -> (
+        stack_push (declaration start 1 side 0 m) m;
+        quantified 0 from holds m
+      )
+      | _ -> (
+        let tuple := product_of (start + 1) (start + arity) (name (kid_at start m) m) m;
+        let inside := binary 38 tuple  side  m;
+        let holds  := binary 35 inside holds m;
+        stack_push (declaration start arity (name 46 m) 0 m) m;
+        quantified 0 from holds m
+      )
+  )
+
+let fresh_names : u32 -> mut model -> () / work :=
+  | 0 _     -> ()
+  | count m -> (
+    let number := now at_fresh m + 1;
+    note at_fresh number m;
+    let text := "arrow$${number}";
+    kid_push (intern (str.bytes (string.view text)) m) m;
+    fresh_names (count - 1) m
+  )
+
+let after_each : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end inner m when i < end -> (
+    let atom := name (kid_at i m) m;
+    after_each (i + 1) end (binary 52 atom inner m) m
+  )
+  | _ _ inner _ -> inner
+
+let before_each : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end inner m when i < end -> (
+    let atom := name (kid_at (end - 1) m) m;
+    before_each i (end - 1) (binary 52 inner atom m) m
+  )
+  | _ _ inner _ -> inner
+
+let product_of : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end inner m when i < end -> (
+    let atom := name (kid_at i m) m;
+    product_of (i + 1) end (binary 48 inner atom m) m
+  )
+  | _ _ inner _ -> inner
+
+// Ranges
+
+// Finds the columns of all fields.
+let {pub} resolved : changes :=
+  | m -> (
+    direct 0 m;
+    searched (field_len m >> 3) m;
+    general 0 (field_len m) m
+  )
+
+let direct : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.fields -> (
+    let range    := field_at (i + 6) m - 1;
+    let explicit := field_at (i + 7) m & 7;
+    let from     := stack_len m;
+    let plain    := chain range m;
+    let count    := stack_len m - from;
+    let simple   := match (
+      plain,
+      count - 1,
+      explicit,
+      count < 3 ∨ ¬(has_arrow range m)
+    ) with
+      | (false, _, _, _) -> false
+      | (_, 0, _, _)     -> true
+      | (_, _, 0, true)  -> true
+      | _                -> false;
+    match simple with
+      | true  -> (
+        found i from m;
+        field_set (i + 6) 0 m;
+        match (count, explicit) with
+          | (1, many) -> (
+            let many := match many with
+              | 0 -> 1
+              | x -> x - 1;
+            field_set (i + 4) many m
+          )
+          | (2, _)    -> field_set (i + 5) (arrow_of range m + 1) m
+          | _         -> ()
+      )
+      | false -> ();
+    stack_cut from m;
+    direct (i + 8) m
+  )
+  | _ _ -> ()
+
+let arrow_of : u32 -> reads :=
+  | i m -> match tag i m with
+    | 49 -> third i m
+    | _  -> 0
+
+// Gives the columns on the stack from a place on to a field.
+let found : u32 -> u32 -> changes :=
+  | i from m -> (
+    field_set (i + 2) (vec.len m.columns) m;
+    field_set (i + 3) (stack_len m - from) m;
+    field_set (i + 7) (field_at (i + 7) m | 16) m;
+    poured from m
+  )
+
+let poured : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.stack -> (
+    push (stack_at i m) m.columns;
+    poured (i + 1) m
+  )
+  | _ _ -> ()
+
+// Whether the range is a chain of signatures. Leaves them on the stack.
+let chain : u32 -> mut model -> bool / work :=
+  | i m -> match tag i m with
+    | 1  -> (
+      let word := first i m;
+      stack_push word m;
+      is_signature word m
+    )
+    | 48 -> chain_both i m
+    | 49 -> chain_both i m
+    | _  -> false
+
+let chain_both : u32 -> mut model -> bool / work :=
+  | i m -> match chain (first i m) m with
+    | true  -> chain (second i m) m
+    | false -> false
+
+// A range may have a field in it that comes later.
+let searched : u32 -> mut model -> () / work :=
+  | left m -> (
+    let open := open_ranges 0 0 m;
+    match (open, (failed m), open < left) with
+      | (0, _, _)     -> ()
+      | (_, true, _)  -> ()
+      | (_, _, false) -> fault "Unsupported: field ranges that name each other" m
+      | _             -> searched open m
+  )
+
+// Looks at all ranges that are not known. Gives how many still are not.
+let open_ranges : u32 -> u32 -> mut model -> u32 / work :=
+  | i open m when i < vec.len m.fields -> (
+    let open := match field_at (i + 7) m & 16 with
+      | 0 -> (
+        let from  := stack_len m;
+        let range := field_at (i + 6) m - 1;
+        let known := columns range (field_at (i + 1) m) m;
+        match known with
+          | true  -> found i from m
+          | false -> ();
+        stack_cut from m;
+        match known with
+          | true  -> open
+          | false -> open + 1
+      )
+      | _ -> open;
+    open_ranges (i + 8) open m
+  )
+  | _ open _ -> open
+
+// Leaves the columns of a range on the stack. False if a field in it is not known yet.
+let columns : u32 -> u32 -> mut model -> bool / work :=
+  | i owner m -> match tag i m with
+    | 1  -> (
+      let word := first i m;
+      match (word, is_signature word m) with
+        | (46, _)   -> (
+          stack_push word m;
+          true
+        )
+        | (_, true) -> (
+          stack_push word m;
+          true
+        )
+        | _         -> field_columns word (field_of word owner m) m
+    )
+    | 48 -> columns_both   i owner m
+    | 49 -> columns_both   i owner m
+    | 44 -> columns_shared i owner m
+    | 46 -> columns_shared i owner m
+    | 47 -> columns (first  i m) owner m
+    | 45 -> columns (first  i m) owner m
+    | 51 -> columns (first  i m) owner m
+    | 50 -> columns (second i m) owner m
+    | 52 -> (
+      let a    := columns (first i m) owner m;
+      let half := stack_len m;
+      let b    := columns (second i m) owner m;
+      match a ∧ b with
+        | true  -> (
+          dropped (half + 1) (half - 1) m;
+          true
+        )
+        | false -> false
+    )
+    | _  -> (
+      fault "Unsupported: field range other than a relational expression" m;
+      false
+    )
+
+// Moves what is on the stack from a place on to another one.
+let dropped : u32 -> u32 -> mut model -> () / state, diverge :=
+  | from to m when from < vec.len m.stack -> (
+    stack_set to (stack_at from m) m;
+    dropped (from + 1) (to + 1) m
+  )
+  | _ to m -> stack_cut to m
+
+let columns_both : u32 -> u32 -> mut model -> bool / work :=
+  | i owner m -> (
+    let a := columns (first  i m) owner m;
+    let b := columns (second i m) owner m;
+    a ∧ b
+  )
+
+let columns_shared : u32 -> u32 -> mut model -> bool / work :=
+  | i owner m -> (
+    let from := stack_len m;
+    let a    := columns (first i m) owner m;
+    let half := stack_len m;
+    let b    := columns (second i m) owner m;
+    let end  := stack_len m;
+    match (a ∧ b, (half - from) ^ (end - half)) with
+      | (false, _) -> false
+      | (_, 0)     -> (
+        shared from half m;
+        stack_cut half m;
+        true
+      )
+      | _ -> (
+        fault "Type: union of different arities" m;
+        false
+      )
+  )
+
+let shared : u32 -> u32 -> mut model -> () / state, diverge :=
+  | i j m when j < vec.len m.stack -> (
+    stack_set i (common (stack_at i m) (stack_at j m) m) m;
+    shared (i + 1) (j + 1) m
+  )
+  | _ _ _ -> ()
+
+// The nearest signature that has both in it, or univ.
+let common : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | a b m -> match is_above a b 64 m with
+    | true  -> a
+    | false -> (
+      match parent_of a m with
+        | 0  -> 46
+        | up -> common up b m
+    )
+
+// Whether the first signature is the second one or above it.
+let {pub} is_above : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ _ 0 _    -> false
+  | a b deep m -> match a ^ b with
+    | 0 -> true
+    | _ -> (
+      match parent_of b m with
+        | 0  -> false
+        | up -> is_above a up (deep - 1) m
+    )
+
+let {pub} parent_of : u32 -> reads :=
+  | word m -> match info_at (word * 8) m with
+    | 0  -> 0
+    | id -> sig_at (id * 8 - 4) m
+
+// The place of the field of a name, first of all in the same signature, and 1.
+let field_of : u32 -> u32 -> finds :=
+  | word owner m -> own_field 0 word owner (info_at (word * 8 + 1) m) m
+
+let own_field : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i word owner other m when i < vec.len m.fields -> (
+    match (field_at i m ^ word) | (field_at (i + 1) m ^ owner) with
+      | 0 -> (i >> 3) + 1
+      | _ -> own_field (i + 8) word owner other m
+  )
+  | _ _ _ other _ -> other
+
+let field_columns : u32 -> u32 -> mut model -> bool / work :=
+  | word 0 m -> (
+    let text := name_of word m;
+    fault "Unsupported: field range ${text}" m;
+    false
+  )
+  | _ id m   -> match field_at (id * 8 - 1) m & 16 with
+    | 0 -> false
+    | _ -> (
+      let start := field_at (id * 8 - 6) m;
+      copied start (start + field_at (id * 8 - 5) m) m;
+      true
+    )
+
+let copied : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_push (at i m.columns) m;
+    copied (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// The owner of the field that is looked at is at the bottom of the stack.
+let width_of : u32 -> makes :=
+  | i m -> (
+    let from  := stack_len m;
+    let _     := columns i (stack_at 0 m) m;
+    let count := stack_len m - from;
+    stack_cut from m;
+    count
+  )
+
+// The facts of the ranges that are no chain.
+let general : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    match field_at (i + 6) m with
+      | 0     -> ()
+      | range -> (
+        let owner := field_at (i + 1) m;
+        let many  := match (field_at (i + 7) m & 7, field_at (i + 3) m) with
+          | (0, 1)    -> 1
+          | (0, _)    -> 0
+          | (1, _)    -> 0
+          | (more, 1) -> more - 1
+          | _ -> (
+            fault "Unsupported: a multiplicity before a range of several columns" m;
+            0
+          );
+        field_set (i + 6) 0 m;
+        stack_push owner m;
+        let whole := name (field_at i m) m;
+        let limit := limited many whole m;
+        let holds := both limit (contained whole (range - 1) 0 m + 1) m;
+        stack_cut 0 m;
+        push_two owner (holds - 1) m.sig_facts
+      );
+    general (i + 8) end m
+  )
+  | _ _ _ -> ()
+
+// Arrows in formulas
+
+// Turns e in A m -> n B into what it says. Arrows elsewhere have no meaning.
+let {pub} expanded : u32 -> mut model -> u32 / work :=
+  | i m -> match tag i m with
+    | 38 -> (
+      match has_arrow (second i m) m with
+        | true  -> (
+          let left := expanded (first i m) m;
+          contained left (second i m) 1 m
+        )
+        | false -> parts_expanded i m
+    )
+    | 39 -> (
+      match has_arrow (second i m) m with
+        | true  -> (
+          let left   := expanded (first i m) m;
+          let inside := contained left (second i m) 1 m;
+          unary 16 inside m
+        )
+        | false -> parts_expanded i m
+    )
+    | 49 -> (
+      fault
+        "Unsupported: multiplicity arrows outside a field range and the right of in" m;
+      i
+    )
+    | 5  -> (
+      let from  := local_len m;
+      let start := second i m;
+      let end   := start + third i m;
+      variables start end "a declaration" m;
+      let old   := body i m;
+      let inner := expanded old m;
+      unbind from m;
+      match inner ^ old with
+        | 0 -> i
+        | _ -> (
+          let from := stack_len m;
+          kids_laid start end m;
+          quantified (first i m) from inner m
+        )
+    )
+    | _  -> parts_expanded i m
+
+let parts_expanded : u32 -> mut model -> u32 / work :=
+  | i m -> (
+    let from := stack_len m;
+    laid i m;
+    all_expanded from (stack_len m) m;
+    remade i from m
+  )
+
+let all_expanded : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_set i (expanded (stack_at i m) m) m;
+    all_expanded (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let {pub} variables : u32 -> u32 -> str -> mut model -> () / work :=
+  | i end what m when i < end -> (
+    variable (kid_at i m) what m;
+    variables (i + 1) end what m
+  )
+  | _ _ _ _ -> ()
+
+let variable : u32 -> str -> changes :=
+  | decl what m -> (
+    let over := domain decl m;
+    match has_arrow over m with
+      | true  -> fault "Unsupported: multiplicity arrows in ${what}" m
+      | false -> ();
+    bind_all decl (arity_of over m) 0 m
+  )
+
+// How many columns a relation has, or 99 if that is not known.
+let arity_of : u32 -> mut model -> u32 / state, diverge :=
+  | i m -> match tag i m with
+    | 1  -> (
+      let word := first i m;
+      match local word m with
+        | 0     -> global_arity word m
+        | place -> local_at (place + 1) m
+    )
+    | 48 -> added 0 i m
+    | 49 -> added 0 i m
+    | 52 -> added 2 i m
+    | 44 -> either i m
+    | 45 -> either i m
+    | 47 -> either i m
+    | 46 -> either i m
+    | 51 -> either i m
+    | 50 -> arity_of (second i m) m
+    | 21 -> 2
+    | 22 -> 2
+    | 23 -> 2
+    | 31 -> arity_of (first  i m) m
+    | 4  -> arity_of (second i m) m
+    | _  -> 99
+
+let global_arity : u32 -> reads :=
+  | word m -> match word with
+    | 20 -> 2
+    | 24 -> 1
+    | 29 -> 1
+    | 43 -> 1
+    | 46 -> 1
+    | _  -> (
+      match (info_at (word * 8) m, info_at (word * 8 + 1) m) with
+        | (0, 0)  -> 99
+        | (0, id) -> field_at (id * 8 - 5) m + 1
+        | _       -> 1
+    )
+
+let added : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | less i m -> (
+    let a := arity_of (first  i m) m;
+    let b := arity_of (second i m) m;
+    match a < 99 ∧ b < 99 ∧ less ≤ a + b with
+      | true  -> a + b - less
+      | false -> 99
+  )
+
+let either : u32 -> mut model -> u32 / state, diverge :=
+  | i m -> match arity_of (first i m) m with
+    | 99 -> arity_of (second i m) m
+    | a  -> a

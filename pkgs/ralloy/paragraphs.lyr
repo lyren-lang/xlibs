@@ -1,0 +1,660 @@
+// Reads declarations and commands.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    assert_len, at_added, at_choosy, at_enums, at_place, at_several, changes,
+    command_four, command_len, decl_at, failed, field_at, field_four, field_len, flag,
+    flag_as, info_at, info_set, kid_at, kid_len, kid_push, makes, model, name_at, note,
+    now, pred_at, pred_len, scope_len, scope_push, sig_at, sig_four, sig_len, stack_at,
+    stack_cut, stack_len, stack_push, token_at, token_len
+  ),
+  cells.(at, push, push_four, push_two, set, work),
+  grammar.(
+    block, declarations, expect, expression, how_many, named, names, peek, peek_next,
+    skip, take, take_many
+  ),
+  trees.(name),
+  words.(fault, intern, name_of, number_of, scan, unqualified),
+)
+
+// The module of truth values, which a model can open.
+let boolean := """
+  module util/boolean
+  abstract sig Bool {}
+  one sig True, False extends Bool {}
+  pred isTrue[b: Bool] { b in True }
+  pred isFalse[b: Bool] { b in False }
+  fun Not[b: Bool]: one Bool { Bool - b }
+  fun And[a: Bool, b: Bool]: one Bool { (a + b) in True => True else False }
+  fun Or[a: Bool, b: Bool]: one Bool { True in (a + b) => True else False }
+  fun Xor[a: Bool, b: Bool]: one Bool { a != b => True else False }
+  fun Nand[a: Bool, b: Bool]: one Bool { Not[And[a, b]] }
+  fun Nor[a: Bool, b: Bool]: one Bool { Not[Or[a, b]] }
+  """
+
+let {pub} read : str -> changes :=
+  | source m -> (
+    scan source m;
+    // The words that may stand before the / of a name in this source.
+    stack_push 53 m;
+    match take 27 m with
+      | true  -> header m
+      | false -> ();
+    let end := kid_len m;
+    opened false m;
+    parameter_signatures 0 end m;
+    note at_added (end * 2) m;
+    plain_names (now at_place m) (token_len m) m;
+    stack_cut 0 m;
+    declared m;
+    signature_numbers 0 m;
+    field_numbers 0 m;
+    match ((failed m), command_len m) with
+      | (false, 0) -> fault "Unsupported: at least one run/check is required" m
+      | _          -> ()
+  )
+
+// The first signature and the first field of a name belong to it.
+let signature_numbers : u32 -> mut model -> () / state, diverge :=
+  | i m when i < vec.len m.sigs -> (
+    numbered_first (sig_at i m * 8) ((i >> 3) + 1) m;
+    signature_numbers (i + 8) m
+  )
+  | _ _ -> ()
+
+let field_numbers : u32 -> mut model -> () / state, diverge :=
+  | i m when i < vec.len m.fields -> (
+    numbered_first (field_at i m * 8 + 1) ((i >> 3) + 1) m;
+    field_numbers (i + 8) m
+  )
+  | _ _ -> ()
+
+let numbered_first : u32 -> u32 -> mut model -> () / state :=
+  | slot id m -> match info_at slot m with
+    | 0 -> info_set slot id m
+    | _ -> ()
+
+let header : changes :=
+  | m -> (
+    let word := named m;
+    stack_push word m;
+    match take 78 m with
+      | true  -> (
+        parameters m;
+        expect 79 m
+      )
+      | false -> ()
+  )
+
+// Leaves the word of each parameter of the model, and 1 if its scope is exact, in kids.
+let parameters : mut model -> () / work :=
+  | m -> (
+    let exact := match take 14 m with
+      | true  -> 1
+      | false -> 0;
+    let word := named m;
+    kid_push word  m;
+    kid_push exact m;
+    match take 80 m with
+      | true  -> parameters m
+      | false -> ()
+  )
+
+// The parameters of the model are signatures of their own.
+let parameter_signatures : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    sig_four (kid_at i m) 0 0 0 m;
+    sig_four 0 0 0 (kid_at (i + 1) m) m;
+    parameter_signatures (i + 2) end m
+  )
+  | _ _ _ -> ()
+
+let opened : bool -> mut model -> () / work :=
+  | again m -> match take 33 m with
+    | false -> ()
+    | true  -> (
+      let path  := named m;
+      let count := match take 78 m with
+        | true  -> (
+          let count := open_arguments 1 m;
+          expect 79 m;
+          count
+        )
+        | false -> 0;
+      let alias := match take 6 m with
+        | true  -> named m
+        | false -> path;
+      match (path ^ 97, count) with
+        | (0, 0) -> (
+          stack_push path  m;
+          stack_push alias m;
+          match again ∨ (failed m) with
+            | true  -> ()
+            | false -> with_boolean m
+        )
+        | (0, _) ->
+          fault "Type: module util/boolean takes 0 signatures, opened with ${count}" m
+        | _ -> (
+          let text := name_of path m;
+          fault "Unsupported: module ${text} is neither supplied nor built in" m
+        );
+      opened true m
+    )
+
+let open_arguments : u32 -> mut model -> u32 / work :=
+  | count m -> (
+    let _ := named m;
+    match take 80 m with
+      | true  -> open_arguments (count + 1) m
+      | false -> count
+  )
+
+// The declarations of util/boolean come first. Its text stands behind the model.
+let with_boolean : changes :=
+  | m -> (
+    let place := now at_place m;
+    let start := token_len m;
+    scan boolean m;
+    note at_place (start + 2) m;
+    declared m;
+    vec.truncate start m.tokens;
+    match failed m with
+      | true  -> ()
+      | false -> (
+        note at_place place m;
+      )
+  )
+
+let plain_names : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let word := token_at i m;
+    match word < 98 with
+      | true  -> ()
+      | false -> set i (unqualified word m) m.tokens;
+    plain_names (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let declared : mut model -> () / work :=
+  | m -> (
+    paragraph (peek m) m;
+    counted m;
+    match peek m with
+      | 0 -> ()
+      | _ -> declared m
+  )
+
+let counted : changes :=
+  | m -> (
+    within_limit (sig_len   m >> 3) 62 "signatures" m;
+    within_limit (field_len m >> 3) 32 "fields"     m;
+    let both := (pred_len m >> 3) + (assert_len m >> 1);
+    within_limit both 128 "predicates and assertions" m;
+    within_limit (command_len m >> 4) 64 "commands" m
+  )
+
+let within_limit : u32 -> u32 -> str -> changes :=
+  | count most what m when most < count ->
+    fault
+      "Resource: Alloy declaration limit: ${count} ${what} exceed the limit of ${most}"
+      m
+  | _ _ _ _ -> ()
+
+let paragraph : u32 -> mut model -> () / work :=
+  | word m -> match word with
+    | 0  -> ()
+    | 92 -> skip m
+    | 36 -> skip m
+    | 40 -> signature 0 0 m
+    | 32 -> signature 0 0 m
+    | 26 -> signature 0 0 m
+    | 42 -> signature 0 0 m
+    | 1  -> signature 0 0 m
+    | 48 -> signature 0 0 m
+    | 51 -> enumeration m
+    | 16 -> (
+      skip m;
+      match peek m with
+        | 74 -> ()
+        | _  -> (
+          let _ := named m;
+          ()
+        );
+      let holds := block m;
+      push holds m.facts
+    )
+    | 35 -> predicate 0 m
+    | 18 -> predicate 1 m
+    | 7  -> assertion m
+    | _  -> command m
+
+// Signatures
+
+// The flags are 1 for abstract and 2 for var.
+let signature : u32 -> u32 -> mut model -> () / work :=
+  | flags many m -> match peek m with
+    | 1  -> (
+      skip m;
+      signature (flags | 1) many m
+    )
+    | 48 -> (
+      skip m;
+      signature (flags | 2) many m
+    )
+    | 32 -> signature flags (take_many m) m
+    | 26 -> signature flags (take_many m) m
+    | 42 -> signature flags (take_many m) m
+    | _  -> (
+      expect 40 m;
+      let start := kid_len m;
+      names m;
+      let count := kid_len m - start;
+      let (kind, parent) := match peek m with
+        | 15 -> (
+          skip m;
+          (1, named m)
+        )
+        | 23 -> (
+          skip m;
+          let parent := named m;
+          more_parents m;
+          (2, parent)
+        )
+        | _  -> (0, 0);
+      match (flags & 1, kind) with
+        | (1, 2) -> fault "Syntax: abstract subset signature" m
+        | _      -> ();
+      expect 74 m;
+      let first := field_len m;
+      let owner := kid_at start m;
+      members owner m;
+      let end := field_len m;
+      repeated (start + 1) (start + count) first end m;
+      let fact := match peek m with
+        | 74 -> block m + 1
+        | _  -> 0;
+      owners start (start + count) many flags kind parent fact m
+    )
+
+let more_parents : mut model -> () / work :=
+  | m -> match take 84 m with
+    | true  -> (
+      let _ := named m;
+      flag_as at_several true m;
+      more_parents m
+    )
+    | false -> ()
+
+let members : u32 -> mut model -> () / work :=
+  | owner m -> match take 75 m with
+    | true  -> ()
+    | false -> (
+      let _      := take 36 m;
+      let varies := match take 48 m with
+        | true  -> 8
+        | false -> 0;
+      let start := kid_len m;
+      names m;
+      let end := kid_len m;
+      expect 81 m;
+      let explicit := match how_many (peek m) with
+        | 4    -> 0
+        | many -> (
+          skip m;
+          many + 1
+        );
+      let range := expression 8 m;
+      ranged start end owner (range + 1) (explicit | varies) m;
+      match (take 80 m, peek m) with
+        | (true, _)   -> ()
+        | (false, 75) -> ()
+        | (false, x)  -> (
+          let found := name_of x m;
+          fault "Unsupported: expected , or } after a field range, got ${found}" m
+        );
+      match failed m with
+        | true  -> ()
+        | false -> members owner m
+    )
+
+let ranged : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end owner range how m when i < end -> (
+    field_four (kid_at i m) owner 0 0 m;
+    field_four 0 0 range how m;
+    ranged (i + 1) end owner range how m
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Gives the fields to the other signatures of the same declaration, too.
+let repeated : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end first last m when i < end -> (
+    fields_for (kid_at i m) first last m;
+    repeated (i + 1) end first last m
+  )
+  | _ _ _ _ _ -> ()
+
+let fields_for : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | owner i last m when i < last -> (
+    field_four (field_at i m) owner 0 0 m;
+    field_four 0 0 (field_at (i + 6) m) (field_at (i + 7) m) m;
+    fields_for owner (i + 8) last m
+  )
+  | _ _ _ _ -> ()
+
+let owners : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end many flags kind parent fact m when i < end -> (
+    let word := kid_at i m;
+    match fact with
+      | 0 -> ()
+      | _ -> push_two word (fact - 1) m.sig_facts;
+    sig_four word   many flags kind m;
+    sig_four parent 0    0     0    m;
+    owners (i + 1) end many flags kind parent fact m
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// An abstract signature, and for each member a signature with one atom that extends it.
+let enumeration : changes :=
+  | m -> (
+    skip m;
+    flag_as at_enums true m;
+    let word := named m;
+    expect 74 m;
+    let start := kid_len m;
+    names m;
+    expect 75 m;
+    sig_four word 0 1 0 m;
+    sig_four 0    0 0 0 m;
+    owners start (kid_len m) 1 0 1 word 0 m
+  )
+
+// Predicates and assertions
+
+let predicate : u32 -> mut model -> () / work :=
+  | function m -> (
+    skip m;
+    let word := named m;
+    flag_as at_choosy false m;
+    let from := stack_len m;
+    match take 78 m with
+      | false -> ()
+      | true  -> (
+        match take 79 m with
+          | true  -> ()
+          | false -> (
+            declarations true m;
+            expect 79 m
+          )
+      );
+    let start := kid_len m;
+    let count := stack_len m - from;
+    let arity := poured from 0 m;
+    stack_cut from m;
+    let choosy := match flag at_choosy m with
+      | true  -> 1
+      | false -> 0;
+    let holds := match function with
+      | 0 -> block m
+      | _ -> (
+        expect 81 m;
+        let _ := take_many m;
+        let _ := expression 0 m;
+        expect 74 m;
+        let value := expression 0 m;
+        expect 75 m;
+        value
+      );
+    let key   := key_of word arity m;
+    let place := key * 8 + 2;
+    match info_at place m with
+      | 0 -> ()
+      | _ -> fault "Type: duplicate predicate" m;
+    push_four key start count holds m.preds;
+    push_four function choosy arity word m.preds;
+    info_set place (pred_len m >> 3) m
+  )
+
+// Moves the declarations from the stack and gives how many names they have.
+let poured : u32 -> u32 -> mut model -> u32 / work :=
+  | i arity m when i < vec.len m.stack -> (
+    let decl := stack_at i m;
+    kid_push decl m;
+    poured (i + 1) (arity + decl_at (decl * 4 + 1) m) m
+  )
+  | _ arity _ -> arity
+
+// A second predicate of the same name gets the number of its parameters into its name.
+let key_of : u32 -> u32 -> makes :=
+  | word arity m -> match info_at (word * 8 + 2) m with
+    | 0     -> word
+    | place -> (
+      match pred_at (place * 8 - 2) m ^ arity with
+        | 0 -> word
+        | _ -> (
+          info_set (word * 8 + 6) 1 m;
+          numbered word arity m
+        )
+    )
+
+let {pub} numbered : u32 -> u32 -> makes :=
+  | word arity m -> (
+    let text := name_of word m;
+    let key  := "${text}#${arity}";
+    intern (str.bytes (string.view key)) m
+  )
+
+let assertion : mut model -> () / work :=
+  | m -> (
+    skip m;
+    let word  := named m;
+    let holds := block m;
+    let place := word * 8 + 3;
+    match info_at place m with
+      | 0 -> ()
+      | _ -> fault "Type: duplicate assertion" m;
+    push_two word holds m.asserts;
+    info_set place (assert_len m >> 1) m
+  )
+
+// Commands
+
+let command : mut model -> () / work :=
+  | m -> (
+    let label := match peek_next m with
+      | 81 -> (
+        let word := named m;
+        skip m;
+        word
+      )
+      | _  -> (
+        let count := command_len m >> 4;
+        let text  := "command-${count}";
+        intern (str.bytes (string.view text)) m
+      );
+    let kind := match peek m with
+      | 49 -> 0
+      | 10 -> 1
+      | x  -> (
+        let found := name_of x m;
+        fault "Unsupported: paragraph ${found}" m;
+        0
+      );
+    skip m;
+    let (label, holds) := match peek m with
+      | 74 -> (label, block m)
+      | _  -> (
+        let word := named m;
+        match peek m with
+          | 74 -> (word, block m)
+          | _  -> (label, name word m)
+      );
+    let start := scope_len m;
+    let (overall, bits, steps) := scope m;
+    let count  := scope_len m - start;
+    let wanted := match take 50 m with
+      | true  -> expected m
+      | false -> 0;
+    command_four label kind  holds overall m;
+    command_four bits  start count wanted  m;
+    command_four steps 0     0     0       m;
+    command_four 0     0     0     0       m
+  )
+
+let expected : mut model -> u32 / work :=
+  | m -> match amount m with
+    | 0xffffffff -> (
+      fault "Syntax: expect takes a small number" m;
+      0
+    )
+    | x -> x + 1
+
+// A number that is not negative. All ones if it does not fit.
+let amount : mut model -> u32 / work :=
+  | m -> (
+    let word := peek m;
+    match name_at (word * 4 + 2) m with
+      | 1 -> (
+        skip m;
+        match number_of word m with
+          | (low, 0, _) -> low
+          | _           -> 0xffffffff
+      )
+      | _ -> (
+        fault "Syntax: expected nonnegative scope" m;
+        0
+      )
+  )
+
+// The scope of all signatures and 1, the bits of an integer, and the steps and 1.
+let scope : mut model -> (u32, u32, u32) / work :=
+  | m -> match (take 17 m, peek m) with
+    | (false, _) -> (4, 4, 0)
+    | (_, 14)    -> scopes_beside 0 m
+    | _ -> (
+      let place := now at_place m;
+      let x     := amount m;
+      match (take 9 m, ends_scope m) with
+        | (true, _) -> scopes_beside (x + 1) m
+        | (_, true) -> (x + 1, 4, 0)
+        | _ -> (
+          match failed m with
+            | true  -> ()
+            | false -> (
+              note at_place place m;
+            );
+          scopes_beside 0 m
+        )
+    )
+
+let scopes_beside : u32 -> mut model -> (u32, u32, u32) / work :=
+  | overall m -> (
+    let start := scope_len m;
+    let (bits, steps) := scopes 99 0 m;
+    let bits := match bits with
+      | 99 -> 4
+      | x  -> x;
+    match (overall, scope_len m - start) with
+      | (0, 0) -> (4, bits, steps)
+      | _      -> (overall, bits, steps)
+  )
+
+// Whether the number before was the whole scope.
+let ends_scope : mut model -> bool / state :=
+  | m -> match peek_next m with
+    | 81 -> true
+    | _  -> (
+      match peek m with
+        | 0  -> true
+        | 1  -> true
+        | 7  -> true
+        | 10 -> true
+        | 16 -> true
+        | 26 -> true
+        | 32 -> true
+        | 35 -> true
+        | 40 -> true
+        | 42 -> true
+        | 48 -> true
+        | 49 -> true
+        | 50 -> true
+        | 51 -> true
+        | 92 -> true
+        | _  -> false
+    )
+
+let scopes : u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | bits steps m -> (
+    let exact := match take 14 m with
+      | true  -> 1
+      | false -> 0;
+    let x := amount m;
+    // 0 for no range, 1 for one without an end and otherwise its end and 2.
+    let range := match (peek m ^ 83) | (peek_next m ^ 83) with
+      | 0 -> (
+        skip m;
+        skip m;
+        match name_at (peek m * 4 + 2) m with
+          | 1 -> amount m + 2
+          | _ -> 1
+      )
+      | _ -> 0;
+    match peek m with
+      | 81 -> fault "Unsupported: a scope increment" m
+      | _  -> ();
+    let (bits, steps) := match peek m with
+      | 24 -> (
+        skip m;
+        match ((bits ^ 99) | exact, range) with
+          | (0, 0) -> ()
+          | (0, _) -> fault "Unsupported: a range of bitwidths" m
+          | _      -> fault "Scope: duplicate or exact integer bitwidth" m;
+        (x, steps)
+      )
+      | 52 -> (
+        skip m;
+        match steps with
+          | 0 -> ()
+          | _ -> fault "Scope: duplicate steps" m;
+        (bits, steps_of exact x range m + 1)
+      )
+      | _  -> (
+        match range with
+          | 0 -> ()
+          | _ -> fault "Unsupported: a range of scopes for a signature" m;
+        let word := named m;
+        scope_push word  m;
+        scope_push x     m;
+        scope_push exact m;
+        (bits, steps)
+      );
+    match take 80 m with
+      | true  -> scopes bits steps m
+      | false -> (bits, steps)
+  )
+
+let steps_of : u32 -> u32 -> u32 -> makes :=
+  | exact x range m -> match range with
+    | 0 -> x
+    | _ -> (
+      let end := range - 2;
+      match (exact, range - 1, x - 1) with
+        | (0, 0, 0) ->
+          fault "Unsupported: unbounded steps need complete model checking" m
+        | (0, 0, _) -> fault "Scope: unbounded steps must start at 1"     m
+        | (0, _, _) when x   < 1 -> fault "Scope: a trace must have at least one step" m
+        | (0, _, _) when end < x ->
+          fault "Scope: steps end (${end}) below their start (${x})" m
+        | (0, _, _) -> ()
+        | _         -> fault "Unsupported: exactly with a range of steps" m;
+      match range with
+        | 1 -> x
+        | _ -> end
+    )

@@ -1,0 +1,476 @@
+// The tables of a model as its source gives it.
+//
+// Each look at a field of this record costs the type checker steps for all fields, and a
+// program may take only so many. So every field that is used in several places has functions
+// here, which cost a tenth of that and nothing when the program runs.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  text.(string),
+  universe.(type),
+)
+let env.std.vec
+let env.package.cells.(at, push, push_four, set, wide, wide_push, wide_set, work, zeros)
+
+let {pub} model := (
+  letters : vec u8,
+  // The start and length of each word, its flags and its hash. The flags are 1 for digits
+  // alone and 2 for a letter or _ in front.
+  names : vec u32,
+  named : vec u32,
+  // What each word stands for: a kind and two numbers. The kinds are
+  //
+  //   1  sort        its number
+  //   2  member      its atom and its sort
+  //   3  relation    its number
+  //   4  derive      its node
+  //   5  anything else that has a name
+  //
+  // The last number is one more than the size that the scope gives.
+  info : vec u32,
+  // Words, with 0 for the end.
+  tokens : vec u32,
+  // Four numbers for each node. See trees.lyr.
+  nodes : vec u32,
+  // For each sort its word, its kind, where its atoms start in kids and how many it has, one
+  // more than the sum it belongs to, and where the words of its members or parts start in
+  // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum and
+  // 3 for integers.
+  sorts : vec u32,
+  // The atoms of each sort as bits.
+  masks : vec u64,
+  kids  : vec u32,
+  // For each relation its word, 1 for a var, 1 if it is binary, its multiplicity, its sorts,
+  // and its first field and how many it has. The multiplicities are 0 for set, 1 for one, 2
+  // for lone and 3 for some.
+  relations : vec u32,
+  // A field holds the atoms of a set, or of the row of one key. It has the number of its word
+  // in a state, its place there, the lowest atom it may hold and its key. Then its atoms.
+  fields : vec u32,
+  spans  : vec u64,
+  // For each relation how its first value is found: 0 if each is tried, 1 if it is known, and
+  // 2 if it is computed from others. Then for each field the known one.
+  known  : vec u32,
+  firsts : vec u64,
+  // What gives relations their first values: a relation, a node, for a value of all keys the
+  // node of one row, and 0. Or 1 if the node is made of the rows of all members of an enum.
+  givers : vec u32,
+  // The same once it can be computed: 1 for vars, and 2 more for what comes before the others.
+  // Then when the values are right, and a place in kids and how many numbers, which are fields
+  // and their sets.
+  plans : vec u32,
+  // For each field that is tried its number, where its atoms are in kids and how many, its
+  // multiplicity, the first choice and the one behind the last, and the present one. Then
+  // whether it is of a var. The field that changes most often is the first one.
+  digits : vec u32,
+  // For each choice of the parameters of an action: the action, when it is enabled, when its
+  // new values are right, and when one leaves the scope. Then three lists, each as a place and
+  // a number: in moves there are words, what they keep and what is added. In kids there are
+  // the sets for fields, with the word, and by how much they are shifted down and up, and the
+  // transitions with their conditions. Then when a transition reads a value that is not there,
+  // and 1 if there is only one word to change and nothing else to look at.
+  steps : vec u32,
+  moves : vec u64,
+  facts : vec u32,
+  inits : vec u32,
+  // For each action its word, where its parameters start in kids and how many there are, its
+  // guard, and the same as for the parameters for the lets of the guard, the lets of the
+  // update and the assignments. Each of them is a word and a node: of a set for a parameter
+  // and otherwise of the value.
+  actions : vec u32,
+  // For each property its word, its kind, its formula and the condition made from that. The
+  // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock.
+  checks : vec u32,
+  // For each transition its word, the word of its action or 0, its formula and, without an
+  // action, the condition.
+  laws : vec u32,
+  // The names that are bound: a word, 1 for an atom or 2 for a let, the atom or the node, and
+  // the sort.
+  locals : vec u32,
+  stack  : vec u32,
+  // What is computed, as nodes of several numbers. See gates.lyr.
+  code : vec u64,
+  // The words that an all of tests looks at, and the bits of each and their values.
+  tests : vec u64,
+  // When a value is read that is not there. See doubted in gates.lyr.
+  doubts : vec u32,
+  // The rows of relations: for each atom a value and a condition. See lower.lyr.
+  rows    : vec u32,
+  wrong   : bool,
+  message : string,
+  // Single numbers, by the names below.
+  now : vec u32
+)
+
+// What a function does with a model: it changes it, makes something in it, reads a number,
+// looks for one, or tells whether something holds.
+let {pub} changes : type := mut model -> () / work
+
+let {pub} makes : type := mut model -> u32 / work
+
+let {pub} reads : type := mut model -> u32 / state
+
+let {pub} tells : type := mut model -> bool / (state, diverge)
+
+// The token that is read, and how deep the parser is.
+let {pub} at_place := 0
+
+let {pub} at_deep  := 1
+
+// The scope of the integers: 1 if there is one, the lowest and how many there are.
+let {pub} at_ints     := 2
+
+let {pub} at_lowest   := 3
+
+let {pub} at_integers := 4
+
+// The atom of the lowest integer, and how many atoms there are.
+let {pub} at_first := 5
+
+let {pub} at_atoms := 6
+
+// How many words a configuration and a state have.
+let {pub} at_config := 7
+
+let {pub} at_state  := 8
+
+// Where a formula stands: 1 if it may not read a var, and 1 if it is about a step. Then 1
+// inside of after.
+let {pub} at_fixed := 9
+
+let {pub} at_step  := 10
+
+let {pub} at_after := 11
+
+// 1 while first values are looked for. Then the vars with a known one stand for it.
+let {pub} at_start := 12
+
+// The first local name that can be seen.
+let {pub} at_base := 13
+
+// The conditions of all facts and of all of init.
+let {pub} at_facts := 14
+
+let {pub} at_init  := 15
+
+// The sort of numbers.
+let {pub} at_numbers := 16
+
+// When a value is read that is not there: by a fact, by init, by what looks at a state, and
+// by a transition without an action.
+let {pub} at_doubt := 17
+
+let {pub} empty : () -> model / alloc, fail oom, diverge :=
+  | () -> (
+    let m := mut (
+      model (
+        letters   := vec.empty (),
+        names     := vec.empty (),
+        named     := vec.empty (),
+        info      := vec.empty (),
+        tokens    := vec.empty (),
+        nodes     := vec.empty (),
+        sorts     := vec.empty (),
+        masks     := vec.empty (),
+        kids      := vec.empty (),
+        relations := vec.empty (),
+        fields    := vec.empty (),
+        spans     := vec.empty (),
+        known     := vec.empty (),
+        firsts    := vec.empty (),
+        givers    := vec.empty (),
+        plans     := vec.empty (),
+        digits    := vec.empty (),
+        steps     := vec.empty (),
+        moves     := vec.empty (),
+        facts     := vec.empty (),
+        inits     := vec.empty (),
+        actions   := vec.empty (),
+        checks    := vec.empty (),
+        laws      := vec.empty (),
+        locals    := vec.empty (),
+        stack     := vec.empty (),
+        code      := vec.empty (),
+        tests     := vec.empty (),
+        doubts    := vec.empty (),
+        rows      := vec.empty (),
+        wrong     := false,
+        message   := "",
+        now       := vec.empty (),
+      )
+    );
+    zeros 21 m.now;
+    m
+  )
+
+let {pub} now : u32 -> reads :=
+  | i m -> at i m.now
+
+let {pub} note : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.now
+
+let {pub} failed : mut model -> bool :=
+  | m -> m.wrong
+
+let {pub} name_at : u32 -> reads :=
+  | i m -> at i m.names
+
+let {pub} named_len : reads :=
+  | m -> vec.len m.named
+
+let {pub} info_at : u32 -> reads :=
+  | i m -> at i m.info
+
+let {pub} info_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.info
+
+let {pub} token_at : u32 -> reads :=
+  | i m -> at i m.tokens
+
+let {pub} token_push : u32 -> changes :=
+  | x m -> push x m.tokens
+
+let {pub} node_at : u32 -> reads :=
+  | i m -> at i m.nodes
+
+let {pub} sort_at : u32 -> reads :=
+  | i m -> at i m.sorts
+
+let {pub} sort_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.sorts
+
+let {pub} sort_len : reads :=
+  | m -> vec.len m.sorts
+
+let {pub} sort_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.sorts
+
+let {pub} mask_of : u32 -> mut model -> u64 :=
+  | sort m -> wide (sort >> 3) m.masks
+
+let {pub} mask_push : u64 -> changes :=
+  | atoms m -> wide_push atoms m.masks
+
+let {pub} kid_at : u32 -> reads :=
+  | i m -> at i m.kids
+
+let {pub} kid_push : u32 -> changes :=
+  | x m -> push x m.kids
+
+let {pub} kid_len : reads :=
+  | m -> vec.len m.kids
+
+let {pub} relation_at : u32 -> reads :=
+  | i m -> at i m.relations
+
+let {pub} relation_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.relations
+
+let {pub} relation_len : reads :=
+  | m -> vec.len m.relations
+
+let {pub} relation_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.relations
+
+let {pub} field_at : u32 -> reads :=
+  | i m -> at i m.fields
+
+// The atoms that a field may hold.
+let {pub} span : u32 -> mut model -> u64 :=
+  | field m -> wide (field >> 2) m.spans
+
+let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> changes :=
+  | word place base key atoms m -> (
+    push_four word place base key m.fields;
+    wide_push atoms m.spans
+  )
+
+let {pub} field_len : reads :=
+  | m -> vec.len m.fields
+
+let {pub} action_at : u32 -> reads :=
+  | i m -> at i m.actions
+
+let {pub} action_len : reads :=
+  | m -> vec.len m.actions
+
+let {pub} action_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.actions
+
+let {pub} known_at : u32 -> reads :=
+  | relation m -> at (relation >> 3) m.known
+
+let {pub} known_push : u32 -> changes :=
+  | x m -> push x m.known
+
+let {pub} known_set : u32 -> u32 -> mut model -> () / state :=
+  | relation x m -> set (relation >> 3) x m.known
+
+let {pub} first_of : u32 -> mut model -> u64 :=
+  | field m -> wide (field >> 2) m.firsts
+
+let {pub} first_push : u64 -> changes :=
+  | x m -> wide_push x m.firsts
+
+let {pub} first_set : u32 -> u64 -> mut model -> () / state :=
+  | field x m -> wide_set (field >> 2) x m.firsts
+
+let {pub} doubt_at : u32 -> reads :=
+  | i m -> at i m.doubts
+
+let {pub} doubt_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.doubts
+
+let {pub} doubt_push : u32 -> changes :=
+  | x m -> push x m.doubts
+
+let {pub} doubt_len : reads :=
+  | m -> vec.len m.doubts
+
+let {pub} doubt_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.doubts
+
+let {pub} giver_at : u32 -> reads :=
+  | i m -> at i m.givers
+
+let {pub} giver_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.givers
+
+let {pub} giver_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.givers
+
+let {pub} giver_len : reads :=
+  | m -> vec.len m.givers
+
+let {pub} giver_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.givers
+
+let {pub} plan_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.plans
+
+let {pub} digit_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.digits
+
+let {pub} step_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.steps
+
+let {pub} move_at : u32 -> mut model -> u64 :=
+  | i m -> wide i m.moves
+
+let {pub} move_set : u32 -> u64 -> mut model -> () / state :=
+  | i x m -> wide_set i x m.moves
+
+let {pub} move_push : u64 -> changes :=
+  | x m -> wide_push x m.moves
+
+let {pub} move_len : reads :=
+  | m -> vec.len m.moves
+
+let {pub} fact_at : u32 -> reads :=
+  | i m -> at i m.facts
+
+let {pub} init_at : u32 -> reads :=
+  | i m -> at i m.inits
+
+let {pub} local_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.locals
+
+let {pub} local_push : u32 -> changes :=
+  | x m -> push x m.locals
+
+let {pub} fact_push : u32 -> changes :=
+  | x m -> push x m.facts
+
+let {pub} init_push : u32 -> changes :=
+  | x m -> push x m.inits
+
+let {pub} check_at : u32 -> reads :=
+  | i m -> at i m.checks
+
+let {pub} check_len : reads :=
+  | m -> vec.len m.checks
+
+let {pub} check_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.checks
+
+let {pub} law_four : u32 -> u32 -> u32 -> u32 -> changes :=
+  | a b c d m -> push_four a b c d m.laws
+
+let {pub} check_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.checks
+
+let {pub} law_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.laws
+
+let {pub} law_at : u32 -> reads :=
+  | i m -> at i m.laws
+
+let {pub} law_len : reads :=
+  | m -> vec.len m.laws
+
+let {pub} local_at : u32 -> reads :=
+  | i m -> at i m.locals
+
+let {pub} local_len : reads :=
+  | m -> vec.len m.locals
+
+let {pub} local_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.locals
+
+let {pub} stack_at : u32 -> reads :=
+  | i m -> at i m.stack
+
+let {pub} stack_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.stack
+
+let {pub} stack_push : u32 -> changes :=
+  | x m -> push x m.stack
+
+let {pub} stack_len : reads :=
+  | m -> vec.len m.stack
+
+let {pub} stack_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.stack
+
+let {pub} code_at : u32 -> mut model -> u64 :=
+  | i m -> wide i m.code
+
+let {pub} code_push : u64 -> changes :=
+  | x m -> wide_push x m.code
+
+let {pub} code_len : reads :=
+  | m -> vec.len m.code
+
+let {pub} test_at : u32 -> mut model -> u64 :=
+  | i m -> wide i m.tests
+
+let {pub} test_set : u32 -> u64 -> mut model -> () / state :=
+  | i x m -> wide_set i x m.tests
+
+let {pub} test_push : u64 -> changes :=
+  | x m -> wide_push x m.tests
+
+let {pub} test_len : reads :=
+  | m -> vec.len m.tests
+
+let {pub} test_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.tests
+
+let {pub} row_at : u32 -> reads :=
+  | i m -> at i m.rows
+
+let {pub} row_set : u32 -> u32 -> mut model -> () / state :=
+  | i x m -> set i x m.rows
+
+let {pub} row_len : reads :=
+  | m -> vec.len m.rows
+
+let {pub} row_zeros : u32 -> changes :=
+  | n m -> zeros n m.rows
+
+let {pub} row_cut : u32 -> mut model -> () / state :=
+  | n m -> vec.truncate n m.rows

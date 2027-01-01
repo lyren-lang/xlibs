@@ -1,0 +1,701 @@
+// The search. It goes over all states that can be reached from the first ones, the nearest
+// ones first, for each choice of the relations that do not change.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at, span
+  ),
+  cells.(
+    at, bit, lowest, down, push, set, up, wide, wide_push, wide_set, wide_zeros, work,
+    zeros
+  ),
+  evaluate.(holds, next_one),
+  gates.(in_word, place_of_field),
+)
+
+let env.package.evaluate
+
+let {pub} search := (
+  // The words that do not change, those of the state, and as many again for the state after a
+  // step.
+  words : vec u64,
+  // For each choice which bits are its own, and where: the word, and in the lowest 8 bits how
+  // far its atoms are shifted, or 255 if they do not follow each other.
+  spots : vec u64,
+  // The states that were found, one after the other, and a table of their numbers, each with
+  // base added. What is not greater than base is from other choices and counts as free.
+  states : vec u64,
+  seen   : vec u32,
+  base   : u32,
+  // All bits that states of one word may have. When there is more room than that in the table,
+  // the state itself is its place.
+  used : u64,
+  // How deep each property and each transition is violated or reached. none_yet if it is not.
+  checks : vec u32,
+  laws   : vec u32,
+  // Whether each action could take place.
+  enabled : vec u32,
+  // How many states may still be looked at, and whether that was enough.
+  left     : u64,
+  complete : bool,
+  // Whether a value was read that is not there. Nothing else counts then.
+  missing : bool,
+  // Whether there is a first state, and how deep an assignment was wrong or left the scope.
+  initial : bool,
+  broken  : u32,
+  escaped : u32
+)
+
+let {pub} none_yet := 0xffffffff
+
+let {pub} explore : mut model -> u64 -> search / work :=
+  | m most -> (
+    let s := mut (
+      search (
+        words    := vec.empty (),
+        spots    := vec.empty (),
+        states   := vec.empty (),
+        seen     := vec.empty (),
+        base     := 0,
+        used     := 0,
+        checks   := vec.empty (),
+        laws     := vec.empty (),
+        enabled  := vec.empty (),
+        left     := most,
+        complete := true,
+        missing  := false,
+        initial  := false,
+        broken   := none_yet,
+        escaped  := none_yet,
+      )
+    );
+    let width := now at_config m + now at_state m;
+    wide_zeros (width * 2) s.words;
+    nones (vec.len m.checks >> 2) s.checks;
+    nones (vec.len m.laws   >> 2) s.laws;
+    zeros (vec.len m.actions) s.enabled;
+    zeros 64 s.seen;
+    wide_zeros 4 m.code;
+    let count := choices 0 1 m.digits;
+    spots 0 m s;
+    s.used := used_bits 0 0 m;
+    first_choices 0 m s;
+    match no_choice 0 0 m.digits with
+      | true  -> ()
+      | false -> configurations count m s;
+    s
+  )
+
+let nones : u32 -> mut (vec u32) -> () / work :=
+  | 0 _  -> ()
+  | n xs -> (
+    push none_yet xs;
+    nones (n - 1) xs
+  )
+
+// How many first states there are to try, or 2^40 if there are more.
+let choices : u32 -> u64 -> mut {r} (vec u32) -> u64 / state r, diverge :=
+  | i count digits when i < vec.len digits -> (
+    let count := match at (i + 7) digits with
+      | 0 -> count
+      | _ -> count * u64 (at (i + 5) digits - at (i + 4) digits);
+    match count < 0x10000000000 with
+      | true  -> choices (i + 8) count digits
+      | false -> 0x10000000000
+  )
+  | _ count _ -> count
+
+let used_bits : u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | relation used m when relation < vec.len m.relations -> (
+    let field := relation_at (relation + 6) m;
+    let end   := field + relation_at (relation + 7) m * 4;
+    let used  := match relation_at (relation + 1) m with
+      | 0 -> used
+      | _ -> bits_of field end used m;
+    used_bits (relation + 8) used m
+  )
+  | _ used _ -> used
+
+let bits_of : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | field end used m when field < end ->
+    bits_of (field + 4) end (used | in_word (field_place field m) (span field m)) m
+  | _ _ used _ -> used
+
+let spots : u32 -> mut model -> mut search -> () / work :=
+  | i m s when i < vec.len m.digits -> (
+    let field := at i m.digits;
+    let start := at (i + 1) m.digits;
+    let count := at (i + 2) m.digits;
+    let place := field_place field m;
+    let mask  := in_word place (span field m);
+    let shift := match follows 1 start count m.kids with
+      | true  -> lowest (in_word place (bit (at start m.kids)))
+      | false -> 255;
+    wide_push mask s.spots;
+    wide_push ((u64 (at field m.fields) << 8) | u64 shift) s.spots;
+    spots (i + 8) m s
+  )
+  | _ _ _ -> ()
+
+let field_place : u32 -> mut model -> u64 :=
+  | field m ->
+    place_of_field (at field m.fields) (at (field + 1) m.fields) (
+      at (field + 2) m.fields
+    )
+
+let follows : u32 -> u32 -> u32 -> mut {r} (vec u32) -> bool / state r, diverge :=
+  | i start count kids when i < count -> (
+    match at (start + i) kids - at start kids ^ i with
+      | 0 -> follows (i + 1) start count kids
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+let first_choices : u32 -> mut model -> mut search -> () / state, diverge :=
+  | i m s when i < vec.len m.digits -> (
+    set (i + 6) (at (i + 4) m.digits) m.digits;
+    put_choice i m s;
+    first_choices (i + 8) m s
+  )
+  | _ _ _ -> ()
+
+// Puts the present choices for vars into the words again.
+let same_choices : u32 -> mut model -> mut search -> () / state, diverge :=
+  | i m s when i < vec.len m.digits -> (
+    match at (i + 7) m.digits with
+      | 0 -> ()
+      | _ -> put_choice i m s;
+    same_choices (i + 8) m s
+  )
+  | _ _ _ -> ()
+
+let put_choice : u32 -> mut model -> mut search -> () / state, diverge :=
+  | i m s -> (
+    let choice := at (i + 6) m.digits;
+    let how    := at (i + 3) m.digits;
+    let mask   := wide (i >> 2) s.spots;
+    let spot   := wide ((i >> 2) + 1) s.spots;
+    let word   := u32 ((spot >> 8) & 0xffffff);
+    let shift  := u32 (spot & 255);
+    let bits   := match shift < 64 with
+      | true  -> up (single how choice) shift
+      | false -> (
+        let start := at (i + 1) m.digits;
+        let atoms := subset 0 (single how choice) start 0 m.kids;
+        in_word (field_place (at i m.digits) m) atoms
+      );
+    let kept := wide word s.words & (mask ^ 0xffffffffffffffff);
+    wide_set word (kept | bits) s.words
+  )
+
+// Which atoms a choice has, as bits. One of them, one or none, or any.
+let single : u32 -> u32 -> u64 :=
+  | 1 choice -> bit choice
+  | 2 choice -> bit choice >> 1
+  | _ choice -> u64 choice
+
+// Takes the next choice for the relations that are vars or not. false if there is none.
+let next_choice : u32 -> u32 -> mut model -> mut search -> bool / state, diverge :=
+  | i is_var m s when i < vec.len m.digits -> (
+    match at (i + 7) m.digits ^ is_var with
+      | 0 -> (
+        let next := at (i + 6) m.digits + 1;
+        let more := next < at (i + 5) m.digits;
+        let next := match more with
+          | true  -> next
+          | false -> at (i + 4) m.digits;
+        set (i + 6) next m.digits;
+        put_choice i m s;
+        match more with
+          | true  -> true
+          | false -> next_choice (i + 8) is_var m s
+      )
+      | _ -> next_choice (i + 8) is_var m s
+  )
+  | _ _ _ _ -> false
+
+// Whether there is nothing to choose from, as for one of no atoms.
+let no_choice : u32 -> u32 -> mut {r} (vec u32) -> bool / state r, diverge :=
+  | i is_var digits when i < vec.len digits -> (
+    let empty := at (i + 5) digits - at (i + 4) digits;
+    match (at (i + 7) digits ^ is_var, empty) with
+      | (0, 0) -> true
+      | _      -> no_choice (i + 8) is_var digits
+  )
+  | _ _ _ -> false
+
+let configurations : u64 -> mut model -> mut search -> () / work :=
+  | count m s -> match s.left with
+    | 0 -> (
+      s.complete := false;
+    )
+    | _ -> (
+      s.left := s.left - 1;
+      let goes_on := match first_words 0 (now at_facts m) m s with
+        | true  -> configuration count m s
+        | false -> true;
+      match goes_on ∧ decide_bool (s.missing = false) with
+        | false -> (
+          s.complete := false;
+        )
+        | true  -> (
+          match next_choice 0 0 m s with
+            | true  -> configurations count m s
+            | false -> ()
+        )
+    )
+
+// Computes what depends on the present choice. Tells whether the condition holds then.
+let first_words : u32 -> u32 -> mut model -> mut search -> bool / work :=
+  | is_var condition m s -> (
+    let _ := computed_words 0 (is_var + 2) m s.words;
+    match computed_words 0 is_var m s.words with
+      | true  -> (
+        doubt (now (at_doubt + is_var) m) m s;
+        holds (vec.view m.code) (vec.view s.words) condition
+      )
+      | false -> false
+  )
+
+// Notes that a value is read which is not there.
+let doubt : u32 -> mut model -> mut search -> () / state, diverge :=
+  | condition m s -> match holds (vec.view m.code) (vec.view s.words) condition with
+    | false -> ()
+    | true  -> (
+      s.missing := true;
+    )
+
+// The atoms whose bits a choice has.
+let subset : u32 -> u64 -> u32 -> u64 -> mut {r} (vec u32) -> u64 / state r, diverge :=
+  | _ 0 _ atoms _ -> atoms
+  | i choice start atoms kids -> (
+    let atoms := match choice & 1 with
+      | 0 -> atoms
+      | _ -> (atoms | bit (at (start + i) kids));
+    subset (i + 1) (choice >> 1) start atoms kids
+  )
+
+let put_field : u32 -> u64 -> mut model -> mut (vec u64) -> () / state :=
+  | field atoms m words -> (
+    let word  := at field m.fields;
+    let place := field_place field m;
+    let kept  := wide word words & (in_word place (span field m) ^ 0xffffffffffffffff);
+    wide_set word (kept | in_word place atoms) words
+  )
+
+let computed_words : u32 -> u32 -> mut model -> mut (vec u64) -> bool / work :=
+  | i is_var m words when i < vec.len m.plans -> (
+    let right := match at i m.plans ^ is_var with
+      | 0 -> holds (vec.view m.code) (vec.view words) (at (i + 1) m.plans)
+      | _ -> true;
+    match (right, at i m.plans ^ is_var) with
+      | (false, _) -> false
+      | (_, 0)     -> (
+        let start := at (i + 2) m.plans;
+        put_sets start (start + at (i + 3) m.plans) m words;
+        computed_words (i + 4) is_var m words
+      )
+      | _          -> computed_words (i + 4) is_var m words
+  )
+  | _ _ _ _ -> true
+
+let put_sets : u32 -> u32 -> mut model -> mut (vec u64) -> () / work :=
+  | i end m words when i < end -> (
+    let atoms := evaluate.set (vec.view m.code) (vec.view words) (at (i + 1) m.kids);
+    put_field (at i m.kids) atoms m words;
+    put_sets (i + 2) end m words
+  )
+  | _ _ _ _ -> ()
+
+// One configuration. false if there are too many states.
+let configuration : u64 -> mut model -> mut search -> bool / work :=
+  | count m s -> match s.left < count with
+    | true  -> false
+    | false -> (
+      s.left := s.left - count;
+      forgotten s;
+      let config := now at_config m;
+      let width  := now at_state  m;
+      let found  := match no_choice 0 1 m.digits with
+        | true  -> 0
+        | false -> (
+          same_choices 0 m s;
+          first_states config width 0 m s
+        );
+      match (found, s.left) with
+        | (0, _) -> true
+        | (_, 0) -> (
+          s.initial := true;
+          false
+        )
+        | _ -> (
+          s.initial := true;
+          levels 0 found 0 m s
+        )
+    )
+
+// Forgets all states. The table is cleared only when its numbers get too great.
+let forgotten : mut search -> () / work :=
+  | s -> (
+    let size := vec.len s.seen;
+    let base := s.base + vec.len s.states + 1;
+    vec.truncate 0 s.states;
+    match base < 0x40000000 with
+      | true  -> (
+        s.base := base;
+      )
+      | false -> (
+        s.base := 0;
+        vec.truncate 0 s.seen;
+        zeros size s.seen
+      )
+  )
+
+let first_states : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
+  | config width found m s -> (
+    let found := match first_words 1 (now at_init m) m s with
+      | true  -> noted config width found s
+      | false -> found;
+    match next_choice 0 1 m s with
+      | true  -> first_states config width found m s
+      | false -> found
+  )
+
+// States
+
+// Notes the state that starts at a word, if it is new. Gives how many there are.
+let noted : u32 -> u32 -> u32 -> mut search -> u32 / work :=
+  | from 1     count s -> noted_word (wide from s.words) count s
+  | from width count s -> (
+    let hash := hashed from (from + width) 0 (vec.view s.words);
+    roomy count width s;
+    let place := sought hash from width s;
+    match at place s.seen with
+      | number when s.base < number -> count
+      | _ -> (
+        set place (s.base + count + 1) s.seen;
+        copied from (from + width) s;
+        count + 1
+      )
+  )
+
+// The same for a state of one word.
+let noted_word : u64 -> u32 -> mut search -> u32 / work :=
+  | state count s -> (
+    roomy count 1 s;
+    let hash := word_hash state s;
+    let (place, is_new) := sought_word hash state s.base (vec.view s.seen) (
+      vec.view s.states
+    );
+    match is_new with
+      | false -> count
+      | true  -> (
+        set place (s.base + count + 1) s.seen;
+        wide_push state s.states;
+        count + 1
+      )
+  )
+
+let word_hash : u64 -> mut search -> u32 :=
+  | state s -> match s.used < u64 (vec.len s.seen) with
+    | true  -> u32 (state & 0xffffffff)
+    | false -> (
+      let hash := state * 0x9e3779b97f4a7c15;
+      u32 ((hash ^ (hash >> 32)) & 0xffffffff)
+    )
+
+let sought_word :
+  u32 -> u64 -> u32 -> slice u32 -> slice u64 -> (u32, bool) / diverge :=
+  | i state base seen states -> (
+    let i := i & (slice.len seen - 1);
+    match i < slice.len seen with
+      | false -> (0, false)
+      | true  -> (
+        let number := seen[i] - base - 1;
+        match number < slice.len states with
+          | false -> (i, true)
+          | true  -> (
+            match states[number] ^ state with
+              | 0 -> (i, false)
+              | _ -> sought_word (i + 1) state base seen states
+          )
+      )
+  )
+
+let lacks_room : u32 -> mut search -> bool :=
+  | 1 s -> u64 (vec.len s.seen) ≤ s.used
+  | _ _ -> true
+
+// Makes the table larger if more than half of it is taken, unless there is room for all.
+let roomy : u32 -> u32 -> mut search -> () / work :=
+  | count width s -> match vec.len s.seen < count * 2 ∧ lacks_room width s with
+    | true  -> (
+      let size := vec.len s.seen * 4;
+      vec.truncate 0 s.seen;
+      zeros size s.seen;
+      sown 0 count width s
+    )
+    | false -> ()
+
+let copied : u32 -> u32 -> mut search -> () / work :=
+  | i end s when i < end -> (
+    wide_push (wide i s.words) s.states;
+    copied (i + 1) end s
+  )
+  | _ _ _ -> ()
+
+let hashed : u32 -> u32 -> u64 -> slice u64 -> u32 / diverge :=
+  | i end hash words when i < end ∧ i < slice.len words -> (
+    let hash := (hash ^ words[i]) * 0x9e3779b97f4a7c15;
+    hashed (i + 1) end (hash ^ (hash >> 32)) words
+  )
+  | _ _ hash _ -> u32 (hash & 0xffffffff)
+
+// The place of the same state in the table, or the one where it would be.
+let sought : u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | i from width s -> (
+    let i := i & (vec.len s.seen - 1);
+    match at i s.seen with
+      | number when s.base < number -> (
+        match is_same ((number - s.base - 1) * width) from width s with
+          | true  -> i
+          | false -> sought (i + 1) from width s
+      )
+      | _                           -> i
+  )
+
+let is_same : u32 -> u32 -> u32 -> mut search -> bool / state, diverge :=
+  | _ _ 0 _     -> true
+  | a b count s -> (
+    let other := wide a s.states ^ wide b s.words;
+    match other with
+      | 0 -> is_same (a + 1) (b + 1) (count - 1) s
+      | _ -> false
+  )
+
+let sown : u32 -> u32 -> u32 -> mut search -> () / state, diverge :=
+  | i count width s when i < count -> (
+    let hash := match width with
+      | 1 -> word_hash (wide i s.states) s
+      | _ -> hashed (i * width) (i * width + width) 0 (vec.view s.states);
+    let place := free hash s.seen;
+    set place (s.base + i + 1) s.seen;
+    sown (i + 1) count width s
+  )
+  | _ _ _ _ -> ()
+
+let free : u32 -> mut {r} (vec u32) -> u32 / state r, diverge :=
+  | i seen -> (
+    let i := i & (vec.len seen - 1);
+    match at i seen with
+      | 0 -> i
+      | _ -> free (i + 1) seen
+  )
+
+// Searching
+
+// The states from one number on that are as deep as each other, and then the deeper ones.
+let levels : u32 -> u32 -> u32 -> mut model -> mut search -> bool / work :=
+  | i end depth m s -> (
+    let count := level i end end depth m s;
+    match count with
+      | 0 -> false
+      | _ -> (
+        match end < count with
+          | true  -> levels end count (depth + 1) m s
+          | false -> true
+      )
+  )
+
+// Gives how many states there are then, or 0 if no more may be looked at.
+let level : u32 -> u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
+  | i end count depth m s -> match (i < end, s.left) with
+    | (false, _) -> count
+    | (_, 0)     -> 0
+    | _ -> (
+      s.left := s.left - 1;
+      let config := now at_config m;
+      let width  := now at_state  m;
+      loaded (i * width) config (config + width) s;
+      doubt (now (at_doubt + 2) m) m s;
+      observed 0 2 depth m s;
+      let (count, moves) := steps 0 count false depth m s;
+      match moves with
+        | true  -> ()
+        | false -> observed 0 0 depth m s;
+      match s.missing with
+        | true  -> 0
+        | false -> level (i + 1) end count depth m s
+    )
+
+let loaded : u32 -> u32 -> u32 -> mut search -> () / state, diverge :=
+  | from i end s when i < end -> (
+    wide_set i (wide from s.states) s.words;
+    loaded (from + 1) (i + 1) end s
+  )
+  | _ _ _ _ -> ()
+
+// Looks at the properties of states, or for 0 at those of states without a step.
+let observed : u32 -> u32 -> u32 -> mut model -> mut search -> () / work :=
+  | i kinds depth m s when i < vec.len m.checks -> (
+    let kind  := at (i + 1) m.checks;
+    let asked := match (kind, kinds) with
+      | (2, 0) -> true
+      | (2, _) -> false
+      | (_, 0) -> false
+      | _      -> true;
+    match (asked, depth < at (i >> 2) s.checks) with
+      | (true, true) -> (
+        let found := holds (vec.view m.code) (vec.view s.words) (at (i + 3) m.checks);
+        match (found, kind) with
+          | (true,  1) -> set (i >> 2) depth s.checks
+          | (false, 1) -> ()
+          | (false, _) -> set (i >> 2) depth s.checks
+          | _          -> ()
+      )
+      | _            -> ();
+    observed (i + 4) kinds depth m s
+  )
+  | _ _ _ _ _ -> ()
+
+// Takes each step that is enabled. Gives how many states there are then and whether any step
+// was.
+let steps :
+  u32 -> u32 -> bool -> u32 -> mut model -> mut search -> (u32, bool) / work :=
+  | i count moves depth m s -> (
+    let i := next_one i 12 (vec.view m.steps) (vec.view m.code) (vec.view s.words);
+    match i < vec.len m.steps with
+      | false -> (count, moves)
+      | true  -> (
+        set (at i m.steps) 1 s.enabled;
+        let count := match at (i + 11) m.steps with
+          | 1 -> moved_word (at (i + 4) m.steps) count m s
+          | 2 -> (
+            let guard := at (i + 1) m.steps;
+            let state := wide (now at_config m) s.words;
+            let bits  := (state & wide (guard + 2) m.code) ^ wide (guard + 3) m.code;
+            turned_bits bits state count s
+          )
+          | _ -> full_step i count depth m s;
+        steps (i + 12) count true depth m s
+      )
+  )
+
+let moved_word : u32 -> u32 -> mut model -> mut search -> u32 / work :=
+  | move count m s -> (
+    let state := wide (now at_config m) s.words & wide (move + 1) m.moves;
+    noted_word (state | wide (move + 2) m.moves) count s
+  )
+
+let turned_bits : u64 -> u64 -> u32 -> mut search -> u32 / work :=
+  | 0 _ count _ -> count
+  | bits state count s -> (
+    let rest  := bits & (bits - 1);
+    let count := noted_word (state ^ bits ^ rest) count s;
+    turned_bits rest state count s
+  )
+
+let full_step : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
+  | i count depth m s -> (
+    let right := holds (vec.view m.code) (vec.view s.words) (at (i + 2) m.steps);
+    match right with
+      | true  -> taken i count depth m s
+      | false -> (
+        failed (at (i + 3) m.steps) (depth + 1) m s;
+        count
+      )
+  )
+
+// A step is not taken if an assignment leaves the scope, or else if one is wrong.
+let failed : u32 -> u32 -> mut model -> mut search -> () / state, diverge :=
+  | exits depth m s -> (
+    let leaves := holds (vec.view m.code) (vec.view s.words) exits;
+    match (leaves, depth < s.escaped, depth < s.broken) with
+      | (true, true, _)  -> (
+        s.escaped := depth;
+      )
+      | (false, _, true) -> (
+        s.broken := depth;
+      )
+      | _                -> ()
+  )
+
+let taken : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
+  | step count depth m s -> (
+    let config := now at_config m;
+    let width  := now at_state  m;
+    let after  := config + width;
+    kept config after after s.words;
+    let moves := at (step + 4) m.steps;
+    moved moves (moves + at (step + 5) m.steps) after m s.words;
+    let sets := at (step + 6) m.steps;
+    computed sets (sets + at (step + 7) m.steps * 4) after m s.words;
+    doubt (now (at_doubt + 3) m) m s;
+    doubt (at (step + 10) m.steps) m s;
+    judged 0 (depth + 1) m s;
+    let laws := at (step + 8) m.steps;
+    judged_step laws (laws + at (step + 9) m.steps * 2) (depth + 1) m s;
+    noted (after + config) width count s
+  )
+
+let kept : u32 -> u32 -> u32 -> mut (vec u64) -> () / state, diverge :=
+  | i end by words when i < end -> (
+    wide_set (i + by) (wide i words) words;
+    kept (i + 1) end by words
+  )
+  | _ _ _ _ -> ()
+
+let moved : u32 -> u32 -> u32 -> mut model -> mut (vec u64) -> () / state, diverge :=
+  | i end after m words when i < end -> (
+    let word := u32 (wide i m.moves & 0xffffffff);
+    let keep := wide (i + 1) m.moves;
+    let more := wide (i + 2) m.moves;
+    wide_set (word + after) ((wide word words & keep) | more) words;
+    moved (i + 3) end after m words
+  )
+  | _ _ _ _ _ -> ()
+
+let computed : u32 -> u32 -> u32 -> mut model -> mut (vec u64) -> () / work :=
+  | i end after m words when i < end -> (
+    let atoms := evaluate.set (vec.view m.code) (vec.view words) (at i m.kids);
+    let word  := at (i + 1) m.kids + after;
+    let lower := at (i + 2) m.kids;
+    let bits  := up (down atoms (at (i + 3) m.kids)) lower;
+    wide_set word (wide word words | bits) words;
+    computed (i + 4) end after m words
+  )
+  | _ _ _ _ _ -> ()
+
+// The transitions that are about all steps.
+let judged : u32 -> u32 -> mut model -> mut search -> () / work :=
+  | i depth m s when i < vec.len m.laws -> (
+    match at (i + 1) m.laws with
+      | 0 -> judged_one i (at (i + 3) m.laws) depth m s
+      | _ -> ();
+    judged (i + 4) depth m s
+  )
+  | _ _ _ _ -> ()
+
+let judged_step : u32 -> u32 -> u32 -> mut model -> mut search -> () / work :=
+  | i end depth m s when i < end -> (
+    judged_one (at i m.kids) (at (i + 1) m.kids) depth m s;
+    judged_step (i + 2) end depth m s
+  )
+  | _ _ _ _ _ -> ()
+
+let judged_one : u32 -> u32 -> u32 -> mut model -> mut search -> () / work :=
+  | law condition depth m s -> match depth < at (law >> 2) s.laws with
+    | false -> ()
+    | true  -> (
+      match holds (vec.view m.code) (vec.view s.words) condition with
+        | true  -> ()
+        | false -> set (law >> 2) depth s.laws
+    )

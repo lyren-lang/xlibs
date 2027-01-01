@@ -1,0 +1,122 @@
+// Makes the steps shorter where the state is one word and no transition looks at them. Steps
+// that each turn one bit, if it is not turned yet, become one step with all their bits.
+let env.core.(
+  array.(vec),
+  bool.(true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(at_config, at_doubt, at_state, changes, model, now),
+  cells.(at, set, wide, wide_push, wide_set, work),
+  gates.(low),
+)
+
+let all_bits : u64 := 0xffffffffffffffff
+
+let {pub} shorten : changes :=
+  | m -> (
+    let others := vec.len m.laws + now (at_doubt + 3) m;
+    match (now at_state m, others) with
+      | (1, 0) -> short_steps 0 0 m
+      | _      -> ()
+  )
+
+// Keeps the steps in front of an end. The last number of a step says whether it changes the
+// word and does nothing else, and with 2 that its condition has the bits that it turns.
+let short_steps : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < vec.len m.steps -> (
+    let others := at (i + 7) m.steps | at (i + 9) m.steps | at (i + 10) m.steps;
+    let end    := match (at (i + 2) m.steps, at (i + 5) m.steps, others) with
+      | (1, 3, 0) -> (
+        set (i + 11) 1 m.steps;
+        let guard := at (i + 1) m.steps;
+        let bit   := wide (guard + 2) m.code;
+        match turned guard bit (at (i + 4) m.steps) m with
+          | 0   -> kept 0 i end m
+          | way -> joined i end guard bit (way - 1) m
+      )
+      | _         -> kept 0 i end m;
+    short_steps (i + 12) end m
+  )
+  | _ end m -> vec.truncate end m.steps
+
+let kept : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | 12 _ end _ -> end + 12
+  | k i end m  -> (
+    set (end + k) (at (i + k) m.steps) m.steps;
+    kept (k + 1) i end m
+  )
+
+// Gives 1 if a step takes a bit away that is there and 2 if it adds one that is not.
+let turned : u32 -> u64 -> u32 -> mut model -> u32 / state :=
+  | guard bit move m -> (
+    let kind := wide guard m.code & 255;
+    let word := low (wide (guard + 1) m.code);
+    let want := wide (guard + 3) m.code;
+    let keep := wide (move  + 1) m.moves;
+    let add  := wide (move  + 2) m.moves;
+    // What the word has of the bit when the step can be taken.
+    let have := match kind with
+      | 2 -> want
+      | 3 -> want ^ bit
+      | _ -> all_bits;
+    let other := (bit & (bit - 1)) | u64 (word ^ now at_config m);
+    match (other, bit, have, have ^ bit) with
+      | (0, 0, _, _) -> 0
+      | (0, _, 0, _) -> (
+        match (keep | bit) ^ all_bits | (add ^ bit) with
+          | 0 -> 2
+          | _ -> 0
+      )
+      | (0, _, _, 0) -> (
+        match (keep ^ bit ^ all_bits) | add with
+          | 0 -> 1
+          | _ -> 0
+      )
+      | _            -> 0
+  )
+
+// Puts the bit to those of the last step that was kept if it is of the same action and turns
+// lower bits the same way. This leaves the order of the states as it is.
+let joined : u32 -> u32 -> u32 -> u64 -> u32 -> mut model -> u32 / work :=
+  | i end guard bit way m -> (
+    let last := match end with
+      | 0 -> 0
+      | _ -> end - 12;
+    let to    := at (last + 1) m.steps;
+    let bits  := wide (to + 2) m.code;
+    let other := (at last m.steps ^ at i m.steps) | (at (last + 11) m.steps ^ 2);
+    let same  := match (way, wide (to + 3) m.code) with
+      | (0, 0) -> other
+      | (0, _) -> 1
+      | (_, 0) -> 1
+      | _      -> other;
+    let more := match way with
+      | 0 -> 0
+      | _ -> bit;
+    match (end, same, bits < bit) with
+      | (0, _, _)    -> began i end guard bit more m
+      | (_, 0, true) -> (
+        wide_set (to + 2) (bits | bit) m.code;
+        wide_set (to + 3) (wide (to + 3) m.code | more) m.code;
+        end
+      )
+      | _            -> began i end guard bit more m
+  )
+
+// The condition is that the bits are not all as the step leaves them.
+let began : u32 -> u32 -> u32 -> u64 -> u64 -> mut model -> u32 / work :=
+  | i end guard bit more m -> (
+    let node := vec.len m.code;
+    let word := wide (guard + 1) m.code;
+    wide_push 3    m.code;
+    wide_push word m.code;
+    wide_push bit  m.code;
+    wide_push more m.code;
+    set (i + 1)  node m.steps;
+    set (i + 11) 2    m.steps;
+    kept 0 i end m
+  )

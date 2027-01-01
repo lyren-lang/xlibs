@@ -156,8 +156,10 @@ let cases_of :
     result (vec case) string / alloc, fail oom, state, diverge, async, process :=
   | timed name -> (
     let program := match name with
-      | "smt" -> ".work/release/compare/smt_cases"
-      | _     -> ".work/release/compare/${name}";
+      | "ralloy" -> ".work/release/compare/ralloy_cases"
+      | "rprob"  -> ".work/release/compare/rprob_cases"
+      | "smt"    -> ".work/release/compare/smt_cases"
+      | _        -> ".work/release/compare/${name}";
     let mode := match timed with
       | true  -> "bench"
       | false -> "check";

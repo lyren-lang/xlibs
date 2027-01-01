@@ -1,0 +1,443 @@
+// The text of a model: its words, its names, and what is wrong with it.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_place, changes, empty, failed, makes, model, name_at, named_len, note, stack_at,
+    tells, token_len, token_push
+  ),
+  cells.(at, mixed, push, push_four, set, work, zeros),
+)
+
+// The words with a meaning. Their numbers are their places here. A name is none of the first
+// 48.
+let words := """
+  abstract after all always and as assert before but check disj else eventually
+  exactly extends fact for fun historically iden iff implies in Int let lone module
+  no none not once one open or pred private releases seq set sig since some String
+  sum triggered univ until var run expect enum steps this plus minus mul div rem
+  negate $box <=> => =< <= >= -> <: :> && || != !in ++ { } ( ) [ ] , : | . + - & = ~
+  ^ * ! ; < > # ' util/boolean
+  """
+
+let {pub} create : () -> model / work :=
+  | () -> (
+    let m := mut (empty ());
+    zeros 1024 m.named;
+    let _ := intern (str.bytes "") m;
+    known 0 0 (str.bytes words) m;
+    m
+  )
+
+// Goes over the words, which have spaces and line ends between them.
+let known : u32 -> u32 -> bytes -> mut model -> () / work :=
+  | start i text m when start ≤ i ∧ i < slice.len text -> (
+    match text[i] < 33 with
+      | false -> known start (i + 1) text m
+      | true  -> (
+        let _ := intern text[start..i] m;
+        known (i + 1) (i + 1) text m
+      )
+  )
+  | start i text m when start ≤ i ∧ i ≤ slice.len text -> (
+    let _ := intern text[start..i] m;
+    ()
+  )
+  | _ _ _ _ -> ()
+
+// What is wrong with the source, if anything is.
+let {pub} trouble : mut model -> option string / work :=
+  | m -> match failed m with
+    | true  -> some "${m.message}"
+    | false -> none
+
+// Notes what is wrong and ends the source here. Only the first fault counts.
+let {pub} fault : string -> changes :=
+  | text m -> match failed m with
+    | true  -> ()
+    | false -> (
+      m.wrong := true;
+      m.message := text;
+      note at_place 0xffffff00 m;
+    )
+
+// Names
+
+let {pub} name_of : u32 -> mut model -> string / work :=
+  | word m -> (
+    let start := name_at (word * 4) m;
+    let end   := start + name_at (word * 4 + 1) m;
+    let out   := mut (vec.empty ());
+    spelled start end m.letters out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let spelled : u32 -> u32 -> mut (vec u8) -> mut (vec u8) -> () / work :=
+  | i end letters out when i < end ∧ i < vec.len letters -> (
+    letter letters[i] out;
+    spelled (i + 1) end letters out
+  )
+  | _ _ _ _ -> ()
+
+let letter : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Whether the letters of the first word come before those of the second one.
+let {pub} comes_before : u32 -> u32 -> tells :=
+  | a b m -> (
+    let from_a := name_at (a * 4) m;
+    let from_b := name_at (b * 4) m;
+    let end_a  := from_a + name_at (a * 4 + 1) m;
+    let end_b  := from_b + name_at (b * 4 + 1) m;
+    earlier from_a end_a from_b end_b m.letters
+  )
+
+let earlier : u32 -> u32 -> u32 -> u32 -> mut (vec u8) -> bool / state, diverge :=
+  | i end j last letters when i < end ∧ j < last -> (
+    let x := letter_at i letters;
+    let y := letter_at j letters;
+    match x ^ y with
+      | 0 -> earlier (i + 1) end (j + 1) last letters
+      | _ -> x < y
+  )
+  | i end j last _ -> decide_bool (i = end) ∧ j < last
+
+let letter_at : u32 -> mut (vec u8) -> u8 :=
+  | i letters when i < vec.len letters -> letters[i]
+  | _ _ -> 0
+
+// The number of a word, the same for the same letters.
+let {pub} intern : bytes -> makes :=
+  | word m -> (
+    let hash := mixed 0 (hash_of 0 (slice.len word) word 0);
+    sought hash hash word m
+  )
+
+let hash_of : u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
+  | i end word hash when i < slice.len word ∧ i < end ->
+    hash_of (i + 1) end word (stirred hash (u32 word[i]))
+  | _ _ _ hash -> hash
+
+let stirred : u32 -> u32 -> u32 :=
+  | hash c -> (hash ^ c) * 0x9e3779b1 + (hash >> 17)
+
+let sought : u32 -> u32 -> bytes -> mut model -> u32 / work :=
+  | hash i word m -> (
+    let i := i & (named_len m - 1);
+    match at i m.named with
+      | 0  -> (
+        let name  := vec.len m.names >> 2;
+        let start := vec.len m.letters;
+        copied 0 word m.letters;
+        push_four start (slice.len word) (flags_of word) hash m.names;
+        zeros 8 m.info;
+        set i (name + 1) m.named;
+        match named_len m < name * 2 with
+          | true  -> (
+            let size := named_len m * 2;
+            vec.truncate 0 m.named;
+            zeros size m.named;
+            again 0 m
+          )
+          | false -> ();
+        name
+      )
+      | id -> (
+        let start := name_at (id * 4 - 4) m;
+        let count := name_at (id * 4 - 3) m;
+        let other := (name_at (id * 4 - 1) m ^ hash) | (count ^ slice.len word);
+        match other with
+          | 0 -> (
+            match is_same 0 word start m.letters with
+              | true  -> id - 1
+              | false -> sought hash (i + 1) word m
+          )
+          | _ -> sought hash (i + 1) word m
+      )
+  )
+
+let again : u32 -> mut model -> () / state, diverge :=
+  | name m when name * 4 < vec.len m.names -> (
+    sown (name_at (name * 4 + 3) m) (name + 1) m.named;
+    again (name + 1) m
+  )
+  | _ _ -> ()
+
+let sown : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+  | i id table -> (
+    let i := i & (vec.len table - 1);
+    match at i table with
+      | 0 -> set i id table
+      | _ -> sown (i + 1) id table
+  )
+
+let copied : u32 -> bytes -> mut (vec u8) -> () / work :=
+  | i word out when i < slice.len word -> (
+    letter word[i] out;
+    copied (i + 1) word out
+  )
+  | _ _ _ -> ()
+
+let is_same : u32 -> bytes -> u32 -> mut (vec u8) -> bool / state, diverge :=
+  | i word start letters when i < slice.len word -> (
+    match letter_at (start + i) letters ^ word[i] with
+      | 0 -> is_same (i + 1) word start letters
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+let flags_of : bytes -> u32 / diverge :=
+  | word when 0 < slice.len word -> (
+    match (is_letter word[0], digits_from 0 word) with
+      | (true, _) -> 2
+      | (_, true) -> 1
+      | _         -> 0
+  )
+  | _                            -> 0
+
+let is_digit : u8 -> bool :=
+  | c -> 48 ≤ c ∧ c < 58
+
+// Letters and _.
+let is_letter : u8 -> bool :=
+  | c -> (64 < c ∧ c < 91) ∨ (96 < c ∧ c < 123) ∨ decide_bool (c = 95)
+
+let digits_from : u32 -> bytes -> bool / diverge :=
+  | i word when i < slice.len word -> (
+    match is_digit word[i] with
+      | true  -> digits_from (i + 1) word
+      | false -> false
+  )
+  | _ _ -> true
+
+// The name after the last / of a word if what is before it is one of the words on the stack,
+// and otherwise the word.
+let {pub} unqualified : u32 -> makes :=
+  | word m -> (
+    let start := name_at (word * 4) m;
+    let end   := start + name_at (word * 4 + 1) m;
+    match slash end start m.letters with
+      | 0     -> word
+      | place -> (
+        match is_known 0 start (place - 1 - start) m with
+          | true  -> (
+            let out := mut (vec.empty ());
+            spelled place end m.letters out;
+            intern (vec.view out) m
+          )
+          | false -> word
+      )
+  )
+
+// The place behind the last /, or 0.
+let slash : u32 -> u32 -> mut (vec u8) -> u32 / state, diverge :=
+  | i start letters when start < i -> (
+    match letter_at (i - 1) letters with
+      | 47 -> i
+      | _  -> slash (i - 1) start letters
+  )
+  | _ _ _ -> 0
+
+let is_known : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i start count m when i < vec.len m.stack -> (
+    let word  := stack_at i m;
+    let from  := name_at (word * 4) m;
+    let other := name_at (word * 4 + 1) m ^ count;
+    match (other, alike from start count m.letters) with
+      | (0, true) -> true
+      | _         -> is_known (i + 1) start count m
+  )
+  | _ _ _ _ -> false
+
+let alike : u32 -> u32 -> u32 -> mut (vec u8) -> bool / state, diverge :=
+  | _ _ 0 _ -> true
+  | a b count letters -> match letter_at a letters ^ letter_at b letters with
+    | 0 -> alike (a + 1) (b + 1) (count - 1) letters
+    | _ -> false
+
+// The lower and the upper half of the value of a word of digits, and whether it is below
+// 2^63.
+let {pub} number_of : u32 -> mut model -> (u32, u32, bool) / state, diverge :=
+  | word m -> (
+    let start := name_at (word * 4) m;
+    valued start (start + name_at (word * 4 + 1) m) 0 0 m.letters
+  )
+
+let valued :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u8) -> (u32, u32, bool) / state, diverge :=
+  | i end high low letters when i < end -> (
+    let digit := u32 (letter_at i letters) - 48;
+    let x     := (low & 0xffff) * 10 + digit;
+    let y     := (low >> 16) * 10 + (x >> 16);
+    let above := high * 10 + (y >> 16);
+    match above < 0x80000000 ∧ high < 0x0ccccccd with
+      | true  -> valued (i + 1) end above ((y << 16) | (x & 0xffff)) letters
+      | false -> (0, 1, false)
+  )
+  | _ _ high low _ -> (low, high, true)
+
+// Tokens
+
+let {pub} scan : str -> changes :=
+  | input m -> (
+    let src  := str.bytes input;
+    let from := token_len m;
+    match 1048576 < slice.len src with
+      | true  -> fault "Resource: source exceeds 1 MiB" m
+      | false -> tokens_from 0 from src m;
+    token_push 0 m
+  )
+
+let tokens_from : u32 -> u32 -> bytes -> mut model -> () / work :=
+  | i from src m when i < slice.len src -> (
+    let c := src[i];
+    match is_space c with
+      | true  -> tokens_from (i + 1) from src m
+      | false -> (
+        let d := next_to i 1 src;
+        match (c, d) with
+          | (47, 47) -> tokens_from (line_end i src) from src m
+          | (45, 45) -> tokens_from (line_end i src) from src m
+          | (47, 42) -> (
+            match comment_end (i + 2) src with
+              | 0   -> fault "Syntax: unterminated comment" m
+              | end -> tokens_from end from src m
+          )
+          | _ -> (
+            let end := token i c d src m;
+            match ((failed m), 100000 < token_len m - from) with
+              | (true, _) -> ()
+              | (_, true) -> fault "Resource: too many tokens" m
+              | _         -> tokens_from end from src m
+          )
+      )
+  )
+  | _ _ _ _ -> ()
+
+let is_space : u8 -> bool :=
+  | c -> decide_bool (c = 32) ∨ (8 < c ∧ c < 11) ∨ (11 < c ∧ c < 14)
+
+let next_to : u32 -> u32 -> bytes -> u8 :=
+  | i more src when i + more < slice.len src -> src[i + more]
+  | _ _ _ -> 0
+
+let line_end : u32 -> bytes -> u32 / diverge :=
+  | i src when i < slice.len src -> (
+    match src[i] with
+      | 10 -> i
+      | _  -> line_end (i + 1) src
+  )
+  | i _ -> i
+
+let comment_end : u32 -> bytes -> u32 / diverge :=
+  | i src when i < slice.len src -> (
+    match (src[i], next_to i 1 src) with
+      | (42, 47) -> i + 2
+      | _        -> comment_end (i + 1) src
+  )
+  | _ _ -> 0
+
+// Notes the token and gives the place behind it.
+let token : u32 -> u8 -> u8 -> bytes -> mut model -> u32 / work :=
+  | i c d src m -> match is_letter c ∨ is_digit c with
+    | true  -> word i i 0 src m
+    | false -> (
+      let (id, count) := operator i c d src;
+      match id with
+        | 0 -> fault "Unsupported: token at byte ${i}" m
+        | _ -> token_push id m;
+      i + count
+    )
+
+let word : u32 -> u32 -> u32 -> bytes -> mut model -> u32 / work :=
+  | start i hash src m when i < slice.len src -> (
+    let c := src[i];
+    match is_letter c ∨ is_digit c ∨ decide_bool (c = 34) with
+      | true  -> word start (i + 1) (stirred hash (u32 c)) src m
+      | false -> (
+        match c with
+          | 47 when is_letter (next_to i 1 src) ->
+            word start (i + 1) (stirred hash 47) src m
+          | _                                   -> word_end start i hash src m
+      )
+  )
+  | start i hash src m -> word_end start i hash src m
+
+let word_end : u32 -> u32 -> u32 -> bytes -> mut model -> u32 / work :=
+  | start end hash src m when start ≤ end ∧ end ≤ slice.len src -> (
+    match start + 256 < end with
+      | true  -> fault "Resource: token exceeds 256 bytes" m
+      | false -> (
+        let hash := mixed 0 hash;
+        let name := sought hash hash src[start..end] m;
+        token_push name m
+      );
+    end
+  )
+  | _ end _ _ _ -> end
+
+// The word of an operator and its length. The numbers are 256 times the first letter and the
+// second one. A match on pairs of numbers would take the checker many steps.
+let operator : u32 -> u8 -> u8 -> bytes -> (u32, u32) :=
+  | i c d src -> match u32 c * 256 + u32 d with
+    | 15421 -> (
+      match next_to i 2 src with
+        | 62 -> (61, 3)
+        | _  -> (64, 2)
+    )
+    | 15678 -> (62, 2)
+    | 15676 -> (63, 2)
+    | 15933 -> (65, 2)
+    | 11582 -> (66, 2)
+    | 15418 -> (67, 2)
+    | 14910 -> (68, 2)
+    | 9766  -> (69, 2)
+    | 31868 -> (70, 2)
+    | 8509  -> (71, 2)
+    | 8553  -> (
+      match next_to i 2 src with
+        | 110 -> (72, 3)
+        | _   -> (91, 1)
+    )
+    | 11051 -> (73, 2)
+    | _     -> (single c, 1)
+
+let single : u8 -> u32 :=
+  | 123 -> 74
+  | 125 -> 75
+  | 40  -> 76
+  | 41  -> 77
+  | 91  -> 78
+  | 93  -> 79
+  | 44  -> 80
+  | 58  -> 81
+  | 124 -> 82
+  | 46  -> 83
+  | 43  -> 84
+  | 45  -> 85
+  | 38  -> 86
+  | 61  -> 87
+  | 126 -> 88
+  | 94  -> 89
+  | 42  -> 90
+  | 33  -> 91
+  | 59  -> 92
+  | 60  -> 93
+  | 62  -> 94
+  | 35  -> 95
+  | 39  -> 96
+  | _   -> 0

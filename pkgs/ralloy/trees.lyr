@@ -1,0 +1,311 @@
+// Expressions as nodes, each with the height of its tree.
+//
+// A node has a kind and three numbers:
+//
+//   0   number          its value
+//   1   name            its word
+//   2   call            the word, the first argument in kids and how many there are
+//   3   block           the first part in kids and how many there are
+//   4   if              the test and both branches
+//   5   quantifier      its kind, the first of its declarations in kids, before the body, and
+//                       how many there are. The kinds are 0 for all, 1 no, 2 some, 3 one,
+//                       4 lone and 5 for a set of what holds.
+//   16  not             17 no, 18 some, 19 one, 20 lone, 21 ~, 22 ^, 23 *, 24 #
+//   25  always          26 eventually, 27 after, 28 once, 29 historically, 30 before, 31 '
+//   32  or              33 and, 34 iff, 35 implies, 36 =, 37 !=, 38 in, 39 !in, 40 <, 41 <=,
+//                       42 >, 43 >=, 44 +, 45 -, 46 ++, 47 &, 48 ->, 49 -> with how many on
+//                       the left times 4 and on the right, 50 <:, 51 :>, 52 .
+//   53  until           54 releases, 55 since, 56 triggered
+//
+// How many is 0 for any, 1 for one, 2 for lone and 3 for some.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_base, changes, decl_at, info_at, info_set, kid_at, kid_len, kid_push, local_at,
+    local_len, makes, model, node_at, now, reads, stack_at, stack_cut, stack_len,
+    stack_push
+  ),
+  cells.(at, larger, push, push_four, push_two, set, work),
+  words.(fault),
+)
+
+let {pub} tag : u32 -> reads :=
+  | i m -> node_at (i * 4) m
+
+let {pub} first : u32 -> reads :=
+  | i m -> node_at (i * 4 + 1) m
+
+let {pub} second : u32 -> reads :=
+  | i m -> node_at (i * 4 + 2) m
+
+let {pub} third : u32 -> reads :=
+  | i m -> node_at (i * 4 + 3) m
+
+let {pub} high : u32 -> reads :=
+  | i m -> at i m.highs
+
+let {pub} node : u32 -> u32 -> u32 -> u32 -> u32 -> makes :=
+  | kind a b c height m -> (
+    push_four kind a b c m.nodes;
+    push height m.highs;
+    vec.len m.highs - 1
+  )
+
+let {pub} number : u32 -> makes :=
+  | x m -> node 0 x 0 0 1 m
+
+let {pub} name : u32 -> makes :=
+  | word m -> node 1 word 0 0 1 m
+
+let {pub} unary : u32 -> u32 -> makes :=
+  | kind a m -> node kind a 0 0 (high a m + 1) m
+
+let {pub} binary : u32 -> u32 -> u32 -> makes :=
+  | kind a b m -> binary_with kind a b 0 m
+
+// The arguments of a call behind a dot come to stand below the left side.
+let {pub} binary_with : u32 -> u32 -> u32 -> u32 -> makes :=
+  | kind a b c m -> (
+    let height := larger (high a m + under kind b m) (high b m) + 1;
+    node kind a b c height m
+  )
+
+let {pub} under : u32 -> u32 -> reads :=
+  | kind right m -> match (kind, tag right m) with
+    | (52, 2) -> third right m
+    | _       -> 0
+
+let {pub} choice : u32 -> u32 -> u32 -> makes :=
+  | test yes no m -> (
+    let height := larger (high test m) (larger (high yes m) (high no m)) + 1;
+    node 4 test yes no height m
+  )
+
+// A call or a block with the parts that are on the stack from a place on.
+let {pub} listed : u32 -> u32 -> u32 -> makes :=
+  | kind word from m -> (
+    let start  := kid_len m;
+    let count  := stack_len m - from;
+    let height := kept from kind 1 m;
+    stack_cut from m;
+    node kind word start count height m
+  )
+
+let kept : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i kind height m when i < vec.len m.stack -> (
+    let kid   := stack_at i m;
+    let below := match kind with
+      | 2 -> stack_len m - i
+      | _ -> 1;
+    kid_push kid m;
+    kept (i + 1) kind (larger height (high kid m + below)) m
+  )
+  | _ _ height _ -> height
+
+// A quantifier over the declarations that are on the stack from a place on.
+let {pub} quantified : u32 -> u32 -> u32 -> makes :=
+  | kind from body m -> (
+    let start  := kid_len m;
+    let count  := stack_len m - from;
+    let height := declared from (high body m) m;
+    kid_push body m;
+    stack_cut from m;
+    node 5 kind start count (height + 1) m
+  )
+
+let declared : u32 -> u32 -> mut model -> u32 / work :=
+  | i height m when i < vec.len m.stack -> (
+    let decl := stack_at i m;
+    kid_push decl m;
+    declared (i + 1) (larger height (high (domain decl m) m)) m
+  )
+  | _ height _ -> height
+
+// A declaration is the place of its names in kids, how many there are, the node of what they
+// range over, and 1 if they have to differ.
+let {pub} domain : u32 -> reads :=
+  | decl m -> decl_at (decl * 4 + 2) m
+
+let {pub} arity : u32 -> reads :=
+  | decl m -> decl_at (decl * 4 + 1) m
+
+let {pub} member : u32 -> u32 -> reads :=
+  | decl i m -> kid_at (decl_at (decl * 4) m + i) m
+
+let {pub} declaration : u32 -> u32 -> u32 -> u32 -> makes :=
+  | start count over differ m -> (
+    push_four start count over differ m.decls;
+    (vec.len m.decls >> 2) - 1
+  )
+
+// The same declaration over something else.
+let {pub} redeclared : u32 -> u32 -> makes :=
+  | decl over m -> match domain decl m ^ over with
+    | 0 -> decl
+    | _ -> (
+      let start  := decl_at (decl * 4) m;
+      let differ := decl_at (decl * 4 + 3) m;
+      declaration start (arity decl m) over differ m
+    )
+
+// The body of a quantifier and its declarations.
+let {pub} body : u32 -> reads :=
+  | i m -> kid_at (second i m + third i m) m
+
+let {pub} kid : u32 -> u32 -> reads :=
+  | i place m -> kid_at (second i m + place) m
+
+// How many nodes stand right below one, and the one in a place. Below a quantifier stand
+// what its declarations range over and then its body.
+let {pub} width : u32 -> reads :=
+  | i m -> match tag i m with
+    | 0 -> 0
+    | 1 -> 0
+    | 2 -> third i m
+    | 3 -> third i m
+    | 4 -> 3
+    | 5 -> third i m + 1
+    | kind when kind < 32 -> 1
+    | _                   -> 2
+
+let {pub} part : u32 -> u32 -> reads :=
+  | i place m -> match tag i m with
+    | 2 -> kid i place m
+    | 3 -> kid i place m
+    | 5 -> (
+      match third i m ^ place with
+        | 0 -> body i m
+        | _ -> domain (kid i place m) m
+    )
+    | _ -> node_at (i * 4 + place + 1) m
+
+// Leaves the declarations between two places of kids on the stack.
+let {pub} kids_laid : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_push (kid_at i m) m;
+    kids_laid (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// Joins each argument with what stands before it: e[a, b] is b.(a.e).
+let {pub} boxed : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end inner m when i < end -> (
+    let whole := binary 52 (stack_at i m) inner m;
+    boxed (i + 1) end whole m
+  )
+  | _ _ inner _ -> inner
+
+let {pub} check_height : u32 -> changes :=
+  | i m -> match 64 < high i m with
+    | true  -> too_high m
+    | false -> ()
+
+let {pub} too_high : changes :=
+  | m -> fault "Resource: expression height exceeds 64" m
+
+// Passes
+//
+// A pass gives a node for each node, and the same one if nothing in it changes. So it lays the nodes right below one on the stack, goes over them there, and then makes
+// the node again. A pass has its own way for quantifiers, which these do not take.
+
+let {pub} laid : u32 -> changes :=
+  | i m -> laid_from 0 (width i m) i m
+
+let laid_from : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count i m when place < count -> (
+    stack_push (part i place m) m;
+    laid_from (place + 1) count i m
+  )
+  | _ _ _ _ -> ()
+
+// The node with those on the stack from a place on right below it. They are taken away.
+let {pub} remade : u32 -> u32 -> makes :=
+  | i from m -> (
+    let a   := stack_at from m;
+    let b   := stack_at (from + 1) m;
+    let new := match (same 0 (width i m) i from m, tag i m) with
+      | (true, _) -> i
+      | (_, 4)    -> choice a b (stack_at (from + 2) m) m
+      | (_, kind) when kind < 4  -> listed kind (first i m) from m
+      | (_, kind) when kind < 32 -> unary kind a m
+      | (_, kind)                -> binary_with kind a b (third i m) m;
+    stack_cut from m;
+    new
+  )
+
+let same : u32 -> u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | place count i from m when place < count -> (
+    match stack_at (from + place) m ^ part i place m with
+      | 0 -> same (place + 1) count i from m
+      | _ -> false
+  )
+  | _ _ _ _ _ -> true
+
+// Takes a marker of the names of a declaration away and keeps it among the locals.
+let {pub} hidden : u32 -> u32 -> changes :=
+  | decl mark m -> hidden_from 0 (arity decl m) decl mark m
+
+let hidden_from : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count decl mark m when place < count -> (
+    let slot := member decl place m * 8 + mark;
+    push_two slot (info_at slot m) m.locals;
+    info_set slot 0 m;
+    hidden_from (place + 1) count decl mark m
+  )
+  | _ _ _ _ _ -> ()
+
+// Puts the markers back that were taken away since, the last one first.
+let {pub} restored : u32 -> mut model -> () / state, diverge :=
+  | from m when from < vec.len m.locals -> (
+    let top := local_len m;
+    info_set (local_at (top - 2) m) (local_at (top - 1) m) m;
+    vec.truncate (top - 2) m.locals;
+    restored from m
+  )
+  | _ _ -> ()
+
+// Variables
+
+// Binds a word, with two numbers for the pass.
+let {pub} bind : u32 -> u32 -> u32 -> changes :=
+  | word x y m -> (
+    let slot := word * 8 + 4;
+    push_four word (info_at slot m) x y m.locals;
+    info_set slot (local_len m >> 2) m
+  )
+
+let {pub} bind_all : u32 -> u32 -> u32 -> changes :=
+  | decl x y m -> bind_from 0 (arity decl m) decl x y m
+
+let bind_from : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count decl x y m when place < count -> (
+    bind (member decl place m) x y m;
+    bind_from (place + 1) count decl x y m
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Takes back all variables but the first ones, so many numbers.
+let {pub} unbind : u32 -> mut model -> () / state, diverge :=
+  | from m when from < vec.len m.locals -> (
+    let top := local_len m - 4;
+    info_set (local_at top m * 8 + 4) (local_at (top + 1) m) m;
+    vec.truncate top m.locals;
+    unbind from m
+  )
+  | _ _ -> ()
+
+// The place of a variable among the locals and 1, or 0 if the word is none that can be seen.
+let {pub} local : u32 -> reads :=
+  | word m -> (
+    let place := info_at (word * 8 + 4) m;
+    match now at_base m < place with
+      | true  -> place * 4 - 3
+      | false -> 0
+  )

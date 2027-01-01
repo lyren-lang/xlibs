@@ -1,0 +1,232 @@
+// Relations as tuples in order, each with the gate that says whether it is there. What a
+// function here makes goes to the end of rows.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+)
+let env.package.(
+  cells.(moved, smaller, work),
+  gates.(
+    both, circuit, differ, either, row_at, row_cut, row_len, row_push, row_set, tally,
+    tuple, wires
+  ),
+)
+
+let {pub} up : u32 -> u32 -> u32 :=
+  | x n when n < 32 -> x << n
+  | _ _             -> 0
+
+let {pub} down : u32 -> u32 -> u32 :=
+  | x n when n < 32 -> x >> n
+  | _ _             -> 0
+
+// The place of the first tuple that does not come before the given one.
+let {pub} reached : u32 -> u32 -> u32 -> mut circuit -> u32 / state, diverge :=
+  | key start end c when start < end -> (
+    let middle := start + (end - start >> 2) * 2;
+    match row_at middle c < key with
+      | true  -> reached key (middle + 2) end c
+      | false -> reached key start middle c
+  )
+  | _ start _ _ -> start
+
+// The gate of a tuple, or 0.
+let {pub} gate_of : u32 -> u32 -> u32 -> mut circuit -> u32 / state, diverge :=
+  | key start end c -> (
+    let place := reached key start end c;
+    match place < end with
+      | false -> 0
+      | true  -> (
+        match row_at place c ^ key with
+          | 0 -> row_at (place + 1) c
+          | _ -> 0
+      )
+  )
+
+let present : u32 -> u32 -> wires :=
+  | _ 0 _      -> ()
+  | key gate c -> tuple key gate c
+
+// Goes over the tuples of two relations together. By the kind of node it makes their union,
+// 44, their intersection, 47, the tuples of the first one alone, 45, or, for any other kind,
+// those in which the two differ.
+let {pub} zipped : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | kind a b x y c when a < b ∨ x < y -> (
+    let left  := key_before a b c;
+    let right := key_before x y c;
+    let key   := smaller left right;
+    let p     := gate_at a (key ^ left)  c;
+    let q     := gate_at x (key ^ right) c;
+    let gate  := match kind with
+      | 44 -> either p q c
+      | 47 -> both p q c
+      | 45 -> both p (q ^ 1) c
+      | _  -> differ p q c;
+    present key gate c;
+    zipped kind (past a (key ^ left)) b (past x (key ^ right)) y c
+  )
+  | _ _ _ _ _ _ -> ()
+
+let key_before : u32 -> u32 -> mut circuit -> u32 :=
+  | i end c when i < end -> row_at i c
+  | _ _ _                -> 0xffffffff
+
+let gate_at : u32 -> u32 -> mut circuit -> u32 :=
+  | i 0 c -> row_at (i + 1) c
+  | _ _ _ -> 0
+
+let past : u32 -> u32 -> u32 :=
+  | i 0 -> i + 2
+  | i _ -> i
+
+// Puts a tuple into its place among those from a start on. If it is there, one of the gates
+// has to hold.
+let merged : u32 -> u32 -> u32 -> wires :=
+  | _ _ 0 _ -> ()
+  | start key gate c -> (
+    let end := row_len c;
+    match start < end ∧ key < row_at (end - 2) c + 1 with
+      | false -> tuple key gate c
+      | true  -> (
+        let place := reached key start end c;
+        match row_at place c ^ key with
+          | 0 -> row_set (place + 1) (either (row_at (place + 1) c) gate c) c
+          | _ -> (
+            tuple key gate c;
+            lifted end place c;
+            row_set place key c;
+            row_set (place + 1) gate c
+          )
+      )
+  )
+
+let lifted : u32 -> u32 -> mut circuit -> () / state, diverge :=
+  | i place c when place < i -> (
+    row_set i (row_at (i - 2) c) c;
+    row_set (i + 1) (row_at (i - 1) c) c;
+    lifted (i - 2) place c
+  )
+  | _ _ _ -> ()
+
+// The join of the tuples from a to b with those from x to y, whose first atom lies shift
+// bits high.
+let {pub} joined : u32 -> u32 -> u32 -> u32 -> u32 -> wires :=
+  | a b x y shift c -> joined_from a b x y shift (row_len c) c
+
+let joined_from : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a b x y shift start c when a < b -> (
+    let key  := row_at a c;
+    let head := up (key & 63) shift;
+    let from := reached head x y c;
+    suffixes from y (key & 63) shift (up (key >> 6) shift) (row_at (a + 1) c) start c;
+    joined_from (a + 2) b x y shift start c
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let suffixes :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | x y atom shift prefix gate start c when x < y -> (
+    let key := row_at x c;
+    match down key shift ^ atom with
+      | 0 -> (
+        let holds := row_at (x + 1) c;
+        let rest  := key ^ up atom shift;
+        merged start (prefix | rest) (both gate holds c) c;
+        suffixes (x + 2) y atom shift prefix gate start c
+      )
+      | _ -> ()
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// All tuples of the first relation with all of the second one behind them.
+let {pub} times : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a b x y shift c when a < b -> (
+    prefixed x y (up (row_at a c) shift) (row_at (a + 1) c) c;
+    times (a + 2) b x y shift c
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The tuples with something in front of them, where a gate holds as well.
+let {pub} prefixed : u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | x y prefix gate c when x < y -> (
+    let holds := row_at (x + 1) c;
+    present (prefix | row_at x c) (both gate holds c) c;
+    prefixed (x + 2) y prefix gate c
+  )
+  | _ _ _ _ _ -> ()
+
+// The tuples that have an atom of a set, from x to y, at the place shift bits high.
+let {pub} restricted : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a b x y shift c when a < b -> (
+    let key   := row_at a c;
+    let there := gate_of (down key shift & 63) x y c;
+    present key (both (row_at (a + 1) c) there c) c;
+    restricted (a + 2) b x y shift c
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The tuples whose first atom is the first one of no tuple from x to y.
+let {pub} uncovered : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a b x y shift c when a < b -> (
+    let key  := row_at a c;
+    let atom := down key shift;
+    let from := reached (up atom shift) x y c;
+    let to   := reached (up (atom + 1) shift) from y c;
+    let free := tally 0 (from + 1) to 2 c;
+    present key (both (row_at (a + 1) c) free c) c;
+    uncovered (a + 2) b x y shift c
+  )
+  | _ _ _ _ _ _ -> ()
+
+let {pub} turned : u32 -> u32 -> wires :=
+  | a b c -> turned_from a b (row_len c) c
+
+let turned_from : u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a b start c when a < b -> (
+    let key := row_at a c;
+    merged start ((key & 63) << 6 | key >> 6) (row_at (a + 1) c) c;
+    turned_from (a + 2) b start c
+  )
+  | _ _ _ _ -> ()
+
+// Each atom from a to b with itself.
+let {pub} doubled : u32 -> u32 -> mut circuit -> () / work :=
+  | a b c when a < b -> (
+    tuple (row_at a c * 65) (row_at (a + 1) c) c;
+    doubled (a + 2) b c
+  )
+  | _ _ _ -> ()
+
+// Each round doubles how many steps a path may have, until there are as many as atoms.
+let {pub} closed : u32 -> u32 -> wires :=
+  | a b c -> (
+    let start := row_len c;
+    zipped 44 a b b b c;
+    longer 1 start c
+  )
+
+let longer : u32 -> u32 -> mut circuit -> () / work :=
+  | length start c -> (
+    let middle := row_len c;
+    match length < sources 0xffffffff 0 start middle c with
+      | false -> ()
+      | true  -> (
+        joined start middle start middle 6 c;
+        let end := row_len c;
+        zipped 44 start middle middle end c;
+        moved end start c.rows;
+        longer (length * 2) start c
+      )
+  )
+
+// How many atoms have a tuple that starts with them. A path has no more steps than these.
+let sources : u32 -> u32 -> u32 -> u32 -> mut circuit -> u32 / state, diverge :=
+  | last count a b c when a < b -> (
+    let atom := row_at a c >> 6;
+    match atom ^ last with
+      | 0 -> sources last count (a + 2) b c
+      | _ -> sources atom (count + 1) (a + 2) b c
+  )
+  | _ count _ _ _ -> count

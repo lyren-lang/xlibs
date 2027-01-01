@@ -2125,6 +2125,49 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.unwrap_or_else(|error| error.to_string()),
             )
         }
+        "rprob.analyze" => {
+            let (most, source) = input.split_once('\n').ok_or("no budget")?;
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || match idealis_syntax::parse(black_box(source)) {
+                    Ok(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok(),
+                    _ => None,
+                },
+                |answer| answer.map_or("refused\n".into(), rprob_report),
+            )
+        }
+        "ralloy.commands" => timed(
+            runs,
+            || ralloy::Model::parse(black_box(input)).map(|model| model.commands().to_vec()),
+            |answer| match answer {
+                Ok(commands) => commands.iter().map(ralloy_command).collect(),
+                Err(error) => error.to_string(),
+            },
+        ),
+        "ralloy.instance" => {
+            let found = ralloy_found(input)?;
+            timed(runs, || ralloy_checked(black_box(input), &found), |answer| {
+                answer.unwrap_or_else(|error| error)
+            })
+        }
+        "ralloy.analyze" => timed(
+            runs,
+            || {
+                ralloy::Model::parse(black_box(input)).and_then(|model| {
+                    (0..model.commands().len())
+                        .map(|command| model.analyze(command, u64::MAX / 4))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            },
+            |answer| match answer {
+                Ok(found) => found
+                    .iter()
+                    .map(|one| format!("{}: {}\n", one.command.label, ralloy_status(one.status)))
+                    .collect(),
+                Err(error) => error.to_string(),
+            },
+        ),
         "content_inspector.inspect" => {
             let data = unhex(input)?;
             timed(runs, || content_inspector::inspect(black_box(&data)).to_string(), |name| name)
@@ -2390,4 +2433,133 @@ fn main() -> std::io::Result<()> {
         writeln!(out, "{elapsed}\t{kind}\t{}", hex(payload))?;
     }
     out.flush()
+}
+
+/// What the program of rprob prints.
+fn rprob_report(analysis: rprob::SafetyAnalysis) -> String {
+    let report = analysis.report;
+    let mut text = format!("Scope: {:?}\nDeclarations: {:?}\n", report.scope, report.declarations);
+    for verdict in report.verdicts {
+        text += &format!("{}: {:?}\n", verdict.check, verdict.outcome);
+    }
+    for (action, enabled) in report.enabled {
+        text += &format!("action {action}: {enabled:?}\n");
+    }
+    text
+}
+
+fn ralloy_status(status: ralloy::Status) -> &'static str {
+    match status {
+        ralloy::Status::Instance => "instance",
+        ralloy::Status::Counterexample => "counterexample",
+        ralloy::Status::NoInstance => "no instance",
+        ralloy::Status::NoCounterexample => "no counterexample",
+        ralloy::Status::Unknown => "unknown",
+    }
+}
+
+/// What the port finds for a model: a line for each command with its label and its status, and
+/// behind an instance a line for each signature and each field. Or what is wrong.
+fn ralloy_found(source: &str) -> Result<String, String> {
+    use std::process::{Command, Stdio};
+    let program = ".work/release/compare/ralloy";
+    let failed = |error: std::io::Error| format!("{program}: {error}");
+    let mut child = Command::new(program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let request = format!("ralloy.solution\t1\t{}\n", hex(source.as_bytes()));
+    let sent = child.stdin.take().ok_or("no input")?.write_all(request.as_bytes());
+    let out = child.wait_with_output().map_err(failed)?;
+    sent.map_err(failed)?;
+    let out = String::from_utf8(out.stdout).map_err(|error| error.to_string())?;
+    let found = out.trim_end().split('\t').nth(2).ok_or("the port gives no answer")?;
+    String::from_utf8(unhex(found)?).map_err(|error| error.to_string())
+}
+
+/// Checks the instances that the port found. Gives the same as an analysis by the crate, with
+/// what is wrong in the place of a wrong status.
+fn ralloy_checked(source: &str, found: &str) -> Result<String, String> {
+    let model = ralloy::Model::parse(source).map_err(|error| error.to_string())?;
+    let mut lines = found.lines().peekable();
+    let mut text = String::new();
+    for (index, command) in model.commands().iter().enumerate() {
+        let line = lines.next().ok_or("a command has no line")?;
+        let (label, status) = line
+            .rsplit_once(": ")
+            .ok_or("expected a label and a status")?;
+        let wanted = if command.kind == ralloy::Kind::Run {
+            "instance"
+        } else {
+            "counterexample"
+        };
+        text += label;
+        if status != wanted {
+            let limit = u64::MAX / 4;
+            let real = model
+                .analyze(index, limit)
+                .map_err(|error| error.to_string())?
+                .status;
+            text += &format!(": {}\n", ralloy_status(real));
+            continue;
+        }
+        let mut instance = ralloy::Instance::default();
+        while let Some(line) =
+            lines.next_if(|line| !line.ends_with("instance") && !line.ends_with("counterexample"))
+        {
+            let (name, values) = line
+                .split_once(':')
+                .ok_or("expected a name and its values")?;
+            let values = values.split_whitespace();
+            if command.scope.signatures.iter().any(|one| one.name == name) {
+                instance
+                    .signatures
+                    .insert(name.into(), values.map(String::from).collect());
+            } else {
+                let tuples = values.map(|one| one.split("->").map(String::from).collect());
+                instance.fields.insert(name.into(), tuples.collect());
+            }
+        }
+        let check = model.check_instance(index, &instance, u64::MAX / 4);
+        let check = check.map_err(|error| error.to_string())?;
+        // A counterexample is an instance in which the assertion does not hold.
+        let holds = match command.kind {
+            ralloy::Kind::Run => check.status == ralloy::CheckStatus::Matched,
+            ralloy::Kind::Check => check.status == ralloy::CheckStatus::Mismatch,
+        };
+        text += &if holds {
+            format!(": {status}\n")
+        } else {
+            format!(": wrong {status}, {:?} {:?}\n", check.status, check.reason)
+        };
+    }
+    match lines.next() {
+        Some(line) => Err(format!("there is no command for {line}")),
+        None => Ok(text),
+    }
+}
+
+/// The label of a command, its kind and the scope that ralloy found for it.
+fn ralloy_command(command: &ralloy::Command) -> String {
+    let kind = match command.kind {
+        ralloy::Kind::Run => "run",
+        ralloy::Kind::Check => "check",
+    };
+    let scope = &command.scope;
+    let mut text = format!(
+        "{}: {kind} for {} Int",
+        command.label, scope.integer_bitwidth
+    );
+    if let Some(steps) = scope.steps {
+        text += &format!(", {steps} steps");
+    }
+    for one in &scope.signatures {
+        let exact = if one.exact { "exactly " } else { "" };
+        text += &format!(", {exact}{} {}", one.maximum, one.name);
+    }
+    if let Some(expect) = command.expect {
+        text += &format!(" expect {expect}");
+    }
+    text + "\n"
 }

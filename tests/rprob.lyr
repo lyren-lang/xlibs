@@ -1,0 +1,154 @@
+// Answers that follow from the meaning of the models.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.rprob
+
+let light : str := """
+  model Light {
+    enum Color = Red | Green | Amber
+    var color: one Color
+    var turns: one Nat
+    init { color = Red, turns = 0 }
+    behavior go() {
+      guard { color = Red, turns < 2 }
+      update { color = Green, turns = turns + 1 }
+    }
+    behavior slow() {
+      guard { color = Green }
+      update { color = Amber }
+    }
+    behavior stop() {
+      guard { color = Amber }
+      update { color = Red }
+    }
+    invariant Few { turns <= 1 }
+    invariant Red_first { turns = 0 implies color = Red }
+    reachable Amber_twice { color = Amber and turns = 2 }
+    reachable Too_many { turns = 3 }
+    transition Never_back { after(turns) >= before(turns) }
+    deadlock Ends unless { turns = 2 }
+    scope Int = 0..3, steps = 10
+  }
+  """
+
+let closure : str := """
+  model Chain {
+    entity Node
+    var next: Node -> lone Node
+    init { no next }
+    behavior link(a: Node, b: Node) {
+      guard { no a.next, a not in reachableFrom(b, next) }
+      update { next[a] = b }
+    }
+    invariant No_ring { all n: Node | n not in n.closure(next) }
+    reachable Long { some n: Node | reachableFrom(n, next) = Node }
+    scope Node = 3, steps = 3
+  }
+  """
+
+let numbers : str := """
+  model Count {
+    var n: one Int
+    init { n = 0 }
+    behavior up() { update { n = n + 1 } }
+    scope Int = 0..2, steps = 5
+  }
+  """
+
+let names : str := """
+  model Names {
+    entity Item
+    var held: set Item
+    derive others(x: Item) = held - x
+    init { no held }
+    behavior take(x: Item) { update { held = held + x } }
+    invariant Alone { all take: Item | take in held implies no others(take) }
+    scope Item = 2, steps = 2
+  }
+  """
+
+// All rows of the relation in front of the join are empty, which is known without a state.
+let rows : str := """
+  model Rows {
+    entity Item
+    var held: lone Item
+    init { held = none (some Item) }
+    behavior take(x: Item) { update { held = x } }
+    invariant Nothing { no held.((held -> Item) - (Item -> Item)) }
+    scope Item = 2, steps = 2
+  }
+  """
+
+let roads : str := """
+  model Roads {
+    entity Town
+    var road: Town -> set Town
+    init { no road }
+    behavior build(a: Town, b: Town) {
+      guard { b not in a.road }
+      update { road = road + a -> b }
+    }
+    behavior close(a: Town, b: Town) {
+      guard { b in a.road }
+      update { road = road - a -> b }
+    }
+    reachable All { road = Town -> Town }
+    invariant Few { #road < 3 }
+    scope Town = 2, Int = 0..4, steps = 4
+  }
+  """
+
+let main :=
+  | () -> with suite
+    with it "checks with the fewest steps that lead to them"
+      expect (
+        found light 1000
+      ) "Scope: Holds\nDeclarations: Holds\nFew: Violated { depth: 4 }\nRed_first: Holds\nAmber_twice: Reachable { depth: 5 }\nToo_many: Unreachable\nEnds: Holds\nNever_back: Holds\naction go: Some(true)\naction slow: Some(true)\naction stop: Some(true)\n"
+    with it "what is not known when no more states may be looked at"
+      expect (
+        found light 3
+      ) "Scope: Unknown\nDeclarations: Unknown\nFew: Unknown\nRed_first: Unknown\nAmber_twice: Unknown\nToo_many: Unknown\nEnds: Unknown\nNever_back: Unknown\naction go: Some(true)\naction slow: None\naction stop: None\n"
+    with it "closures"
+      expect (
+        found closure 100000
+      ) "Scope: Holds\nDeclarations: Holds\nNo_ring: Holds\nLong: Reachable { depth: 2 }\naction link: Some(true)\n"
+    with it "steps that turn one bit"
+      expect (
+        found roads 18
+      ) "Scope: Holds\nDeclarations: Holds\nAll: Reachable { depth: 4 }\nFew: Violated { depth: 3 }\naction build: Some(true)\naction close: Some(true)\n"
+      expect (
+        found roads 6
+      ) "Scope: Unknown\nDeclarations: Unknown\nAll: Unknown\nFew: Unknown\naction build: Some(true)\naction close: Some(true)\n"
+    with it "an assignment that leaves the scope"
+      expect (
+        found numbers 100
+      ) "Scope: Violated { depth: 3 }\nDeclarations: Unknown\naction up: Some(true)\n"
+    with it "a bound name that a behavior has too"
+      expect (
+        found names 100
+      ) "Scope: Holds\nDeclarations: Holds\nAlone: Violated { depth: 2 }\naction take: Some(true)\n"
+    with it "rows that are always empty"
+      expect (
+        found rows 100
+      ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "what is wrong with a model"
+      expect (found "model M { var x: one Color }" 1) "unsupported: Color as a sort"
+      expect (found "model M { data D = one }"     1) "unsupported: data"
+
+let found : str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | source most -> (
+    let m := mut (rprob.parse source);
+    match rprob.trouble m with
+      | some text -> text
+      | none -> (
+        let s := mut (rprob.analyze m most);
+        rprob.report m s
+      )
+  )
