@@ -91,9 +91,8 @@ let half_true :
       | v x y s t ->
         elim (
           | (v : bool) ->
-            half true v x y = true -> v = true -> (
-              x = true -> s = true
-            ) -> (y = true -> t = true) -> and s t = true
+            half true v x y = true -> v = true -> (x = true -> s = true) ->
+              (y = true -> t = true) -> and s t = true
         ) (
           | (h : true = true) (q : false = true) (f : x = true -> s = true)
             (g : y = true -> t = true) -> absurd (and s t = true) q
@@ -110,24 +109,22 @@ let half_false :
       | v x y s t ->
         elim (
           | (v : bool) ->
-            half false v x y = true -> v = false -> (
-              x = false -> s = false
-            ) -> (y = false -> t = false) -> and s t = false
+            half false v x y = true -> v = false -> (x = false -> s = false) ->
+              (y = false -> t = false) -> and s t = false
         ) (
           elim (
             | (x : bool) ->
-              half false false x y = true -> false = false -> (
-                x = false -> s = false
-              ) -> (y = false -> t = false) -> and s t = false
+              half false false x y = true -> false = false ->
+                (x = false -> s = false) -> (y = false -> t = false) -> and s t = false
           ) (
             | (h : true = true) (q : false = false) (f : false = false -> s = false)
               (g : y = false -> t = false) -> left_false s t (f refl)
           ) (
             elim (
               | (y : bool) ->
-                half false false true y = true -> false = false -> (
-                  true = false -> s = false
-                ) -> (y = false -> t = false) -> and s t = false
+                half false false true y = true -> false = false ->
+                  (true = false -> s = false) -> (y = false -> t = false) ->
+                  and s t = false
             ) (
               | (h : true = true) (q : false = false) (f : true = false -> s = false)
                 (g : false = false -> t = false) -> right_false s t (g refl)
@@ -149,9 +146,8 @@ let {pub} half_says :
       | way v x y s t ->
         elim (
           | (way : bool) ->
-            half way v x y = true -> v = way -> (
-              x = way -> s = way
-            ) -> (y = way -> t = way) -> and s t = way
+            half way v x y = true -> v = way -> (x = way -> s = way) ->
+              (y = way -> t = way) -> and s t = way
         ) (half_false v x y s t) (half_true v x y s t) way
 
 let {pub} half_fits : ∀ (way x y : bool) -> half way (and x y) x y = true := opaque
@@ -175,9 +171,9 @@ let {pub} used_say :
       | f a r ->
         elim (
           | (f : formula) ->
-            ∀ (way : bool) (
-              m : fresh f
-            ) -> bound_by f a r way -> used f a way m = true -> literal f a m = way -> meaning f r = way
+            ∀ (way : bool) (m : fresh f) ->
+              bound_by f a r way -> used f a way m = true -> literal f a m = way ->
+              meaning f r = way
         ) (
           | (n : nat) (way : bool) (m : one) (b : a n = way -> r n = way)
             (h : true = true) (l : a n = way) -> b l

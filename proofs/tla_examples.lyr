@@ -111,11 +111,8 @@ let {pub} ends :
       ) (fair : weakly_fair {s := nat} {t := nat} down (itself {s := nat}) b) ->
         elim (
           | (k : nat) ->
-            ∀ (
-              n : nat
-            ) -> b n = k -> eventually {s := nat} (
-              now {s := nat} (| (x : nat) -> x = 0)
-            ) b
+            ∀ (n : nat) ->
+              b n = k -> eventually {s := nat} (now {s := nat} (| (x : nat) -> x = 0)) b
         ) (| (n : nat) (h : b n = 0) -> (steps := n, holds := h)) (
           | (k : nat) (
             r :

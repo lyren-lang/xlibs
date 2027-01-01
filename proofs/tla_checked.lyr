@@ -101,11 +101,8 @@ let is_in_law :
             (rest : is_in {s := s} same p.1 x = true -> one_of {s := s} x p.1) ->
               elim (
                 | (b : bool) ->
-                  (
-                    b = true -> x = p.0
-                  ) -> or b (
-                    is_in {s := s} same p.1 x
-                  ) = true -> either (x = p.0) (one_of {s := s} x p.1)
+                  (b = true -> x = p.0) -> or b (is_in {s := s} same p.1 x) = true ->
+                    either (x = p.0) (one_of {s := s} x p.1)
               ) (
                 | (q : false = true -> x = p.0)
                   (h : is_in {s := s} same p.1 x = true) -> right (rest h)
@@ -330,15 +327,12 @@ let {pub} run_law :
       (r : row s) ->
         elim (
           | (r : row s) ->
-            ∀ (
-              x : s
-            ) -> linked {
-              s := s
-            } same follow r x = true -> ∀ (
-              n : nat
-            ) -> square {s := s} {t := s} (
-              moves {s := s} follow
-            ) (itself {s := s}) (run {s := s} r x n) (run {s := s} r x (n + 1))
+            ∀ (x : s) ->
+              linked {s := s} same follow r x = true ->
+              ∀ (n : nat) ->
+              square {s := s} {t := s} (
+                moves {s := s} follow
+              ) (itself {s := s}) (run {s := s} r x n) (run {s := s} r x (n + 1))
         ) (| (x : s) (h : true = true) (n : nat) -> right refl) (
           | (p : (s, row s)) (
             rest :
