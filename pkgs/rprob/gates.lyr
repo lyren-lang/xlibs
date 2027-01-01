@@ -1,0 +1,768 @@
+// What is computed for a state, as nodes in code. A node is the place of its first number,
+// which has its kind in the lowest 8 bits. What can be found without the state is folded
+// here, so that a node that is not constant really reads it.
+//
+// Conditions:
+//
+//    0  false, at the place 0
+//    1  true, at the place 1
+//    2  test      a word, bits and their values: whether the word has these values there
+//    3  differ    the same, but whether it does not have them
+//    4  all       how many tests and how many conditions, then for each test a word, bits and
+//                 values, then the conditions
+//    6  not       a condition
+//    7  empty     a set
+//    8  one       a set
+//    9  lone      a set
+//   10  inside    two sets
+//   11  same      two sets
+//   12  less      two numbers
+//   13  at most   two numbers
+//   14  equal     two numbers
+//
+// Sets, each with all atoms that it may have as its second number:
+//
+//   32  constant  only its atoms. The place 2 has the empty one
+//   33  field     a word, how far to shift it down and then up, and 1 if it has one atom at
+//                 most. Then the atoms that are taken from it, and atoms that are always there
+//   34  union     two sets, as the next two have
+//   35  both
+//   36  without
+//   37  if        a condition and two sets
+//   38  rows      how many, a set, and for each row an atom and a set: all rows of the atoms
+//                 that the set has
+//   39  keys      how many, atoms, and the same: the atoms, and those with a row that has any
+//   41  lowest    a set: its lowest atom
+//   40  picked    how many, atoms, and for each a condition and an atom: the atoms, and those
+//                 whose condition holds
+//   42  reached   as rows, but all that the atoms of the set lead to, and themselves
+//   43  integer   a number and the lowest one of the scope: its atom if it is in the scope
+//   44  shifted   a set of integers and by how much they are raised
+//
+// Numbers:
+//
+//   64  constant
+//   65  only      a set with one integer, and what the atom at the place 0 would be: that
+//                 integer
+//   66  count     a set
+//   67  sum       two numbers, as the next two have
+//   68  minus
+//   69  times
+//   70  quotient  a number and a constant that is not 0. The rest is never negative
+//   71  rest      the same
+//   72  if        a condition and two numbers
+//   74  greatest  a set of integers and the same
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(i64, u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_first, at_integers, at_lowest, changes, code_at, code_len, code_push, doubt_at,
+    doubt_cut, doubt_len, doubt_push, doubt_set, makes, model, now, stack_at, stack_cut,
+    stack_len, stack_push, stack_set, test_at, test_cut, test_len, test_push, test_set
+  ),
+  cells.(bit, down, lowest, ones, up, work),
+)
+
+let {pub} kind_at : u32 -> mut model -> u32 :=
+  | id m -> u32 (code_at id m & 255)
+
+let {pub} low : u64 -> u32 :=
+  | x -> u32 (x & 0xffffffff)
+
+let {pub} high : u64 -> u32 :=
+  | x -> u32 (x >> 32)
+
+// A cell of a node that is a small number.
+let {pub} cell : u32 -> mut model -> u32 :=
+  | i m -> low (code_at i m)
+
+let three : u64 -> u64 -> u64 -> makes :=
+  | a b c m -> (
+    let id := code_len m;
+    code_push a m;
+    code_push b m;
+    code_push c m;
+    id
+  )
+
+let four : u64 -> u64 -> u64 -> u64 -> makes :=
+  | a b c d m -> (
+    let id := three a b c m;
+    code_push d m;
+    id
+  )
+
+// The first nodes, whose places are known.
+let {pub} start : changes :=
+  | m -> (
+    code_push 0  m;
+    code_push 1  m;
+    code_push 32 m;
+    code_push 0  m
+  )
+
+// Sets
+
+let {pub} constant : u64 -> makes :=
+  | 0 _     -> 2
+  | atoms m -> (
+    let id := code_len m;
+    code_push 32    m;
+    code_push atoms m;
+    id
+  )
+
+// All atoms that a set may have.
+let {pub} support : u32 -> mut model -> u64 :=
+  | id m -> code_at (id + 1) m
+
+// A field has its word, and how far to shift it down and then up, in its first number.
+let {pub} field : u64 -> u64 -> u64 -> makes :=
+  | _ 0 always m -> constant always m
+  | place taken always m -> (
+    let taken := taken & (always ^ 0xffffffffffffffff);
+    match taken with
+      | 0 -> constant always m
+      | _ -> four (place | 33) (taken | always) taken always m
+  )
+
+let {pub} place_of_field : u32 -> u32 -> u32 -> u64 :=
+  | word place base -> (
+    let single := u64 (place & 256) << 16;
+    let place  := place & 255;
+    let (down, up) := match base ≤ place with
+      | true  -> (place - base, 0)
+      | false -> (0, base - place);
+    (u64 word << 32) | single | (u64 down << 8) | (u64 up << 16)
+  )
+
+// Where the bits of atoms are in the word of a field.
+let {pub} in_word : u64 -> u64 -> u64 :=
+  | place atoms -> (
+    let lower := u32 ((place >> 8)  & 255);
+    let raise := u32 ((place >> 16) & 255);
+    up (down atoms raise) lower
+  )
+
+// What a set takes from a field and what it always has. A constant takes nothing. The place
+// is 0 for other sets, 1 for a constant, and otherwise that of the field with its kind.
+let {pub} simple : u32 -> mut model -> (u64, u64, u64) :=
+  | id m -> match kind_at id m with
+    | 32 -> (1, 0, code_at (id + 1) m)
+    | 33 -> (code_at id m, code_at (id + 2) m, code_at (id + 3) m)
+    | _  -> (0, 0, 0)
+
+// Whether a set is known to have one atom at most.
+let {pub} is_single : u32 -> mut model -> bool / state, diverge :=
+  | id m -> match (kind_at id m, code_at (id + 1) m) with
+    | (32, atoms) -> decide_bool (atoms & (atoms - 1) = 0)
+    | (33, _)     -> (
+      match (code_at id m & 0x1000000, code_at (id + 3) m) with
+        | (0, _) -> false
+        | (_, 0) -> true
+        | _      -> false
+    )
+    | (35, _)     -> (
+      match is_single (cell (id + 2) m) m with
+        | true  -> true
+        | false -> is_single (cell (id + 3) m) m
+    )
+    | (36, _)     -> is_single (cell (id + 2) m) m
+    | (37, _)     -> all_single (id + 3) 1 (id + 5) m
+    | (38, _)     -> (
+      let count := u32 ((code_at id m >> 8) & 0xffffff);
+      match is_single (cell (id + 2) m) m with
+        | true  -> all_single (id + 4) 2 (id + 4 + count * 2) m
+        | false -> false
+    )
+    | (41, _)     -> true
+    | (43, _)     -> true
+    | (44, _)     -> is_single (cell (id + 2) m) m
+    | _           -> false
+
+let all_single : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i step end m when i < end -> (
+    match is_single (cell i m) m with
+      | true  -> all_single (i + step) step end m
+      | false -> false
+  )
+  | _ _ _ _ -> true
+
+let {pub} lowest_of : u32 -> makes :=
+  | set m -> match is_constant set m with
+    | true  -> (
+      let atoms := support set m;
+      constant (atoms & (0 - atoms)) m
+    )
+    | false -> three 41 (support set m) (u64 set) m
+
+let {pub} is_constant : u32 -> mut model -> bool :=
+  | id m -> match kind_at id m with
+    | 32 -> true
+    | _  -> false
+
+let without : u64 -> u64 -> u64 :=
+  | a b -> a & (b ^ 0xffffffffffffffff)
+
+// Whether two sets read at most one field together. Gives its place without the kind.
+let together : u64 -> u64 -> (bool, u64) :=
+  | 0 _ -> (false, 0)
+  | _ 0 -> (false, 0)
+  | 1 b -> (true, without b 255)
+  | a 1 -> (true, without a 255)
+  | a b -> (decide_bool (a = b), without a 255)
+
+let {pub} union : u32 -> u32 -> makes :=
+  | 2 b _ -> b
+  | a 2 _ -> a
+  | a b m -> (
+    let (p, x, c) := simple a m;
+    let (q, y, d) := simple b m;
+    match (together p q, a ^ b) with
+      | (_, 0)             -> a
+      | ((true, place), _) -> field place (x | y) (c | d) m
+      | _                  -> four 34 (support a m | support b m) (u64 a) (u64 b) m
+  )
+
+let {pub} both : u32 -> u32 -> makes :=
+  | a b m -> (
+    let (p, x, c) := simple a m;
+    let (q, y, d) := simple b m;
+    let most := support a m & support b m;
+    match (together p q, a ^ b, most) with
+      | (_, _, 0)             -> 2
+      | (_, 0, _)             -> a
+      | ((true, place), _, _) -> field place ((x & y) | (x & d) | (c & y)) (c & d) m
+      | _                     -> four 35 most (u64 a) (u64 b) m
+  )
+
+let {pub} minus : u32 -> u32 -> makes :=
+  | a b m -> (
+    let (p, x, c) := simple a m;
+    let (q, y, d) := simple b m;
+    let most := support a m;
+    match (together p q, c & y, most & support b m) with
+      | (_, _, 0)             -> a
+      | ((true, place), 0, _) -> field place (without x (y | d)) (without c d) m
+      | _ -> match (is_constant b m, a ^ b) with
+        | (_, 0)     -> 2
+        | (true, _)  -> (
+          match without most d with
+            | 0    -> 2
+            | most -> four 36 most (u64 a) (u64 b) m
+        )
+        | (false, _) -> four 36 most (u64 a) (u64 b) m
+  )
+
+let {pub} set_if : u32 -> u32 -> u32 -> makes :=
+  | 1 a _ _ -> a
+  | 0 _ b _ -> b
+  | condition a b m -> match a ^ b with
+    | 0 -> a
+    | _ -> (
+      let id := four 37 (support a m | support b m) (u64 condition) (u64 a) m;
+      code_push (u64 b) m;
+      id
+    )
+
+// Lists. Their parts are pairs on the stack from a place on.
+
+let {pub} pairs_node : u32 -> u64 -> u64 -> u32 -> makes :=
+  | kind most third from m -> (
+    let count := (stack_len m - from) >> 1;
+    let id    := three ((u64 count << 8) | u64 kind) most third m;
+    paired from m;
+    stack_cut from m;
+    id
+  )
+
+let paired : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.stack -> (
+    code_push (u64 (stack_at i m)) m;
+    paired (i + 1) m
+  )
+  | _ _ -> ()
+
+// Conditions
+
+// Whether the bits of a word have these values.
+let {pub} test : u64 -> u64 -> u64 -> makes :=
+  | word bits values m -> match (bits, without values bits) with
+    | (0, 0) -> 1
+    | (_, 0) -> four 2 word bits values m
+    | _      -> 0
+
+// The same for the atoms of a field.
+let {pub} field_test : u64 -> u64 -> u64 -> makes :=
+  | place atoms values m ->
+    test (place >> 32) (in_word place atoms) (in_word place values) m
+
+let {pub} negate : u32 -> makes :=
+  | 0 _  -> 1
+  | 1 _  -> 0
+  | id m -> match kind_at id m with
+    | 2 -> four 3 (code_at (id + 1) m) (code_at (id + 2) m) (code_at (id + 3) m) m
+    | 3 -> four 2 (code_at (id + 1) m) (code_at (id + 2) m) (code_at (id + 3) m) m
+    | 6 -> cell (id + 1) m
+    | _ -> (
+      let made := code_len m;
+      code_push 6 m;
+      code_push (u64 id) m;
+      made
+    )
+
+// Whether all conditions hold that the stack has from a place on. The tests of one word
+// become one test.
+let {pub} all_from : u32 -> makes :=
+  | from m -> (
+    let tests := test_len m;
+    let end   := stack_len m;
+    let holds := gathered from end tests m;
+    let whole := match holds with
+      | false -> 0
+      | true  -> all_node tests end m;
+    test_cut tests m;
+    stack_cut from m;
+    whole
+  )
+
+// Puts the tests into tests and the other conditions on the stack behind end. false if they
+// cannot hold together.
+let gathered : u32 -> u32 -> u32 -> mut model -> bool / work :=
+  | i end tests m when i < end -> (
+    match gathered_one (stack_at i m) end tests m with
+      | true  -> gathered (i + 1) end tests m
+      | false -> false
+  )
+  | _ _ _ _ -> true
+
+let gathered_one : u32 -> u32 -> u32 -> mut model -> bool / work :=
+  | 0 _ _ _ -> false
+  | 1 _ _ _ -> true
+  | id end tests m -> match kind_at id m with
+    | 2 -> (
+      let bits := code_at (id + 2) m;
+      tested tests (code_at (id + 1) m) bits (code_at (id + 3) m) m
+    )
+    | 3 -> (
+      let bits   := code_at (id + 2) m;
+      let values := code_at (id + 3) m;
+      match bits & (bits - 1) with
+        | 0 -> tested tests (code_at (id + 1) m) bits (bits ^ values) m
+        | _ -> noted end id m
+    )
+    | 4 -> (
+      let count := u32 ((code_at id m >> 8) & 0xffffff);
+      let more  := high (code_at id m);
+      match tests_of 0 count (id + 1) tests m with
+        | true  -> others 0 more (id + 1 + count * 3) end m
+        | false -> false
+    )
+    | _ -> noted end id m
+
+// A condition that is there already is not noted again.
+let noted : u32 -> u32 -> mut model -> bool / work :=
+  | i id m when i < vec.len m.stack -> (
+    match stack_at i m ^ id with
+      | 0 -> true
+      | _ -> noted (i + 1) id m
+  )
+  | _ id m -> (
+    stack_push id m;
+    true
+  )
+
+let tests_of : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
+  | i count from tests m when i < count -> (
+    let here := from + i * 3;
+    let bits := code_at (here + 1) m;
+    match tested tests (code_at here m) bits (code_at (here + 2) m) m with
+      | true  -> tests_of (i + 1) count from tests m
+      | false -> false
+  )
+  | _ _ _ _ _ -> true
+
+let others : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
+  | i count from end m when i < count -> (
+    let _ := noted end (cell (from + i) m) m;
+    others (i + 1) count from end m
+  )
+  | _ _ _ _ _ -> true
+
+let tested : u32 -> u64 -> u64 -> u64 -> mut model -> bool / work :=
+  | i word bits values m when i < vec.len m.tests -> (
+    match test_at i m ^ word with
+      | 0 -> (
+        let other := test_at (i + 1) m;
+        let given := test_at (i + 2) m;
+        match (values ^ given) & bits & other with
+          | 0 -> (
+            test_set (i + 1) (bits   | other) m;
+            test_set (i + 2) (values | given) m;
+            true
+          )
+          | _ -> false
+      )
+      | _ -> tested (i + 3) word bits values m
+  )
+  | _ word bits values m -> (
+    test_push word   m;
+    test_push bits   m;
+    test_push values m;
+    true
+  )
+
+let all_node : u32 -> u32 -> makes :=
+  | tests others m -> (
+    let count := (test_len m - tests) >> 1;
+    let more  := stack_len m - others;
+    match (test_len m - tests, more) with
+      | (0, 0) -> 1
+      | (3, 0) ->
+        four 2 (test_at tests m) (test_at (tests + 1) m) (test_at (tests + 2) m) m
+      | (0, 1) -> stack_at others m
+      | _ -> (
+        let id    := code_len m;
+        let count := thirds 0 (test_len m - tests);
+        code_push ((u64 more << 32) | (u64 count << 8) | 4) m;
+        tests_to_code tests m;
+        paired others m;
+        id
+      )
+  )
+
+let thirds : u32 -> u32 -> u32 / diverge :=
+  | n count when 2 < count -> thirds (n + 1) (count - 3)
+  | n _ -> n
+
+let tests_to_code : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.tests -> (
+    code_push (test_at i m) m;
+    tests_to_code (i + 1) m
+  )
+  | _ _ -> ()
+
+let {pub} and : u32 -> u32 -> makes :=
+  | 0 _ _ -> 0
+  | _ 0 _ -> 0
+  | 1 b _ -> b
+  | a 1 _ -> a
+  | a b m -> (
+    let from := stack_len m;
+    stack_push a m;
+    stack_push b m;
+    all_from from m
+  )
+
+let {pub} or : u32 -> u32 -> makes :=
+  | 1 _ _ -> 1
+  | _ 1 _ -> 1
+  | 0 b _ -> b
+  | a 0 _ -> a
+  | a b m -> negate (and (negate a m) (negate b m) m) m
+
+// Whether any condition holds that the stack has from a place on.
+let {pub} any_from : u32 -> makes :=
+  | from m -> (
+    negated from m;
+    negate (all_from from m) m
+  )
+
+let negated : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.stack -> (
+    let other := negate (stack_at i m) m;
+    stack_set i other m;
+    negated (i + 1) m
+  )
+  | _ _ -> ()
+
+let {pub} either : u32 -> u32 -> u32 -> makes :=
+  | 1 a _ _         -> a
+  | 0 _ b _         -> b
+  | condition 1 b m -> or condition b m
+  | condition 0 b m -> and (negate condition m) b m
+  | condition a 1 m -> or (negate condition m) a m
+  | condition a 0 m -> and condition a m
+  | condition a b m -> (
+    let yes := or (negate condition m) a m;
+    let no  := or condition b m;
+    and yes no m
+  )
+
+// Conditions about sets
+
+let {pub} empty : u32 -> mut model -> u32 / work :=
+  | id m -> (
+    let (place, taken, always) := simple id m;
+    match (place, always, kind_at id m) with
+      | (1, 0, _)  -> 1
+      | (1, _, _)  -> 0
+      | (0, _, 34) -> (
+        let one := empty (cell (id + 2) m) m;
+        and one (empty (cell (id + 3) m) m) m
+      )
+      | (0, _, 37) -> (
+        let yes := empty (cell (id + 3) m) m;
+        let no  := empty (cell (id + 4) m) m;
+        either (cell (id + 2) m) yes no m
+      )
+      | (0, _, _)  -> unary 7 id m
+      | (_, 0, _)  -> field_test place taken 0 m
+      | _          -> 0
+  )
+
+let {pub} some : u32 -> makes :=
+  | id m -> negate (empty id m) m
+
+let unary : u32 -> u32 -> makes :=
+  | kind id m -> (
+    let made := code_len m;
+    code_push (u64 kind) m;
+    code_push (u64 id)   m;
+    made
+  )
+
+// Whether a set has exactly one atom, or at most one for 9.
+let {pub} few : u32 -> u32 -> mut model -> u32 / work :=
+  | kind id m -> (
+    let (place, taken, always) := simple id m;
+    match (place, kind_at id m, ones always) with
+      | (1, _, 1)  -> 1
+      | (1, _, 0)  -> may_be_empty kind
+      | (1, _, _)  -> 0
+      | (0, 37, _) -> (
+        let yes := few kind (cell (id + 3) m) m;
+        let no  := few kind (cell (id + 4) m) m;
+        either (cell (id + 2) m) yes no m
+      )
+      | (0, _, _)  -> unary kind id m
+      | (_, _, 0)  -> unary kind id m
+      | (_, _, 1)  -> field_test place taken 0 m
+      | _          -> 0
+  )
+
+let may_be_empty : u32 -> u32 :=
+  | 9 -> 1
+  | _ -> 0
+
+// The sets of an if that are both constant.
+let {pub} constants_of : u32 -> mut model -> (bool, u32, u32, u32) :=
+  | id m -> match kind_at id m with
+    | 37 -> (
+      let a := cell (id + 3) m;
+      let b := cell (id + 4) m;
+      (is_constant a m ∧ is_constant b m, cell (id + 2) m, a, b)
+    )
+    | _  -> (false, 0, 0, 0)
+
+let {pub} same : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> (
+    let (p, x, c) := simple a m;
+    let (q, y, d) := simple b m;
+    match (p, q, a ^ b) with
+      | (_, _, 0) -> 1
+      | (1, 1, _) -> (
+        match c ^ d with
+          | 0 -> 1
+          | _ -> 0
+      )
+      | (1, 0, _) -> same_if b a m
+      | (0, 1, _) -> same_if a b m
+      | (1, _, _) -> field_is q y d c m
+      | (_, 1, _) -> field_is p x c d m
+      | (0, _, _) -> same_if a b m
+      | _         -> same_if b a m
+  )
+
+// Whether what is taken of a field, with what is always there, is some atoms.
+let field_is : u64 -> u64 -> u64 -> u64 -> makes :=
+  | place taken always atoms m -> (
+    let missing := without atoms always;
+    match without always atoms | without missing taken with
+      | 0 -> field_test place taken missing m
+      | _ -> 0
+  )
+
+// Whether two sets are the same of which the first may be an if.
+let same_if : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> match constants_of a m with
+    | (true, condition, x, y) -> (
+      let yes := same x b m;
+      let no  := same y b m;
+      either condition yes no m
+    )
+    | _                       -> three 11 (u64 a) (u64 b) m
+
+// Whether all atoms of a are in b.
+let {pub} inside : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> (
+    let (p, x, c) := simple a m;
+    let (q, y, d) := simple b m;
+    match (p, q, a ^ b) with
+      | (_, _, 0) -> 1
+      | (1, 0, _) -> (
+        match c & (c - 1) with
+          | 0 -> has c b m
+          | _ -> three 10 (u64 a) (u64 b) m
+      )
+      | (1, _, _) -> (
+        let missing := without c d;
+        match without missing y with
+          | 0 -> field_test q missing missing m
+          | _ -> 0
+      )
+      | (0, 1, _) -> inside_constant a b d m
+      | (_, 1, _) -> (
+        match without c d with
+          | 0 -> field_test p (without x d) 0 m
+          | _ -> 0
+      )
+      | _         -> three 10 (u64 a) (u64 b) m
+  )
+
+let inside_constant : u32 -> u32 -> u64 -> mut model -> u32 / work :=
+  | a b atoms m -> match (without (support a m) atoms, constants_of a m) with
+    | (0, _) -> 1
+    | (_, (true, condition, x, y)) -> (
+      let yes := inside x b m;
+      let no  := inside y b m;
+      either condition yes no m
+    )
+    | _ -> match kind_at a m with
+      | 34 -> (
+        let one := inside (cell (a + 2) m) b m;
+        and one (inside (cell (a + 3) m) b m) m
+      )
+      | _  -> three 10 (u64 a) (u64 b) m
+
+// Whether an atom, as its bit, is in a set. 0 is in every set.
+let {pub} has : u64 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _     -> 1
+  | atom id m -> match (support id m & atom, kind_at id m) with
+    | (0, _)  -> 0
+    | (_, 32) -> 1
+    | (_, 33) -> (
+      match code_at (id + 3) m & atom with
+        | 0 -> field_test (code_at id m) atom atom m
+        | _ -> 1
+    )
+    | (_, 34) -> (
+      let one := has atom (cell (id + 2) m) m;
+      or one (has atom (cell (id + 3) m) m) m
+    )
+    | (_, 35) -> (
+      let one := has atom (cell (id + 2) m) m;
+      and one (has atom (cell (id + 3) m) m) m
+    )
+    | (_, 36) -> (
+      let one   := has atom (cell (id + 2) m) m;
+      let other := has atom (cell (id + 3) m) m;
+      and one (negate other m) m
+    )
+    | (_, 37) -> (
+      let yes := has atom (cell (id + 3) m) m;
+      let no  := has atom (cell (id + 4) m) m;
+      either (cell (id + 2) m) yes no m
+    )
+    | (_, 39) -> (
+      match code_at (id + 2) m & atom with
+        | 0 -> key_has (lowest atom) 0 id m
+        | _ -> 1
+    )
+    | (_, 40) -> (
+      match code_at (id + 2) m & atom with
+        | 0 -> (
+          let from := stack_len m;
+          picks atom 0 (u32 ((code_at id m >> 8) & 0xffffff)) id m;
+          any_from from m
+        )
+        | _ -> 1
+    )
+    | _ -> (
+      let one := constant atom m;
+      three 10 (u64 one) (u64 id) m
+    )
+
+// Whether the row of a key has any atoms.
+let key_has : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | key i id m -> match i < u32 ((code_at id m >> 8) & 0xffffff) with
+    | false -> 0
+    | true  -> (
+      match cell (id + 3 + i * 2) m ^ key with
+        | 0 -> some (cell (id + 4 + i * 2) m) m
+        | _ -> key_has key (i + 1) id m
+    )
+
+// Leaves the conditions of an atom on the stack.
+let picks : u64 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | atom i count id m when i < count -> (
+    match bit (cell (id + 4 + i * 2) m) & atom with
+      | 0 -> ()
+      | _ -> stack_push (cell (id + 3 + i * 2) m) m;
+    picks atom (i + 1) count id m
+  )
+  | _ _ _ _ _ -> ()
+
+// Doubts
+//
+// The integer of a set, its least or greatest one and a chosen atom are only there if the set
+// is not empty, and a model that reads them otherwise has no meaning. So whenever one is read,
+// the condition that the set is empty is noted as a doubt. It counts only where the value is
+// read, which is behind other conditions. If a doubt is true in some state there are no
+// findings.
+
+let {pub} doubted : u32 -> changes :=
+  | set m -> missed (empty set m) m
+
+let {pub} missed : u32 -> changes :=
+  | 0 _     -> ()
+  | doubt m -> doubt_push doubt m
+
+// The doubts from a place on count only if a condition holds.
+let {pub} behind : u32 -> u32 -> mut model -> () / work :=
+  | i condition m when i < vec.len m.doubts -> (
+    let doubt := and condition (doubt_at i m) m;
+    doubt_set i doubt m;
+    behind (i + 1) condition m
+  )
+  | _ _ _ -> ()
+
+// The same for all conditions that the stack has from a place on.
+let {pub} behind_all : u32 -> u32 -> mut model -> () / work :=
+  | i from m -> match (i < doubt_len m, from < stack_len m) with
+    | (true, true) -> (
+      let end := stack_len m;
+      again from end m;
+      behind i (all_from end m) m
+    )
+    | _            -> ()
+
+// Copies what the stack has between two places.
+let {pub} again : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_push (stack_at i m) m;
+    again (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// Takes away the doubts from a place on. Gives when one of them is true.
+let {pub} all_doubts : u32 -> makes :=
+  | from m -> (
+    let end := stack_len m;
+    doubts_from from m;
+    doubt_cut from m;
+    any_from end m
+  )
+
+let doubts_from : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.doubts -> (
+    stack_push (doubt_at i m) m;
+    doubts_from (i + 1) m
+  )
+  | _ _ -> ()

@@ -1,0 +1,320 @@
+// Nodes of integers, and the sets that come from them or go to them. See gates.lyr for what
+// the kinds are.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(i64, u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_atoms, at_first, at_integers, at_lowest, changes, code_at, code_len, code_push,
+    makes, model, now
+  ),
+  cells.(bit, down, lowest, ones, top, up, work),
+  gates.(
+    all_from, and, cell, constant, either, empty, field_test, has, high, inside,
+    is_constant, kind_at, low, negate, same, set_if, some, support
+  ),
+  words.(fault),
+)
+
+// A number of 32 bits with a sign as one of 64.
+let {pub} wider : u32 -> u64 :=
+  | x when x < 0x80000000 -> u64 x
+  | x -> (u64 x | 0xffffffff00000000)
+
+let {pub} literal : u64 -> makes :=
+  | x m -> (
+    let id := code_len m;
+    code_push 64 m;
+    code_push x  m;
+    id
+  )
+
+let node_of : u64 -> u64 -> u64 -> makes :=
+  | kind a b m -> (
+    let id := code_len m;
+    code_push kind m;
+    code_push a    m;
+    code_push b    m;
+    id
+  )
+
+let {pub} is_literal : u32 -> mut model -> bool :=
+  | id m -> match kind_at id m with
+    | 64 -> true
+    | _  -> false
+
+// The sign turned so that numbers can be compared as they are.
+let turned : u64 -> u64 :=
+  | x -> x ^ 0x8000000000000000
+
+let {pub} below : u64 -> u64 -> bool :=
+  | a b -> turned a < turned b
+
+// The lowest integer of the scope.
+let least : mut model -> u64 / state :=
+  | m -> wider (now at_lowest m)
+
+// The atom of an integer as its bit, or 0 if it is not in the scope.
+let {pub} atom_of : u64 -> mut model -> u64 / state :=
+  | x m -> (
+    let place := x - least m;
+    match place < u64 (now at_integers m) with
+      | true  -> bit (low place + now at_first m)
+      | false -> 0
+  )
+
+// The integer of an atom.
+let {pub} integer_of : u32 -> mut model -> u64 / state :=
+  | atom m -> least m + u64 atom - u64 (now at_first m)
+
+let {pub} all_integers : mut model -> u64 / state :=
+  | m -> (
+    let count := now at_integers m;
+    up (down 0xffffffffffffffff (64 - count)) (now at_first m)
+  )
+
+let {pub} every_atom : mut model -> u64 / state :=
+  | m -> down 0xffffffffffffffff (64 - now at_atoms m)
+
+// Numbers
+
+// The integer of a set that has only one.
+let {pub} only : u32 -> makes :=
+  | set m -> match (kind_at set m, support set m) with
+    | (43, _)     -> cell (set + 2) m
+    | (32, atoms) -> literal (integer_of (lowest atoms) m) m
+    | _           -> node_of 65 (u64 set) (integer_of 0 m) m
+
+let {pub} count : u32 -> makes :=
+  | set m -> match is_constant set m with
+    | true  -> literal (u64 (ones (support set m))) m
+    | false -> node_of 66 (u64 set) 0 m
+
+let {pub} greatest : u32 -> makes :=
+  | set m -> match is_constant set m with
+    | true  -> (
+      let atom := lowest (top (support set m));
+      literal (integer_of atom m) m
+    )
+    | false -> node_of 74 (u64 set) (integer_of 0 m) m
+
+let {pub} number_if : u32 -> u32 -> u32 -> makes :=
+  | 1 a _ _ -> a
+  | 0 _ b _ -> b
+  | condition a b m -> (
+    let id := node_of 72 (u64 condition) (u64 a) m;
+    code_push (u64 b) m;
+    id
+  )
+
+// 67 for +, 68 for -, 69 for *. What is raised by a constant has it as its second number.
+let {pub} arithmetic : u64 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind a b m -> match (is_literal a m, is_literal b m, kind) with
+    | (true, true, _)   -> (
+      let x := code_at (a + 1) m;
+      let y := code_at (b + 1) m;
+      literal (computed kind x y) m
+    )
+    | (true, false, 67) -> arithmetic 67 b a m
+    | (_, true, 68)     -> arithmetic 67 a (literal (0 - code_at (b + 1) m) m) m
+    | (_, true, 67)     -> (
+      let more := code_at (b + 1) m;
+      match (more, kind_at a m, is_literal (cell (a + 2) m) m) with
+        | (0, _, _)     -> a
+        | (_, 67, true) -> (
+          let all := more + code_at (cell (a + 2) m + 1) m;
+          arithmetic 67 (cell (a + 1) m) (literal all m) m
+        )
+        | _             -> node_of 67 (u64 a) (u64 b) m
+    )
+    | _                 -> node_of kind (u64 a) (u64 b) m
+
+let computed : u64 -> u64 -> u64 -> u64 :=
+  | 67 x y -> x + y
+  | 68 x y -> x - y
+  | _ x y  -> x * y
+
+// 70 for / and 71 for %, by a constant that is above 0.
+let {pub} divided : u64 -> u32 -> u32 -> makes :=
+  | kind a b m -> match (is_literal b m, is_literal a m) with
+    | (false, _) -> (
+      fault "unsupported: division by what is not a positive number" m;
+      a
+    )
+    | (_, false) -> node_of kind (u64 a) (code_at (b + 1) m) m
+    | _ -> (
+      let (quotient, rest) := parts (code_at (a + 1) m) (code_at (b + 1) m);
+      match kind with
+        | 70 -> literal quotient m
+        | _  -> literal rest     m
+    )
+
+// The quotient and the rest, which is never negative.
+let {pub} parts : u64 -> u64 -> (u64, u64) :=
+  | x by when 0 < by -> (
+    match x < 0x8000000000000000 with
+      | true  -> (div x by, mod x by)
+      | false -> (
+        let other := 0 - x;
+        let rest  := mod other by;
+        match rest with
+          | 0 -> (0 - div other by, 0)
+          | _ -> (0 - div other by - 1, by - rest)
+      )
+  )
+  | x _ -> (0, x)
+
+// Sets of integers
+
+// The set of an integer, and when it is outside of the scope and so has no atom.
+let {pub} set_of : u32 -> mut model -> (u32, u32) / work :=
+  | id m -> match kind_at id m with
+    | 64 -> (
+      let atom := atom_of (code_at (id + 1) m) m;
+      match atom with
+        | 0 -> (2, 1)
+        | _ -> (constant atom m, 0)
+    )
+    | 65 -> (cell (id + 1) m, 0)
+    | 67 -> (
+      let set  := cell (id + 1) m;
+      let more := cell (id + 2) m;
+      match (kind_at set m, is_literal more m) with
+        | (65, true) -> raised (cell (set + 1) m) (code_at (more + 1) m) m
+        | _          -> computed_set id m
+    )
+    | 72 -> (
+      let condition := cell (id + 1) m;
+      let (a, out) := set_of (cell (id + 2) m) m;
+      let (b, other) := set_of (cell (id + 3) m) m;
+      let set := set_if condition a b m;
+      (set, either condition out other m)
+    )
+    | _  -> computed_set id m
+
+let computed_set : u32 -> mut model -> (u32, u32) / work :=
+  | id m -> (
+    let all := all_integers m;
+    let set := node_of 43 all (u64 id) m;
+    code_push (least m) m;
+    let first  := literal (least m) m;
+    let last   := literal (least m + u64 (now at_integers m) - 1) m;
+    let above  := at_most first id m;
+    let within := and above (at_most id last m) m;
+    (set, negate within m)
+  )
+
+let raised : u32 -> u64 -> mut model -> (u32, u32) / work :=
+  | set more m -> (
+    let all   := all_integers m;
+    let atoms := support set m;
+    let moved := shifted atoms more & all;
+    let back  := shifted moved (0 - more);
+    let id    := node_of 44 moved (u64 set) m;
+    code_push more m;
+    let stays := constant back m;
+    (id, negate (inside set stays m) m)
+  )
+
+// Atoms moved up by a number, or down by a negative one.
+let {pub} shifted : u64 -> u64 -> u64 :=
+  | atoms more -> match more < 0x8000000000000000 with
+    | true  -> up atoms (small more)
+    | false -> down atoms (small (0 - more))
+
+let small : u64 -> u32 :=
+  | x when x < 64 -> u32 (x & 63)
+  | _             -> 64
+
+// Comparisons
+
+// Whether an atom holds the integer of a set for which a comparison with a constant is true.
+let compared_atoms :
+  u32 -> u64 -> u64 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | i how other count found m when i < count -> (
+    let x     := least m + u64 i;
+    let holds := match how with
+      | 0 -> below x     other
+      | 1 -> below other x
+      | _ -> decide_bool (x = other);
+    let found := match holds with
+      | true  -> (found | bit (i + now at_first m))
+      | false -> found;
+    compared_atoms (i + 1) how other count found m
+  )
+  | _ _ _ _ found _ -> found
+
+// Whether the integer of a set is below (0), above (1) or the same as (2) a constant.
+let against : u32 -> u64 -> u64 -> mut model -> u32 / work :=
+  | id how other m -> (
+    let set   := cell (id + 1) m;
+    let atoms := compared_atoms 0 how other (now at_integers m) 0 m;
+    match how with
+      | 2 -> same set (constant atoms m) m
+      | _ -> inside set (constant atoms m) m
+  )
+
+// A number that is only raised by a constant, and that constant.
+let base_of : u32 -> mut model -> (u32, u64) :=
+  | id m -> match (kind_at id m, is_literal (cell (id + 2) m) m) with
+    | (67, true) -> (cell (id + 1) m, code_at (cell (id + 2) m + 1) m)
+    | _          -> (id, 0)
+
+let {pub} less : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> match (is_literal a m, is_literal b m) with
+    | (true, true)  -> truth (below (code_at (a + 1) m) (code_at (b + 1) m))
+    | (true, false) -> (
+      let (base, more) := base_of b m;
+      let other := code_at (a + 1) m - more;
+      match kind_at base m with
+        | 65 -> against base 1 other m
+        | _  -> node_of 12 (u64 a) (u64 b) m
+    )
+    | (false, true) -> (
+      let (base, more) := base_of a m;
+      let other := code_at (b + 1) m - more;
+      match kind_at base m with
+        | 65 -> against base 0 other m
+        | _  -> node_of 12 (u64 a) (u64 b) m
+    )
+    | _             -> node_of 12 (u64 a) (u64 b) m
+
+let truth : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+let {pub} at_most : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> match (is_literal a m, is_literal b m) with
+    | (false, false) -> node_of 13 (u64 a) (u64 b) m
+    | _              -> negate (less b a m) m
+
+let {pub} equal : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> match (is_literal a m, is_literal b m) with
+    | (true, true) -> (
+      match code_at (a + 1) m ^ code_at (b + 1) m with
+        | 0 -> 1
+        | _ -> 0
+    )
+    | (true, _)    -> equal_to b (code_at (a + 1) m) m
+    | (_, true)    -> equal_to a (code_at (b + 1) m) m
+    | _ -> (
+      match (kind_at a m, kind_at b m) with
+        | (65, 65) -> same (cell (a + 1) m) (cell (b + 1) m) m
+        | _        -> node_of 14 (u64 a) (u64 b) m
+    )
+
+let equal_to : u32 -> u64 -> mut model -> u32 / work :=
+  | id other m -> (
+    let (base, more) := base_of id m;
+    let other := other - more;
+    match (kind_at base m, atom_of other m) with
+      | (65, 0)    -> 0
+      | (65, atom) -> same (cell (base + 1) m) (constant atom m) m
+      | _          -> node_of 14 (u64 base) (u64 (literal other m)) m
+  )

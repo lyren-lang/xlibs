@@ -1,0 +1,804 @@
+// Turns expressions into values and conditions into nodes. What is bound to an atom is
+// constant here, so each choice of atoms has its own nodes.
+let env.core.(
+  arith.(mod),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_after, at_base, at_config, at_fixed, at_ints, at_numbers, at_start, at_state,
+    at_step, changes, doubt_len, failed, field_at, first_of, info_at, info_set,
+    known_at, kid_at, local_at, local_cut, local_len, local_push, local_set, makes,
+    mask_of, model, note, now, relation_at, row_cut, row_len, sort_at, span, stack_at,
+    stack_cut, stack_len, stack_push
+  ),
+  cells.(bit, lowest, work),
+  trees.(first, kind, second, third),
+  gates.(
+    all_from, and, any_from, behind, behind_all, constant, doubted, either, empty,
+    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support,
+    union
+  ),
+  numbers.(
+    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
+  ),
+  values.(
+    agreed, any, as_number, as_relation, as_set, chosen, closure, equal_values,
+    inside_value, is_integer, join, keys, many, new_rows, product, reached_from, row,
+    row_to, size, together, without_keys
+  ),
+  words.(fault, name_of),
+)
+
+// Names
+
+let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i word m -> match now at_base m < i with
+    | false -> 0xffffffff
+    | true  -> (
+      match local_at (i - 5) m ^ word with
+        | 0 -> i - 5
+        | _ -> found (i - 5) word m
+    )
+
+// Only a behavior or a check may have the name as well.
+let {pub} bind : u32 -> (u32, u32, u32, u32) -> mut model -> () / work :=
+  | word (what, sort, a, b) m ->
+    match (mod (info_at (word * 4) m) 5, found (local_len m) word m) with
+      | (0, 0xffffffff) -> (
+        local_push word m;
+        local_push what m;
+        local_push sort m;
+        local_push a    m;
+        local_push b    m
+      )
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is declared twice" m
+      )
+
+// An atom of a sort. An integer is a number.
+let {pub} atom_value : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | sort atom m -> match is_integer sort m with
+    | true  -> (1, sort, literal (integer_of atom m) m, 0)
+    | false -> (3, sort, constant (bit atom) m, 0)
+
+let named : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word m -> (
+    let place := found (local_len m) word m;
+    let a     := info_at (word * 4 + 1) m;
+    let b     := info_at (word * 4 + 2) m;
+    match (place, info_at (word * 4) m) with
+      | (0xffffffff, 1) -> (
+        match is_integer a m with
+          | true  -> fault "integers are values, not a set to use in an expression" m
+          | false -> ();
+        (2, a, constant (mask_of a m) m, 0)
+      )
+      | (0xffffffff, 2) -> (3, b, constant (bit a) m, 0)
+      | (0xffffffff, 3) -> relation a m
+      | (0xffffffff, 4) -> derived word a b m
+      | (0xffffffff, _) -> (
+        let name := name_of word m;
+        fault "${name} is not known here" m;
+        (0, any, 0, 0)
+      )
+      | _ -> (
+        let what := local_at (place + 1) m;
+        let sort := local_at (place + 2) m;
+        (what, sort, local_at (place + 3) m, local_at (place + 4) m)
+      )
+  )
+
+// A derive does not see the names that are bound where it is used.
+let derived : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word node open m -> match open with
+    | 0 -> (
+      let base := now at_base m;
+      note at_base (local_len m) m;
+      info_set (word * 4 + 2) 1 m;
+      let (what, sort, a, b) := lower node m;
+      info_set (word * 4 + 2) 0 m;
+      note at_base base m;
+      (what, sort, a, b)
+    )
+    | _ -> (
+      let name := name_of word m;
+      fault "${name} is derived from itself" m;
+      (0, any, 0, 0)
+    )
+
+// A derive with parameters. They are bound to what is given for them, and its body sees
+// nothing else.
+let called : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word start count m -> (
+    let id   := info_at (word * 4 + 1) m;
+    let open := info_at (word * 4 + 2) m;
+    match (info_at (word * 4) m, kind id m, second id m ^ count, open) with
+      | (4, 15, 0, 0) -> (
+        let here := local_len m;
+        given 0 count start m;
+        let base := now at_base m;
+        named_as 0 count (first id m) here m;
+        note at_base here m;
+        info_set (word * 4 + 2) 1 m;
+        let (what, sort, a, b) := lower (third id m) m;
+        info_set (word * 4 + 2) 0 m;
+        note at_base base m;
+        local_cut here m;
+        (what, sort, a, b)
+      )
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is no derive with ${count} parameters" m;
+        (0, any, 0, 0)
+      )
+  )
+
+// Binds no name yet, since the values that follow may not see it.
+let given : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count start m when i < count -> (
+    let (what, sort, a, b) := lower (kid_at (start + i) m) m;
+    local_push 0    m;
+    local_push what m;
+    local_push sort m;
+    local_push a    m;
+    local_push b    m;
+    given (i + 1) count start m
+  )
+  | _ _ _ _ -> ()
+
+let named_as : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count words here m when i < count -> (
+    let word := kid_at (words + i) m;
+    local_set (here + i * 5) word m;
+    match mod (info_at (word * 4) m) 5 with
+      | 0 -> ()
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is declared twice" m
+      );
+    named_as (i + 1) count words here m
+  )
+  | _ _ _ _ _ -> ()
+
+// Relations
+
+let relation : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | id m -> (
+    let is_var := relation_at (id + 1) m;
+    let how    := relation_at (id + 3) m;
+    let over   := relation_at (id + 5) m;
+    let field  := relation_at (id + 6) m;
+    may_read is_var m;
+    let fixed := match (known_at id m, is_var, now at_start m) with
+      | (1, 0, _) -> true
+      | (1, _, 1) -> true
+      | _         -> false;
+    let words := match (is_var, now at_after m) with
+      | (0, _) -> 0
+      | (_, 2) -> now at_config m + now at_state m
+      | _      -> 0;
+    match relation_at (id + 2) m with
+      | 0 -> (
+        let what := match how with
+          | 1 -> 3
+          | _ -> 2;
+        (what, over, field_value field fixed words m, 0)
+      )
+      | _ -> (
+        let made := new_rows m;
+        let what := match how with
+          | 1 -> 5
+          | _ -> 4;
+        field_rows 0 (relation_at (id + 7) m) field fixed words made m;
+        (what, (relation_at (id + 4) m << 16) | over, made, 0)
+      )
+  )
+
+let may_read : u32 -> changes :=
+  | 0 _ -> ()
+  | _ m -> match now at_fixed m with
+    | 0 -> ()
+    | _ -> fault "a fact reads a var" m
+
+// What a field holds, in the words of the state from the given one on.
+let {pub} field_value : u32 -> bool -> u32 -> makes :=
+  | id fixed words m -> match fixed with
+    | true  -> constant (first_of id m) m
+    | false -> field (place id words m) (span id m) 0 m
+
+let {pub} place : u32 -> u32 -> mut model -> u64 / state :=
+  | id words m -> (
+    let word := field_at id m + words;
+    place_of_field word (field_at (id + 1) m) (field_at (id + 2) m)
+  )
+
+let field_rows : u32 -> u32 -> u32 -> bool -> u32 -> u32 -> mut model -> () / work :=
+  | i count id fixed words made m when i < count -> (
+    let set := field_value id fixed words m;
+    row_to made (field_at (id + 3) m) set 0 m;
+    field_rows (i + 1) count (id + 4) fixed words made m
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Expressions
+
+let {pub} lower : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | id m -> match (failed m, kind id m) with
+    | (true, _) -> (0, any, 0, 0)
+    | (_, 1)    -> named (first id m) m
+    | (_, 2)    -> (1, now at_numbers m, literal (signed (first id m)) m, 0)
+    | (_, 3)    -> (0, any, 0, 0)
+    | (_, 4)    -> binary (first id m) (second id m) (third id m) m
+    | (_, 5)    -> unary (first id m) (second id m) m
+    | (_, 6)    -> (
+      let condition := judge (first id m) m;
+      let from      := doubt_len m;
+      let yes       := lower (second id m) m;
+      behind from condition m;
+      let from := doubt_len m;
+      let no   := lower (third id m) m;
+      behind from (negate condition m) m;
+      chosen condition yes no m
+    )
+    | (_, 7)    -> selected (first id m) (second id m) m
+    | (_, 8)    -> summed (first id m) (second id m) m
+    | (_, 9)    -> mapped (first id m) (second id m) m
+    | (_, 10)   -> items 0 (first id m) (second id m) (0, any, 0, 0) m
+    | (_, 11)   -> with_rows id m
+    | (_, 13)   -> (
+      let here := local_len m;
+      let one  := lower (second id m) m;
+      bind (first id m) one m;
+      let body := lower (third id m) m;
+      local_cut here m;
+      body
+    )
+    | (_, 14)   -> called (first id m) (second id m) (third id m) m
+    | (_, 16)   -> range (first id m) (second id m) m
+    | _ -> (
+      fault "a condition stands where a value is needed" m;
+      (0, any, 0, 0)
+    )
+
+let signed : u32 -> u64 :=
+  | x when x < 0x80000000 -> u64 x
+  | x -> (u64 x | 0xffffffff00000000)
+
+// The sort of what is computed with integers.
+let integers : makes :=
+  | m -> (
+    match now at_ints m with
+      | 0 -> fault "unsupported: integers without a scope for them" m
+      | _ -> ();
+    now at_numbers m
+  )
+
+// The integers between two.
+let range : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | a b m -> (
+    let x    := lower a m;
+    let y    := lower b m;
+    let low  := as_number x m;
+    let high := as_number y m;
+    let sort := integers m;
+    let from := stack_len m;
+    sort_atoms 0 (sort_at (sort + 3) m) (sort_at (sort + 2) m) m;
+    let end := stack_len m;
+    let (sure, most) := between from end low high 0 0 m;
+    let made := match stack_len m - end with
+      | 0 -> constant sure m
+      | _ -> pairs_node 40 (sure | most) sure end m;
+    let first := literal (integer_of (stack_at from m) m) m;
+    let last  := literal (integer_of (stack_at (end - 1) m) m) m;
+    let under := leaves x (less low  first m);
+    let over  := leaves y (less last high  m);
+    stack_cut from m;
+    (2, sort, made, and (at_most low high m) (or under over m) m)
+  )
+
+// What is stored never leaves the scope.
+let leaves : (u32, u32, u32, u32) -> u32 -> u32 :=
+  | (1, _, _, _) outside -> outside
+  | _ _ -> 0
+
+let between :
+  u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> mut model -> (u64, u64) / work :=
+  | i end low high sure most m when i < end -> (
+    let atom := stack_at i m;
+    let one  := literal (integer_of atom m) m;
+    match is_between low high one m with
+      | 0     -> between (i + 1) end low high sure most m
+      | 1     -> between (i + 1) end low high (sure | bit atom) most m
+      | holds -> (
+        stack_push holds m;
+        stack_push atom  m;
+        between (i + 1) end low high sure (most | bit atom) m
+      )
+  )
+  | _ _ _ _ sure most _ -> (sure, most)
+
+let is_between : u32 -> u32 -> u32 -> makes :=
+  | low high one m -> (
+    let above := at_most low one m;
+    and above (at_most one high m) m
+  )
+
+let items :
+  u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | i start count all m when i < count -> (
+    let one := lower (kid_at (start + i) m) m;
+    let all := match count with
+      | 1 -> one
+      | _ -> together 1 0 all one m;
+    items (i + 1) start count all m
+  )
+  | _ _ _ all _ -> all
+
+let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | op a b m -> (
+    let x := lower a m;
+    let y := lower b m;
+    let (_, sort, _, _) := x;
+    let (_, more, _, _) := y;
+    let counted := is_integer sort m ∧ is_integer more m;
+    match op with
+      | 1 when counted -> (1, integers m, calculated 67 x y m, 0)
+      | 2 when counted -> (1, integers m, calculated 68 x y m, 0)
+      | 1              -> together 1 0 x y m
+      | 2              -> together 2 0 x y m
+      | 3              -> together 3 0 x y m
+      | 4              -> together 4 0 x y m
+      | 5              -> product x y m
+      | 6              -> join x y m
+      | 7              -> (1, integers m, calculated 69 x y m, 0)
+      | 8              -> (1, integers m, shared_out 70 x y m, 0)
+      | 9              -> (1, integers m, shared_out 71 x y m, 0)
+      | 10             -> without_keys x y m
+      | 11             -> reached_from x y m
+      | 12             -> together 1 0 x y m
+      | _              -> together 2 0 x y m
+  )
+
+let calculated :
+  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | kind x y m -> (
+    let a := as_number x m;
+    arithmetic kind a (as_number y m) m
+  )
+
+let shared_out :
+  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | kind x y m -> (
+    let a := as_number x m;
+    divided kind a (as_number y m) m
+  )
+
+let unary : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | op a m -> match op with
+    | 7 -> at_phase 1 a m
+    | 8 -> at_phase 2 a m
+    | 9 -> (
+      fault "unsupported: unchanged as a value" m;
+      (0, any, 0, 0)
+    )
+    | _ -> (
+      let x := lower a m;
+      match op with
+        | 1  -> (1, now at_numbers m, size x m, 0)
+        | 2  -> (
+          let zero := literal 0 m;
+          (1, integers m, arithmetic 68 zero (as_number x m) m, 0)
+        )
+        | 3  -> keys x m
+        | 4  -> closure x m
+        | 10 -> (
+          let (_, sort, set, out) := as_set x m;
+          match out with
+            | 0 -> ()
+            | _ -> fault "unsupported: choose from integers that may leave the scope" m;
+          doubted set m;
+          (3, sort, lowest_in_order sort set m, 0)
+        )
+        | _  -> extreme op x m
+    )
+
+// max and min. They are missing if the set has no integer.
+let extreme : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | op (1, sort, a, b) _ -> (1, sort, a, b)
+  | op x m -> (
+    let (_, sort, set, out) := as_set x m;
+    match (is_integer sort m, out) with
+      | (true, 0) -> ()
+      | _         -> fault "unsupported: max or min of this set" m;
+    let found := match op with
+      | 5 -> greatest set m
+      | _ -> only (lowest_of set m) m;
+    (1, sort, found, empty set m)
+  )
+
+// The atoms of a sum are not in the order of their numbers, but in that of its parts.
+let lowest_in_order : u32 -> u32 -> makes :=
+  | sort set m -> match sort_at (sort + 1) m with
+    | 2 -> first_atom (sort_at (sort + 2) m) (sort_at (sort + 3) m) set m
+    | _ -> lowest_of set m
+
+let first_atom : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | _ 0 _ _ -> 2
+  | start count set m -> (
+    let atom := bit (kid_at start m);
+    let one  := constant atom m;
+    let more := first_atom (start + 1) (count - 1) set m;
+    set_if (has atom set m) one more m
+  )
+
+// Inside of before (1) and after (2).
+let at_phase : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | phase id m -> match (now at_step m, now at_after m) with
+    | (1, 0) -> (
+      note at_after phase m;
+      let (what, sort, a, b) := lower id m;
+      note at_after 0 m;
+      (what, sort, a, b)
+    )
+    | _ -> (
+      fault "before and after belong into a transition" m;
+      (0, any, 0, 0)
+    )
+
+// A relation in which some keys have new rows.
+let with_rows : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | id m -> (
+    let base := named (first id m) m;
+    let (_, sort, _, _) := as_relation base m;
+    rows_given 0 (second id m) (third id m) base (0, any, 0, 0) (2, sort >> 16, 2, 0) m
+  )
+
+let rows_given :
+  u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) ->
+    (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | i start count base given covered m when i < count -> (
+    let key     := lower (kid_at (start + i) m) m;
+    let one     := lower (kid_at (start + i + 1) m) m;
+    let given   := together 1 0 given (product key one m) m;
+    let covered := together 1 0 covered key m;
+    rows_given (i + 2) start count base given covered m
+  )
+  | _ _ _ base given covered m -> together 1 0 (without_keys base covered m) given m
+
+// What a name goes over
+
+// The atoms that a name may stand for, as a list on the stack, its sort, and the set that it
+// is from, or 0 for all of the list.
+let domain : u32 -> mut model -> (u32, u32) / work :=
+  | over m -> (
+    let word  := first over m;
+    let local := found (local_len m) word m;
+    match (kind over m, info_at (word * 4) m, local) with
+      | (1, 1, 0xffffffff) -> (
+        let sort := info_at (word * 4 + 1) m;
+        sort_atoms 0 (sort_at (sort + 3) m) (sort_at (sort + 2) m) m;
+        (sort, 0)
+      )
+      | _ -> (
+        let x := lower over m;
+        let (_, sort, set, out) := as_set x m;
+        match out with
+          | 0 -> ()
+          | _ -> fault "unsupported: a name for integers that may leave the scope" m;
+        set_atoms (support set m) m;
+        (sort, set)
+      )
+  )
+
+let sort_atoms : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count start m when i < count -> (
+    stack_push (kid_at (start + i) m) m;
+    sort_atoms (i + 1) count start m
+  )
+  | _ _ _ _ -> ()
+
+let set_atoms : u64 -> mut model -> () / work :=
+  | 0 _     -> ()
+  | atoms m -> (
+    stack_push (lowest atoms) m;
+    set_atoms (atoms & (atoms - 1)) m
+  )
+
+let in_domain : u32 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _      -> 1
+  | set atom m -> has (bit atom) set m
+
+let quantified : bool -> u32 -> u32 -> mut model -> u32 / work :=
+  | for_all binder body m -> (
+    let word := first binder m;
+    let from := stack_len m;
+    let (sort, set) := domain (second binder m) m;
+    let end := stack_len m;
+    each_atom for_all from end word sort set body m;
+    let whole := match for_all with
+      | true  -> all_from end m
+      | false -> any_from end m;
+    stack_cut from m;
+    whole
+  )
+
+let each_atom :
+  bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | for_all i end word sort set body m when i < end -> (
+    let atom   := stack_at i m;
+    let inside := in_domain set atom m;
+    let from   := doubt_len m;
+    let holds  := judge_with word sort atom body m;
+    behind from inside m;
+    let one := match for_all with
+      | true  -> or (negate inside m) holds m
+      | false -> and inside holds m;
+    stack_push one m;
+    match failed m with
+      | true  -> ()
+      | false -> each_atom for_all (i + 1) end word sort set body m
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let judge_with : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | word sort atom body m -> (
+    let here := local_len m;
+    let rows := row_len m;
+    let one  := atom_value sort atom m;
+    bind word one m;
+    let holds := judge body m;
+    local_cut here m;
+    row_cut rows m;
+    holds
+  )
+
+let lower_with : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word sort atom body m -> (
+    let here := local_len m;
+    let one  := atom_value sort atom m;
+    bind word one m;
+    let made := lower body m;
+    local_cut here m;
+    made
+  )
+
+let selected : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | binder body m -> (
+    let word := first binder m;
+    let from := stack_len m;
+    let (sort, set) := domain (second binder m) m;
+    let end := stack_len m;
+    let (sure, most) := picked from end word sort set body 0 0 m;
+    let made := match stack_len m - end with
+      | 0 -> constant sure m
+      | _ -> pairs_node 40 (sure | most) sure end m;
+    stack_cut from m;
+    (2, sort, made, 0)
+  )
+
+// Leaves conditions and atoms on the stack. Gives the atoms that are always there and the
+// others.
+let picked :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> mut model ->
+    (u64, u64) / work :=
+  | i end word sort set body sure most m when i < end -> (
+    let atom   := stack_at i m;
+    let inside := in_domain set atom m;
+    let from   := doubt_len m;
+    let holds  := and inside (judge_with word sort atom body m) m;
+    behind from inside m;
+    match (failed m, holds) with
+      | (true, _) -> (sure, most)
+      | (_, 0)    -> picked (i + 1) end word sort set body sure most m
+      | (_, 1)    -> picked (i + 1) end word sort set body (sure | bit atom) most m
+      | _ -> (
+        stack_push holds m;
+        stack_push atom  m;
+        picked (i + 1) end word sort set body sure (most | bit atom) m
+      )
+  )
+  | _ _ _ _ _ _ sure most _ -> (sure, most)
+
+let summed : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | binder body m -> (
+    let word := first binder m;
+    let from := stack_len m;
+    let (sort, set) := domain (second binder m) m;
+    let end  := stack_len m;
+    let zero := literal 0 m;
+    match kind (second binder m) m with
+      | 1 -> (
+        // The name of a sort of integers is refused there.
+        let _ := lower (second binder m) m;
+        ()
+      )
+      | _ -> ();
+    let all := added from end word sort set body zero m;
+    stack_cut from m;
+    (1, integers m, all, 0)
+  )
+
+let added : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end word sort set body all m when i < end -> (
+    let atom   := stack_at i m;
+    let inside := in_domain set atom m;
+    let from   := doubt_len m;
+    let one    := as_number (lower_with word sort atom body m) m;
+    behind from inside m;
+    let zero := literal 0 m;
+    let all  := arithmetic 67 all (number_if inside one zero m) m;
+    match failed m with
+      | true  -> all
+      | false -> added (i + 1) end word sort set body all m
+  )
+  | _ _ _ _ _ _ all _ -> all
+
+let mapped : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | binder body m -> (
+    let word := first binder m;
+    let from := stack_len m;
+    let (sort, set) := domain (second binder m) m;
+    let end  := stack_len m;
+    let made := new_rows m;
+    let (what, more) := rows_made from end word sort set body made 5 any m;
+    match more ^ any with
+      | 0 -> fault "map needs a set of values, not none" m
+      | _ -> ();
+    stack_cut from m;
+    (what, (sort << 16) | more, made, 0)
+  )
+
+let rows_made :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32) / work :=
+  | i end word sort set body made what over m when i < end -> (
+    let atom   := stack_at i m;
+    let inside := in_domain set atom m;
+    let from   := doubt_len m;
+    let one    := lower_with word sort atom body m;
+    behind from inside m;
+    let (kind, more, x, out) := as_set one m;
+    row_to made atom (set_if inside x 2 m) (and inside out m) m;
+    let what := match (inside, kind) with
+      | (1, 3) -> what
+      | _      -> 4;
+    let over := agreed over more m;
+    match failed m with
+      | true  -> (what, over)
+      | false -> rows_made (i + 1) end word sort set body made what over m
+  )
+  | _ _ _ _ _ _ _ what over _ -> (what, over)
+
+// Conditions
+
+let {pub} judge : u32 -> mut model -> u32 / work :=
+  | id m -> (
+    let rows  := row_len m;
+    let holds := judged id m;
+    row_cut rows m;
+    holds
+  )
+
+let judged : u32 -> mut model -> u32 / work :=
+  | id m -> match (failed m, kind id m) with
+    | (true, _) -> 0
+    | (_, 0)    -> 0
+    | (_, 20)   -> (
+      let from := stack_len m;
+      parts 0 from (first id m) (second id m) m;
+      all_from from m
+    )
+    | (_, 21)   -> (
+      let one   := judge (first id m) m;
+      let from  := doubt_len m;
+      let other := judge (second id m) m;
+      behind from (negate one m) m;
+      or one other m
+    )
+    | (_, 22)   -> (
+      let one   := judge (first id m) m;
+      let from  := doubt_len m;
+      let other := judge (second id m) m;
+      behind from one m;
+      or (negate one m) other m
+    )
+    | (_, 23)   -> (
+      let one   := judge (first  id m) m;
+      let other := judge (second id m) m;
+      either one other (negate other m) m
+    )
+    | (_, 24)   -> negate (judge (first id m) m) m
+    | (_, 25)   -> quantified true  (first id m) (second id m) m
+    | (_, 26)   -> quantified false (first id m) (second id m) m
+    | (_, 27)   -> many (first id m) (lower (second id m) m) m
+    | (_, 28)   -> (
+      let b := third id m;
+      match (first id m & 3, kind b m) with
+        | (2, 16) -> in_range (second id m) b m
+        | _       -> compared (first id m) (second id m) b m
+    )
+    | (_, 29)   -> ordered (first id m) (second id m) (third id m) m
+    | (_, 13)   -> (
+      let here := local_len m;
+      let one  := lower (second id m) m;
+      bind (first id m) one m;
+      let holds := judge (third id m) m;
+      local_cut here m;
+      holds
+    )
+    | _ -> (
+      fault "a value stands where a condition is needed" m;
+      0
+    )
+
+// What a condition reads counts only if those before it hold.
+let parts : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i from start count m when i < count -> (
+    next_part from (kid_at (start + i) m) m;
+    parts (i + 1) from start count m
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} next_part : u32 -> u32 -> mut model -> () / work :=
+  | from id m -> (
+    let doubts := doubt_len m;
+    let one    := judge id m;
+    behind_all doubts from m;
+    stack_push one m
+  )
+
+let compared : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | op a b m -> (
+    let x := lower a m;
+    let y := lower b m;
+    let (_, sort, _, _) := x;
+    let (_, more, _, _) := y;
+    match (op & 4, is_bool sort m, is_bool more m) with
+      | (4, true, true) -> fault "= between values of Bool needs parentheses" m
+      | _               -> ();
+    match op & 3 with
+      | 0 -> equal_values x y m
+      | 1 -> negate (equal_values x y m) m
+      | _ -> inside_value x y m
+  )
+
+// Whether integers are in a range, which may go beyond the scope.
+let in_range : u32 -> u32 -> mut model -> u32 / work :=
+  | a b m -> (
+    let x := lower a m;
+    let (what, sort, _, more) := x;
+    match (what, is_integer sort m, more) with
+      | (1, true, 0) -> between_numbers x b m
+      | (3, true, 0) -> between_numbers x b m
+      | _            -> inside_value x (lower b m) m
+  )
+
+let between_numbers : (u32, u32, u32, u32) -> u32 -> mut model -> u32 / work :=
+  | x b m -> (
+    let low  := as_number (lower (first  b m) m) m;
+    let high := as_number (lower (second b m) m) m;
+    is_between low high (as_number x m) m
+  )
+
+let is_bool : u32 -> mut model -> bool / state :=
+  | sort m -> match (sort, sort_at sort m) with
+    | (0xffff, _) -> false
+    | (_, 76)     -> true
+    | _           -> false
+
+let ordered : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | or_equal a b m -> (
+    let x := as_number (lower a m) m;
+    let y := as_number (lower b m) m;
+    match or_equal with
+      | 0 -> less x y m
+      | _ -> at_most x y m
+  )

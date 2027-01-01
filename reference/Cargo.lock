@@ -582,6 +582,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "idealis-semantics"
+version = "0.0.2"
+dependencies = [
+ "idealis-syntax",
+]
+
+[[package]]
+name = "idealis-syntax"
+version = "0.0.2"
+
+[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1054,6 +1065,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rprob"
+version = "0.0.2"
+dependencies = [
+ "idealis-semantics",
+ "idealis-syntax",
+]
+
+[[package]]
 name = "rusmt"
 version = "0.0.2"
 dependencies = [
@@ -1512,6 +1531,7 @@ dependencies = [
  "humantime",
  "iban_validate",
  "idea",
+ "idealis-syntax",
  "integer-encoding",
  "isbn2",
  "iso8601",
@@ -1548,6 +1568,7 @@ dependencies = [
  "rlp",
  "roff",
  "roman",
+ "rprob",
  "rusmt",
  "rustc-hash",
  "salsa20",

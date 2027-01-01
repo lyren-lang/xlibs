@@ -1,0 +1,127 @@
+// What an assignment does to the fields of a relation: the new sets of its fields, when one
+// of them leaves the scope, and when all of them are right.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_start, changes, field_at, makes, mask_of, model, now, relation_at, row_len,
+    sort_at, span, stack_len, stack_push
+  ),
+  cells.(ones, work),
+  gates.(
+    all_from, and, cell, constant, either, few, field_test, inside, is_constant,
+    kind_at, negate, or, simple, some
+  ),
+  lower.(field_value),
+  values.(agreed, any, as_relation, as_set, is_integer, is_part, row),
+  words.(fault),
+)
+
+// Leaves the fields and their sets on the stack. Gives when it leaves the scope and when it
+// is right.
+let {pub} stored : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32) / work :=
+  | relation x m -> (
+    let over  := relation_at (relation + 5) m;
+    let field := relation_at (relation + 6) m;
+    match relation_at (relation + 2) m with
+      | 0 -> (
+        let (what, sort, set, out) := as_set x m;
+        fits sort over m;
+        one_field relation field what set out m
+      )
+      | _ -> (
+        let (what, sort, rows, _) := as_relation x m;
+        fits (sort & 0xffff) over m;
+        fits (sort >> 16) (relation_at (relation + 4) m) m;
+        let single := match what with
+          | 5 -> 3
+          | _ -> 2;
+        each_field 0 relation field single rows 0 1 m
+      )
+  )
+
+// A sort goes into another one if it is a part of it. Int goes into Nat, and a negative
+// integer leaves the scope there. A first value may also be of a greater sort.
+let fits : u32 -> u32 -> mut model -> () / work :=
+  | 0xffff _ _  -> ()
+  | sort over m ->
+    match (is_part sort over m, is_integer sort m, is_integer over m) with
+      | (true, _, _)    -> ()
+      | (_, true, true) -> ()
+      | _ -> match (now at_start m, is_part over sort m) with
+        | (1, true) -> ()
+        | _         -> fault "a value of another sort is assigned" m
+
+let each_field :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | i relation field single rows exits right m ->
+    match i < relation_at (relation + 7) m with
+      | false -> (exits, right)
+      | true  -> (
+        let (set, out) := row rows (field_at (field + 3) m) m;
+        let (exit, fit) := one_field relation field single set out m;
+        let exits := or exits exit m;
+        let right := and right fit m;
+        each_field (i + 1) relation (field + 4) single rows exits right m
+      )
+
+let one_field : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | relation field what set out m -> (
+    let atoms  := constant (span field m) m;
+    let within := inside set atoms m;
+    let how    := relation_at (relation + 3) m;
+    let fit    := admitted how what set field m;
+    stack_push field m;
+    stack_push set   m;
+    (or out (negate within m) m, fit)
+  )
+
+// Whether a field may hold a set. That what it holds is right is known, and so is that a
+// single value is one.
+let admitted : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _ _ _ -> 1
+  | how what set field m -> (
+    let (place, taken, always) := simple set m;
+    let own := field_value field false 0 m;
+    let (here, all, _) := simple own m;
+    match (what, kind_at set m, place ^ here) with
+      | (3, 37, _) -> branches how what set field m
+      | (3, _,  _) -> (
+        match set with
+          | 2 -> allowed how 0
+          | _ -> 1
+      )
+      | (_, 37, _) -> branches how what set field m
+      | (_, 33, 0) -> (
+        match (how, always, taken ^ all) with
+          | (_, 0, 0) -> 1
+          | (2, 0, _) -> 1
+          | (3, 0, _) -> some set m
+          | (3, _, _) -> 1
+          | (1, 0, _) -> some set m
+          | _         -> few 9 set m
+      )
+      | _ -> (
+        match how with
+          | 3 -> some set m
+          | 2 -> few 9 set m
+          | _ -> few 8 set m
+      )
+  )
+
+let allowed : u32 -> u32 -> u32 :=
+  | 2 _ -> 1
+  | _ _ -> 0
+
+let branches : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | how what set field m -> (
+    let yes := admitted how what (cell (set + 3) m) field m;
+    let no  := admitted how what (cell (set + 4) m) field m;
+    either (cell (set + 2) m) yes no m
+  )

@@ -2125,6 +2125,18 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.unwrap_or_else(|error| error.to_string()),
             )
         }
+        "rprob.analyze" => {
+            let (most, source) = input.split_once('\n').ok_or("no budget")?;
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || match idealis_syntax::parse(black_box(source)) {
+                    Ok(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok(),
+                    _ => None,
+                },
+                |answer| answer.map_or("refused\n".into(), rprob_report),
+            )
+        }
         "ralloy.commands" => timed(
             runs,
             || ralloy::Model::parse(black_box(input)).map(|model| model.commands().to_vec()),
@@ -2421,6 +2433,19 @@ fn main() -> std::io::Result<()> {
         writeln!(out, "{elapsed}\t{kind}\t{}", hex(payload))?;
     }
     out.flush()
+}
+
+/// What the program of rprob prints.
+fn rprob_report(analysis: rprob::SafetyAnalysis) -> String {
+    let report = analysis.report;
+    let mut text = format!("Scope: {:?}\nDeclarations: {:?}\n", report.scope, report.declarations);
+    for verdict in report.verdicts {
+        text += &format!("{}: {:?}\n", verdict.check, verdict.outcome);
+    }
+    for (action, enabled) in report.enabled {
+        text += &format!("action {action}: {enabled:?}\n");
+    }
+    text
 }
 
 fn ralloy_status(status: ralloy::Status) -> &'static str {

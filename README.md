@@ -72,7 +72,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [punycode](pkgs/punycode) | [punycode](https://crates.io/crates/punycode) 0.4.1 | Punycode of RFC 3492, for a label of a host name in other letters than ASCII | 0.87 to 1.37 |
 | [qoi](pkgs/qoi) | [qoi](https://crates.io/crates/qoi) 0.4.1 | pictures in the format QOI | 0.67 to 0.90 |
 | [quoted_printable](pkgs/quoted_printable) | [quoted_printable](https://crates.io/crates/quoted_printable) 0.5.2 | the encoding of RFC 2045 for the bodies of mails | 1.80 to 2.99 |
-| [ralloy](pkgs/ralloy) | [ralloy](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/ralloy) at `2a0d17f` | whether a model in the language of Alloy has an instance within its scopes, or a counterexample to what it asserts | 2.04 to 9.64 |
+| [ralloy](pkgs/ralloy) | [ralloy](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/ralloy) at `2a0d17f` | whether a model in the language of Alloy has an instance within its scopes, or a counterexample to what it asserts | 1.87 to 9.24 |
 | [rand_pcg](pkgs/rand_pcg) | [rand_pcg](https://crates.io/crates/rand_pcg) 0.10.3 | the generator PCG32 | 0.85 to 1.27 |
 | [rand_xorshift](pkgs/rand_xorshift) | [rand_xorshift](https://crates.io/crates/rand_xorshift) 0.5.0 | the generator Xorshift with 128 bits | 0.96 to 0.96 |
 | [rand_xoshiro](pkgs/rand_xoshiro) | [rand_xoshiro](https://crates.io/crates/rand_xoshiro) 0.8.2 | the generators xoshiro256++, xoshiro256** and xoshiro256+ | 1.01 to 1.04 |
@@ -82,6 +82,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [roff](pkgs/roff) | [roff](https://crates.io/crates/roff) 1.1.1 | man pages and other texts in ROFF | 6.31 to 6.31 |
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
+| [rprob](pkgs/rprob) | [rprob](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/rprob) at `2a0d17f` | explores all states of a model in the language of Idealis that can be reached, and says which of its properties hold | 1.18 to 3.00 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 1.31 to 33.01 |
@@ -235,7 +236,7 @@ Lyren has a part of this in its own types. The second condition of a [refinement
 
 1. Write `pkgs/<name>/<name>.lyr`, its `.config.lyr` and its `README.md`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
 2. Pin the crate with `=` in `reference/Cargo.toml` and answer its operations in `reference/src/main.rs`.
-3. Write `compare/<name>.lyr`, which answers the same operations and makes the cases. [harness](pkgs/oracle/harness.lyr) has what these programs share. If the checker runs out of steps, the cases can have a program of their own, as those of `smt` do. If even that is too much for one program, it can answer the requests without harness, as that of [ralloy](compare/ralloy.lyr) does.
+3. Write `compare/<name>.lyr`, which answers the same operations and makes the cases. [harness](pkgs/oracle/harness.lyr) has what these programs share. If the checker runs out of steps, the cases can have a program of their own, as those of `smt` do. If even that is too much for one program, it can answer the requests without harness, as those of [ralloy](compare/ralloy.lyr) and [rprob](compare/rprob.lyr) do.
 4. Add published values to `tests`.
 5. Run `just ci`, then `just speeds <name>`.
 
@@ -243,4 +244,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `ralloy`, `roman`, `sat`, `seahash`, `smt`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `ralloy`, `roman`, `rprob`, `sat`, `seahash`, `smt`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
