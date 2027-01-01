@@ -1,18 +1,15 @@
 // Compares two implementations on the same cases, and their speed once they agree.
 // A port of the core of the crate roracle, see README.md.
 let env.core.(
-  arith.(div, mod),
-  array.(slice, vec),
-  bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
+  array.(slice),
+  bool.(decide_bool, false, true),
+  effect.(diverge, fail),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, ref),
   num.(u32, u64),
-  option.(none, option, some),
-  result.(err, ok, result),
   text.(bytes, str, string),
 )
-let env.std.(cmp.(equal, greater, less, ordering), host, text, vec)
+let env.std.(host, text)
 
 // What an implementation gave for a case. Only a value can match.
 let {pub} observation := (
@@ -81,7 +78,8 @@ let {pub} shown : ref observation -> string / alloc, fail oom :=
 // Time so many runs of a body. seen is the answer that gets compared, and mark is
 // what the body gives for it. A run that gives another mark breaks the reading.
 let {pub} timed :
-  u32 -> observation -> u64 -> (u32 -> u64 / e) -> reading / clock, diverge, e :=
+  u32 -> observation -> u64 -> (u32 -> u64 / e) ->
+    reading / alloc, clock, diverge, fail oom, e :=
   | runs seen mark body -> (
     let start := host.now ();
     let sum   := repeated 0 runs 0 body;
@@ -109,49 +107,6 @@ let {pub} mark_bytes : bytes -> u64 :=
   | data when 0 < slice.len data ->
     u64 (slice.len data) * 256 + u64 data[slice.len data - 1]
   | _                            -> 0
-
-let by_size : ref u64 -> ref u64 -> ordering :=
-  | a b when a < b -> less
-  | a b when b < a -> greater
-  | _ _            -> equal
-
-// The middle one of the times of a run in picoseconds, and none without any.
-let {pub} median : mut (vec u64) -> option u64 / state, diverge :=
-  | xs -> (
-    vec.sort_unstable by_size xs;
-    let half := vec.len xs >> 1;
-    match vec.len xs with
-      | 0 -> none
-      | n when (mod n 2 = 1) ∧ half < vec.len xs -> some xs[half]
-      | _ when 0 < half ∧ half < vec.len xs -> (
-        let low := xs[half - 1];
-        let gap := xs[half] - low;
-        some (low + (gap >> 1))
-      )
-      | _                                   -> none
-  )
-
-// Picoseconds of one run. A clock that did not move tells nothing.
-let {pub} per_run : ref reading -> option u64 :=
-  | r when 0 < r.elapsed ∧ 0 < r.runs -> some (div (r.elapsed * 1000) (u64 r.runs))
-  | _                                 -> none
-
-// The runs for the next round, so that it takes about as long as wanted. A round that
-// is long enough keeps its number.
-let {pub} next_runs : u64 -> u32 -> ref reading -> u32 :=
-  | wanted most r when r.elapsed < wanted -> (
-    let guess := match r.elapsed with
-      | 0 -> u64 r.runs * 100
-      | time when 0 < time -> ((div (wanted * u64 r.runs) time * 5) >> 2) + 1
-      | _                  -> u64 r.runs;
-    let step := match u64 r.runs * 100 < guess with
-      | true  -> u64 r.runs * 100
-      | false -> guess;
-    match u64 most < step with
-      | true  -> most
-      | false -> u32 (step & 0xffffffff)
-  )
-  | _ _ r -> r.runs
 
 // A copy of an observation.
 let {pub} again : ref observation -> observation / alloc, fail oom :=

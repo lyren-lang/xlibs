@@ -99,9 +99,8 @@ let {pub} except_law :
         (old : same s r = false -> p s (f s)) ->
           elim (
             | (b : bool) ->
-              (
-                b = true -> s = r
-              ) -> (b = false -> p s (f s)) -> p s (when_true {a := status} b v (f s))
+              (b = true -> s = r) -> (b = false -> p s (f s)) ->
+                p s (when_true {a := status} b v (f s))
           ) (
             | (q : false = true -> s = r) (old : false = false -> p s (f s)) -> old refl
           ) (

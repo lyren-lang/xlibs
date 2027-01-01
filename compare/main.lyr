@@ -22,7 +22,7 @@ let env.std.(
   process, testing.bench, text, text.builder, vec,
 )
 let env.deps.(
-  oracle, oracle.dice, oracle.session, oracle.wire,
+  oracle, oracle.session, oracle.wire,
   oracle.(case, matched, mismatch, reading, status),
   oracle.session.(outcome),
 )

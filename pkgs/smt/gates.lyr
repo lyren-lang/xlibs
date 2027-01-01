@@ -27,7 +27,7 @@ let {pub} gate : u32 -> u32 -> u32 -> mut problem -> () / alloc, fail oom, state
   )
 
 // The literal of the last gate.
-let last_gate : mut problem -> u32 / state :=
+let last_gate : mut problem -> u32 :=
   | w -> (vec.len w.gates >> 1) - 2
 
 let {pub} both : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state :=
@@ -162,7 +162,7 @@ let merge :
   )
   | _ _ _ _ _ _ -> ()
 
-let slot_or_end : u32 -> u32 -> mut problem -> u32 / state :=
+let slot_or_end : u32 -> u32 -> mut problem -> u32 :=
   | i end w when i < end -> at i w.slots
   | _ _ _                -> 0xffffffff
 

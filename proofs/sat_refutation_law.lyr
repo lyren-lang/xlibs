@@ -138,9 +138,8 @@ let turn :
       | b x claim ->
         elim (
           | (b : bool) ->
-            when_true b x (
-              inverse x
-            ) = true -> when_true (inverse b) x (inverse x) = true -> claim
+            when_true b x (inverse x) = true ->
+              when_true (inverse b) x (inverse x) = true -> claim
         ) (| (h : inverse x = true) (k : x = true) -> not_both x claim k h) (
           | (h : x = true) (k : inverse x = true) -> not_both x claim h k
         ) b
@@ -469,13 +468,9 @@ let use_row :
       | h ->
         elim (
           | (given : all_of) (r : links) (h : backed given r) ->
-            ∀ (
-              v : name -> bool
-            ) (
-              f : clause
-            ) -> fit v given = true -> leads r f = true -> one_holds v (
-              grown r f
-            ) = true -> one_holds v f = true
+            ∀ (v : name -> bool) (f : clause) ->
+              fit v given = true -> leads r f = true ->
+              one_holds v (grown r f) = true -> one_holds v f = true
         ) (
           | {given : all_of} {r : links} (
             h :

@@ -38,7 +38,7 @@ let {pub} tableau := (
   changed : vec u32
 )
 
-let {pub} create : u32 -> tableau / alloc, fail oom, state, diverge :=
+let {pub} create : u32 -> tableau / alloc, fail oom, diverge :=
   | width -> (
     let values  := mut (vec.empty ());
     let rows    := mut (vec.empty ());
@@ -79,7 +79,7 @@ let {pub} row : u32 -> mut tableau -> u32 / alloc, fail oom, state, diverge :=
 let {pub} factor : u32 -> u32 -> i64 -> mut tableau -> () / state :=
   | r v x t -> big_set (r * t.width + v) x t.factors
 
-let {pub} mark : mut tableau -> u32 / state :=
+let {pub} mark : mut tableau -> u32 :=
   | t -> vec.len t.old
 
 // Brings back the bounds from the time when mark gave this number.
@@ -409,7 +409,7 @@ let evened : u32 -> mut tableau -> mut tally -> () / state, diverge :=
   | _ _ _ -> ()
 
 // What the sum of a row leaves behind the divisor if more is added to it.
-let rest : u32 -> i64 -> mut tableau -> i64 / state :=
+let rest : u32 -> i64 -> mut tableau -> i64 :=
   | r more t -> (
     let sum := big_at r t.sums + more;
     let by  := big_at r t.divisors;
@@ -450,7 +450,7 @@ let is_better :
     )
     | _ -> false
 
-let is_free : u32 -> u32 -> i64 -> mut tableau -> bool / state :=
+let is_free : u32 -> u32 -> i64 -> mut tableau -> bool :=
   | v side x t -> match at (v * 2 + side) t.reasons with
     | 0 -> true
     | _ -> beyond side x (big_at (v * 2 + side) t.bounds) < 1
@@ -521,7 +521,7 @@ let uneven : u32 -> mut tableau -> u32 / state, diverge :=
   )
   | _ _ -> 0xffffffff
 
-let {pub} value : u32 -> mut tableau -> i64 / state :=
+let {pub} value : u32 -> mut tableau -> i64 :=
   | v t -> match at v t.rows with
     | 0 -> big_at v t.values
     | r -> over (big_at (r - 1) t.sums) (big_at (r - 1) t.divisors)

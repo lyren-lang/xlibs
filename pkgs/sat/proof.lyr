@@ -40,7 +40,7 @@ let env.std.vec
 // there. They are numbered from the newest one on, so 0 is the one before, and the given
 // ones come last. The last clause has no literal. None if the clauses do not show it.
 let {pub} certificate :
-  u32 -> slice u32 -> slice u32 -> option (vec u32) / alloc, fail oom, state, diverge :=
+  u32 -> slice u32 -> slice u32 -> option (vec u32) / alloc, fail oom, diverge :=
   | n given learnt -> (
     let givens := counted 0 0 given;
     let all    := givens + counted 0 0 learnt;
@@ -82,7 +82,7 @@ let {pub} certificate :
 
 // Memory
 
-let get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+let get : u32 -> mut (slice u32) -> u32 :=
   | i m when i < slice.len m -> m[i]
   | _ _ -> 0
 

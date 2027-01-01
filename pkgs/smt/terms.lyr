@@ -103,8 +103,7 @@ let commands :
   | _ _ _ _ -> ()
 
 // The first child of the list is at i + 1.
-let command :
-  u32 -> u32 -> u32 -> bool -> mut problem -> () / alloc, fail oom, state, diverge :=
+let command : u32 -> u32 -> u32 -> bool -> mut problem -> () / alloc, fail oom, state :=
   | word i count logic w -> match word with
     | 18 -> (
       let none_yet := vec.len w.declared + vec.len w.asserted < 1;
@@ -151,8 +150,7 @@ let option_set : u32 -> u32 -> mut problem -> () / state :=
     )
     | _          -> fault 17 w
 
-let function_declared :
-  u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+let function_declared : u32 -> u32 -> mut problem -> () / alloc, fail oom, state :=
   | i count w -> (
     let takes := behind (i + 2) w;
     match (count, kind takes w, name takes w) with
@@ -162,7 +160,7 @@ let function_declared :
       | _         -> fault 19 w
   )
 
-let is_reserved : u32 -> mut problem -> bool / state :=
+let is_reserved : u32 -> mut problem -> bool :=
   | i w -> (
     let id    := name i w;
     let flags := at (id * 4 + 2) w.names;
@@ -171,7 +169,7 @@ let is_reserved : u32 -> mut problem -> bool / state :=
       | _ -> id < 18 ∨ decide_bool (flags = 4)
   )
 
-let declared_as : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+let declared_as : u32 -> u32 -> mut problem -> () / alloc, fail oom, state :=
   | i sort w -> match (kind i w, is_reserved i w) with
     | (2, _)    -> fault 15 w
     | (_, true) -> fault 20 w
@@ -393,7 +391,7 @@ let integer : u32 -> mut problem -> u32 / alloc, fail oom, state :=
     vec.len w.ints - 1
   )
 
-let variable : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+let variable : u32 -> mut problem -> u32 / alloc, fail oom, state :=
   | id w -> (
     let made  := at (id * 8) w.info;
     let place := at (id * 8 + 1) w.info;
@@ -412,8 +410,7 @@ let variable : u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
       | _             -> local - 1
   )
 
-let declared_term :
-  u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state, diverge :=
+let declared_term : u32 -> u32 -> mut problem -> u32 / alloc, fail oom, state :=
   | made known w -> (
     let number := (made - 2) >> 1;
     let start  := vec.len w.slots;

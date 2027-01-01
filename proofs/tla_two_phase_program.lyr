@@ -89,24 +89,23 @@ let follows_two_phase :
 
 let {pub} keeps :=
   | (next : cell -> cell -> bool) : type 0 ->
-    ∀ (
-      p : program {s := cell} any next
-    ) -> (
-      commits : commit_spec {rm := bool} same_bool (
-        | (n : nat) ->
-          (
-            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
-          ).managers
-      ),
-      consistent : always {s := bool -> status} (
-        now {s := bool -> status} (consistent {rm := bool})
-      ) (
-        | (n : nat) ->
-          (
-            read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
-          ).managers
-      ),
-    )
+    ∀ (p : program {s := cell} any next) ->
+      (
+        commits : commit_spec {rm := bool} same_bool (
+          | (n : nat) ->
+            (
+              read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+            ).managers
+        ),
+        consistent : always {s := bool -> status} (
+          now {s := bool -> status} (consistent {rm := bool})
+        ) (
+          | (n : nat) ->
+            (
+              read (history {s := cell} any next p (now := empty_cell, fits := refl) n)
+            ).managers
+        ),
+      )
 
 let {pub} any_table_keeps :
   ∀ (next : cell -> cell -> bool) ->

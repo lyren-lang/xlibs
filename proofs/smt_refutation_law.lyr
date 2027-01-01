@@ -107,9 +107,8 @@ let use_told :
       | h ->
         elim (
           | (all : limits) (l : literal) (k : limit) (h : tells all l k) ->
-            ∀ (x : nat -> whole) (
-              v : name -> bool
-            ) -> agrees x v all -> holds v l = true -> keeps x k
+            ∀ (x : nat -> whole) (v : name -> bool) ->
+              agrees x v all -> holds v l = true -> keeps x k
         ) (
           | {all : limits} {l : literal} {k : limit} (
             h :
@@ -127,13 +126,9 @@ let use_walk :
       | h ->
         elim (
           | (all : limits) (f : clause) (k : limit) (h : walk all f k) ->
-            ∀ (x : nat -> whole) (
-              v : name -> bool
-            ) (
-              claim : type 0
-            ) -> agrees x v all -> (
-              one_holds v f = true -> claim
-            ) -> (keeps x k -> claim) -> claim
+            ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
+              agrees x v all -> (one_holds v f = true -> claim) ->
+              (keeps x k -> claim) -> claim
         ) (
           | {all : limits} {f : clause} {k : limit} (
             h :
@@ -226,11 +221,8 @@ let one_way :
     | v l claim ->
       elim (
         | (b : bool) ->
-          (
-            when_true b (v l.0) (inverse (v l.0)) = true -> claim
-          ) -> (
-            when_true (inverse b) (v l.0) (inverse (v l.0)) = true -> claim
-          ) -> claim
+          (when_true b (v l.0) (inverse (v l.0)) = true -> claim) ->
+            (when_true (inverse b) (v l.0) (inverse (v l.0)) = true -> claim) -> claim
       ) (
         elim (
           | (y : bool) -> (inverse y = true -> claim) -> (y = true -> claim) -> claim

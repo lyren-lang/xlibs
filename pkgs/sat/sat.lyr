@@ -75,7 +75,7 @@ let {pub} book := (
 
 // Memory
 
-let {package} get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+let {package} get : u32 -> mut (slice u32) -> u32 :=
   | i m when i < slice.len m -> m[i]
   | _ _ -> 0
 
@@ -85,7 +85,7 @@ let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
   )
   | _ _ _ -> ()
 
-let score : u32 -> mut {r} (slice f64) -> f64 / state r :=
+let score : u32 -> mut (slice f64) -> f64 :=
   | i a when i < slice.len a -> a[i]
   | _ _ -> 0.0
 
@@ -110,7 +110,7 @@ let {package} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let {pub} create : u32 -> solver / alloc, fail oom, state, diverge :=
+let {pub} create : u32 -> solver / alloc, fail oom, diverge :=
   | n -> (
     let mem := mut (vec.empty ());
     let top := n * 21 + 4;
@@ -961,11 +961,11 @@ let {pub} ends : mut solver -> (u32, u32) / state :=
   )
 
 // The literal at a place of the trail.
-let {pub} fixed : u32 -> mut solver -> u32 / state :=
+let {pub} fixed : u32 -> mut solver -> u32 :=
   | i s -> one (s.now.size * 14 + i) s.mem
 
 // 1 if the literal holds, 2 if it does not, and 0 if it is open.
-let {pub} value : u32 -> mut solver -> u32 / state :=
+let {pub} value : u32 -> mut solver -> u32 :=
   | lit s -> one lit s.mem
 
 let noted : bool -> mut book -> () / state :=
@@ -974,7 +974,7 @@ let noted : bool -> mut book -> () / state :=
     s.broken := true;
   )
 
-let {package} one : u32 -> mut {r} (vec u32) -> u32 / state r :=
+let {package} one : u32 -> mut (vec u32) -> u32 :=
   | i mem when i < vec.len mem -> mem[i]
   | _ _ -> 0
 
@@ -1172,8 +1172,7 @@ let luby_in : u32 -> u32 -> u32 / diverge :=
       | _ -> luby (i - (size >> 1))
   )
 
-let restarted :
-  mut book -> mut (vec u32) -> mut (vec f64) -> () / alloc, fail oom, state, diverge :=
+let restarted : mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
   | s mem act -> (
     s.turn := s.turn + 1;
     s.restart := s.conflicts + luby s.turn * 100;
@@ -1307,8 +1306,7 @@ let certain : mut book -> mut (vec u32) -> () / state, diverge :=
 
 // The variable for which a clause is the reason and 1, or 0. What does not hold may still
 // have a reason from before.
-let {package} needed :
-  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r :=
+let {package} needed : u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> u32 :=
   | clause a b n m -> (
     let x := get (n * 10 + (a >> 1) * 4 + 1) m ^ clause * 2;
     let y := get (n * 10 + (b >> 1) * 4 + 1) m ^ clause * 2;

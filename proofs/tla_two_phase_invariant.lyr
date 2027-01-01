@@ -158,9 +158,8 @@ let after_preparing :
             | (s : rm) ->
               except_law {rm := rm} same law x.managers p.r prepared (
                 | (z : rm) (w : status) ->
-                  or (
-                    same z p.r
-                  ) (x.sent z) = true -> either (ready w = true) (x.abort = true)
+                  or (same z p.r) (x.sent z) = true ->
+                    either (ready w = true) (x.abort = true)
               ) (| (h : or (same p.r p.r) (x.sent p.r) = true) -> left refl) s (
                 | (e : same s p.r = false) (h : or (same s p.r) (x.sent s) = true) ->
                   by_case {a := same s p.r = true} {b := x.sent s = true} {
