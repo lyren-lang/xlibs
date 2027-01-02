@@ -19,9 +19,9 @@ let env.deps.(
   kagura_core.joints.(joint),
   kagura_core.joints3d.(joint3),
   kagura_core.math3d.(quat, vec3, zero3),
-  kagura_core.physics3d.(body3, constraint3),
-  kagura_core.physics2d.(body,  constraint),
-  kagura_core.vector.(vec2,     zero2),
+  kagura_core.physics3d.(body3, constraint3, extent3),
+  kagura_core.physics2d.(body, constraint),
+  kagura_core.vector.(vec2,    zero2),
 )
 
 let at : f64 -> f64 -> vec2 :=
@@ -174,24 +174,24 @@ let no_cell : () -> cell_node3 :=
     cell_node3 (x := 0.0, y := 0.0, z := 0.0, id := 0, next := 0, tail := 0, first := 0)
 
 let roll_on :
-  mut (slice body3) -> mut (slice constraint3) -> mut (slice constraint3) ->
-    mut (slice u32) -> mut (slice cell_node3) -> mut (slice joint3) -> u32 -> u32 ->
-    u32 / state, diverge, fail bounds :=
-  | _ _ _ _ _ _ n 0 -> n
-  | bodies now before table cells js n frames -> (
+  mut (slice body3) -> mut (slice extent3) -> mut (slice constraint3) ->
+    mut (slice constraint3) -> mut (slice u32) -> mut (slice cell_node3) ->
+    mut (slice joint3) -> u32 -> u32 -> u32 / state, diverge, fail bounds :=
+  | _ _ _ _ _ _ _ n 0 -> n
+  | bodies es now before table cells js n frames -> (
     let counts  := solver.iterations (count := 4, velocity := 1, relax := 0);
     let gravity := at3 0.0 (-9.8) 0.0;
     let old     := mut before[0..n];
-    let m       := solver3d.step_3d bodies now (mut old) table cells js 4.0 gravity (
+    let m       := solver3d.step_3d bodies es now (mut old) table cells js 4.0 gravity (
       1.0 / 60.0
     ) 30.0 1.0 counts false;
-    roll_on bodies before now table cells js m (frames - 1)
+    roll_on bodies es before now table cells js m (frames - 1)
   )
 
-let run_pair :
-  body3 -> body3 -> joint3 -> u32 -> u32 ->
+let run_shaped :
+  body3 -> body3 -> joint3 -> u32 -> vec3 -> u32 -> u32 ->
     (u64, u64, u64) / state, diverge, fail bounds :=
-  | a b link links frames -> (
+  | a b link links offset bullet frames -> (
     let bodies := mut [a, b];
     let one    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
     let two    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
@@ -214,6 +214,8 @@ let run_pair :
       no_cell (),
     ];
     let js    := mut [link];
+    let none_ := extent3 (low := zero3, high := zero3, start := zero3);
+    let es    := mut [none_, none_];
     let table := mut [
       u32 0,
       0,
@@ -248,12 +250,19 @@ let run_pair :
       0,
       0,
     ];
-    let _ := roll_on (mut bodies[0..2]) (mut one[0..4]) (mut two[0..4]) (
+    physics3d.set_offset3 (mut bodies[0..2]) 1 offset;
+    physics3d.set_bullet3 (mut bodies[0..2]) 1 bullet;
+    let _ := roll_on (mut bodies[0..2]) (mut es[0..2]) (mut one[0..4]) (mut two[0..4]) (
       mut table[0..32]
     ) (mut cells[0..16]) (mut js[0..links]) 0 frames;
     let p := bodies[1].p;
     (bits.u64 p.x, bits.u64 p.y, bits.u64 bodies[1].rotation.w)
   )
+
+let run_pair :
+  body3 -> body3 -> joint3 -> u32 -> u32 ->
+    (u64, u64, u64) / state, diverge, fail bounds :=
+  | a b link links frames -> run_shaped a b link links zero3 0 frames
 
 let loose : () -> joint3 :=
   | () -> joints3d.ball_joint3 0 1 zero3 zero3 0.0 0.0
@@ -357,3 +366,17 @@ let main :=
       let (x, y, w) := hang pin
       expect
         "${x} ${y} ${w}" "13829353380231267902 4614250280224504862 4603155614137670091"
+
+    with it "3D bullets and offsets"
+      let target := physics3d.ball (at3 3.0 5.1 0.0) zero3 0.5 2.0 0.4 zero3
+      let shot := physics3d.ball (at3 0.0 5.0 0.0) (at3 300.0 0.0 0.0) 0.2 1.0 0.4 zero3
+      let (x, y, w) := run_shaped target shot (loose ()) 0 zero3 1 4
+      expect
+        "${x} ${y} ${w}" "4612897734950600551 4615186816312460626 4606081128964236451"
+      let floor := physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0)
+      let flat  := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0)
+      let half  := at3 0.5 0.3 0.4
+      let crate := physics3d.crate (at3 0.0 1.0 0.0) zero3 half 1.0 0.4 flat zero3
+      let (x, y, w) := run_shaped floor crate (loose ()) 0 (at3 0.2 0.1 0.0) 0 60
+      expect
+        "${x} ${y} ${w}" "13804332933177128567 4596502617784684542 4606613083597585475"

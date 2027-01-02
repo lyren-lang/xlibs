@@ -7,9 +7,9 @@ let env.core.(
 )
 let env.package.(
   boxes3d.(least_overlap3, middle_touch, pair_of, touch3),
-  math3d.(add3, dot3, quat, rotate_vec3, scale3, sub3, vec3, zero3),
+  math3d.(add3, dot3, opposite, rotate_vec3, scale3, sub3, vec3, zero3),
   numbers.(clamp, greater, lesser, magnitude, root),
-  physics3d.(body3),
+  physics3d.(body3, centre_of),
 )
 
 // The direction of a vector of this length, or up if it is too short to have one.
@@ -19,14 +19,15 @@ let face3 : vec3 -> f64 -> vec3 :=
 
 let ball_ball : body3 -> body3 -> option touch3 :=
   | a b -> (
-    let diff   := sub3 b.p a.p;
+    let at     := centre_of a;
+    let diff   := sub3 (centre_of b) at;
     let radius := a.radius + b.radius;
     match dot3 diff diff with
       | dd when dd < radius * radius -> (
         let d     := root dd;
         let n     := face3 diff d;
         let depth := radius - d;
-        let p     := add3 a.p (scale3 n (a.radius - depth * 0.5));
+        let p     := add3 at (scale3 n (a.radius - depth * 0.5));
         some (touch3 (normal := n, point := p, depth := depth))
       )
       | _                            -> none
@@ -71,26 +72,25 @@ let box_point : vec3 -> vec3 -> vec3 -> f64 -> option touch3 :=
       )
   )
 
-let opposite : quat -> quat :=
-  | q -> quat (x := -0.0 - q.x, y := -0.0 - q.y, z := -0.0 - q.z, w := q.w)
-
 // A tilted box looks straight from where it stands.
 let box_ball : body3 -> body3 -> bool -> option touch3 :=
   | box ball swap when box.tilts > 0 -> (
-    let q := box.rotation;
-    let p := rotate_vec3 (opposite q) (sub3 ball.p box.p);
+    let q  := box.rotation;
+    let at := centre_of box;
+    let p  := rotate_vec3 (opposite q) (sub3 (centre_of ball) at);
     match turned_to swap (box_point zero3 box.half p ball.radius) with
       | none   -> none
       | some t ->
         some (
           touch3 (
             normal := rotate_vec3 q t.normal,
-            point  := add3 box.p (rotate_vec3 q t.point),
+            point  := add3 at (rotate_vec3 q t.point),
             depth  := t.depth,
           )
         )
   )
-  | box ball swap -> turned_to swap (box_point box.p box.half ball.p ball.radius)
+  | box ball swap ->
+    turned_to swap (box_point (centre_of box) box.half (centre_of ball) ball.radius)
 
 let direction : f64 -> f64 :=
   | x when x < 0.0 -> -1.0
@@ -105,7 +105,7 @@ let box_box : body3 -> body3 -> option touch3 :=
       | false -> some (middle_touch pair least)
   )
   | a b -> (
-    let d := sub3 b.p a.p;
+    let d := sub3 (centre_of b) (centre_of a);
     let x := a.half.x + b.half.x - magnitude d.x;
     let y := a.half.y + b.half.y - magnitude d.y;
     let z := a.half.z + b.half.z - magnitude d.z;
@@ -130,10 +130,12 @@ let box_box : body3 -> body3 -> option touch3 :=
 // can be far from where they touch.
 let shared_centre : body3 -> body3 -> vec3 :=
   | a b -> (
-    let a0 := sub3 a.p a.half;
-    let b0 := sub3 b.p b.half;
-    let a1 := add3 a.p a.half;
-    let b1 := add3 b.p b.half;
+    let pa := centre_of a;
+    let pb := centre_of b;
+    let a0 := sub3 pa a.half;
+    let b0 := sub3 pb b.half;
+    let a1 := add3 pa a.half;
+    let b1 := add3 pb b.half;
     vec3 (
       x := greater a0.x b0.x + lesser a1.x b1.x,
       y := greater a0.y b0.y + lesser a1.y b1.y,

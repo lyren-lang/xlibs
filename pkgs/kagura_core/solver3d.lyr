@@ -27,7 +27,7 @@ let env.package.(
   ),
   numbers.(clamp, lesser, magnitude, number, root),
   physics2d.(reciprocal, slop, softness, spring),
-  physics3d.(active, body3, constraint3, reach_of, resistance, wake3),
+  physics3d.(active, body3, constraint3, extent3, resistance, wake3),
   sleep3d.(connect3, settle3, timers3),
   solver.(iterations),
 )
@@ -205,11 +205,14 @@ let bit : bool -> u32 -> u32 :=
   | true n  -> n
   | false _ -> 0
 
+// A soft contact would hold a fast bullet in place for several steps, a rigid one throws it
+// back at once.
+//
 // All points of a pair see the velocities from before the first of them pushed.
 let prepare :
-  mut (slice body3) -> mut (slice constraint3) -> softness -> velocities -> u32 ->
-    () / state, diverge, fail bounds :=
-  | bs cs soft started k when k < slice.len cs -> (
+  mut (slice body3) -> mut (slice constraint3) -> softness -> f64 -> velocities ->
+    u32 -> () / state, diverge, fail bounds :=
+  | bs cs soft step started k when k < slice.len cs -> (
     let c : constraint3 := cs[k];
     let a : body3       := bs[c.a];
     let b : body3       := bs[c.b];
@@ -229,8 +232,13 @@ let prepare :
     cs[k].rbn := rbn;
     cs[k].rat := rat;
     cs[k].rbt := rbt;
-    cs[k].levers := bit (spins ran rbn) 1 + bit (spins rat rbt) 2;
-    cs[k].mass_n := reciprocal (hard + soft.gamma);
+    let fast := dot3 (sub3 v.va v.vb) c.normal * step > slop;
+    let shot := a.bullet + b.bullet > 0 ∧ fast;
+    let give := match shot with
+      | true  -> 0.0
+      | false -> soft.gamma;
+    cs[k].levers := bit (spins ran rbn) 1 + bit (spins rat rbt) 2 + bit shot 4;
+    cs[k].mass_n := reciprocal (hard + give);
     cs[k].mass_hard := reciprocal hard;
     cs[k].mass_t := reciprocal (resistance a b rat rbt);
     cs[k].bounce := match () with
@@ -245,9 +253,9 @@ let prepare :
         bs[c.b].spin := sub3 b.spin (scale3 (cross3 c.rb p) b.inv_inertia);
       )
       | _                                                      -> ();
-    prepare bs cs soft v (k + 1)
+    prepare bs cs soft step v (k + 1)
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ -> ()
 
 let limited : vec3 -> vec3 :=
   | w -> match dot3 w w with
@@ -290,6 +298,9 @@ let solve :
         let deep := match lever_n with
           | true  -> apart + (dot3 b.turned c.rbn - dot3 a.turned c.ran) + slop
           | false -> apart + slop;
+        let soft := match (c.levers & 4) > 0 with
+          | true  -> softness (gamma := 0.0, beta := 0.0)
+          | false -> soft;
         let bias := match () with
           | _ when deep < 0.0 -> (-0.0 - soft.beta) * deep
           | _                 -> 0.0;
@@ -375,34 +386,38 @@ let turn : mut (slice body3) -> u32 -> f64 -> () / state, diverge, fail bounds :
     match b.tilts > 0 ∧ dot3 b.spin b.spin > tiny with
       | true  -> (
         bs[i].turned := add3 b.turned (scale3 b.spin dt);
-        bs[i].reach := reach_of q b.half;
       )
       | false -> ();
   )
 
-let move : mut (slice body3) -> f64 -> u32 -> () / state, diverge, fail bounds :=
-  | bs dt i when i < slice.len bs -> (
+let move :
+  mut (slice body3) -> mut (slice extent3) -> f64 -> u32 ->
+    () / state, diverge, fail bounds :=
+  | bs es dt i when i < slice.len bs -> (
     match active bs[i] with
       | true  -> (
-        bs[i].p := move_body3 bs i dt;
+        let p := move_body3 bs es[0..slice.len es] i dt;
+        es[i].start := bs[i].p;
+        bs[i].p := p;
         turn bs i dt;
       )
       | false -> ();
-    move bs dt (i + 1)
+    move bs es dt (i + 1)
   )
-  | _ _ _ -> ()
+  | _ _ _ _ -> ()
 
 let substeps :
-  mut (slice body3) -> mut (slice constraint3) -> mut (slice joint3) -> softness ->
-    vec3 -> f64 -> iterations -> u32 -> () / state, diverge, fail bounds :=
-  | _ _ _ _ _ _ _ 0 -> ()
-  | bs cs js soft gravity dt counts n -> (
+  mut (slice body3) -> mut (slice extent3) -> mut (slice constraint3) ->
+    mut (slice joint3) -> softness -> vec3 -> f64 -> iterations -> u32 ->
+    () / state, diverge, fail bounds :=
+  | _ _ _ _ _ _ _ _ 0 -> ()
+  | bs es cs js soft gravity dt counts n -> (
     accelerate bs gravity dt 0;
     passes bs cs js soft true counts.velocity;
-    move bs dt 0;
+    move bs es dt 0;
     turn_pins3 bs[0..slice.len bs] js 0;
     passes bs cs js soft false counts.relax;
-    substeps bs cs js soft gravity dt counts (n - 1)
+    substeps bs es cs js soft gravity dt counts (n - 1)
   )
 
 let wake_all : mut (slice body3) -> u32 -> () / state, diverge, fail bounds :=
@@ -430,19 +445,22 @@ let preserve :
   )
   | _ _ n -> n
 
+// The extents are worked out here, one for each body.
+//
 // Advance the world and return the number of contacts, which are the old ones of the next
 // step. The answer is nowhere if the pairs or the cells do not fit. Nothing has changed
 // then, so the host can try again with more space.
 let {pub} step_3d :
-  mut (slice body3) -> mut (slice constraint3) -> mut (slice constraint3) ->
-    mut (slice u32) -> mut (slice cell_node3) -> mut (slice joint3) -> f64 -> vec3 ->
-    f64 -> f64 -> f64 -> iterations -> bool -> u32 / state, diverge, fail bounds :=
-  | bs cs old _ _ _ _ _ dt _ _ _ _ when ieee.equal dt 0.0 -> (
+  mut (slice body3) -> mut (slice extent3) -> mut (slice constraint3) ->
+    mut (slice constraint3) -> mut (slice u32) -> mut (slice cell_node3) ->
+    mut (slice joint3) -> f64 -> vec3 -> f64 -> f64 -> f64 -> iterations -> bool ->
+    u32 / state, diverge, fail bounds :=
+  | bs _ cs old _ _ _ _ _ dt _ _ _ _ when ieee.equal dt 0.0 -> (
     drop_forces bs 0;
     preserve cs old[0..slice.len old] 0
   )
-  | bs cs old table nodes js cell gravity dt hz damping counts changed -> (
-    let n     := find_pairs bs[0..slice.len bs] cs table nodes cell;
+  | bs es cs old table nodes js cell gravity dt hz damping counts changed -> (
+    let n     := find_pairs bs[0..slice.len bs] es cs table nodes cell;
     let extra := match () with
       | _ when n = nowhere -> 0
       | _                  -> extra_points bs[0..slice.len bs] cs[0..n] 0 0;
@@ -505,21 +523,22 @@ let {pub} step_3d :
         ) old[0..slice.len old] table[0..size] (mut ps[0..20]) (
           mut spare[0..20]
         ) extra 0;
-        advance bs (mut cs[0..count]) js gravity dt hz damping counts;
+        advance bs es (mut cs[0..count]) js gravity dt hz damping counts;
         count
       )
   )
 
 let advance :
-  mut (slice body3) -> mut (slice constraint3) -> mut (slice joint3) -> vec3 -> f64 ->
-    f64 -> f64 -> iterations -> () / state, diverge, fail bounds :=
-  | bs cs js gravity dt hz damping counts -> (
+  mut (slice body3) -> mut (slice extent3) -> mut (slice constraint3) ->
+    mut (slice joint3) -> vec3 -> f64 -> f64 -> f64 -> iterations ->
+    () / state, diverge, fail bounds :=
+  | bs es cs js gravity dt hz damping counts -> (
     let step  := dt / number counts.count;
     let soft  := spring step hz damping;
     let still := velocities (va := zero3, vb := zero3, wa := zero3, wb := zero3);
-    prepare bs cs soft still 0;
+    prepare bs cs soft step still 0;
     prepare_joints3 bs[0..slice.len bs] js step 0;
-    substeps bs cs js soft gravity step counts counts.count;
+    substeps bs es cs js soft gravity step counts counts.count;
     drop_forces bs 0;
     timers3 bs dt 0;
     connect3 bs cs[0..slice.len cs] 0;

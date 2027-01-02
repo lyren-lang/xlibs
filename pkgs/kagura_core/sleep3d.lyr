@@ -14,8 +14,9 @@ let awake : body3 -> bool :=
   | b -> b.inv_mass > 0.0 ∧ b.idle < 0.5
 
 let speed : body3 -> f64 :=
-  | b when b.radius > 0.0 -> length3 b.v + b.radius * length3 b.spin
-  | b -> length3 b.v + length3 b.half * length3 b.spin
+  | b when b.radius > 0.0 ->
+    length3 b.v + (length3 b.offset + b.radius) * length3 b.spin
+  | b -> length3 b.v + (length3 b.offset + length3 b.half) * length3 b.spin
 
 let {package} timers3 :
   mut (slice body3) -> f64 -> u32 -> () / state, diverge, fail bounds :=
