@@ -1,0 +1,143 @@
+// What is known of a value before its state: how low and how high a number can be, and whether
+// it breaks the declaration of its sort or leaves the scope.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(code_at, makes, model, stack_len, stack_push),
+  cells.(lowest, ones, top, work),
+  gates.(all_from, and, cell, high, kind_at, negate, support, test),
+  numbers.(below, integer_of, parts),
+)
+
+// Numbers
+
+// The lowest and the highest integer that a number can be. What may be larger than these can
+// be anything.
+let far  := 0x0000010000000000
+
+let most := 0x2000000000000000
+
+let {pub} ends : u32 -> mut model -> (u64, u64) / state, diverge :=
+  | id m -> (
+    let a := cell (id + 1) m;
+    let b := cell (id + 2) m;
+    match kind_at id m with
+      | 64 -> (code_at (id + 1) m, code_at (id + 1) m)
+      | 65 -> atoms_between (support a m) m
+      | 66 -> (0, u64 (ones (support a m)))
+      | 67 -> kept (added (ends a m) (ends b m))
+      | 68 -> (
+        let (low, high) := ends b m;
+        kept (added (ends a m) (0 - high, 0 - low))
+      )
+      | 69 -> kept (products (ends a m) (ends b m))
+      | 70 -> (
+        let (low, high) := ends a m;
+        let by := code_at (id + 2) m;
+        let (first, _) := parts low by;
+        let (last, _) := parts high by;
+        (first, last)
+      )
+      | 71 -> kept (0, code_at (id + 2) m - 1)
+      | 72 -> (
+        let (low, high) := ends b m;
+        let (least, greatest) := ends (cell (id + 3) m) m;
+        (lower low least, higher high greatest)
+      )
+      | 74 -> atoms_between (support a m) m
+      | _  -> (0 - most, most)
+  )
+
+let atoms_between : u64 -> mut model -> (u64, u64) :=
+  | 0 _     -> (0, 0)
+  | atoms m -> (integer_of (lowest atoms) m, integer_of (lowest (top atoms)) m)
+
+let added : (u64, u64) -> (u64, u64) -> (u64, u64) :=
+  | (a, b) (c, d) -> (a + c, b + d)
+
+let kept : (u64, u64) -> (u64, u64) :=
+  | (low, high) -> match below low (0 - far) ∨ below far high with
+    | true  -> (0 - most, most)
+    | false -> (low, high)
+
+let lower : u64 -> u64 -> u64 :=
+  | a b when below a b -> a
+  | _ b                -> b
+
+let higher : u64 -> u64 -> u64 :=
+  | a b when below a b -> b
+  | a _                -> a
+
+let products : (u64, u64) -> (u64, u64) -> (u64, u64) :=
+  | (a, b) (c, d) -> match small a b ∧ small c d with
+    | false -> (0 - most, most)
+    | true  -> (
+      let low  := lower (lower (a * c) (a * d)) (lower (b * c) (b * d));
+      let high := higher (higher (a * c) (a * d)) (higher (b * c) (b * d));
+      (low, high)
+    )
+
+let small : u64 -> u64 -> bool :=
+  | a b -> below (0 - 0x100000) a ∧ below b 0x100000
+
+// Values that are not of their sort
+
+// The condition that a value leaves the scope, without the parts that say only that it is not
+// of its entity of numbers. See broken in gates.lyr.
+let {pub} exits_of : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | id m -> match has_break id m with
+    | false -> id
+    | true  -> (
+      match kind_at id m with
+        | 5 -> 0
+        | 6 -> negate (exits_of (cell (id + 1) m) m) m
+        | _ -> (
+          let from  := stack_len m;
+          let count := u32 ((code_at id m >> 8) & 0xffffff);
+          tests_again (id + 1) count m;
+          let start := id + 1 + count * 3;
+          parts_again start (start + high (code_at id m)) m;
+          all_from from m
+        )
+    )
+
+let tests_again : u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _     -> ()
+  | i count m -> (
+    let one := test (code_at i m) (code_at (i + 1) m) (code_at (i + 2) m) m;
+    stack_push one m;
+    tests_again (i + 3) (count - 1) m
+  )
+
+let parts_again : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let one := exits_of (cell i m) m;
+    stack_push one m;
+    parts_again (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let has_break : u32 -> mut model -> bool / state, diverge :=
+  | id m -> match kind_at id m with
+    | 4 -> (
+      let count := u32 ((code_at id m >> 8) & 0xffffff);
+      let start := id + 1 + count * 3;
+      any_break start (start + high (code_at id m)) m
+    )
+    | 5 -> true
+    | 6 -> has_break (cell (id + 1) m) m
+    | _ -> false
+
+let any_break : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i end m when i < end -> (
+    match has_break (cell i m) m with
+      | true  -> true
+      | false -> any_break (i + 1) end m
+  )
+  | _ _ _ -> false

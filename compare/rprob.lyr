@@ -1,4 +1,4 @@
-// The operation of rprob. Its cases are in rprob_cases.lyr.
+// The operations of rprob. Its cases are in rprob_cases.lyr.
 //
 // The checker takes only so much as one program, and rprob needs almost all of it. So this
 // has nothing of oracle and of std only what it cannot do without, and answers the requests
@@ -118,22 +118,38 @@ let repeated : str -> str -> u32 -> u64 -> u64 / work :=
     repeated op input (runs - 1) (sum + u64 (str.len (string.view made)))
   )
 
-// The first line of the input is how many states may be looked at.
+// The first line of the input is how many states may be looked at, and then the name of a
+// configuration if there is one. For rprob.always_reachable the one of the question stands
+// between them.
 let run : str -> str -> string / work :=
   | op input -> (
-    let (most, source) := match text.cut_ascii 10 input with
+    let (asked, source) := match text.cut_ascii 10 input with
       | some parts -> parts
       | none       -> (input, "");
-    let m := mut (rprob.parse source);
-    match (rprob.trouble m, op) with
-      | (none, "rprob.analyze") -> (
+    let (most, names) := word asked;
+    let m := mut (
+      match op with
+        | "rprob.always_reachable" -> (
+          let (question, config) := word names;
+          rprob.asking source config question
+        )
+        | _                        -> rprob.configured source names
+    );
+    match rprob.trouble m with
+      | none -> (
         let s := mut (rprob.analyze m (number 0 (str.bytes most) 0));
         match rprob.missing s with
           | true  -> "refused\n"
           | false -> rprob.report m s
       )
-      | _                       -> "refused\n"
+      | _    -> "refused\n"
   )
+
+// The first word of a line and what is behind it.
+let word : str -> (str, str) :=
+  | line -> match text.cut_ascii 32 line with
+    | some parts -> parts
+    | none       -> (line, "")
 
 let add : string -> mut (vec u8) -> () / work :=
   | text out -> match vec.append (str.bytes (string.view text)) out with

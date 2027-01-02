@@ -10,6 +10,7 @@
 //    3  differ    the same, but whether it does not have them
 //    4  all       how many tests and how many conditions, then for each test a word, bits and
 //                 values, then the conditions
+//    5  broken    a condition: the same, for a value that is not of its entity of numbers
 //    6  not       a condition
 //    7  empty     a set
 //    8  one       a set
@@ -340,6 +341,17 @@ let {pub} negate : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :
       code_push (u64 id) m;
       made
     )
+
+// Marks the condition that a part of a value is not of its entity of numbers. To store such a
+// value breaks the declaration, and does not leave the scope. See limits.lyr.
+let {pub} broken : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | 0 _  -> 0
+  | id m -> (
+    let made := code_len m;
+    code_push 5 m;
+    code_push (u64 id) m;
+    made
+  )
 
 // Reads what was computed for a node and put into a word.
 let {pub} in_slot :

@@ -1531,6 +1531,7 @@ dependencies = [
  "humantime",
  "iban_validate",
  "idea",
+ "idealis-semantics",
  "idealis-syntax",
  "integer-encoding",
  "isbn2",

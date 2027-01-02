@@ -10,12 +10,13 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_deep, at_place, changes, failed, makes, model, name_at, note, now, reads,
-    stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at,
+    at_deep, at_matches, at_place, changes, failed, makes, model, name_at, note, now,
+    reads, stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at,
   ),
   cells.(work),
   trees.(as_bool, binary, first, kind, listed, made_of, name_node, node, second, unary),
-  words.(fault, name_of, number_of),
+  words.(fault, name_of),
+  scanner.(number_of),
 )
 
 // Words
@@ -38,6 +39,17 @@ let {pub} take : u32 -> mut model -> bool / state :=
       true
     )
     | _ -> false
+
+// Whether the word that is next starts a declaration or ends the model.
+let {pub} ends : mut model -> bool :=
+  | m -> (
+    let word := peek m;
+    match (word < 15, 27 < word ∧ word < 50, word) with
+      | (_, _, 21)    -> true
+      | (_, _, 87)    -> true
+      | (false, b, _) -> b
+      | _             -> true
+  )
 
 let {pub} drop : u32 -> mut model -> () / state :=
   | word m -> (
@@ -263,6 +275,7 @@ let operand : mut model -> u32 / work :=
       | (60,  90)  -> bound 9 m
       | (109, 90)  -> unary 10 (bound 10 m) m
       | (123, 90)  -> bound 31 m
+      | (124, _)   -> matched m
       | (90, _)    -> (
         skip m;
         let inner := value true m;
@@ -362,7 +375,7 @@ let negative : u32 -> mut model -> u32 / work :=
       unary 2 (expression 4 m) m
     )
 
-// Behind else may stand that it is never read, and why. That is for the reader.
+// Behind then and else may stand that it is never read, and why. That is for the reader.
 let {pub} not_expected : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> match take 53 m with
     | false -> ()
@@ -376,6 +389,7 @@ let choice : mut model -> u32 / work :=
     skip m;
     let condition := block m;
     expect 56 m;
+    not_expected m;
     let yes := value false m;
     expect 57 m;
     not_expected m;
@@ -386,6 +400,130 @@ let choice : mut model -> u32 / work :=
       | true  -> fault "a condition after else needs parentheses" m
       | false -> ();
     node 6 condition yes no m
+  )
+
+// Match
+
+// Whether what stands behind the word match is looked at, so that the word is no name.
+let {pub} starts_match : mut model -> bool / state, diverge :=
+  | m -> (
+    let place := now at_place m + 1;
+    match (peek m, is_name (token_at place m) m, token_at place m) with
+      | (124, true, _) -> (
+        match token_at (place + 1) m with
+          | 86 -> true
+          | _  -> arms_ahead (place + 1) 0 m
+      )
+      | (124, _, 90)   -> arms_ahead place 0 m
+      | _              -> false
+  )
+
+// Whether a brace with an arm in it follows before the expression ends.
+let arms_ahead : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | place deep m -> (
+    let word := token_at place m;
+    match (bracket word, deep, word) with
+      | (3, _, _)  -> false
+      | (2, 0, _)  -> false
+      | (_, 0, 93) -> false
+      | (1, 0, 86) -> (
+        match arm_ahead (place + 1) m with
+          | true  -> true
+          | false -> arms_ahead (place + 1) 1 m
+      )
+      | (1, _, _)  -> arms_ahead (place + 1) (deep + 1) m
+      | (2, _, _)  -> arms_ahead (place + 1) (deep - 1) m
+      | _          -> arms_ahead (place + 1) deep m
+  )
+
+let arm_ahead : u32 -> mut model -> bool / state, diverge :=
+  | place m -> (
+    let word := token_at place m;
+    match (word, is_name word m) with
+      | (80, _)   -> true
+      | (_, true) -> arm_ahead (place + 1) m
+      | (90, _)   -> arm_ahead (place + 1) m
+      | (91, _)   -> arm_ahead (place + 1) m
+      | (106, _)  -> arm_ahead (place + 1) m
+      | _         -> false
+  )
+
+// A match is read as an if for each arm but the last one.
+let matched : mut model -> u32 / work :=
+  | m -> match starts_match m with
+    | false -> plain 124 m
+    | true  -> arms (match_head m) 0 m
+
+// What is looked at.
+let {pub} match_head : mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    skip m;
+    let one := expression 0 m;
+    expect 86 m;
+    one
+  )
+
+let arms : u32 -> u32 -> mut model -> u32 / work :=
+  | one words m -> (
+    let (condition, name, part, words) := arm_head one words m;
+    let made := with_payload name part (value true m) m;
+    drop 93 m;
+    match take 87 m ∨ failed m with
+      | true  -> (
+        end_match words m;
+        made
+      )
+      | false -> (
+        let others := arms one words m;
+        node 6 condition made others m
+      )
+  )
+
+// What an arm names: whether the value is one of these, the name of the payload or 0, and the
+// payload. words is the node of the last word that an arm has.
+let {pub} arm_head :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | one words m -> (
+    let word  := named m;
+    let words := node 33 word words 0 m;
+    let test  := node 32 one  word  0 m;
+    match take 90 m with
+      | true  -> (
+        let name := named m;
+        expect 91 m;
+        expect 80 m;
+        not_expected m;
+        match name with
+          | 129 -> (test, 0, 0, words)
+          | _   -> (test, name, node 18 one word 0 m, words)
+      )
+      | false -> (
+        let (test, words) := more_cases one test words m;
+        expect 80 m;
+        not_expected m;
+        (test, 0, 0, words)
+      )
+  )
+
+let more_cases : u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | one test words m -> match take 106 m with
+    | false -> (test, words)
+    | true  -> (
+      let word  := named m;
+      let words := node 33 word words 0 m;
+      let more  := node 32 one  word  0 m;
+      more_cases one (node 21 test more 0 m) words m
+    )
+
+let {pub} with_payload :
+  u32 -> u32 -> u32 -> mut model -> u32 / (alloc, fail oom, state) :=
+  | 0 _ body _       -> body
+  | name part body m -> node 13 name part body m
+
+let {pub} end_match : u32 -> mut model -> () / (alloc, fail oom, state) :=
+  | words m -> (
+    let id := node 34 words (now at_matches m) 0 m;
+    note at_matches id m
   )
 
 // select, sum, map, choose and fold: a name, what it goes over, and what is read for it. Only
@@ -405,9 +543,9 @@ let bound : u32 -> mut model -> u32 / work :=
           | 31 -> (
             expect 93 m;
             let word := named m;
-            match peek m with
-              | 92 -> fault "unsupported: the type of what a fold carries" m
-              | _  -> ();
+            match take 92 m with
+              | true  -> shape m
+              | false -> ();
             expect 102 m;
             (word, expression 0 m)
           )
@@ -427,8 +565,21 @@ let bound : u32 -> mut model -> u32 / work :=
     made
   )
 
+// The type of what a fold carries: a sort, a set of one, or a relation. It is not checked.
+let shape : mut model -> () / work :=
+  | m -> (
+    drop 15 m;
+    let _ := named m;
+    match take 81 m with
+      | false -> ()
+      | true  -> (
+        skip m;
+        let _ := named m;
+      )
+  )
+
 // What a comma stands between, up to the word that ends it.
-let items : u32 -> mut model -> () / work :=
+let {pub} items : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | end m -> match take end m with
     | true  -> ()
     | false -> (
@@ -838,3 +989,19 @@ let ordered : u32 -> bool -> u32 -> mut model -> u32 / work :=
         listed 20 0 from m
       )
   )
+
+// Names for values
+
+// Leaves a word and its value on the stack for each let.
+let {pub} lets : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match take 54 m with
+    | false -> ()
+    | true  -> (
+      let word := named m;
+      expect 102 m;
+      let one := value false m;
+      stack_push word m;
+      stack_push one  m;
+      drop 93 m;
+      lets m
+    )

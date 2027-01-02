@@ -61,6 +61,7 @@ let {pub} atom_value :
 // A data whose values depend on the integers of the scope, and a variant, are no set either.
 let {pub} may_name : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | sort m -> match (sort_at (sort + 1) m, use_of sort m) with
+    | (3, 1) -> ()
     | (3, _) -> fault "integers are values, not a set to use in an expression" m
     | (7, _) -> fault "unsupported: a set of all values without atoms"         m
     | (8, _) -> fault "unsupported: a set of all values without atoms"         m

@@ -1,0 +1,110 @@
+// Reads what is asked of a model: invariants, reachables, deadlocks and always reachables.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.package.(
+  tables.(at_asked, changes, makes, model, note, question_at, stack_len),
+  cells.(push, push_four, work),
+  grammar.(block, expect, named, peek, peek_next, skip, take, unexpected),
+  behaviors.(pairs, params),
+  trees.(node),
+  words.(declare, fault, name_of),
+)
+
+// A property follows that is not asked for unless a configuration names it. It is read as all
+// others.
+let {pub} unchecked : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let word := peek m;
+    match (word - 12 < 2, word - 31 < 2, word) with
+      | (_, _, 46)        -> ()
+      | (false, false, _) -> unexpected "a property" m
+      | _                 -> ()
+  )
+
+let {pub} expectation : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match take 53 m with
+    | false -> ()
+    | true  -> match peek m with
+      | 13 -> skip m
+      | 77 -> skip m
+      | 78 -> skip m
+      | 79 -> skip m
+      | _  -> unexpected "holds, violated, reachable or unreachable" m
+
+let {pub} property : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | kind m -> (
+    let word := named m;
+    declare word 5 0 0 m;
+    expectation m;
+    let condition := block m;
+    push_four word kind condition 0 m.checks
+  )
+
+let {pub} deadlock : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let word := named m;
+    declare word 5 0 0 m;
+    expectation m;
+    let condition := match unless m with
+      | 0  -> node 21 0 0 0 m
+      | id -> id;
+    push_four word 2 condition 0 m.checks
+  )
+
+// A condition behind unless, or 0.
+let unless : makes :=
+  | m -> match (peek m, peek_next m) with
+    | (40, 86) -> (
+      skip m;
+      block m
+    )
+    | _        -> 0
+
+// Whether steps lead from everywhere to where a condition holds.
+let {pub} question : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    expect 13 m;
+    let word := named m;
+    declare word 5 0 0 m;
+    let from := stack_len m;
+    match take 90 m with
+      | true  -> params m
+      | false -> ();
+    let (start, count) := pairs from m;
+    expectation m;
+    let condition := block m;
+    let free      := unless m;
+    push_four word condition free start m.questions;
+    push count m.questions
+  )
+
+// Asks the question of a name, and nothing else of the model.
+let {pub} ask : str -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | name m -> (
+    let place := sought 0 name m;
+    match place with
+      | 0 -> fault "no always reachable question named ${name}" m
+      | _ -> (
+        note at_asked place m;
+        vec.truncate 0 m.checks;
+        vec.truncate 0 m.laws
+      )
+  )
+
+// One more than the place of a question, or 0.
+let sought : u32 -> str -> mut model -> u32 / work :=
+  | i name m -> match i < vec.len m.questions with
+    | false -> 0
+    | true  -> (
+      let own := name_of (question_at i m) m;
+      match decide_bool (string.view own = name) with
+        | true  -> i + 1
+        | false -> sought (i + 5) name m
+    )

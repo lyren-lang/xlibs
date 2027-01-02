@@ -27,7 +27,8 @@ let {pub} model := (
   //   2  member      its atom and its sort
   //   3  relation    its number
   //   4  derive      its node
-  //   5  anything else that has a name
+  //   5  a behavior, with its action, or anything else that has a name
+  //   6  case        its sort and which one it is
   //
   // The last number is one more than the size that the scope gives.
   info : vec u32,
@@ -37,8 +38,10 @@ let {pub} model := (
   nodes : vec u32,
   // For each sort its word, its kind, where its atoms start in kids and how many it has, one
   // more than the sum it belongs to, and where the words of its members or parts start in
-  // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum and
-  // 3 for integers.
+  // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum, 3
+  // for integers, 4 for a data, 5 for a variant, 6 for a sequence, and 7 and 8 for a data and
+  // a variant without atoms. The last number is that of records.lyr for a data or a variant,
+  // 1 for an enum with an order, and 1 for an entity of numbers, which is of kind 3.
   sorts : vec u32,
   // The atoms of each sort as bits.
   masks : vec u64,
@@ -72,11 +75,15 @@ let {pub} model := (
   // a number: in moves there are words, what they keep and what is added. In kids there are
   // the sets for fields, with the word, and by how much they are shifted down and up, and the
   // transitions with their conditions. Then when a transition reads a value that is not there,
-  // and 1 if there is only one word to change and nothing else to look at.
+  // and 1 if there is only one word to change and nothing else to look at. Last when a new
+  // value is read from where nothing is, how many numbers the nodes of the step have in code,
+  // and how many steps to go on once this one is taken or if it cannot be. A condition for
+  // several steps stands in front of them, with no action.
   steps : vec u32,
   moves : vec u64,
-  // For each step its place in steps, and the parts of its condition that depend on the state
-  // and that do not.
+  // For each step its place in steps, or nothing for a condition of several steps. Then the
+  // parts of its condition that depend on the state and that do not, and by how many numbers
+  // to go on in the list of a search if it is taken and if not.
   turns : vec u32,
   // Words for what is computed once for each choice of the relations that do not change, for
   // each state and for each step, each with the node. See once.lyr.
@@ -90,11 +97,21 @@ let {pub} model := (
   // For each action its word, where its parameters start in kids and how many there are, its
   // guard, and the same as for the parameters for the lets of the guard, the lets of the
   // update and the assignments. Each of them is a word and a node: of a set for a parameter
-  // and otherwise of the value.
+  // and otherwise of the value. Then a place in kids or 0, and 1 if the action is no step of
+  // its own.
+  //
+  // In kids there are nine numbers for an action that includes others or returns something:
+  // the word of its behavior, what it includes, what its alternative includes and what that
+  // assigns, each as a place and a number, the name of what it returns, and the node of that.
   actions : vec u32,
   // For each property its word, its kind, its formula and the condition made from that. The
   // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock.
   checks : vec u32,
+  // For each question, which is an always reachable, its word, its condition, that of its
+  // unless or 0, and where its parameters start in kids and how many there are. Then for each
+  // choice of the parameters of the one that is asked both conditions, as nodes of code.
+  questions : vec u32,
+  goals     : vec u32,
   // For each transition its word, the word of its action or 0, its formula and, without an
   // action, the condition.
   laws : vec u32,
@@ -174,12 +191,44 @@ let {pub} at_numbers := 16
 // by a transition without an action.
 let {pub} at_doubt := 17
 
+// In place of the action of a step that is only a condition for those behind it.
+let {pub} no_step := 0xffffffff
+
 // The first node for steps, properties and transitions. The ones in front are for the first
 // states.
 let {pub} at_late := 21
 
-// 1 behind a scope, since a model has one only.
+// 1 behind a scope, since a model has one only. 2 if that of a configuration counts.
 let {pub} at_scoped := 22
+
+// The last match that was read, as a node. See arms.lyr.
+let {pub} at_matches := 23
+
+// The last behavior that is said to be no step, as a node.
+let {pub} at_apart := 24
+
+// The last part of a step, and the last value that it gives a relation, as places in locals.
+// Then the part whose text is read, and the one that reads what this one returns. See
+// parts.lyr.
+let {pub} at_parts  := 25
+
+let {pub} at_nexts  := 26
+
+let {pub} at_inside := 27
+
+let {pub} at_reader := 28
+
+// When a key of a row that a step gives leaves the scope. See rows.lyr.
+let {pub} at_strays := 29
+
+// The name of the configuration that is chosen, as a word.
+let {pub} at_chosen := 30
+
+// The question that is asked, as one more than its place, or 0. Then 1 if its parameters have
+// too many choices.
+let {pub} at_asked := 31
+
+let {pub} at_many  := 32
 
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
@@ -214,6 +263,8 @@ let {pub} empty : () -> model / alloc, fail oom :=
         inits     := vec.empty (),
         actions   := vec.empty (),
         checks    := vec.empty (),
+        questions := vec.empty (),
+        goals     := vec.empty (),
         laws      := vec.empty (),
         locals    := vec.empty (),
         stack     := vec.empty (),
@@ -226,7 +277,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 23 m.now;
+    zeros 33 m.now;
     m
   )
 
@@ -323,6 +374,12 @@ let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> grows :=
 let {pub} action_at : u32 -> looks :=
   | i m -> at i m.actions
 
+let {pub} action_set : u32 -> u32 -> sets :=
+  | i x m -> set i x m.actions
+
+let {pub} action_len : looks :=
+  | m -> vec.len m.actions
+
 let {pub} action_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.actions
 
@@ -368,6 +425,9 @@ let {pub} move_push : u64 -> grows :=
 let {pub} local_push : u32 -> grows :=
   | x m -> push x m.locals
 
+let {pub} question_at : u32 -> looks :=
+  | i m -> at i m.questions
+
 let {pub} check_at : u32 -> looks :=
   | i m -> at i m.checks
 
@@ -376,6 +436,9 @@ let {pub} law_at : u32 -> looks :=
 
 let {pub} local_at : u32 -> looks :=
   | i m -> at i m.locals
+
+let {pub} local_set : u32 -> u32 -> sets :=
+  | i x m -> set i x m.locals
 
 let {pub} local_len : looks :=
   | m -> vec.len m.locals

@@ -1,0 +1,87 @@
+// The words of a state that is looked at, and of the state after a step.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.evaluate
+let env.package.(
+  tables.(at_state, at_config, model, now),
+  found.(search),
+  cells.(at, down, set, up, wide, wide_set),
+)
+
+// Computes the values of nodes for their words.
+let {pub} fill_slots :
+  u32 -> slice u32 -> slice u64 -> mut (vec u64) -> () / state, diverge :=
+  | i slots code words when i < slice.len slots ∧ 1 < slice.len slots - i -> (
+    let value := evaluate.value code (vec.view words) slots[i + 1];
+    wide_set slots[i] value words;
+    fill_slots (i + 2) slots code words
+  )
+  | _ _ _ _ -> ()
+
+let {pub} loaded : u32 -> u32 -> u32 -> mut search -> () / state, diverge :=
+  | from i end s when i < end -> (
+    wide_set i (wide from s.states) s.words;
+    loaded (from + 1) (i + 1) end s
+  )
+  | _ _ _ _ -> ()
+
+// The state after a move where it is only one word.
+let {pub} moved_to : u32 -> mut model -> mut search -> u64 :=
+  | move m s -> (
+    let state := wide (now at_config m) s.words & wide (move + 1) m.moves;
+    (state | wide (move + 2) m.moves)
+  )
+
+let kept : u32 -> u32 -> u32 -> mut (vec u64) -> () / state, diverge :=
+  | i end by words when i < end -> (
+    wide_set (i + by) (wide i words) words;
+    kept (i + 1) end by words
+  )
+  | _ _ _ _ -> ()
+
+let moved : u32 -> u32 -> u32 -> mut model -> mut (vec u64) -> () / state, diverge :=
+  | i end after m words when i < end -> (
+    let word := u32 (wide i m.moves & 0xffffffff);
+    let keep := wide (i + 1) m.moves;
+    let more := wide (i + 2) m.moves;
+    wide_set (word + after) ((wide word words & keep) | more) words;
+    moved (i + 3) end after m words
+  )
+  | _ _ _ _ _ -> ()
+
+let computed :
+  u32 -> u32 -> u32 -> mut model -> mut (vec u64) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | i end after m words when i < end -> (
+    let atoms := evaluate.set (vec.view m.code) (vec.view words) (at i m.kids);
+    let word  := at (i + 1) m.kids + after;
+    let lower := at (i + 2) m.kids;
+    let bits  := up (down atoms (at (i + 3) m.kids)) lower;
+    wide_set word (wide word words | bits) words;
+    computed (i + 4) end after m words
+  )
+  | _ _ _ _ _ -> ()
+
+// Puts the state after a step behind the present one, and what is computed of both.
+let {pub} put_after :
+  u32 -> mut model -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | step m s -> (
+    let config := now at_config m;
+    let width  := now at_state  m;
+    let after  := config + width;
+    let moves  := at (step + 4) m.steps;
+    let sets   := at (step + 6) m.steps;
+    match (width, at (step + 5) m.steps, at (step + 7) m.steps) with
+      | (1, 3, 0) -> wide_set (after + config) (moved_to moves m s) s.words
+      | (_, move_count, set_count) -> (
+        kept config after after s.words;
+        moved moves (moves + move_count) after m s.words;
+        computed sets (sets + set_count * 4) after m s.words
+      );
+    fill_slots 0 (vec.view m.later) (vec.view m.code) s.words
+  )

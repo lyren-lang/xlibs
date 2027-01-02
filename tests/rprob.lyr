@@ -1,5 +1,6 @@
 // Answers that follow from the meaning of the models.
 let env.core.(
+  bool.(false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
@@ -264,6 +265,241 @@ let long : str := """
   }
   """
 
+// Ranks that have an order, what is in a letter by its case, and what a step returns.
+let desk : str := """
+  model Desk {
+    ordered enum Rank = Low | Mid | High
+    variant Mail = Nothing | Letter(Rank)
+    var box: one Mail
+    var best: one Rank
+    derive worth(mail: Mail) = match mail { Nothing => Low  Letter(rank) => rank }
+    init { box = Nothing(), best = Low }
+    behavior put(rank: Rank) {
+      guard { box = Nothing() }
+      update { box = Letter(rank) }
+    }
+    behavior open() -> was: Rank {
+      guard { box != Nothing() }
+      update { box = Nothing(), best = max(best + worth(box)) }
+      return best
+    }
+    invariant Modest { best < High }
+    invariant Listed { best in select(r: Rank | r >= Low) }
+    reachable Waits { match box { Letter(rank) => best > rank  Nothing => false } }
+    transition Rises on open { before(best) <= after(best) }
+  }
+  """
+
+// A behavior that includes one of two others.
+let bells : str := """
+  model Bell {
+    var rings: one Nat
+    var inside: one Bool
+    init { rings = 0, inside = false }
+    behavior ring() {
+      guard { rings < 2 }
+      update { rings = rings + 1 }
+    }
+    behavior wait() { guard { rings > 0 } }
+    behavior enter() {
+      guard { not inside }
+      when { rings < 2 } includes ring()
+      or when { rings = 2 } includes wait()
+      update { inside = true }
+    }
+    behavior pull() {
+      guard { rings < 2, not inside }
+      update { rings = rings + 1 }
+    }
+    reachable Late { rings = 2, inside }
+    invariant Heard { inside implies rings > 0 }
+    transition Counts on enter { after(rings) = before(rings) + 1 }
+    scope Int = 0..2
+  }
+  """
+
+// Seats with numbers, as many as a configuration says.
+let seats : str := """
+  model Row {
+    const size: one Nat
+    entity Seat = 1..size
+    var taken: set Seat
+    var last: one Seat
+    init { no taken, last = 1 }
+    behavior sit(seat: Seat) {
+      guard { seat not in taken }
+      update { taken = union(taken, seat), last = seat }
+    }
+    behavior move() {
+      guard { last in taken }
+      update { taken = difference(taken, last), last = last + 1 }
+    }
+    invariant Free { taken != Seat }
+    reachable Ends { last = size }
+    config two { size = 2 }
+    config three { size = 3, checks { Free } } expect { Free violated }
+    config small { size = 4, scope Int = 0..3 }
+    scope Int = 0..4
+  }
+  """
+
+// A fold that carries a data. One of its fields leaves the scope.
+let sums : str := """
+  model Sums {
+    enum Box = Left | Right
+    sequence Boxes = Box, max = 2
+    data Load = { heavy: Nat, count: Nat }
+    var weight: Box -> one Nat
+    derive load = fold(b: Boxes[Left, Right], l: Load = Load { heavy: 0, count: 0 } | Load { heavy: l.heavy + b.weight, count: l.count + 1 })
+    init { all b: Box | b.weight = 1 }
+    behavior fill(b: Box) {
+      guard { b.weight < 2 }
+      update { weight[b] = b.weight + 1 }
+    }
+    invariant Light { load.heavy <= 3 }
+    invariant All { load.count = 2 }
+    reachable Full { load.heavy = 4 }
+    scope Int = 0..2
+  }
+  """
+
+// Questions about what can always be reached.
+let vase : str := """
+  model Vase {
+    entity Flower
+    var fresh: set Flower
+    var shown: lone Flower
+    init { fresh = Flower, no shown }
+    behavior show(f: Flower) {
+      guard { f in fresh }
+      update { shown = f }
+    }
+    behavior wilt(f: Flower) {
+      guard { f in fresh, shown != f }
+      update { fresh = fresh - f }
+    }
+    always reachable Seen(f: Flower) { shown = f } unless { f not in fresh }
+    always reachable Again(f: Flower) { shown = f }
+    always reachable Any expect violated { some shown }
+    unchecked always reachable Changes { some shown, shown not in fresh }
+    invariant Kept { some fresh }
+    scope Flower = 2
+  }
+  """
+
+// Its largest behavior is taken apart, and not by what a transition asks of the next state.
+let counter : str := """
+  model Counter {
+    enum Desk = East | West
+    enum Item = Map | Atlas | Globe
+    enum Mark = Kept | Turned | Mixed
+    data Order = { had: Item, wants: Item }
+    data Answer = { mark: Mark, round: Nat }
+
+    var stock: one Item
+    var round: one Nat
+    var orders: Desk -> lone Order
+    var answers: Desk -> lone Answer
+    var asking: lone Desk
+    var reply: lone Answer
+    var lost: one Bool
+
+    init {
+      stock = Map, round = 0, lost = false
+      no orders, no answers, no asking, no reply
+    }
+    behavior ask(desk: Desk, order: Order) {
+      guard { no asking }
+      update {
+        let next = round + 1
+        let kept = Answer { mark: Kept, round: next }
+        let turned = Answer { mark: Turned, round: round }
+        asking = desk
+        if { some desk.orders } then {
+          reply = if { order = desk.orders } then desk.answers
+            else Answer { mark: Mixed, round: round }
+        } else {
+          orders = orders ++ desk -> order
+          if { stock = order.had or stock = order.wants } then {
+            stock = order.wants
+            round = next
+            reply = kept
+            answers = answers ++ desk -> kept
+          } else {
+            reply = turned
+            answers = answers ++ desk -> turned
+          }
+        }
+      }
+    }
+    behavior drop() {
+      guard { some asking }
+      update {
+        if { asking = East } then { lost = true }
+        asking = none
+        reply = none
+      }
+    }
+    transition AskedAgain on ask {
+      order = before(desk.orders) implies after(reply) = before(desk.answers)
+    }
+    transition Rounds on ask {
+      after(round) = (if { after(stock) = Globe } then before(round) + 1 else before(round))
+    }
+    transition Marks on ask {
+      after(reply.mark) = (if { after(stock) = order.wants } then Kept
+        else if { after(stock) = Globe } then Mixed else Turned)
+    }
+    invariant Steady { no reply or some asking }
+    reachable Twice { lost, no asking, round = 2, stock = Globe }
+    reachable Answered {
+      reply = Answer { mark: Mixed, round: 1 }
+      East.orders = Order { had: Map, wants: Atlas }
+    }
+    scope Int = 0..3, steps = 10
+  }
+  """
+
+// The number of none has no meaning, but only where it is read.
+let shelf : str := """
+  model Shelf {
+    enum Kind = Old | New
+    data Book = { kind: Kind, room: Nat }
+    var free: set Nat
+    var last: lone Book
+    init { free = {1, 2}, no last }
+    behavior fill(n: Nat) {
+      guard { n in free }
+      update { free = difference(free, n) }
+    }
+    behavior put() {
+      guard { some free }
+      update { last = Book { kind: New, room: min(free) } }
+    }
+    reachable Second { last.room = 2 }
+    scope Int = 0..2
+  }
+  """
+
+let bare : str := """
+  model Shelf {
+    enum Kind = Old | New
+    data Book = { kind: Kind, room: Nat }
+    var free: set Nat
+    var last: lone Book
+    init { free = {1, 2}, no last }
+    behavior fill(n: Nat) {
+      guard { n in free }
+      update { free = difference(free, n) }
+    }
+    behavior put() {
+      update { last = Book { kind: New, room: min(free) } }
+    }
+    reachable Second { last.room = 2 }
+    scope Int = 0..2
+  }
+  """
+
 let main :=
   | () -> with suite
     with it "checks with the fewest steps that lead to them"
@@ -301,6 +537,15 @@ let main :=
       expect (
         found rows 100
       ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "a number that is read from nothing"
+      expect (
+        found shelf 1000
+      ) "Scope: Holds\nDeclarations: Holds\nSecond: Reachable { depth: 2 }\naction fill: Some(true)\naction put: Some(true)\n"
+      expect (found bare 1000) "nothing is found"
+    with it "a large step that is taken apart"
+      expect (
+        found counter 100000
+      ) "Scope: Holds\nDeclarations: Holds\nSteady: Holds\nTwice: Reachable { depth: 4 }\nAnswered: Reachable { depth: 3 }\nAskedAgain: Holds\nRounds: Violated { depth: 1 }\nMarks: Violated { depth: 3 }\naction ask: Some(true)\naction drop: Some(true)\n"
     with it "values with parts and values of several kinds"
       expect (
         found letters 100000
@@ -333,9 +578,49 @@ let main :=
       expect (
         found long 100
       ) "Scope: Violated { depth: 3 }\nDeclarations: Unknown\nBoth: Reachable { depth: 2 }\naction more: Some(true)\n"
+    with it "an order of ranks, cases and what a step returns"
+      expect (
+        found desk 100000
+      ) "Scope: Holds\nDeclarations: Holds\nModest: Violated { depth: 2 }\nListed: Holds\nWaits: Reachable { depth: 3 }\nRises: Holds\naction put: Some(true)\naction open: Some(true)\n"
+    with it "a behavior that includes others"
+      expect (
+        found bells 100000
+      ) "Scope: Holds\nDeclarations: Holds\nLate: Reachable { depth: 2 }\nHeard: Holds\nCounts: Violated { depth: 3 }\naction enter_ring: Some(true)\naction enter_wait: Some(true)\naction pull: Some(true)\n"
+    with it "a part of a value that leaves the scope elsewhere"
+      expect (
+        found sums 100000
+      ) "Scope: Holds\nDeclarations: Holds\nLight: Violated { depth: 2 }\nAll: Holds\nFull: Reachable { depth: 2 }\naction fill: Some(true)\n"
+    with it "configurations"
+      expect (
+        chosen seats "two"
+      ) "Scope: Holds\nDeclarations: Violated { depth: 2 }\nFree: Violated { depth: 2 }\nEnds: Reachable { depth: 1 }\naction sit: Some(true)\naction move: Some(true)\n"
+      expect (
+        chosen seats "three"
+      ) "Scope: Holds\nDeclarations: Violated { depth: 2 }\nFree: Violated { depth: 3 }\nEnds: Reachable { depth: 1 }\naction sit: Some(true)\naction move: Some(true)\n"
+      expect (
+        chosen seats "small"
+      ) "unsupported: Seat has numbers that are not in the scope"
+      expect (chosen seats "other") "no config other"
+    with it "what can be reached from everywhere"
+      expect (
+        found vase 100000
+      ) "Scope: Holds\nDeclarations: Holds\nKept: Violated { depth: 2 }\naction show: Some(true)\naction wilt: Some(true)\n"
+      expect (
+        asked vase "Seen"
+      ) "Scope: Holds\nDeclarations: Holds\nSeen: Holds\naction show: Some(true)\naction wilt: Some(true)\n"
+      expect (
+        asked vase "Again"
+      ) "Scope: Holds\nDeclarations: Holds\nAgain: Violated { depth: 1 }\naction show: Some(true)\naction wilt: Some(true)\n"
+      expect (
+        asked vase "Any"
+      ) "Scope: Holds\nDeclarations: Holds\nAny: Violated { depth: 2 }\naction show: Some(true)\naction wilt: Some(true)\n"
+      expect (
+        asked vase "Changes"
+      ) "Scope: Holds\nDeclarations: Holds\nChanges: Violated { depth: 0 }\naction show: Some(true)\naction wilt: Some(true)\n"
+      expect (asked vase "No") "no always reachable question named No"
     with it "what is wrong with a model"
       expect (found "model M { var x: one Color }" 1) "unsupported: Color as a sort"
-      expect (found "model M { always x }" 1) "unsupported: always"
+      expect (found "model M { always x }" 1) "expected reachable, got x at token 4"
       expect (
         found "data D = Int where { 1 < 2 } model M { }" 1
       ) "expected a field, got } at token 9"
@@ -354,10 +639,27 @@ let main :=
 let found : str -> u64 -> string / alloc, fail oom, state, diverge :=
   | source most -> (
     let m := mut (rprob.parse source);
-    match rprob.trouble m with
-      | some text -> text
-      | none -> (
-        let s := mut (rprob.analyze m most);
-        rprob.report m s
-      )
+    told most m
   )
+
+let chosen : str -> str -> string / alloc, fail oom, state, diverge :=
+  | source config -> (
+    let m := mut (rprob.configured source config);
+    told 100000 m
+  )
+
+let asked : str -> str -> string / alloc, fail oom, state, diverge :=
+  | source question -> (
+    let m := mut (rprob.asking source "" question);
+    told 100000 m
+  )
+
+let told : u64 -> mut rprob.model -> string / alloc, fail oom, state, diverge :=
+  | most m -> match rprob.trouble m with
+    | some text -> text
+    | none -> (
+      let s := mut (rprob.analyze m most);
+      match rprob.missing s with
+        | true  -> "nothing is found"
+        | false -> rprob.report m s
+    )

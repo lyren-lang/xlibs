@@ -9,6 +9,9 @@
 //                atom, and 0 for a set is the empty one. The sort is that of the rows, and 16
 //                bits above is that of the keys
 //   5  function  the same, but each row that is not 0 has exactly one atom
+//
+// Behind the rows is one number more for each atom. If its row may leave the scope, and is of
+// one integer at most, it is this integer as a node. Otherwise it is 0.
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
@@ -20,12 +23,12 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_atoms, changes, makes, model, now, row_len, row_set, sort_at, stack_cut,
-    stack_len, stack_push,
+    at_numbers, at_atoms, changes, makes, model, now, row_len, row_set, sort_at,
+    stack_cut, stack_len, stack_push,
   ),
   cells.(zeros, at, bit, lowest, work),
   gates.(
-    all_from, and, any_from, both, constant, doubted, either, few, has, inside,
+    all_from, and, any_from, both, constant, doubted, either, empty, few, has, inside,
     is_constant, is_single, minus, missed, negate, or, pairs_node, same, set_if, some,
     support, union,
   ),
@@ -66,7 +69,7 @@ let {pub} agreed : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, s
   | a 0xffff _ -> a
   | a b m -> match (a ^ b, is_integer a m, is_integer b m) with
     | (0, _, _)       -> a
-    | (_, true, true) -> a
+    | (_, true, true) -> now at_numbers m
     | _               -> agreed_sum a b b m
 
 let agreed_sum : u32 -> u32 -> u32 -> mut model -> u32 / work :=
@@ -177,7 +180,7 @@ let {pub} is_relation : (u32, u32, u32, u32) -> bool :=
 let {pub} new_rows : mut model -> u32 / (alloc, fail oom, state) :=
   | m -> (
     let start := row_len m;
-    zeros (now at_atoms m * 2) m.rows;
+    zeros (now at_atoms m * 3) m.rows;
     start
   )
 
@@ -193,6 +196,68 @@ let {pub} row_to : u32 -> u32 -> u32 -> u32 -> mut model -> () / state :=
   | start key set out m -> (
     row_set (start + key * 2) set m;
     row_set (start + key * 2 + 1) out m
+  )
+
+// The integer that a row is, if there is one: 0 if that is not known, and 1 for a row that is
+// always empty.
+let number_at : u32 -> u32 -> makes :=
+  | start key m -> match at (start + now at_atoms m * 2 + key) m.rows with
+    | 0  -> (
+      let (set, out) := row start key m;
+      match (set, out, is_single set m) with
+        | (2, 0, _)    -> 1
+        | (_, 0, true) -> only set m
+        | _            -> 0
+    )
+    | id -> id
+
+// Notes it, if the row may leave the scope.
+let {pub} number_to : u32 -> u32 -> u32 -> u32 -> mut model -> () / state :=
+  | _ _ _ 0 _        -> ()
+  | start key id _ m -> row_set (start + now at_atoms m * 2 + key) id m
+
+// A value as such an integer.
+let {pub} known_number : (u32, u32, u32, u32) -> u32 :=
+  | (1, _, id, _) -> id
+  | _             -> 0
+
+// The same for one of two rows.
+let one_of : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | 1 a _ _         -> a
+  | 0 _ b _         -> b
+  | _ 0 _ _         -> 0
+  | _ _ 0 _         -> 0
+  | _ 1 b _         -> b
+  | _ a 1 _         -> a
+  | condition a b m -> number_if condition a b m
+
+let number_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | _ _ _ _ _ _ 0 _ -> ()
+  | key op condition a b made out m -> (
+    let one   := number_at a key m;
+    let other := number_at b key m;
+    let all   := match (op, one, other) with
+      | (5, _, _) -> one_of condition one other m
+      | (4, _, _) -> (
+        let (set, out) := row b key m;
+        one_of (or (some set m) out m) other one m
+      )
+      | (1, 1, _) -> other
+      | (1, _, 1) -> one
+      | _         -> 0;
+    number_to made key all out m
+  )
+
+// The integer that some keys lead to, if there is one key at most.
+let number_of : u64 -> u32 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _ _ -> 1
+  | keys set start m -> (
+    let key := lowest keys;
+    let one := number_at start key m;
+    match keys & (keys - 1) with
+      | 0    -> one
+      | keys -> one_of (has (bit key) set m) one (number_of keys set start m) m
   )
 
 // Two values together
@@ -265,6 +330,7 @@ let each_row :
       let (y, beyond) := row b key m;
       let (set, out) := paired op condition (x, out) (y, beyond) m;
       row_to made key set out m;
+      number_row key op condition a b made out m;
       let like := match (op, x, y) with
         | (5, 2, 2) -> like
         | (5, 2, _) -> false
@@ -291,8 +357,29 @@ let {pub} chosen :
       | (1, _, 1, _) when numbers -> number_chosen condition x y m
       | (1, _, 3, 0) when numbers -> number_chosen condition x y m
       | (3, 0, 1, _) when numbers -> number_chosen condition x y m
+      | (1, _, 2, 0) when numbers -> perhaps_number condition x y m
+      | (2, 0, 1, _) when numbers -> perhaps_number condition x y m
       | _                         -> together 5 condition x y m
   )
+
+// A set that has one integer at most is one that may be missing.
+let perhaps_number :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | condition x y m -> (
+    let (x, one) := loosened x m;
+    let (y, other) := loosened y m;
+    match one ∧ other with
+      | true  -> number_chosen condition x y m
+      | false -> together 5 condition x y m
+  )
+
+let loosened :
+  (u32, u32, u32, u32) -> mut model -> ((u32, u32, u32, u32), bool) / work :=
+  | (2, sort, set, 0) m -> match is_single set m with
+    | true  -> ((1, sort, only set m, empty set m), true)
+    | false -> ((2, sort, set, 0), false)
+  | x _ -> (x, true)
 
 let number_chosen :
   u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
@@ -319,7 +406,7 @@ let {pub} product :
     match out with
       | 0 -> ()
       | _ -> fault "unsupported: integers as keys" m;
-    product_rows (support a m) a b beyond made m;
+    product_rows (support a m) a b beyond (known_number y) made m;
     let what := match (is_constant a m, what) with
       | (true, 3) -> 5
       | _         -> 4;
@@ -331,13 +418,14 @@ let {pub} product :
     (what, sort, made, 0)
   )
 
-let product_rows : u64 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
-  | 0 _ _ _ _ _ -> ()
-  | keys a b out made m -> (
+let product_rows : u64 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | 0 _ _ _ _ _ _ -> ()
+  | keys a b out id made m -> (
     let key   := lowest keys;
     let holds := has (bit key) a m;
     row_to made key (set_if holds b 2 m) (and holds out m) m;
-    product_rows (keys & (keys - 1)) a b out made m
+    number_to made key id out m;
+    product_rows (keys & (keys - 1)) a b out id made m
   )
 
 let {pub} join :
@@ -355,7 +443,14 @@ let {pub} join :
       let what := match (what, other, full (support a m) b m) with
         | (3, 5, true) -> 3
         | _            -> 2;
-      (what, rows_sort more, set, beyond)
+      let one := number_reached beyond what a b (rows_sort more) m;
+      match (one, what) with
+        | (0, _) -> (what, rows_sort more, set, beyond)
+        | (_, 3) -> (1,    rows_sort more, one, 0)
+        | _ -> (
+          let there := or (some set m) beyond m;
+          (1, rows_sort more, one, negate there m)
+        )
     )
     | (true, false) -> (
       let (_, sort, a, _) := x;
@@ -373,6 +468,18 @@ let {pub} join :
       composed 0 a b made m;
       (4, sorts (keys_sort sort) (rows_sort more), made, 0)
     )
+
+// What a key leads to as a number, if that may leave the scope.
+let number_reached : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _ _ _ _ -> 0
+  | _ what set start sort m -> (
+    let single := match what with
+      | 3 -> true
+      | _ -> is_single set m;
+    match single ∧ is_integer sort m with
+      | true  -> number_of (support set m) set start m
+      | false -> 0
+  )
 
 // Whether every key of some has a row.
 let full : u64 -> u32 -> mut model -> bool / state, diverge :=
@@ -507,6 +614,7 @@ let left_rows : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
       let (x, out) := row a key m;
       let gone := has (bit key) set m;
       row_to made key (set_if gone 2 x m) (and (negate gone m) out m) m;
+      number_to made key (at (a + now at_atoms m * 2 + key) m.rows) out m;
       left_rows (key + 1) a set made m
     )
 

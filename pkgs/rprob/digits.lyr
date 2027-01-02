@@ -1,0 +1,162 @@
+// The values of a sort by their numbers: as values, and as what the fields of a state hold. See
+// shapes.lyr for their order.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  universe.(type),
+)
+let env.package.(
+  tables.(field_at, kid_at, model, sort_at, span),
+  cells.(bit, wide, wide_set, work),
+  records.(is_wide),
+  shapes.(case_at, length_at, mark, values_of),
+  slots.(part_in, parts_in, place),
+  gates.(constant, field, in_word, or),
+  values.(any),
+  wides.(length, new_list, put),
+)
+
+let value : type := (u32, u32, u32, u32)
+
+// The value of a sort with a number.
+let {pub} value_at :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | part number m -> match (part, is_wide part m, sort_at (part + 1) m) with
+    | (0, _, _)     -> (3, any, constant (mark m) m, 0)
+    | (_, false, _) -> (
+      let atom := kid_at (sort_at (part + 2) m + number) m;
+      (3, part, constant (bit atom) m, 0)
+    )
+    | (_, _, 6)     -> (
+      let (length, number, count) := length_at part number m;
+      let list := new_list length m;
+      each_value 0 length part number count list m;
+      (6, part, list, 1)
+    )
+    | (_, _, 7)     -> (
+      let length := parts_in part m;
+      let list   := new_list length m;
+      each_value 0 length part number (values_of part m) list m;
+      (6, part, list, 1)
+    )
+    | _ -> (
+      let (case, number) := case_at 0 part number m;
+      let list := new_list (parts_in part m) m;
+      let one  := value_at (part_in part case m) number m;
+      put case one list m;
+      (6, part, list, 1)
+    )
+
+// The parts of a value with a number among so many.
+let each_value : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i length sort number count list m when i < length -> (
+    let part := part_in sort i m;
+    let rest := shared count (values_of part m);
+    let one  := value_at part (shared number rest) m;
+    put i one list m;
+    each_value (i + 1) length sort (left number rest) rest list m
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let shared : u32 -> u32 -> u32 :=
+  | _ 0 -> 0
+  | a b -> div a b
+
+let left : u32 -> u32 -> u32 :=
+  | _ 0 -> 0
+  | a b -> mod a b
+
+// Puts the atoms of a field into the words of a state.
+let {pub} put_field : u32 -> u64 -> mut model -> mut (vec u64) -> () / state :=
+  | id atoms m words -> (
+    let word  := field_at id m;
+    let here  := place id 0 m;
+    let other := in_word here (span id m) ^ 0xffffffffffffffff;
+    wide_set word ((wide word words & other) | in_word here atoms) words
+  )
+
+// Puts the value with a number into the fields from one on, or none for 0xffffffff.
+let {pub} put_value :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut (vec u64) -> u32 / diverge, state :=
+  | part own number id m words -> match (part, is_wide part m) with
+    | (0, _)     -> (
+      match number with
+        | 0xffffffff -> put_field id 0 m words
+        | _          -> put_field id (mark m) m words;
+      id + 4
+    )
+    | (_, false) -> (
+      match number with
+        | 0xffffffff -> put_field id 0 m words
+        | _ -> (
+          let atom := kid_at (sort_at (part + 2) m + number) m;
+          put_field id (bit atom) m words
+        );
+      id + 4
+    )
+    | _ -> (
+      let id := match (own, number) with
+        | (0, _) -> id
+        | (_, 0xffffffff) -> (
+          put_field id 0 m words;
+          id + 4
+        )
+        | _ -> (
+          put_field id (mark m) m words;
+          id + 4
+        );
+      let count := parts_in part m;
+      match (number, sort_at (part + 1) m) with
+        | (0xffffffff, _) -> no_parts 0 count part id m words
+        | (_, 6) -> (
+          let (length, number, all) := length_at part number m;
+          put_parts 0 count length part 1 number all id m words
+        )
+        | (_, 7) -> put_parts 0 count count part 0 number (values_of part m) id m words
+        | _ -> (
+          let (case, number) := case_at 0 part number m;
+          put_case 0 count case part number id m words
+        )
+    )
+
+let no_parts :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut (vec u64) -> u32 / diverge, state :=
+  | i count sort id m words when i < count -> (
+    let own := match sort_at (sort + 1) m with
+      | 7 -> 0
+      | _ -> 1;
+    let id := put_value (part_in sort i m) own 0xffffffff id m words;
+    no_parts (i + 1) count sort id m words
+  )
+  | _ _ _ id _ _ -> id
+
+let put_parts :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut (vec u64) ->
+    u32 / diverge, state :=
+  | i count length sort own number all id m words when i < count -> (
+    let part := part_in sort i m;
+    let rest := shared all (values_of part m);
+    let one  := match i < length with
+      | true  -> shared number rest
+      | false -> 0xffffffff;
+    let id := put_value part own one id m words;
+    put_parts (i + 1) count length sort own (left number rest) rest id m words
+  )
+  | _ _ _ _ _ _ _ id _ _ -> id
+
+let put_case :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut (vec u64) ->
+    u32 / diverge, state :=
+  | i count case sort number id m words when i < count -> (
+    let one := match i ^ case with
+      | 0 -> number
+      | _ -> 0xffffffff;
+    let id := put_value (part_in sort i m) 1 one id m words;
+    put_case (i + 1) count case sort number id m words
+  )
+  | _ _ _ _ _ id _ _ -> id

@@ -1,0 +1,172 @@
+// What a step is made of: a behavior and what it includes, each with its own names, and the new
+// values that they give relations.
+//
+// A part is ten numbers among the local names, which no name finds:
+//
+//   0, the place of its action, where its names start and where they end, the part that
+//   includes it or none
+//   1 more than the part before it, and what it returns: what it is, its sort and two more
+//
+// A new value is ten numbers as well:
+//
+//   0, the relation, 1 while it is made and then 2, 0, 0
+//   1 more than the one before it, and the value
+//
+// None is 0xffffffff.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.tables.(
+  action_at, at_inside, at_nexts, at_parts, at_reader, info_at, kid_at, local_at,
+  local_len, local_push, local_set, model, note, now, reads, tells,
+)
+
+let {pub} none : u32 := 0xffffffff
+
+let five : u32 -> u32 -> u32 -> u32 -> mut model -> () / alloc, fail oom, state :=
+  | a b c d m -> (
+    local_push a m;
+    local_push b m;
+    local_push c m;
+    local_push d m
+  )
+
+let {pub} new_part : u32 -> u32 -> u32 -> mut model -> u32 / (alloc, fail oom, state) :=
+  | action start parent m -> (
+    let place := local_len m;
+    five 0 action start place m;
+    five parent (now at_parts m) 0 0 m;
+    local_push 0 m;
+    local_push 0 m;
+    note at_parts (place + 1) m;
+    place
+  )
+
+let {pub} new_next : u32 -> mut model -> u32 / (alloc, fail oom, state) :=
+  | relation m -> (
+    let place := local_len m;
+    five 0 relation 1 0 m;
+    five 0 (now at_nexts m) 0 0 m;
+    local_push 0 m;
+    local_push 0 m;
+    note at_nexts (place + 1) m;
+    place
+  )
+
+// The place before one, in a chain that ends with 0.
+let {pub} before : u32 -> mut model -> u32 :=
+  | place m -> local_at (place + 5) m
+
+// The new value of a relation, or none.
+let {pub} next_of : u32 -> mut model -> u32 / state, diverge :=
+  | relation m -> sought_next (now at_nexts m) relation m
+
+let sought_next : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | 0 _ _ -> none
+  | next relation m -> (
+    match local_at next m ^ relation with
+      | 0 -> next - 1
+      | _ -> sought_next (before (next - 1) m) relation m
+  )
+
+// The value that a part returns or a relation gets.
+let {pub} noted : u32 -> mut model -> (u32, u32, u32, u32) :=
+  | place m -> (
+    let what := local_at (place + 6) m;
+    let sort := local_at (place + 7) m;
+    (what, sort, local_at (place + 8) m, local_at (place + 9) m)
+  )
+
+let {pub} note_value : u32 -> (u32, u32, u32, u32) -> mut model -> () / state :=
+  | place (what, sort, a, b) m -> (
+    local_set (place + 6) what m;
+    local_set (place + 7) sort m;
+    local_set (place + 8) a    m;
+    local_set (place + 9) b    m
+  )
+
+// The part that another one includes for an action, and how many of these there are.
+let {pub} child : u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | parent action m -> sought_child (now at_parts m) parent action none 0 m
+
+let sought_child :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | 0 _ _ best count _ -> (best, count)
+  | next parent action best count m -> (
+    let place := next - 1;
+    let other := (local_at (place + 4) m ^ parent) | (local_at (place + 1) m ^ action);
+    match other with
+      | 0 -> sought_child (before place m) parent action place (count + 1) m
+      | _ -> sought_child (before place m) parent action best count m
+  )
+
+// Whether a part is included by another one, directly or not.
+let {pub} is_inside : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | place around m -> match local_at (place + 4) m with
+    | 0xffffffff -> false
+    | parent     -> (
+      match parent ^ around with
+        | 0 -> true
+        | _ -> is_inside parent around m
+    )
+
+// The assignments of a part: those of an alternative, and those of its behavior.
+let {pub} own : bool -> u32 -> mut model -> (u32, u32) :=
+  | of_case place m -> (
+    let action := local_at (place + 1) m;
+    let more   := action_at (action + 10) m;
+    match (of_case, more) with
+      | (false, _) -> (action_at (action + 8) m, action_at (action + 9) m)
+      | (_, 0)     -> (0, 0)
+      | _          -> (kid_at (more + 5) m, kid_at (more + 6) m)
+  )
+
+// The node that a list of assignments gives a word, or 0.
+let {pub} given_to : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | word start count m when 0 < count -> (
+    match kid_at start m ^ word with
+      | 0 -> kid_at (start + 1) m
+      | _ -> given_to word (start + 2) (count - 1) m
+  )
+  | _ _ _ _ -> 0
+
+let {pub} assigns : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word place m -> (
+    let (start, count) := own false place m;
+    let (from, more) := own true place m;
+    0 < given_to word start count m + given_to word from more m
+  )
+
+// Whether what a part includes assigns a relation.
+let {pub} assigned_in : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word around m -> any_assigns (now at_parts m) word around m
+
+let any_assigns : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | 0 _ _ _ -> false
+  | next word around m -> (
+    let place := next - 1;
+    match (is_inside place around m, assigns word place m) with
+      | (true, true) -> true
+      | _            -> any_assigns (before place m) word around m
+  )
+
+// The value behind a step of the relation with a name, as the part that is read sees it: none if
+// it keeps the value that it has.
+let {pub} next_value : u32 -> mut model -> u32 / state, diverge :=
+  | word m -> match assigned_in word (now at_reader m) m with
+    | true  -> next_of (info_at (word * 4 + 1) m) m
+    | false -> none
+
+// What a . between two names reads if the first one is a behavior that is included: its part, or
+// none.
+let {pub} returned_by : u32 -> mut model -> u32 / state, diverge :=
+  | word m -> match (info_at (word * 4) m, now at_parts m) with
+    | (5, next) when 0 < next -> (
+      let (place, _) := child (now at_inside m) (info_at (word * 4 + 1) m) m;
+      place
+    )
+    | _                       -> none

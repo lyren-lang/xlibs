@@ -1,0 +1,86 @@
+// The question that is asked, for each choice of its parameters.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_asked, at_many, changes, failed, info_at, kid_at, local_cut, local_len, makes,
+    model, note, now, question_at, row_cut, row_len, sort_at,
+  ),
+  cells.(push, work),
+  trees.(first, kind),
+  lower.(judge),
+  records.(is_wide, sort_of),
+  names.(atom_value, bind),
+  digits.(value_at),
+  words.(fault),
+)
+
+let {pub} goals : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match now at_asked m with
+    | 0     -> ()
+    | place -> (
+      let question := place - 1;
+      match choices 0 1 question m < 2000001 with
+        | true  -> chosen 0 question m
+        | false -> note at_many 1 m
+    )
+
+// How many choices the parameters have, or more than the most.
+let choices : u32 -> u64 -> u32 -> mut model -> u64 / work :=
+  | i count question m -> match i < question_at (question + 4) m with
+    | false -> count
+    | true  -> (
+      let sort  := sort_at (sort_for i question m + 3) m;
+      let count := count * u64 sort;
+      match count < 2000001 with
+        | true  -> choices (i + 1) count question m
+        | false -> count
+    )
+
+let sort_for : u32 -> u32 -> makes :=
+  | i question m -> (
+    let over := kid_at (question_at (question + 3) m + i * 2 + 1) m;
+    let word := first over m;
+    match (kind over m, info_at (word * 4) m) with
+      | (1, 1) -> info_at (word * 4 + 1) m
+      | _ -> (
+        fault "unsupported: a parameter from no sort" m;
+        0
+      )
+  )
+
+let chosen : u32 -> u32 -> mut model -> () / work :=
+  | i question m -> match (i < question_at (question + 4) m, failed m) with
+    | (_, true) -> ()
+    | (true, _) -> each_value 0 i (sort_for i question m) question m
+    | _ -> (
+      let condition := judge (question_at (question + 1) m) m;
+      let free      := match question_at (question + 2) m with
+        | 0  -> 0
+        | id -> judge id m;
+      push condition m.goals;
+      push free m.goals
+    )
+
+let each_value : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | k i sort question m -> match (k < sort_at (sort + 3) m, failed m) with
+    | (true, false) -> (
+      let word  := kid_at (question_at (question + 3) m + i * 2) m;
+      let here  := local_len m;
+      let rows  := row_len m;
+      let value := match is_wide sort m with
+        | true  -> value_at sort k m
+        | false -> atom_value sort (kid_at (sort_at (sort + 2) m + k) m) m;
+      bind word value m;
+      chosen (i + 1) question m;
+      local_cut here m;
+      row_cut rows m;
+      each_value (k + 1) i sort question m
+    )
+    | _             -> ()

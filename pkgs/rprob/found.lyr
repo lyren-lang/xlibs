@@ -1,0 +1,224 @@
+// What is found in a search: the states, each with a number, and how deep each property is
+// violated or reached.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.cells.(at, set, wide, wide_push, work, zeros)
+
+let {pub} search := (
+  // The words that do not change, those of the state, and as many again for the state after a
+  // step.
+  words : vec u64,
+  // The steps that the present choice allows, each with what else must hold for it, and by how
+  // many numbers to go on if it is taken and if not.
+  active : vec u32,
+  // For each choice which bits are its own, and where: above the word, and below how far its
+  // atoms are shifted, or 255 if they do not follow each other.
+  spots : vec u64,
+  // The bits of all values without atoms that a choice has, if they are in one word. The spot
+  // has the place of the first one below then.
+  values : vec u64,
+  // The states that were found, one after the other, and a table of their numbers, each with
+  // base added. What is not greater than base is from other choices and counts as free.
+  states : vec u64,
+  seen   : vec u32,
+  base   : u32,
+  // All bits that states of one word may have. When there is more room than that in the table,
+  // the state itself is its place.
+  used : u64,
+  // How deep each property and each transition is violated or reached. none_yet if it is not.
+  checks : vec u32,
+  laws   : vec u32,
+  // Whether each action could take place.
+  enabled : vec u32,
+  // How many states may still be looked at, and whether that was enough.
+  left     : u64,
+  complete : bool,
+  // Whether a value was read that is not there. Nothing else counts then.
+  missing : bool,
+  // Whether there is a first state, and how deep an assignment was wrong or left the scope.
+  initial : bool,
+  broken  : u32,
+  escaped : u32,
+  // How many states of the present choice are as deep as each depth or less.
+  depths : vec u32,
+  // How deep the nearest state is that no steps lead from to what is asked for, how much more
+  // is done to find such states, and whether that was not enough.
+  trapped  : u32,
+  work     : u64,
+  unjudged : bool,
+)
+
+let {pub} none_yet := 0xffffffff
+
+// Forgets all states. The table is cleared only when its numbers get too great.
+let {pub} forgotten : mut search -> () / (alloc, fail oom, state) :=
+  | s -> (
+    let size := vec.len s.seen;
+    let base := s.base + vec.len s.states + 1;
+    vec.truncate 0 s.states;
+    match base < 0x40000000 with
+      | true  -> (
+        s.base := base;
+      )
+      | false -> (
+        s.base := 0;
+        vec.truncate 0 s.seen;
+        zeros size s.seen
+      )
+  )
+
+// States
+
+// Notes the state that starts at a word, if it is new. Gives how many there are.
+let {pub} noted :
+  u32 -> u32 -> u32 -> mut search -> u32 / (alloc, diverge, fail oom, state) :=
+  | from 1     count s -> noted_word (wide from s.words) count s
+  | from width count s -> (
+    let hash := hashed from (from + width) 0 (vec.view s.words);
+    roomy count width s;
+    let place := sought hash from width s;
+    match at place s.seen with
+      | number when s.base < number -> count
+      | _ -> (
+        set place (s.base + count + 1) s.seen;
+        copied from (from + width) s;
+        count + 1
+      )
+  )
+
+// The same for a state of one word.
+let {pub} noted_word :
+  u64 -> u32 -> mut search -> u32 / (alloc, diverge, fail oom, state) :=
+  | state count s -> (
+    roomy count 1 s;
+    let hash := word_hash state s;
+    let (place, is_new) := sought_word hash state s.base (vec.view s.seen) (
+      vec.view s.states
+    );
+    match is_new with
+      | false -> count
+      | true  -> (
+        set place (s.base + count + 1) s.seen;
+        wide_push state s.states;
+        count + 1
+      )
+  )
+
+let word_hash : u64 -> mut search -> u32 :=
+  | state s -> match s.used < u64 (vec.len s.seen) with
+    | true  -> u32 (state & 0xffffffff)
+    | false -> (
+      let hash := state * 0x9e3779b97f4a7c15;
+      u32 ((hash ^ (hash >> 32)) & 0xffffffff)
+    )
+
+let sought_word :
+  u32 -> u64 -> u32 -> slice u32 -> slice u64 -> (u32, bool) / diverge :=
+  | i state base seen states -> (
+    let i := i & (slice.len seen - 1);
+    match i < slice.len seen with
+      | false -> (0, false)
+      | true  -> (
+        let number := seen[i] - base - 1;
+        match number < slice.len states with
+          | false -> (i, true)
+          | true  -> (
+            match states[number] ^ state with
+              | 0 -> (i, false)
+              | _ -> sought_word (i + 1) state base seen states
+          )
+      )
+  )
+
+let lacks_room : u32 -> mut search -> bool :=
+  | 1 s -> u64 (vec.len s.seen) ≤ s.used
+  | _ _ -> true
+
+// Makes the table larger if more than half of it is taken, unless there is room for all.
+let roomy : u32 -> u32 -> mut search -> () / work :=
+  | count width s -> match vec.len s.seen < count * 2 ∧ lacks_room width s with
+    | true  -> (
+      let size := vec.len s.seen * 4;
+      vec.truncate 0 s.seen;
+      zeros size s.seen;
+      sown 0 count width s
+    )
+    | false -> ()
+
+let copied : u32 -> u32 -> mut search -> () / work :=
+  | i end s when i < end -> (
+    wide_push (wide i s.words) s.states;
+    copied (i + 1) end s
+  )
+  | _ _ _ -> ()
+
+let hashed : u32 -> u32 -> u64 -> slice u64 -> u32 / diverge :=
+  | i end hash words when i < end ∧ i < slice.len words -> (
+    let hash := (hash ^ words[i]) * 0x9e3779b97f4a7c15;
+    hashed (i + 1) end (hash ^ (hash >> 32)) words
+  )
+  | _ _ hash _ -> u32 (hash & 0xffffffff)
+
+// The number of a state that was found before.
+let {pub} number_of : u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | from 1     s -> number_of_word (wide from s.words) s
+  | from width s -> (
+    let hash := hashed from (from + width) 0 (vec.view s.words);
+    at (sought hash from width s) s.seen - s.base - 1
+  )
+
+let {pub} number_of_word : u64 -> mut search -> u32 / diverge :=
+  | state s -> (
+    let hash := word_hash state s;
+    let (place, _) := sought_word hash state s.base (vec.view s.seen) (
+      vec.view s.states
+    );
+    at place s.seen - s.base - 1
+  )
+
+// The place of the same state in the table, or the one where it would be.
+let sought : u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | i from width s -> (
+    let i := i & (vec.len s.seen - 1);
+    match at i s.seen with
+      | number when s.base < number -> (
+        match is_same ((number - s.base - 1) * width) from width s with
+          | true  -> i
+          | false -> sought (i + 1) from width s
+      )
+      | _                           -> i
+  )
+
+let is_same : u32 -> u32 -> u32 -> mut search -> bool / state, diverge :=
+  | _ _ 0 _     -> true
+  | a b count s -> (
+    let other := wide a s.states ^ wide b s.words;
+    match other with
+      | 0 -> is_same (a + 1) (b + 1) (count - 1) s
+      | _ -> false
+  )
+
+let sown : u32 -> u32 -> u32 -> mut search -> () / state, diverge :=
+  | i count width s when i < count -> (
+    let hash := match width with
+      | 1 -> word_hash (wide i s.states) s
+      | _ -> hashed (i * width) (i * width + width) 0 (vec.view s.states);
+    let place := free hash s.seen;
+    set place (s.base + i + 1) s.seen;
+    sown (i + 1) count width s
+  )
+  | _ _ _ _ -> ()
+
+let free : u32 -> mut {r} (vec u32) -> u32 / state r, diverge :=
+  | i seen -> (
+    let i := i & (vec.len seen - 1);
+    match at i seen with
+      | 0 -> i
+      | _ -> free (i + 1) seen
+  )

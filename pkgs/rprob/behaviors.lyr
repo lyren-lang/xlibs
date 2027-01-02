@@ -1,0 +1,637 @@
+// Reads behaviors: when they are enabled, what they include, what they assign and what they
+// return.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u8),
+)
+let env.package.(
+  tables.(
+    action_four, at_apart, changes, failed, kid_at, makes, model, note, now, stack_at,
+    stack_cut, stack_len, stack_push, stack_set,
+  ),
+  cells.(push_four, work),
+  grammar.(
+    arm_head, block, block_rest, drop, end_match, expect, expression, formula, items,
+    lets, match_head, named, not_expected, peek, peek_next, skip, starts_match, take,
+    unexpected, value, with_payload,
+  ),
+  trees.(kind, listed, moved, name_node, node, only_rows, second, third),
+  words.(declare, fault, letter, name_of),
+  scanner.(order_of, spell, spell_number, word_of),
+)
+
+// Actions
+
+// Leaves a word and the node of a set on the stack for each parameter.
+let {pub} params : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match take 91 m with
+    | true  -> ()
+    | false -> (
+      let word := named m;
+      expect 92 m;
+      let over := expression 0 m;
+      stack_push word m;
+      stack_push over m;
+      match take 93 m with
+        | true  -> params m
+        | false -> expect 91 m
+    )
+
+// The name and the parameters, with the place of what is included and how many that are.
+let header : mut model -> (u32, u32, u32, u32, u32) / work :=
+  | m -> (
+    let word := named m;
+    declare word 5 (vec.len m.actions) 1 m;
+    expect 90 m;
+    let from := stack_len m;
+    params m;
+    let (start, count) := pairs from m;
+    let (includes, more) := match take 125 m with
+      | true  -> included m
+      | false -> (0, 0);
+    (word, start, count, includes, more)
+  )
+
+let {pub} pairs : u32 -> mut model -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | from m -> (
+    let count := (stack_len m - from) >> 1;
+    let start := moved from m;
+    (start, count)
+  )
+
+// Behind includes: three numbers in kids for each behavior, its word and where what it is
+// given starts in kids and how much that is.
+let included : mut model -> (u32, u32) / work :=
+  | m -> (
+    let from := stack_len m;
+    each_included m;
+    let count := stack_len m - from;
+    let start := moved from m;
+    (start, count)
+  )
+
+let each_included : mut model -> () / work :=
+  | m -> (
+    let word := named m;
+    expect 90 m;
+    let from := stack_len m;
+    items 91 m;
+    let count := stack_len m - from;
+    let start := moved from m;
+    stack_push word  m;
+    stack_push start m;
+    stack_push count m;
+    match take 93 m with
+      | true  -> each_included m
+      | false -> ()
+  )
+
+let {pub} behavior : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let (word, start, count, includes, more) := header m;
+    let result := match take 81 m with
+      | true  -> result_name m
+      | false -> 0;
+    expect 86 m;
+    let from := stack_len m;
+    let (early, earlies, guard) := match take 50 m with
+      | false -> (0, 0, node 20 0 0 0 m)
+      | true  -> (
+        expect 86 m;
+        lets m;
+        let (early, earlies) := pairs from m;
+        (early, earlies, block_rest m)
+      );
+    match peek m with
+      | 126 -> alternatives m
+      | _   -> ();
+    let (late, lates, assign, assigns) := update m;
+    let back := returned m;
+    expect 87 m;
+    let cases := (stack_len m - from) >> 3;
+    fits_result word result back from m;
+    match cases + includes + result with
+      | 0 -> (
+        action_four word   start   count guard m;
+        action_four early  earlies late  lates m;
+        action_four assign assigns 0     0     m
+      )
+      | _ -> (
+        let assign := all_within late lates assign assigns m;
+        match cases < 2 with
+          | true  -> ()
+          | false -> case_names word from m;
+        finished
+          from word start count guard early earlies assign assigns includes more result
+          back m
+      )
+  )
+
+let finished :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> changes :=
+  | from word start count guard early earlies assign assigns includes more result back
+    m -> (
+      match stack_len m - from with
+        | 0 -> (
+          push_four 0 0 0 0 m.stack;
+          push_four 0 0 0 0 m.stack
+        )
+        | _ -> ();
+      let end := stack_len m;
+      push_four word     start   count  guard   m.stack;
+      push_four early    earlies assign assigns m.stack;
+      push_four includes more    result back    m.stack;
+      let all := moved end m;
+      each_case from end all m;
+      stack_cut from m
+    )
+
+// The name of what is returned. Its type is not checked.
+let result_name : makes :=
+  | m -> (
+    let word := named m;
+    expect 92 m;
+    match peek m with
+      | 15 -> skip m
+      | 16 -> skip m
+      | _  -> ();
+    let _ := named m;
+    word
+  )
+
+let returned : makes :=
+  | m -> match take 127 m with
+    | true  -> value false m
+    | false -> 0
+
+// The lets of an update and what it assigns.
+let update : mut model -> (u32, u32, u32, u32) / work :=
+  | m -> match take 51 m with
+    | false -> (0, 0, 0, 0)
+    | true  -> (
+      expect 86 m;
+      let from := stack_len m;
+      lets m;
+      let (late, lates) := pairs from m;
+      updates from m;
+      let (assign, assigns) := pairs from m;
+      (late, lates, assign, assigns)
+    )
+
+// The older way to write one: conditions, and assignments with a ' behind the name.
+let {pub} old_action : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let (word, start, count, includes, more) := header m;
+    expect 86 m;
+    let from  := stack_len m;
+    let guard := old_parts from (node 20 0 0 0 m) m;
+    let (assign, assigns) := pairs from m;
+    match more with
+      | 0 -> (
+        action_four word   start   count guard m;
+        action_four 0      0       0     0     m;
+        action_four assign assigns 0     0     m
+      )
+      | _ -> finished from word start count guard 0 0 assign assigns includes more 0 0 m
+  )
+
+let old_parts : u32 -> u32 -> mut model -> u32 / work :=
+  | from guard m -> match (peek m, peek_next m) with
+    | (87, _)  -> (
+      skip m;
+      guard
+    )
+    | (0, _)   -> (
+      unexpected "}" m;
+      guard
+    )
+    | (_, 105) -> (
+      let word := named m;
+      skip m;
+      expect 102 m;
+      let one := expression 0 m;
+      assigned from word one m;
+      old_parts from guard m
+    )
+    | _ -> (
+      let condition := formula m;
+      let here      := stack_len m;
+      stack_push guard     m;
+      stack_push condition m;
+      old_parts from (listed 20 0 here m) m
+    )
+
+// Alternatives
+
+// Leaves eight numbers on the stack for each: its condition, what it includes as a place and a
+// number, what it assigns in the same way, what it returns or 0, and two for its name.
+let alternatives : mut model -> () / work :=
+  | m -> (
+    expect 126 m;
+    let condition := block m;
+    expect 125 m;
+    let (start, count) := included m;
+    let (assign, assigns, back) := match take 86 m with
+      | false -> (0, 0, 0)
+      | true  -> (
+        let (late, lates, assign, assigns) := update m;
+        let back := returned m;
+        expect 87 m;
+        (all_within late lates assign assigns m, assigns, back)
+      );
+    push_four condition start count assign m.stack;
+    push_four assigns back 0 0 m.stack;
+    match (peek m, peek_next m) with
+      | (23, 126) -> (
+        skip m;
+        alternatives m
+      )
+      | _         -> ()
+  )
+
+// Gives each assignment the lets of its update, unless there are none.
+let all_within : u32 -> u32 -> u32 -> u32 -> makes :=
+  | late lates assign assigns m -> match lates with
+    | 0 -> assign
+    | _ -> (
+      let from := stack_len m;
+      each_within 0 late lates assign assigns m;
+      moved from m
+    )
+
+let each_within : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i late lates assign assigns m when i < assigns -> (
+    let one := within late lates (kid_at (assign + i * 2 + 1) m) m;
+    stack_push (kid_at (assign + i * 2) m) m;
+    stack_push one m;
+    each_within (i + 1) late lates assign assigns m
+  )
+  | _ _ _ _ _ _ -> ()
+
+let within : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | _ 0 body _ -> body
+  | late lates body m -> (
+    let place := late + lates * 2 - 2;
+    let word  := kid_at place m;
+    let one   := kid_at (place + 1) m;
+    within late (lates - 1) (node 13 word one body m) m
+  )
+
+// What is returned needs a name, and either all alternatives return something or what stands
+// behind them does.
+let fits_result : u32 -> u32 -> u32 -> u32 -> changes :=
+  | word result back from m -> (
+    let (with_one, without) := returning from 0 0 m;
+    let ways := match back with
+      | 0 -> with_one
+      | _ -> with_one + 1;
+    match (result, ways, with_one * without) with
+      | (0, 0, _) -> ()
+      | (0, _, _) -> (
+        let name := name_of word m;
+        fault "${name} has no name for what it returns" m
+      )
+      | (_, _, 0) when 0 < ways ∧ (ways = with_one ∨ with_one < 1) -> ()
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} does not return one value" m
+      )
+  )
+
+// How many alternatives return a value, and how many do not.
+let returning : u32 -> u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | i with_one without m when i < vec.len m.stack -> (
+    match stack_at (i + 5) m with
+      | 0 -> returning (i + 8) with_one (without + 1) m
+      | _ -> returning (i + 8) (with_one + 1) without m
+  )
+  | _ with_one without _ -> (with_one, without)
+
+// Each of several alternatives is a step with a name of its own, from the behavior and what it
+// includes. Those that include the same are numbered.
+let case_names : u32 -> u32 -> changes :=
+  | word from m -> (
+    let end := stack_len m;
+    each_base     from end  word m;
+    each_numbered from from end  m
+  )
+
+let each_base : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end word m when i < end -> (
+    let text : vec u8 := mut (vec.empty ());
+    spell word m text;
+    spell_all (stack_at (i + 1) m) (stack_at (i + 2) m) m text;
+    let base := word_of text m;
+    stack_set (i + 6) base m;
+    each_base (i + 8) end word m
+  )
+  | _ _ _ _ -> ()
+
+let spell_all : u32 -> u32 -> mut model -> mut (vec u8) -> () / work :=
+  | _ 0 _ _ -> ()
+  | start count m text -> (
+    letter 95 text;
+    spell (kid_at start m) m text;
+    spell_all (start + 3) (count - 3) m text
+  )
+
+let each_numbered : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i from end m when i < end -> (
+    let base := stack_at (i + 6) m;
+    let word := match same_base from end base 0 m with
+      | 1 -> base
+      | _ -> (
+        let text : vec u8 := mut (vec.empty ());
+        spell base m text;
+        letter 95 text;
+        spell_number (same_base from i base 1 m) text;
+        word_of text m
+      );
+    stack_set (i + 7) word m;
+    declare word 5 (vec.len m.actions + (i - from) + ((i - from) >> 1)) 2 m;
+    each_numbered (i + 8) from end m
+  )
+  | _ _ _ _ -> ()
+
+let same_base : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i end base count m when i < end -> (
+    match stack_at (i + 6) m ^ base with
+      | 0 -> same_base (i + 8) end base (count + 1) m
+      | _ -> same_base (i + 8) end base count m
+  )
+  | _ _ _ count _ -> count
+
+// An action for each alternative. What they have in common is in kids, in the order of the
+// numbers of an action: the first eight, the behavior and what it includes, its result and
+// what it returns.
+let each_case : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end all m when i < end -> (
+    let condition := stack_at i m;
+    let own       := kid_at (all + 3) m;
+    let guard     := match condition with
+      | 0 -> own
+      | _ -> (
+        let here := stack_len m;
+        stack_push own m;
+        stack_push condition m;
+        listed 20 0 here m
+      );
+    let word := match stack_at (i + 7) m with
+      | 0    -> kid_at all m
+      | word -> word;
+    let back := match stack_at (i + 5) m with
+      | 0    -> kid_at (all + 11) m
+      | back -> back;
+    let here := stack_len m;
+    push_four (kid_at all m) (kid_at (all + 8) m) (kid_at (all + 9) m) (
+      stack_at (i + 1) m
+    ) m.stack;
+    push_four (stack_at (i + 2) m) (stack_at (i + 3) m) (stack_at (i + 4) m) (
+      kid_at (all + 10) m
+    ) m.stack;
+    stack_push back m;
+    let more := moved here m;
+    action_four word (kid_at (all + 1) m) (kid_at (all + 2) m) guard m;
+    action_four (kid_at (all + 4) m) (kid_at (all + 5) m) 0    0 m;
+    action_four (kid_at (all + 6) m) (kid_at (all + 7) m) more 0 m;
+    each_case (i + 8) end all m
+  )
+  | _ _ _ _ -> ()
+
+// The behaviors that are no steps, only parts of others.
+let {pub} not_steps : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let word := named m;
+    let id   := node 36 word (now at_apart m) 0 m;
+    note at_apart id m;
+    match take 93 m with
+      | true  -> not_steps m
+      | false -> ()
+  )
+
+// Updates
+
+// Leaves a word and its new value on the stack for each assignment. from is where those of
+// the same braces start.
+let updates : u32 -> mut model -> () / work :=
+  | from m -> match (peek m, peek_next m, starts_match m) with
+    | (87, _, _)   -> skip m
+    | (0, _, _)    -> unexpected "}" m
+    | (55, 86, _)  -> (
+      skip m;
+      let here := stack_len m;
+      chosen m;
+      spread from here m;
+      drop 93 m;
+      updates from m
+    )
+    | (_, _, true) -> (
+      let one  := match_head m;
+      let here := stack_len m;
+      matched one 0 m;
+      spread from here m;
+      drop 93 m;
+      updates from m
+    )
+    | _ -> (
+      let word := named m;
+      let one  := match take 88 m with
+        | false -> (
+          expect 102 m;
+          value false m
+        )
+        | true  -> (
+          let key := expression 0 m;
+          expect 89  m;
+          expect 102 m;
+          let row := value false m;
+          rows_with from word key row m
+        );
+      assigned from word one m;
+      drop 93 m;
+      updates from m
+    )
+
+// The rows that the same braces already give to the relation, and one more.
+let rows_with : u32 -> u32 -> u32 -> u32 -> makes :=
+  | from word key row m -> (
+    let here    := stack_len m;
+    let earlier := place_of from word m;
+    let old     := stack_at (earlier + 1) m;
+    match (earlier, kind old m) with
+      | (0xffffffff, _) -> ()
+      | (_, 11) -> (
+        copied 0 (second old m) (third old m) m;
+        stack_set earlier 0 m
+      )
+      | _       -> ();
+    stack_push key m;
+    stack_push row m;
+    listed 11 word here m
+  )
+
+let copied : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i start count m when i < count -> (
+    stack_push (kid_at (start + i) m) m;
+    copied (i + 1) start count m
+  )
+  | _ _ _ _ -> ()
+
+let place_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i word m when i < vec.len m.stack -> (
+    match stack_at i m ^ word with
+      | 0 -> i
+      | _ -> place_of (i + 2) word m
+  )
+  | _ _ _ -> 0xffffffff
+
+// An assignment with the word 0 has been replaced by this one and gives it its place.
+let assigned : u32 -> u32 -> u32 -> changes :=
+  | from word one m -> match (place_of from word m, place_of from 0 m) with
+    | (0xffffffff, 0xffffffff) -> (
+      stack_push word m;
+      stack_push one  m
+    )
+    | (0xffffffff, place) -> (
+      stack_set place word m;
+      stack_set (place + 1) one m
+    )
+    | (place, _) -> (
+      let old := stack_at (place + 1) m;
+      match only_rows word old m ∧ only_rows word one m with
+        | true  -> (
+          let both := node 35 word old one m;
+          stack_set (place + 1) both m
+        )
+        | false -> (
+          let name := name_of word m;
+          fault "${name} is assigned twice" m
+        )
+    )
+
+// Behind if. Leaves the assignments that both branches together are.
+let chosen : mut model -> () / work :=
+  | m -> (
+    let here      := stack_len m;
+    let condition := block m;
+    expect 56 m;
+    not_expected m;
+    expect 86 m;
+    updates here m;
+    let middle := stack_len m;
+    match take 57 m with
+      | false -> ()
+      | true  -> (
+        not_expected m;
+        match take 55 m with
+          | true  -> chosen m
+          | false -> (
+            expect 86 m;
+            updates middle m
+          )
+      );
+    let end := stack_len m;
+    match end - here with
+      | 0 -> fault "if without an assignment" m
+      | _ -> ();
+    merged condition here middle end 0 m;
+    lowered here end m
+  )
+
+// The arms of a match, in the same way.
+let matched : u32 -> u32 -> mut model -> () / work :=
+  | one words m -> (
+    let here := stack_len m;
+    let (condition, name, part, words) := arm_head one words m;
+    expect 86 m;
+    updates here m;
+    each_with here name part m;
+    drop 93 m;
+    let middle := stack_len m;
+    match take 87 m ∨ failed m with
+      | true  -> end_match words m
+      | false -> (
+        matched one words m;
+        let end := stack_len m;
+        merged condition here middle end 0 m;
+        lowered here end m
+      )
+  )
+
+let each_with : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i name part m when i < vec.len m.stack -> (
+    let one := with_payload name part (stack_at (i + 1) m) m;
+    stack_set (i + 1) one m;
+    each_with (i + 2) name part m
+  )
+  | _ _ _ _ -> ()
+
+// Goes over the relations of both branches by their names. Those that one does not assign
+// keep their value there.
+let merged : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | condition here middle end last m -> (
+    let word := next_word here end last 0 m;
+    match word with
+      | 0 -> ()
+      | _ -> (
+        let yes := branch word (place_of here   word m) here   middle m;
+        let no  := branch word (place_of middle word m) middle end    m;
+        let one := node 6 condition yes no m;
+        stack_push word m;
+        stack_push one  m;
+        merged condition here middle end word m
+      )
+  )
+
+let branch : u32 -> u32 -> u32 -> u32 -> makes :=
+  | word place start end m -> match start ≤ place ∧ place < end with
+    | true  -> stack_at (place + 1) m
+    | false -> name_node word m
+
+// The first word behind the last one in the order of the letters.
+let next_word : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i end last best m -> match i < end with
+    | false -> best
+    | true  -> (
+      let word := stack_at i m;
+      let late := match last with
+        | 0 -> 2
+        | _ -> order_of 0 word last m;
+      let early := match best with
+        | 0 -> 0
+        | _ -> order_of 0 word best m;
+      match (late, early) with
+        | (2, 0) -> next_word (i + 2) end last word m
+        | _      -> next_word (i + 2) end last best m
+    )
+
+// Moves what the stack has from end on to here.
+let lowered : u32 -> u32 -> mut model -> () / work :=
+  | here end m -> match end < stack_len m with
+    | false -> stack_cut here m
+    | true  -> (
+      stack_set here (stack_at end m) m;
+      lowered (here + 1) (end + 1) m
+    )
+
+// Gives the assignments from here on to the braces around.
+let spread : u32 -> u32 -> changes :=
+  | from here m -> (
+    let count := stack_len m - here;
+    let start := moved here m;
+    spread_each from 0 start count m
+  )
+
+let spread_each : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | from i start count m when i < count -> (
+    let word := kid_at (start + i) m;
+    let one  := kid_at (start + i + 1) m;
+    assigned from word one m;
+    spread_each from (i + 2) start count m
+  )
+  | _ _ _ _ _ -> ()

@@ -1,0 +1,105 @@
+// Values of a data that has atoms, kept as their parts while a fold carries them along. An
+// integer among the parts may leave the scope there. Such a value is one of wides.lyr, but of a
+// sort that has atoms.
+let env.core.(
+  universe.(type),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(model, sort_at),
+  cells.(work),
+  records.(is_data, is_wide),
+  gates.(and, both, is_single, or, set_if),
+  made.(with_part),
+  wides.(is_there, item, new_list, part_of, put),
+)
+
+let value : type := (u32, u32, u32, u32)
+
+let {pub} kept :
+  (u32, u32, u32, u32) -> bool -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x true m -> opened x m
+  | x _    m -> shut x m
+
+// Whether one of two values comes with its parts and the other one can have them too. What may
+// be several values cannot.
+let {pub} by_parts :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    bool / (diverge, state) :=
+  | x y m -> match (in_parts x, in_parts y) with
+    | (false, false) -> false
+    | (true, true)   -> true
+    | (true, _)      -> is_one y m
+    | _              -> is_one x m
+
+let in_parts : value -> bool :=
+  | (6, _, _, _) -> true
+  | _            -> false
+
+let is_one : value -> mut model -> bool / state, diverge :=
+  | (3, _, _, _) _   -> true
+  | (2, _, set, _) m -> is_single set m
+  | _ _              -> false
+
+let {pub} opened :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x m -> (
+    let (what, sort, _, _) := x;
+    match (what - 2 < 2, has_parts sort m) with
+      | (true, true) -> (
+        let count := sort_at (sort + 6) m;
+        let list  := new_list count m;
+        each_part 0 count sort x list m;
+        (6, sort, list, is_there x m)
+      )
+      | _            -> x
+  )
+
+// Whether a sort is a data that has atoms.
+let {pub} has_parts : u32 -> mut model -> bool :=
+  | 0xffff _ -> false
+  | sort m   -> match (is_data sort m, is_wide sort m) with
+    | (true, false) -> true
+    | _             -> false
+
+let each_part : u32 -> u32 -> u32 -> value -> u32 -> mut model -> () / work :=
+  | i count sort x list m when i < count -> (
+    let one := part_of sort i x m;
+    put i one list m;
+    each_part (i + 1) count sort x list m
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The same value with its atom.
+let {pub} shut :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | (6, sort, list, there) m -> match (has_parts sort m, there) with
+    | (false, _) -> (6, sort, list, there)
+    | (_, 1)     -> (
+      let (set, out) := all_parts 0 (sort_at (sort + 6) m) sort list 0 0 m;
+      (3, sort, set, out)
+    )
+    | _ -> (
+      let (set, out) := all_parts 0 (sort_at (sort + 6) m) sort list 0 0 m;
+      (2, sort, set_if there set 2 m, and there out m)
+    )
+  | x _ -> x
+
+let all_parts :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | i count sort list set out m when i < count -> (
+    let (more, beyond) := with_part sort i (item i list m) m;
+    let set := match i with
+      | 0 -> more
+      | _ -> both set more m;
+    all_parts (i + 1) count sort list set (or out beyond m) m
+  )
+  | _ _ _ _ set out _ -> (set, out)

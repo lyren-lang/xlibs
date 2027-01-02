@@ -1,6 +1,7 @@
 // What an assignment does to the fields of a relation: the new sets of its fields, when one
 // of them leaves the scope, and when all of them are right.
 let env.core.(
+  universe.(type),
   array.(vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
@@ -9,15 +10,25 @@ let env.core.(
   num.(u32, u64),
 )
 let env.package.(
-  tables.(field_at, mask_of, model, relation_at, stack_cut, stack_len),
+  words.(fault),
+  tables.(
+    sort_at, at_start, now, stack_push, field_at, mask_of, model, relation_at,
+    stack_cut, stack_len,
+  ),
   cells.(lowest, work),
-  records.(is_wide, whole_mask),
-  gates.(and, cell, constant, either, few, inside, kind_at, negate, or, simple, some),
-  shapes.(leaves_of),
-  slots.(atoms_stored, field_value, fits, only_member, store),
-  values.(as_relation, as_set, row),
-  wides.(as_rows, is_there, item),
+  records.(is_range, is_wide, whole_mask),
+  limits.(exits_of),
+  gates.(
+    set_if, all_from, and, cell, constant, either, few, inside, kind_at, negate, or,
+    simple, some,
+  ),
+  shapes.(mark, leaves_of),
+  slots.(part_in, parts_in, field_value),
+  values.(is_near, is_integer, is_part, any, as_relation, as_set, row),
+  wides.(new_list, is_same, picked, length, as_rows, is_there, item),
 )
+
+let value : type := (u32, u32, u32, u32)
 
 // Leaves the fields and their sets on the stack. Gives when it leaves the scope and when it
 // is right.
@@ -45,21 +56,28 @@ let {pub} stored :
           | _ -> 2;
         let from  := relation_at (relation + 4) m;
         let stray := whole_mask from m & (mask_of from m ^ 0xffffffffffffffff);
-        let whole := whole_mask over m;
+        let whole := match is_range over m with
+          | true  -> 0
+          | false -> whole_mask over m;
         let (exits, right) := no_rows stray rows whole 0 1 m;
         each_field 0 relation field single rows exits right m
       )
   )
 
-// Whether a value of keys that break their where leaves the scope, and whether they have
-// no rows.
+// Whether a value of keys that break their where leaves the scope, which has these atoms, or
+// none if it cannot be left. Then whether they have no rows.
 let no_rows : u64 -> u32 -> u64 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
   | 0 _ _ exits right _ -> (exits, right)
   | keys rows whole exits right m -> (
     let (set, out) := row rows (lowest keys) m;
-    let within := inside set (constant whole m) m;
-    let exits  := or exits (or out (negate within m) m) m;
-    let right  := and right (negate (or (some set m) out m) m) m;
+    let exits := match whole with
+      | 0 -> exits
+      | _ -> (
+        let within := inside set (constant whole m) m;
+        let exit   := or (exits_of out m) (negate within m) m;
+        or exits exit m
+      );
+    let right := and right (negate (or (some set m) out m) m) m;
     no_rows (keys & (keys - 1)) rows whole exits right m
   )
 
@@ -186,3 +204,139 @@ let branches : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
     let no  := admitted how what (cell (set + 4) m) field m;
     either (cell (set + 2) m) yes no m
   )
+
+// Parts of values
+
+// Leaves the fields of a part and the sets for them on the stack. Gives when the value leaves
+// the scope and when it is right, both together with what was so before, and the field behind
+// those of the part.
+let {pub} store :
+  u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | part x own id exits right m -> match (part, is_wide part m) with
+    | (0, _)     -> (
+      let (_, _, set, _) := as_set x m;
+      stack_push id  m;
+      stack_push set m;
+      (exits, right, id + 4)
+    )
+    | (_, false) -> (
+      let (_, sort, set, out) := as_set x m;
+      fits sort part m;
+      let (exit, fit) := atoms_stored part id set out m;
+      let exits := or exits exit m;
+      (exits, and right fit m, id + 4)
+    )
+    | _ -> (
+      let (what, sort, list, there) := x;
+      let (list, there) := match what with
+        | 6 -> (list, there)
+        | 0 -> (new_list 0 m, 0)
+        | _ -> (
+          fault "a value of another sort is assigned" m;
+          (new_list 0 m, 0)
+        );
+      fits sort part m;
+      let id := match own with
+        | 0 -> id
+        | _ -> (
+          let atom := constant (mark m) m;
+          let set  := set_if there atom 2 m;
+          stack_push id  m;
+          stack_push set m;
+          id + 4
+        );
+      let own := match sort_at (part + 1) m with
+        | 7 -> 0
+        | _ -> 1;
+      each_stored 0 part list own id exits right m
+    )
+
+// A sequence that is longer than its sort allows leaves the scope.
+let each_stored :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32, u32) / work :=
+  | i sort list own id exits right m ->
+    match (i < parts_in sort m, i < length list m) with
+      | (true, _) -> (
+        let one := item i list m;
+        let (exits, right, id) := store (part_in sort i m) one own id exits right m;
+        each_stored (i + 1) sort list own id exits right m
+      )
+      | (_, true) -> (
+        let more := is_there (item i list m) m;
+        each_stored (i + 1) sort list own id (or exits more m) right m
+      )
+      | _         -> (exits, right, id)
+
+// A sort goes into another one if it is a part of it. Int goes into Nat, and a negative
+// integer leaves the scope there. A first value may also be of another sort in the same sum.
+let {pub} fits : u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | 0xffff _ _  -> ()
+  | sort over m ->
+    match (is_part sort over m, is_integer sort m, is_integer over m) with
+      | (true, _, _)    -> ()
+      | (_, true, true) -> ()
+      | _ -> match (now at_start m, is_near sort over m) with
+        | (1, true) -> ()
+        | _         -> fault "a value of another sort is assigned" m
+
+// Leaves a field and its new set on the stack. A value that breaks its where, or is not of its
+// entity of numbers, leaves no scope, but is not right.
+let {pub} atoms_stored :
+  u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | over field set out m -> (
+    stack_push field m;
+    stack_push set   m;
+    let good := mask_of over m;
+    match is_range over m with
+      | true  -> (
+        let right := inside set (constant good m) m;
+        (0, and right (negate out m) m)
+      )
+      | false -> (
+        let whole  := whole_mask over m;
+        let within := inside set (constant whole m) m;
+        let fit    := match whole ^ good with
+          | 0 -> 1
+          | _ -> inside set (constant good m) m;
+        let exits := exits_of out m;
+        let fit   := match exits ^ out with
+          | 0 -> fit
+          | _ -> and fit (negate out m) m;
+        (or exits (negate within m) m, fit)
+      )
+  )
+
+// The only member of a set, and whether it has no other one.
+let {pub} only_member :
+  (u32, u32, u32, u32) -> mut model ->
+    ((u32, u32, u32, u32), u32) / (alloc, diverge, fail oom, state) :=
+  | (7, sort, list, _) m -> (
+    let one  := last_member 0 list (0, any, 0, 0) m;
+    let from := vec.len m.stack;
+    all_same 0 one list m;
+    (one, all_from from m)
+  )
+  | x _ -> (x, 1)
+
+let last_member : u32 -> u32 -> value -> mut model -> value / work :=
+  | i list one m -> match i < length list m with
+    | false -> one
+    | true  -> (
+      let x   := item i list m;
+      let one := picked (is_there x m) x one m;
+      last_member (i + 1) list one m
+    )
+
+let all_same : u32 -> value -> u32 -> mut model -> () / work :=
+  | i one list m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      let x    := item i list m;
+      let gone := negate (is_there x m) m;
+      let fit  := or gone (is_same x one m) m;
+      stack_push fit m;
+      all_same (i + 1) one list m
+    )

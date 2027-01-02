@@ -17,23 +17,25 @@ let env.core.(
 let env.package.(
   layout.(lay),
   steps.(plan),
+  branches.(take_apart),
+  properties.(ask),
   short.(shorten),
   firsts.(prepare),
   once.(settle),
   kernel.(explore),
   gates.(start),
   cells.(at, work),
-  tables.(action_at, check_at, law_at),
+  tables.(at_asked, now, question_at, action_at, action_len, check_at, law_at),
   words.(name_of),
 )
 let env.package.declarations
-let env.package.kernel
+let env.package.found
 let env.package.tables
 let env.package.words
 
 let {pub} model  := tables.model
 
-let {pub} search := kernel.search
+let {pub} search := found.search
 
 // What is found of a property. The numbers are how many steps lead there, at least.
 let {pub} outcome := (
@@ -48,8 +50,12 @@ let {pub} outcome := (
 
 // Reads a model and plans how to explore it.
 let {pub} parse : str -> model / (alloc, diverge, fail oom, state) :=
-  | source -> (
-    let m := mut (declarations.read source);
+  | source -> configured source ""
+
+// The same for one of its configurations.
+let {pub} configured : str -> str -> model / (alloc, diverge, fail oom, state) :=
+  | source name -> (
+    let m := mut (declarations.read source name);
     start m;
     passes 0 m;
     m
@@ -57,15 +63,27 @@ let {pub} parse : str -> model / (alloc, diverge, fail oom, state) :=
 
 // Nothing goes on after a fault.
 let passes : u32 -> mut model -> () / work :=
-  | i m when m.wrong ∨ 4 < i -> ()
+  | i m when m.wrong ∨ 5 < i -> ()
   | i m -> (
     match i with
       | 0 -> lay m
       | 1 -> prepare m
       | 2 -> plan m
-      | 3 -> shorten m
+      | 3 -> take_apart m
+      | 4 -> shorten m
       | _ -> settle m;
     passes (i + 1) m
+  )
+
+// Reads a model, in the configuration of a name or in none for "", to ask one of its always
+// reachable questions instead of all else.
+let {pub} asking : str -> str -> str -> model / (alloc, diverge, fail oom, state) :=
+  | source name question -> (
+    let m := mut (declarations.read source name);
+    ask question m;
+    start m;
+    passes 0 m;
+    m
   )
 
 // What is wrong with the model, if anything is.
@@ -123,6 +141,25 @@ let {pub} check : u32 -> mut model -> mut search -> outcome :=
 let {pub} check_name : u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | i m -> name_of (check_at (i * 4) m) m
 
+// The always reachable questions of a model. Each is asked alone, see asking.
+let {pub} questions : mut model -> u32 / diverge :=
+  | m -> fifth (vec.len m.questions) 0
+
+let fifth : u32 -> u32 -> u32 / diverge :=
+  | count found when count < 5 -> found
+  | count found                -> fifth (count - 5) (found + 1)
+
+let {pub} question_name :
+  u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
+  | i m -> name_of (question_at (i * 5) m) m
+
+// Whether steps lead from all states to one where the condition of the question holds. The
+// depth is that of the nearest state from where none do.
+let {pub} question : mut search -> outcome :=
+  | s -> match (s.trapped, coverage s, s.unjudged) with
+    | (0xffffffff, holds, true) -> unknown
+    | (depth, _, _)             -> at_depth depth s
+
 let {pub} transitions : mut model -> u32 :=
   | m -> vec.len m.laws >> 2
 
@@ -137,9 +174,9 @@ let {pub} actions : mut model -> u32 / state, diverge :=
   | m -> actions_from 0 m
 
 let actions_from : u32 -> mut model -> u32 / state, diverge :=
-  | i m -> match i * 12 < vec.len m.actions with
-    | true  -> actions_from (i + 1) m
-    | false -> i
+  | i m -> match (i * 12 < action_len m, action_at (i * 12 + 11) m) with
+    | (true, 0) -> actions_from (i + 1) m
+    | _         -> i
 
 // Whether an action can take place, if that is known.
 let {pub} enabled : u32 -> mut search -> option bool :=
@@ -161,6 +198,12 @@ let {pub} report :
     add "Declarations: " (declared s) out;
     checks_from 0 m s out;
     transitions_from 0 m s out;
+    match now at_asked m with
+      | 0     -> ()
+      | place -> (
+        let name := name_of (question_at (place - 1) m) m;
+        add "${name}: " (question s) out
+      );
     enabled_from 0 m s out;
     match str.from_utf8 (vec.view out) with
       | ok text -> "${text}"

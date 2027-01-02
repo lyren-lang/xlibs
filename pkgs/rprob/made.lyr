@@ -10,13 +10,14 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_atoms, changes, info_at, kid_at, makes, model, now, stack_cut, stack_len,
-    stack_push,
+    mask_of, at_atoms, changes, info_at, kid_at, makes, model, now, stack_cut,
+    stack_len, stack_push,
   ),
   cells.(bit, work),
-  records.(all_atoms, case_mask, part_rows, part_sort, whole_mask),
+  records.(is_range, all_atoms, case_mask, part_rows, part_sort, whole_mask),
   gates.(
-    both, constant, doubted, inside, is_single, negate, or, pairs_node, some, support,
+    broken, both, constant, doubted, inside, is_single, negate, or, pairs_node, some,
+    support,
   ),
   values.(any, as_set, is_integer, is_part, new_rows, row, row_to, rows_of),
   words.(fault, name_of),
@@ -153,8 +154,16 @@ let {pub} with_part :
       | (3, _)    -> ()
       | (_, true) -> doubted set m
       | _         -> fault "unsupported: not known to be exactly one value" m;
-    let whole  := constant (whole_mask over m) m;
-    let beyond := negate (inside set whole m) m;
     let (made, _) := rows_of set (part_rows sort i m) m;
-    (made, or out beyond m)
+    match is_range over m with
+      | true  -> (
+        let good   := constant (mask_of over m) m;
+        let beyond := negate (inside set good m) m;
+        (made, broken (or out beyond m) m)
+      )
+      | false -> (
+        let whole  := constant (whole_mask over m) m;
+        let beyond := negate (inside set whole m) m;
+        (made, or out beyond m)
+      )
   )

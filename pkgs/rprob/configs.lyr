@@ -1,0 +1,183 @@
+// The scope of a model, and its configurations. One of them can be chosen by its name. Then what
+// it says of first values counts like facts, and its scope takes the place of the other one.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  text.(str, string),
+)
+let env.package.(
+  tables.(
+    at_chosen, at_integers, at_ints, at_lowest, at_scoped, info_at, info_set, model,
+    note, now, token_at, changes,
+  ),
+  cells.(push, work),
+  grammar.(
+    ends, drop, expect, formula, named, number, peek, peek_next, signed, skip, take,
+    unexpected,
+  ),
+  words.(fault, name_of),
+)
+
+// Looks for the configuration with a name.
+let {pub} choose : str -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | "" _   -> ()
+  | name m -> sought 0 name m
+
+let sought : u32 -> str -> mut model -> () / work :=
+  | i name m -> match (token_at i m, token_at (i + 2) m) with
+    | (0, _)   -> fault "no config ${name}" m
+    | (41, 86) -> (
+      let word := token_at (i + 1) m;
+      let own  := name_of word m;
+      match decide_bool (string.view own = name) with
+        | false -> sought (i + 1) name m
+        | true  -> (
+          note at_chosen word m;
+          scope_in (i + 3) 1 m
+        )
+    )
+    | _        -> sought (i + 1) name m
+
+// Whether there is a scope in front of the brace that ends as many as are open.
+let scope_in : u32 -> u32 -> mut model -> () / state, diverge :=
+  | i open m -> match (token_at i m, open) with
+    | (0, _)  -> ()
+    | (14, _) -> note at_scoped 2 m
+    | (86, _) -> scope_in (i + 1) (open + 1) m
+    | (87, 1) -> ()
+    | (87, _) -> scope_in (i + 1) (open - 1) m
+    | _       -> scope_in (i + 1) open m
+
+// What the others say is not looked at. The values that they give stay open.
+let {pub} config : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let word := named m;
+    expect 86 m;
+    match word ^ now at_chosen m with
+      | 0 -> items m
+      | _ -> braces 1 m;
+    match take 53 m with
+      | true  -> (
+        expect 86 m;
+        braces 1 m
+      )
+      | false -> ()
+  )
+
+// Which properties are asked for is no matter here, since all of them are judged.
+let items : mut model -> () / work :=
+  | m -> match (peek m, peek_next m) with
+    | (0, _)    -> unexpected "}" m
+    | (87, _)   -> skip m
+    | (128, 86) -> (
+      skip m;
+      skip m;
+      braces 1 m;
+      drop 93 m;
+      items m
+    )
+    | (14, _)   -> (
+      skip m;
+      entries m;
+      items m
+    )
+    | _ -> (
+      push (formula m) m.facts;
+      drop 93 m;
+      items m
+    )
+
+let entries : mut model -> () / work :=
+  | m -> match (peek m, peek_next m) with
+    | (87, _)   -> ()
+    | (128, 86) -> ()
+    | _ -> (
+      size m;
+      match take 93 m with
+        | true  -> entries m
+        | false -> ()
+    )
+
+// Goes behind the brace that ends as many as are open.
+let braces : u32 -> mut model -> () / work :=
+  | open m -> match (peek m, open) with
+    | (0, _)  -> unexpected "}" m
+    | (86, _) -> (
+      skip m;
+      braces (open + 1) m
+    )
+    | (87, 1) -> skip m
+    | (87, _) -> (
+      skip m;
+      braces (open - 1) m
+    )
+    | _ -> (
+      skip m;
+      braces open m
+    )
+
+// Scopes
+
+// The scope of a model, unless that of a configuration counts.
+let {pub} scope : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match now at_scoped m with
+    | 0 -> (
+      note at_scoped 1 m;
+      sizes m
+    )
+    | 2 -> left_out m
+    | _ -> fault "a second scope" m
+
+let left_out : mut model -> () / state, diverge :=
+  | m -> match ends m with
+    | true  -> ()
+    | false -> (
+      skip m;
+      left_out m
+    )
+
+let sizes : mut model -> () / work :=
+  | m -> (
+    size m;
+    match (take 93 m, ends m) with
+      | (true, false) -> sizes m
+      | _             -> ()
+  )
+
+let size : mut model -> () / work :=
+  | m -> match peek m with
+    | 73 -> (
+      skip m;
+      expect 102 m;
+      match number m with
+        | 0 -> fault "steps must be positive" m
+        | _ -> ()
+    )
+    | 74 -> (
+      skip m;
+      expect 102 m;
+      let low := signed m;
+      expect 108 m;
+      let high := signed m;
+      match (now at_ints m, high - low < 65) with
+        | (0, true) -> ()
+        | (0, _)    -> fault "unsupported: more than 64 integers" m
+        | _         -> fault "a second scope for Int" m;
+      note at_ints   1   m;
+      note at_lowest low m;
+      note at_integers (high - low + 1) m
+    )
+    | _  -> (
+      let word := named m;
+      expect 102 m;
+      let count := number m;
+      match (info_at (word * 4 + 3) m, count - 1 < 7) with
+        | (0, true) -> ()
+        | (0, _)    -> fault "the size ${count} is not one of 1 to 7" m
+        | _         -> fault "a second size in a scope" m;
+      info_set (word * 4 + 3) (count + 1) m
+    )

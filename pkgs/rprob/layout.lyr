@@ -15,10 +15,13 @@ let env.package.(
     sort_four, sort_len, sort_set,
   ),
   cells.(wide_push, bit, lowest, top, work),
-  declarations.(declare),
-  records.(is_wide, part_sort, sort_of, use_of, value_rows, value_sorts),
+  arms.(all_covered),
+  numbers.(below, wider),
+  ranges.(fixed_number),
+  records.(is_wide, part_sort, sort_of, use_of),
+  atoms.(value_rows, value_sorts),
   shapes.(leaves_of, mark),
-  words.(fault, name_of),
+  words.(declare, fault, name_of),
 )
 
 let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
@@ -32,7 +35,8 @@ let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
     match now at_ints m with
       | 0 -> (
         sort_four 0 3 0 0 m;
-        sort_four 0 0 0 0 m
+        sort_four 0 0 0 0 m;
+        no_numbers 0 m
       )
       | _ -> (
         built_in 74 3 m;
@@ -43,6 +47,7 @@ let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
     value_sorts 0 m;
     sized 0 m;
     masks 0 m;
+    all_covered m;
     match failed m with
       | true  -> ()
       | false -> (
@@ -71,6 +76,12 @@ let built_in : u32 -> u32 -> changes :=
   )
 
 // Sorts
+
+let no_numbers : u32 -> mut model -> () / work :=
+  | sort m -> match (sort < sort_len m, sort_at (sort + 1) m, sort_at (sort + 7) m) with
+    | (false, _, _) -> ()
+    | (_, 3, 1)     -> fault "an entity of numbers needs a scope for integers" m
+    | _             -> no_numbers (sort + 8) m
 
 // Gives their atoms to all sorts of a kind.
 let of_kind : u32 -> u32 -> mut model -> () / work :=
@@ -194,9 +205,10 @@ let integers : u32 -> changes :=
     let count := now at_integers m;
     let first := now at_first    m;
     let low   := now at_lowest   m;
-    match sort_at sort m with
-      | 74 -> new_atoms sort count m
-      | _  -> (
+    match (sort_at sort m, sort_at (sort + 7) m) with
+      | (74, _) -> new_atoms sort count m
+      | (_, 1)  -> between sort first count m
+      | _ -> (
         // How many of the integers are negative.
         let skipped := match low < 0x80000000 with
           | true  -> 0
@@ -208,6 +220,36 @@ let integers : u32 -> changes :=
         sort_set (sort + 2) (kid_len m) m;
         sort_set (sort + 3) (count - skipped) m;
         each_atom skipped count first m
+      )
+  )
+
+// An entity of numbers has the atoms of these.
+let between : u32 -> u32 -> u32 -> changes :=
+  | sort first count m -> (
+    let (is_low, low) := fixed_number 32 (sort_at (sort + 5) m) m;
+    let (is_high, high) := fixed_number 32 (sort_at (sort + 6) m) m;
+    let least := wider (now at_lowest m);
+    let start := low - least;
+    let last  := high - least;
+    let all   := u64 count;
+    sort_set (sort + 5) 0 m;
+    sort_set (sort + 6) 0 m;
+    sort_set (sort + 2) (kid_len m) m;
+    match (is_low ∧ is_high, below high low, start < all ∧ last < all) with
+      | (true, true, _)    -> ()
+      | (true, _,    true) -> (
+        let from := u32 (start & 63);
+        let end  := u32 (last & 63) + 1;
+        sort_set (sort + 3) (end - from) m;
+        each_atom from end first m
+      )
+      | (true, _, _) -> (
+        let name := name_of (sort_at sort m) m;
+        fault "unsupported: ${name} has numbers that are not in the scope" m
+      )
+      | _ -> (
+        let name := name_of (sort_at sort m) m;
+        fault "no fact says where ${name} starts or ends" m
       )
   )
 
@@ -296,7 +338,7 @@ let placed : u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
         let count := sort_at (from + 3) m;
         relation_set (relation + 7) (count * leaves_of over own m) m;
         match (sort_at (from + 1) m, use_of from m, how & 1) with
-          | (3, _, _) -> fault "unsupported: integers as keys" m
+          | (3, 2, _) -> fault "unsupported: integers as keys" m
           | (_, 0, _) -> fault "these values cannot be keys"   m
           | (_, 2, 1) -> fault "one and some need a fixed set of keys" m
           | _         -> ();

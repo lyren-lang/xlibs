@@ -27,7 +27,7 @@ let env.package.(
     stack_cut, stack_len, stack_push,
   ),
   cells.(at, bit, lowest, work, zeros),
-  records.(field_index, is_wide, part_sort),
+  records.(is_data, field_index, is_wide, part_sort),
   gates.(
     all_from, and, any_from, both, constant, either, has, is_constant, is_single,
     missed, negate, or, pairs_node, set_if, some, support,
@@ -123,13 +123,13 @@ let {pub} surely :
   | (1, sort, id,  _) _ -> (1, sort, id,  0)
   | (2, sort, set, 0) _ -> (3, sort, set, 0)
   | (6, sort, list, there) m when 1 < there -> (
-    match sort_at (sort + 1) m with
-      | 7 -> (
+    match is_data sort m with
+      | true  -> (
         let made := new_list (length list m) m;
         all_surely 0 list made m;
         (6, sort, made, 1)
       )
-      | _ -> (6, sort, list, 1)
+      | false -> (6, sort, list, 1)
   )
   | (what, sort, a, b) _ -> (what, sort, a, b)
 
