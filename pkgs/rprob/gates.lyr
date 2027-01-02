@@ -77,7 +77,7 @@ let env.package.(
     changes, code_at, code_len, code_push, doubt_at, doubt_len, doubt_set, makes, model,
     stack_at, stack_cut, stack_len, stack_push, stack_set, test_at, test_len, test_push,
   ),
-  cells.(wide_set, push, bit, down, lowest, ones, up, work),
+  cells.(wide_push_four, wide_set, push, bit, down, lowest, ones, up, work),
 )
 
 let {pub} kind_at : u32 -> mut model -> u32 :=
@@ -104,8 +104,8 @@ let three : u64 -> u64 -> u64 -> makes :=
 
 let four : u64 -> u64 -> u64 -> u64 -> makes :=
   | a b c d m -> (
-    let id := three a b c m;
-    code_push d m;
+    let id := code_len m;
+    wide_push_four a b c d m.code;
     id
   )
 
@@ -335,16 +335,11 @@ let {pub} negate : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :
     | 2 -> four 3 (code_at (id + 1) m) (code_at (id + 2) m) (code_at (id + 3) m) m
     | 3 -> four 2 (code_at (id + 1) m) (code_at (id + 2) m) (code_at (id + 3) m) m
     | 6 -> cell (id + 1) m
-    | _ -> (
-      let made := code_len m;
-      code_push 6 m;
-      code_push (u64 id) m;
-      made
-    )
+    | _ -> unary 6 id m
 
 // Marks the condition that a part of a value is not of its entity of numbers. To store such a
 // value breaks the declaration, and does not leave the scope. See limits.lyr.
-let {pub} broken : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+let {pub} broken : u32 -> mut model -> u32 / alloc, fail oom, state :=
   | 0 _  -> 0
   | id m -> (
     let made := code_len m;
@@ -630,13 +625,9 @@ let {pub} empty : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
 let {pub} some : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | id m -> negate (empty id m) m
 
+// A node of one part. It has room for a test, which it may become in once.lyr.
 let unary : u32 -> u32 -> makes :=
-  | kind id m -> (
-    let made := code_len m;
-    code_push (u64 kind) m;
-    code_push (u64 id)   m;
-    made
-  )
+  | kind id m -> four (u64 kind) (u64 id) 0 0 m
 
 // Whether a set has exactly one atom, or at most one for 9.
 let {pub} few : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=

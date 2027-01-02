@@ -2,7 +2,8 @@
 // decide alone is computed once for each choice of them. What is used in several places is
 // computed once for each state, or for each step. Of a state only what the conditions of steps
 // and the properties read is computed at once. The rest waits for a step that reads it, since
-// in many states none of these can be taken.
+// in many states none of these can be taken. At last the nodes that read such a word become
+// shorter.
 let env.core.(
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
@@ -18,7 +19,7 @@ let env.package.(
   ),
   cells.(at, mixed, push, set, wide_set, work, zeros),
   packs.(closure_of, pack, read_closure),
-  gates.(all_from, cell, high, in_slot, kind_at, low, support, test),
+  gates.(all_from, cell, high, in_slot, in_word, kind_at, low, support, test),
 )
 
 let survey := (
@@ -32,6 +33,8 @@ let survey := (
   table : vec u32,
   // The nodes that take some work, each behind its parts.
   heavy : vec u32,
+  // The nodes that may get shorter once some nodes are fields of words, each behind its parts.
+  folds : vec u32,
   // What the words of computed values depend on.
   levels : vec u32,
   // The closures that wait for a step, as in each.
@@ -50,6 +53,7 @@ let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
         seen   := vec.empty (),
         table  := vec.empty (),
         heavy  := vec.empty (),
+        folds  := vec.empty (),
         levels := vec.empty (),
         rest   := vec.empty (),
         waits  := false,
@@ -75,7 +79,8 @@ let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
     shared 0 heavy v m;
     note at_rest (vec.len m.each) m;
     put_rest 0 v m;
-    shared heavy (vec.len v.heavy) v m
+    shared heavy (vec.len v.heavy) v m;
+    folded 0 v m
   )
 
 let put_rest : u32 -> mut survey -> mut model -> () / work :=
@@ -271,6 +276,11 @@ let shortened : u32 -> u32 -> mut survey -> mut model -> u32 / work :=
     replaced first by count level v m;
     let same := the_same id length v m;
     set (id * 3 + 1) same v.seen;
+    match (same ^ id, 1 < level, kind_at id m) with
+      | (0, true, 6)  -> push id v.folds
+      | (0, true, 7)  -> push id v.folds
+      | (0, true, 35) -> push id v.folds
+      | _             -> ();
     match (same ^ id, 1 < level ∧ is_heavy (kind_at id m)) with
       | (0, false) -> level
       | (0, true)  -> (
@@ -420,6 +430,57 @@ let shared : u32 -> u32 -> mut survey -> mut model -> () / work :=
     shared (i + 1) end v m
   )
   | _ _ _ _ -> ()
+
+// Makes nodes shorter whose parts are fields of words now. Some atoms of a field are a field
+// too, that it has none is a test of its word, and so is the opposite of a test.
+let folded : u32 -> mut survey -> mut model -> () / work :=
+  | i v m when i < vec.len v.folds -> (
+    let id := at i v.folds;
+    match kind_at id m with
+      | 35 -> (
+        let a := cell (id + 2) m;
+        let b := cell (id + 3) m;
+        match (kind_at a m, kind_at b m) with
+          | (32, 33) -> narrowed id b (code_at (a + 1) m) m
+          | (33, 32) -> narrowed id a (code_at (b + 1) m) m
+          | _        -> ()
+      )
+      | 7  -> (
+        let a := cell (id + 1) m;
+        match (kind_at a m, code_at (a + 3) m) with
+          | (33, 0) -> (
+            let place := code_at a m;
+            as_test id 2 (place >> 32) (in_word place (code_at (a + 2) m)) 0 m
+          )
+          | _       -> ()
+      )
+      | _  -> (
+        let a := cell (id + 1) m;
+        match kind_at a m with
+          | kind when kind - 2 < 2 ->
+            as_test id (u64 kind ^ 1) (code_at (a + 1) m) (code_at (a + 2) m) (
+              code_at (a + 3) m
+            ) m
+          | _                      -> ()
+      );
+    folded (i + 1) v m
+  )
+  | _ _ _ -> ()
+
+let narrowed : u32 -> u32 -> u64 -> changes :=
+  | id field atoms m -> (
+    wide_set id (code_at field m) m.code;
+    wide_set (id + 2) (code_at (field + 2) m & atoms) m.code;
+    wide_set (id + 3) (code_at (field + 3) m & atoms) m.code
+  )
+
+let as_test : u32 -> u64 -> u64 -> u64 -> u64 -> changes :=
+  | id kind word bits values m -> (
+    wide_set id kind m.code;
+    wide_set (id + 1) word   m.code;
+    wide_set (id + 2) bits   m.code;
+    wide_set (id + 3) values m.code
+  )
 
 let copied : u32 -> u32 -> mut model -> () / work :=
   | i end m when i < end -> (

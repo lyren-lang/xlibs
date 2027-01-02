@@ -144,15 +144,16 @@ let all_hold : slice u64 -> slice u64 -> u32 -> u32 -> bool / diverge :=
 
 // Sets
 
-// Most sets are what is stored.
+// Most sets are what is stored. The others have a function of their own, which more than one
+// place calls, so that it stays apart and this one stays short.
 let {pub} set : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
   | code now id when id < slice.len code ∧ 3 < slice.len code - id -> (
     let head := code[id];
     match u32 (head & 255) with
       | 33 -> (
-        let lower := u32 ((head >> 8)  & 255);
-        let raise := u32 ((head >> 16) & 255);
-        let have  := up (down (word now (high head)) lower) raise;
+        let lower := u32 ((head >> 8)  & 63);
+        let raise := u32 ((head >> 16) & 63);
+        let have  := (word now (high head) >> lower) << raise;
         (have & code[id + 2]) | code[id + 3]
       )
       | 32 -> code[id + 1]
@@ -343,7 +344,8 @@ let {pub} value : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
           | true  -> 1
           | false -> 0
       )
-      | kind when kind < 64 -> set code now id
+      | kind when kind < 34 -> set code now id
+      | kind when kind < 64 -> computed code now id
       | _                   -> number code now id
   )
   | _ _ _ -> 0
