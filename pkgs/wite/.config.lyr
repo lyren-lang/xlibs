@@ -1,0 +1,48 @@
+let env.std.build.(binary, external, lib, package)
+
+let cells   := external (package := "wac", name := "cells")
+
+let names   := external (package := "wac", name := "names")
+
+let book    := external (package := "wac", name := "book")
+
+let decode  := external (package := "wac", name := "decode")
+
+let show    := external (package := "wac", name := "show")
+
+let graph   := external (package := "wac", name := "graph")
+
+let plug    := external (package := "wac", name := "plug")
+
+let emit    := external (package := "wac", name := "emit")
+
+let words   := external (package := "wac", name := "words")
+
+let wit     := external (package := "wac", name := "wit")
+
+let compose := external (package := "wac", name := "compose")
+
+let module  := lib (name := "module", deps := [cells])
+
+let wrap    := lib (name := "wrap", deps := [cells, names, book, decode, emit, module])
+
+let yard    := lib (name := "yard", deps := [cells, module])
+
+let code    := lib (name := "code", deps := [cells, module, yard])
+
+let shrink  := lib (name := "shrink", deps := [cells, module, yard, code])
+
+let slim    := lib (name := "slim",   deps := [cells, module, yard, shrink])
+
+let weigh   := lib (name := "weigh",  deps := [cells, module, yard, shrink, slim])
+
+let files   := lib (name := "files",  deps := [cells, book, words, wit, module, wrap])
+
+let packages := lib (name := "packages", deps := [cells, names, book, words, graph, compose, files])
+
+let {pub} wite := package (
+  targets := [
+    binary (name := "wite", source := "main.lyr", deps := [cells, names, book, decode, show, graph, plug, wit, compose, module, wrap, files, packages, shrink, slim, weigh]),
+    module, wrap, files, packages, yard, code, shrink, slim, weigh,
+  ],
+)

@@ -1,0 +1,357 @@
+// Tells what the bytes of a program are for, and what needs a function.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.deps.(
+  wac.cells.(at, byte_at, problem, push, put_run, put_text, work),
+  wite.module, wite.shrink, wite.slim, wite.yard,
+  wite.yard.(a_func, from_of, is_needed, needed_by, row, row_size, to_of),
+)
+
+let {pub} options := (
+  // How many functions to tell of.
+  most : u32,
+  // The functions to tell who needs them, by their name.
+  why : string,
+)
+
+// Put the text for a module, or for all modules of a component.
+let {pub} told :
+  ref options -> ref slim.staying -> bytes -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | o stay data out -> (
+    let m := mut (module.create ());
+    put_run 0 (slice.len data) data m.data;
+    match (module.is_module 0 m.data, slim.is_component m.data) with
+      | (true, _) -> module_told o stay data out
+      | (_, true) -> (
+        line_put "component, ${slice.len data} bytes\n" out;
+        m.cursor := 8;
+        parts_told o 0 m out
+      )
+      | _         -> fail (problem "these bytes are no module and no component")
+  )
+
+// The modules of a component and of those in it, in the order of the bytes. What is in an
+// inner component is read as if it stood in the outer one.
+let parts_told : ref options -> u32 -> mut module.module -> mut (vec u8) -> () / work :=
+  | o n m out when m.cursor < vec.len m.data -> (
+    let id   := module.byte   m;
+    let size := module.number m;
+    let from := m.cursor;
+    match id with
+      | 1 -> (
+        let inner := mut (vec.empty ());
+        let all   := slim.staying (names := vec.empty (), protects := false);
+        put_run from (from + size) (vec.view m.data) inner;
+        line_put "\nmodule ${n}: " out;
+        module_told o all (vec.view inner) out;
+        module.skip size m;
+        parts_told o (n + 1) m out
+      )
+      | 4 -> (
+        module.skip 8 m;
+        parts_told o n m out
+      )
+      | _ -> (
+        module.skip size m;
+        parts_told o n m out
+      )
+  )
+  | _ _ _ _ -> ()
+
+let module_told :
+  ref options -> ref slim.staying -> bytes -> mut (vec u8) -> () / work :=
+  | o stay data out -> (
+    let y := mut (yard.create (module.create ()));
+    put_run 0 (slice.len data) data y.m.data;
+    module.scanned y.m;
+    let kept := mut (vec.empty ());
+    slim.names_kept stay y.m kept;
+    shrink.explored kept y;
+    line_put "module, ${slice.len data} bytes\n" out;
+    sections_told 0 y out;
+    needed_told y out;
+    let order := mut (vec.empty ());
+    largest o.most order y;
+    match vec.len order with
+      | 0 -> ()
+      | _ -> put_text "  largest functions:\n" out;
+    functions_told 0 order y out;
+    match str.len (string.view o.why) with
+      | 0 -> ()
+      | _ -> why_told (string.view o.why) y out
+  )
+
+// Sections
+
+let sections_told : u32 -> ref yard.yard -> mut (vec u8) -> () / work :=
+  | i y out when i < vec.len y.m.sections -> (
+    let from := at (i + 1) y.m.sections;
+    let size := at (i + 2) y.m.sections - from;
+    amount_put 10 size out;
+    share_put size (vec.len y.m.data) out;
+    match at i y.m.sections with
+      | 0  -> (
+        put_text "note " out;
+        note_name_put from y.m out
+      )
+      | 10 -> line_put "code of ${at 0 y.count - at 0 y.ahead} functions" out
+      | id -> put_text (section_name id) out;
+    put_text "\n" out;
+    sections_told (i + 3) y out
+  )
+  | _ _ _ -> ()
+
+let section_name : u32 -> str :=
+  | 1  -> "types"
+  | 2  -> "imports"
+  | 3  -> "types of functions"
+  | 4  -> "tables"
+  | 5  -> "memories"
+  | 6  -> "globals"
+  | 7  -> "exports"
+  | 8  -> "start"
+  | 9  -> "parts of tables"
+  | 11 -> "data"
+  | 12 -> "count of data"
+  | 13 -> "tags"
+  | _  -> "something unknown"
+
+let note_name_put : u32 -> ref module.module -> mut (vec u8) -> () / work :=
+  | from m out when byte_at from m.data < 128 -> (
+    let size := byte_at from m.data;
+    put_run (from + 1) (from + 1 + size) (vec.view m.data) out
+  )
+  | _ _ out -> put_text "with a long name" out
+
+let line_put : string -> mut (vec u8) -> () / work :=
+  | line out -> put_text (string.view line) out
+
+// A number with room before it
+let amount_put : u32 -> u32 -> mut (vec u8) -> () / work :=
+  | width n out -> (
+    let word := "${n}";
+    room_put (str.len (string.view word)) width out;
+    line_put word out
+  )
+
+let room_put : u32 -> u32 -> mut (vec u8) -> () / work :=
+  | used width out when used < width -> (
+    put_text " " out;
+    room_put (used + 1) width out
+  )
+  | _ _ _ -> ()
+
+let share_put : u32 -> u32 -> mut (vec u8) -> () / work :=
+  | n all out when 0x400000 ≤ all -> share_put (n >> 10) (all >> 10) out
+  | n all out -> (
+    let share := div (n * 1000) (all + 1);
+    let whole := div share 10;
+    amount_put 5 whole out;
+    line_put ".${share - whole * 10}%  " out
+  )
+
+// Functions
+
+let needed_told : ref yard.yard -> mut (vec u8) -> () / work :=
+  | y out -> (
+    let (n, size) := needed_from (at 0 y.ahead) 0 0 y;
+    let (_, all) := code_from (at 0 y.ahead) 0 0 y;
+    let own := at 0 y.count - at 0 y.ahead;
+    line_put "  needed: ${n} of ${own} functions, ${size} of ${all} bytes of code\n" out
+  )
+
+let needed_from : u32 -> u32 -> u32 -> ref yard.yard -> (u32, u32) / diverge :=
+  | i n size y when i < at 0 y.count -> (
+    let r := i * row_size;
+    match is_needed r y with
+      | true  -> needed_from (i + 1) (n + 1) (size + to_of r y - from_of r y) y
+      | false -> needed_from (i + 1) n size y
+  )
+  | _ n size _ -> (n, size)
+
+let code_from : u32 -> u32 -> u32 -> ref yard.yard -> (u32, u32) / diverge :=
+  | i n size y when i < at 0 y.count -> (
+    let r := i * row_size;
+    code_from (i + 1) (n + 1) (size + to_of r y - from_of r y) y
+  )
+  | _ n size _ -> (n, size)
+
+// The functions with the most code, the largest first.
+let largest : u32 -> mut (vec u32) -> ref yard.yard -> () / work :=
+  | 0 _ _ -> ()
+  | left order y -> (
+    let none_yet := at 0 y.count;
+    match larger (at 0 y.ahead) none_yet order y with
+      | i when i = none_yet -> ()
+      | i -> (
+        push i order;
+        largest (left - 1) order y
+      )
+  )
+
+let larger : u32 -> u32 -> ref (vec u32) -> ref yard.yard -> u32 / diverge :=
+  | i best order y when i < at 0 y.count ->
+    match size_of best y < size_of i y ∧ ¬is_in 0 i order with
+      | true  -> larger (i + 1) i    order y
+      | false -> larger (i + 1) best order y
+  | _ best _ _ -> best
+
+let size_of : u32 -> ref yard.yard -> u32 :=
+  | i y when i < at 0 y.count -> to_of (i * row_size) y - from_of (i * row_size) y
+  | _ _ -> 0
+
+let is_in : u32 -> u32 -> ref (vec u32) -> bool / diverge :=
+  | i x xs when i < vec.len xs -> match xs[i] with
+    | one when one = x -> true
+    | _                -> is_in (i + 1) x xs
+  | _ _ _ -> false
+
+let functions_told :
+  u32 -> ref (vec u32) -> mut yard.yard -> mut (vec u8) -> () / work :=
+  | n order y out when n < vec.len order -> (
+    let i := order[n];
+    amount_put 10 (size_of i y) out;
+    put_text "  " out;
+    thing_put a_func i y out;
+    match is_needed (i * row_size) y with
+      | true  -> put_text "\n" out
+      | false -> put_text ", not needed\n" out;
+    functions_told (n + 1) order y out
+  )
+  | _ _ _ _ -> ()
+
+// Names
+
+// A function by its name, or something else by its kind and its number.
+let thing_put : u32 -> u32 -> mut yard.yard -> mut (vec u8) -> () / work :=
+  | 0 i y out    -> match name_of i y with
+    | some (from, size) -> put_run from (from + size) (vec.view y.m.data) out
+    | none              -> line_put "function ${i}" out
+  | kind i _ out -> line_put "${kind_name kind} ${i}" out
+
+let kind_name : u32 -> str :=
+  | 1 -> "table"
+  | 2 -> "memory"
+  | 3 -> "global"
+  | 4 -> "tag"
+  | 5 -> "type"
+  | 6 -> "part of a table"
+  | _ -> "data"
+
+// The name of a function as a place and a size. Exports and imports have names too.
+let name_of : u32 -> mut yard.yard -> option (u32, u32) / work :=
+  | i y -> match told_name i y with
+    | some name -> some name
+    | none -> match exported_name 0 i y.m with
+      | some name -> some name
+      | none      -> imported_name 0 i y.m
+
+let exported_name : u32 -> u32 -> ref module.module -> option (u32, u32) / diverge :=
+  | e i m when e < vec.len m.exports ->
+    match (at (e + 2) m.exports, at (e + 3) m.exports) with
+      | (0, n) when n = i -> some (at e m.exports, at (e + 1) m.exports)
+      | _                 -> exported_name (e + 4) i m
+  | _ _ _ -> none
+
+let imported_name : u32 -> u32 -> ref module.module -> option (u32, u32) / diverge :=
+  | e left m when e < vec.len m.imports -> match (at (e + 4) m.imports, left) with
+    | (0, 0) -> some (at (e + 2) m.imports, at (e + 3) m.imports)
+    | (0, _) -> imported_name (e + 6) (left - 1) m
+    | _      -> imported_name (e + 6) left m
+  | _ _ _ -> none
+
+// A note can be wrong in a module that is right. Then it has no name for the function.
+let told_name : u32 -> mut yard.yard -> option (u32, u32) / work :=
+  | i y -> (
+    let done := with attempt problem
+      noted_name 0 i y;
+    match done with
+      | ok name -> name
+      | err _   -> none
+  )
+
+let noted_name : u32 -> u32 -> mut yard.yard -> option (u32, u32) / work :=
+  | s i y when s < vec.len y.m.sections ->
+    match (at s y.m.sections, shrink.is_name s y) with
+      | (0, true) -> (
+        y.m.cursor := at (s + 1) y.m.sections + 5;
+        name_in (at (s + 2) y.m.sections) i y.m
+      )
+      | _         -> noted_name (s + 3) i y
+  | _ _ _ -> none
+
+let name_in : u32 -> u32 -> mut module.module -> option (u32, u32) / work :=
+  | to i m when m.cursor < to -> (
+    let id   := module.byte   m;
+    let size := module.number m;
+    match id with
+      | 1 -> name_from (module.number m) i m
+      | _ -> (
+        module.skip size m;
+        name_in to i m
+      )
+  )
+  | _ _ _ -> none
+
+let name_from : u32 -> u32 -> mut module.module -> option (u32, u32) / work :=
+  | 0 _ _ -> none
+  | n i m -> (
+    let other := module.number m;
+    let name  := module.name   m;
+    match other with
+      | one when one = i -> some name
+      | _                -> name_from (n - 1) i m
+  )
+
+// Who needs a function
+
+let why_told : str -> mut yard.yard -> mut (vec u8) -> () / work :=
+  | word y out -> match asked 0 word y with
+    | none   -> line_put "  there is no function ${word}\n" out
+    | some i -> (
+      line_put "  ${word}" out;
+      match is_needed (i * row_size) y with
+        | false -> put_text " is not needed\n" out
+        | true  -> chain (i * row_size) y out
+    )
+
+let asked : u32 -> str -> mut yard.yard -> option u32 / work :=
+  | i word y when i < at 0 y.count -> match name_of i y with
+    | some (from, size) ->
+      match slim.is_run 0 from (from + size) (str.bytes word) y.m.data with
+        | true  -> some i
+        | false -> asked (i + 1) word y
+    | none -> asked (i + 1) word y
+  | _ _ _ -> none
+
+let chain : u32 -> mut yard.yard -> mut (vec u8) -> () / work :=
+  | r y out -> match needed_by r y with
+    | 0 -> put_text "\n    which others can see or the start needs\n" out
+    | n -> (
+      let (kind, i) := kind_of (n - 1) y;
+      put_text "\n    is needed by " out;
+      thing_put kind i y out;
+      chain (n - 1) y out
+    )
+
+// The kind and the number of a row.
+let kind_of : u32 -> ref yard.yard -> (u32, u32) / diverge :=
+  | r y -> kind_from 7 (div r row_size) y
+
+let kind_from : u32 -> u32 -> ref yard.yard -> (u32, u32) / diverge :=
+  | kind n y -> match (kind, at kind y.base ≤ n) with
+    | (0, _)    -> (0, n)
+    | (_, true) -> (kind, n - at kind y.base)
+    | _         -> kind_from (kind - 1) n y

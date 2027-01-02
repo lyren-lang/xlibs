@@ -1,0 +1,598 @@
+// Makes a program smaller: a core module, or a component with all modules and components in
+// it. Of a module in a component only those exports stay that something in there uses.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.deps.(
+  wac.cells.(at, byte_at, problem, push, put, put_number, put_run, set, work, zeros),
+  wite.module, wite.shrink, wite.yard,
+)
+
+// What is known of a component
+let level := (
+  m : module.module,
+  // For each core module: where it is, or 0 twice if it comes from somewhere else, where its
+  // new bytes are in the store, and what is known: 1 if others can see it, 2 if it is done.
+  modules : vec u32,
+  // For each core instance: its module, or a high number if it has none.
+  instances : vec u32,
+  // For each thing that is given: the instance that gets it, the name as a place and a size,
+  // and the instance that is given.
+  given : vec u32,
+  // Names that are used: the instance that has to have it, and a place and a size in words.
+  used  : vec u32,
+  words : vec u8,
+  store : vec u8,
+)
+
+let nothing : u32 := 0xffffffff
+
+let create : () -> level / alloc :=
+  | () ->
+    level (
+      m         := module.create (),
+      modules   := vec.empty (),
+      instances := vec.empty (),
+      given     := vec.empty (),
+      used      := vec.empty (),
+      words     := vec.empty (),
+      store     := vec.empty (),
+    )
+
+// Which exports of a core module stay. Without any names all do.
+let {pub} staying := (
+  names : vec string,
+  // Whether those stay too that hosts and compilers look for.
+  protects : bool,
+)
+
+// Put a smaller program for the one in some bytes.
+let {pub} slimmed :
+  shrink.options -> ref staying -> bytes -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | o stay data out -> (
+    let y := mut (yard.create (module.create ()));
+    put_run 0 (slice.len data) data y.m.data;
+    match (module.is_module 0 y.m.data, is_component y.m.data, vec.len stay.names) with
+      | (true, _, _) -> (
+        module.scanned y.m;
+        let kept := mut (vec.empty ());
+        names_kept stay y.m kept;
+        shrink.shrunk o kept y;
+        put_run 0 (vec.len y.out) (vec.view y.out) out
+      )
+      | (_, true, 0) -> component o data out
+      | (_, true, _) ->
+        fail (problem "only the exports of a core module can be left out")
+      | _            -> fail (problem "these bytes are no module and no component")
+  )
+
+let {pub} is_component : ref (vec u8) -> bool :=
+  | data -> (
+    let first := byte_at 0 data + byte_at 1 data * 256;
+    let last  := byte_at 4 data + byte_at 6 data * 256;
+    decide_bool (first = 0x6100) ∧ decide_bool (last = 0x10d)
+  )
+
+// For each export: 1 if it stays.
+let {pub} names_kept :
+  ref staying -> ref module.module -> mut (vec u32) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | stay m kept -> (
+    names_checked 0 stay.names m;
+    names_from 0 stay m kept
+  )
+
+let names_from :
+  u32 -> ref staying -> ref module.module -> mut (vec u32) -> () / work :=
+  | i stay m kept when i * 4 < vec.len m.exports -> (
+    let from := at (i * 4) m.exports;
+    let to   := from + at (i * 4 + 1) m.exports;
+    match decide_bool (
+      vec.len stay.names = 0
+    ) ∨ is_named 0 from to stay.names m ∨ (stay.protects ∧ is_looked_for from to m) with
+      | true  -> push 1 kept
+      | false -> push 0 kept;
+    names_from (i + 1) stay m kept
+  )
+  | _ _ _ _ -> ()
+
+// Fail at a name that no export has.
+let names_checked : u32 -> ref (vec string) -> ref module.module -> () / work :=
+  | i names m when i < vec.len names -> (
+    match is_there 0 (str.bytes (string.view names[i])) m with
+      | true  -> ()
+      | false -> fail (problem "the module has no export ${names[i]}");
+    names_checked (i + 1) names m
+  )
+  | _ _ _ -> ()
+
+let is_there : u32 -> bytes -> ref module.module -> bool / diverge :=
+  | i word m when i < vec.len m.exports -> (
+    let from := at i m.exports;
+    match is_run 0 from (from + at (i + 1) m.exports) word m.data with
+      | true  -> true
+      | false -> is_there (i + 4) word m
+  )
+  | _ _ _ -> false
+
+let is_looked_for : u32 -> u32 -> ref module.module -> bool / diverge :=
+  | from to m ->
+    is_word "memory" from to m
+      ∨ is_word "cabi_realloc" from to m
+      ∨ is_word "_start" from to m
+      ∨ is_word "_initialize" from to m
+      ∨ is_word "__wasm_call_ctors" from to m
+      ∨ is_word "__indirect_function_table" from to m
+      ∨ is_word "__stack_pointer" from to m
+
+let is_word : str -> u32 -> u32 -> ref module.module -> bool / diverge :=
+  | word from to m -> is_run 0 from to (str.bytes word) m.data
+
+let is_named :
+  u32 -> u32 -> u32 -> ref (vec string) -> ref module.module -> bool / diverge :=
+  | i from to names m when i < vec.len names -> (
+    let word := str.bytes (string.view names[i]);
+    match is_run 0 from to word m.data with
+      | true  -> true
+      | false -> is_named (i + 1) from to names m
+  )
+  | _ _ _ _ _ -> false
+
+// Whether a part of some bytes is the same as others.
+let {pub} is_run : u32 -> u32 -> u32 -> bytes -> ref (vec u8) -> bool / diverge :=
+  | i from to word data when from + i < to ∧ i < slice.len word ->
+    match byte_at (from + i) data with
+      | one when one = u32 word[i] -> is_run (i + 1) from to word data
+      | _                          -> false
+  | i from to word _ -> decide_bool (from + i = to) ∧ decide_bool (i = slice.len word)
+
+// Components
+
+let component : shrink.options -> bytes -> mut (vec u8) -> () / work :=
+  | o data out -> (
+    let l := mut (create ());
+    put_run 0 (slice.len data) data l.m.data;
+    l.m.cursor := 8;
+    sections (slice.len data) l;
+    instances_done o (vec.len l.instances) l;
+    modules_done o 0 l;
+    put_run 0 8 data out;
+    l.m.cursor := 8;
+    written o l out
+  )
+
+let sections : u32 -> mut level -> () / work :=
+  | end l when l.m.cursor < end -> (
+    let id   := module.byte   l.m;
+    let size := module.number l.m;
+    let from := l.m.cursor;
+    let to   := from + size;
+    match to ≤ end with
+      | true  -> ()
+      | false -> fail (problem "a section of the component is too long");
+    match id with
+      | 1  -> module_found from to l
+      | 2  -> core_instances (module.number l.m) l
+      | 4  -> others_seen 1 to l
+      | 5  -> instances (module.number l.m) l
+      | 6  -> aliases (module.number l.m) l
+      | 10 -> imports (module.number l.m) l
+      | 11 -> exports (module.number l.m) l
+      | _  -> ();
+    l.m.cursor := to;
+    sections end l
+  )
+  | _ _ -> ()
+
+let module_found : u32 -> u32 -> mut level -> () / work :=
+  | from to l -> (
+    push from l.modules;
+    push to   l.modules;
+    zeros 3 l.modules
+  )
+
+let seen : u32 -> mut level -> () / work :=
+  | i l -> set (i * 5 + 4) (at (i * 5 + 4) l.modules | 1) l.modules
+
+let core_instances : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    match module.byte l.m with
+      | 0 -> (
+        push (module.number l.m) l.instances;
+        givens (module.number l.m) l
+      )
+      | _ -> (
+        push nothing l.instances;
+        core_things (module.number l.m) l.m
+      );
+    core_instances (n - 1) l
+  )
+
+let givens : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    let (from, size) := module.name l.m;
+    let _     := module.byte   l.m;
+    let given := module.number l.m;
+    push (vec.len l.instances - 1) l.given;
+    push from  l.given;
+    push size  l.given;
+    push given l.given;
+    givens (n - 1) l
+  )
+
+// Things of a core instance that has no module. None of them is a module.
+let core_things : u32 -> mut module.module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    let _ := module.name m;
+    let _ := module.byte m;
+    module.skip_number m;
+    core_things (n - 1) m
+  )
+
+// Things with names, where others can see a module.
+let sorted : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    let _ := module.name l.m;
+    sort_seen l;
+    sorted (n - 1) l
+  )
+
+// Step over the kind of a thing and its number. Gives whether it is a core module.
+let sort_seen : mut level -> () / work :=
+  | l -> match sort l.m with
+    | true  -> seen (module.number l.m) l
+    | false -> module.skip_number l.m
+
+let sort : mut module.module -> bool / work :=
+  | m -> match module.byte m with
+    | 0 -> (
+      let kind := module.byte m;
+      decide_bool (kind = 0x11)
+    )
+    | _ -> false
+
+let instances : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    match module.byte l.m with
+      | 0 -> (
+        module.skip_number l.m;
+        sorted (module.number l.m) l
+      )
+      | _ -> with_notes (module.number l.m) l;
+    instances (n - 1) l
+  )
+
+let with_notes : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    extern_name l.m;
+    sort_seen l;
+    with_notes (n - 1) l
+  )
+
+let extern_name : mut module.module -> () / work :=
+  | m -> match module.byte m with
+    | n when n < 2 -> (
+      let _ := module.name m;
+      ()
+    )
+    | _            -> fail (problem "names with options are not supported")
+
+let aliases : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    let is_module := sort l.m;
+    match module.byte l.m with
+      | 0 -> (
+        module.skip_number l.m;
+        let _ := module.name l.m;
+        ()
+      )
+      | 1 -> (
+        let i := module.number l.m;
+        let (from, size) := module.name l.m;
+        use i from size l.m.data l.used l.words
+      )
+      | _ -> (
+        module.skip_number l.m;
+        let i := module.number l.m;
+        match is_module with
+          | true  -> (
+            // The same module by another number, or one from outside
+            match i * 5 < vec.len l.modules with
+              | true  -> seen i l
+              | false -> ()
+          )
+          | false -> ()
+      );
+    match is_module with
+      | true  -> module_found 0 0 l
+      | false -> ();
+    aliases (n - 1) l
+  )
+
+let use :
+  u32 -> u32 -> u32 -> ref (vec u8) -> mut (vec u32) -> mut (vec u8) -> () / work :=
+  | i from size data used words -> (
+    push i used;
+    push (vec.len words) used;
+    push size used;
+    put_run from (from + size) (vec.view data) words
+  )
+
+let imports : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    extern_name l.m;
+    match described l.m with
+      | true  -> module_found 0 0 l
+      | false -> ();
+    imports (n - 1) l
+  )
+
+// Step over what is said of something that is imported. Gives whether it is a core module.
+let described : mut module.module -> bool / work :=
+  | m -> match module.byte m with
+    | 0 -> (
+      let _ := module.byte m;
+      module.skip_number m;
+      true
+    )
+    | 2 -> (
+      let _ := module.byte m;
+      module.skip_number m;
+      false
+    )
+    | 3 -> (
+      match module.byte m with
+        | 0 -> module.skip_number m
+        | _ -> ();
+      false
+    )
+    | _ -> (
+      module.skip_number m;
+      false
+    )
+
+// A module that is exported gets another number too.
+let exports : u32 -> mut level -> () / work :=
+  | 0 _ -> ()
+  | n l -> (
+    extern_name l.m;
+    match sort l.m with
+      | true  -> (
+        seen (module.number l.m) l;
+        module_found 0 0 l
+      )
+      | false -> module.skip_number l.m;
+    match module.byte l.m with
+      | 0 -> ()
+      | _ -> (
+        let _ := described l.m;
+        ()
+      );
+    exports (n - 1) l
+  )
+
+// Look for modules that a component inside of this one takes from it.
+let others_seen : u32 -> u32 -> mut level -> () / work :=
+  | depth end l -> (
+    l.m.cursor := l.m.cursor + 8;
+    others_in depth end l
+  )
+
+let others_in : u32 -> u32 -> mut level -> () / work :=
+  | depth end l when l.m.cursor < end -> (
+    let id   := module.byte   l.m;
+    let size := module.number l.m;
+    let to   := l.m.cursor + size;
+    match id with
+      | 4 -> others_seen (depth + 1) to l
+      | 6 -> others_from depth (module.number l.m) l
+      | _ -> ();
+    l.m.cursor := to;
+    others_in depth end l
+  )
+  | _ _ _ -> ()
+
+let others_from : u32 -> u32 -> mut level -> () / work :=
+  | _ 0 _     -> ()
+  | depth n l -> (
+    let is_module := sort l.m;
+    match module.byte l.m with
+      | 2 -> (
+        let up := module.number l.m;
+        let i  := module.number l.m;
+        match is_module ∧ decide_bool (up = depth) with
+          | true  -> seen i l
+          | false -> ()
+      )
+      | _ -> (
+        module.skip_number l.m;
+        let _ := module.name l.m;
+        ()
+      );
+    others_from depth (n - 1) l
+  )
+
+// Modules
+//
+// The last instances come first. Who uses a module is smaller by then, and may use less.
+
+let instances_done : shrink.options -> u32 -> mut level -> () / work :=
+  | _ 0 _ -> ()
+  | o n l -> (
+    match at (n - 1) l.instances with
+      | i when i = nothing -> ()
+      | i -> module_done o i l;
+    instances_done o (n - 1) l
+  )
+
+let modules_done : shrink.options -> u32 -> mut level -> () / work :=
+  | o i l when i * 5 < vec.len l.modules -> (
+    module_done o i l;
+    modules_done o (i + 1) l
+  )
+  | _ _ _ -> ()
+
+let module_done : shrink.options -> u32 -> mut level -> () / work :=
+  | o i l -> (
+    let from := at (i * 5) l.modules;
+    let to   := at (i * 5 + 1) l.modules;
+    let what := at (i * 5 + 4) l.modules;
+    match (to, what & 2) with
+      | (0, _) -> ()
+      | (_, 2) -> ()
+      | _ -> (
+        let y := mut (yard.create (module.create ()));
+        put_run from to (vec.view l.m.data) y.m.data;
+        module.scanned y.m;
+        let is_whole := decide_bool (what = 1) ∨ has_strangers 0 i l;
+        let kept     := mut (vec.empty ());
+        used_kept is_whole 0 i l y.m kept;
+        shrink.shrunk o kept y;
+        set (i * 5 + 2) (vec.len l.store) l.modules;
+        put_run 0 (vec.len y.out) (vec.view y.out) l.store;
+        set (i * 5 + 3) (vec.len l.store) l.modules;
+        set (i * 5 + 4) (what | 2) l.modules;
+        users 0 i y l
+      )
+  )
+
+// Whether an instance of a module is given to something that is not done. Nothing is known of
+// what that uses.
+let has_strangers : u32 -> u32 -> ref level -> bool / diverge :=
+  | g i l when g < vec.len l.given -> (
+    let to    := at (at g l.given) l.instances;
+    let given := at (at (g + 3) l.given) l.instances;
+    match decide_bool (given = i) ∧ decide_bool (at (to * 5 + 4) l.modules & 2 = 0) with
+      | true  -> true
+      | false -> has_strangers (g + 4) i l
+  )
+  | _ _ _ -> false
+
+let used_kept :
+  bool -> u32 -> u32 -> ref level -> ref module.module -> mut (vec u32) -> () / work :=
+  | is_whole e i l m kept when e * 4 < vec.len m.exports -> (
+    let from := at (e * 4) m.exports;
+    let size := at (e * 4 + 1) m.exports;
+    match is_whole ∨ is_used 0 i from size l m with
+      | true  -> push 1 kept
+      | false -> push 0 kept;
+    used_kept is_whole (e + 1) i l m kept
+  )
+  | _ _ _ _ _ _ -> ()
+
+let is_used :
+  u32 -> u32 -> u32 -> u32 -> ref level -> ref module.module -> bool / diverge :=
+  | u i from size l m when u < vec.len l.used -> (
+    let other := at (at u l.used) l.instances;
+    let start := at (u + 1) l.used;
+    let long  := at (u + 2) l.used;
+    match decide_bool (
+      other = i
+    ) ∧ decide_bool (long = size) ∧ is_same 0 start l.words from size m.data with
+      | true  -> true
+      | false -> is_used (u + 3) i from size l m
+  )
+  | _ _ _ _ _ _ -> false
+
+let is_same :
+  u32 -> u32 -> ref (vec u8) -> u32 -> u32 -> ref (vec u8) -> bool / diverge :=
+  | i a xs b ys_size ys when i < ys_size -> match byte_at (a + i) xs with
+    | one when one = byte_at (b + i) ys -> is_same (i + 1) a xs b ys_size ys
+    | _                                 -> false
+  | _ _ _ _ _ _ -> true
+
+// What the new module imports is used in the instances that it gets it from.
+let users : u32 -> u32 -> mut yard.yard -> mut level -> () / work :=
+  | g i y l when g < vec.len l.given -> (
+    match at (at g l.given) l.instances with
+      | other when other = i -> wanted g 0 y l
+      | _                    -> ();
+    users (g + 4) i y l
+  )
+  | _ _ _ _ -> ()
+
+// The imports that are still needed, with the names as they are in the old module.
+let wanted : u32 -> u32 -> mut yard.yard -> mut level -> () / work :=
+  | g i y l when i < vec.len y.m.imports -> (
+    let from := at (g + 1) l.given;
+    let size := at (g + 2) l.given;
+    match shrink.import_stays i y ∧ decide_bool (
+      at (i + 1) y.m.imports = size
+    ) ∧ is_same 0 from l.m.data (at i y.m.imports) size y.m.data with
+      | false -> ()
+      | true  ->
+        use (at (g + 3) l.given) (at (i + 2) y.m.imports) (
+          at (i + 3) y.m.imports
+        ) y.m.data l.used l.words;
+    wanted g (i + 6) y l
+  )
+  | _ _ _ _ -> ()
+
+// The new component
+
+let written : shrink.options -> mut level -> mut (vec u8) -> () / work :=
+  | o l out when l.m.cursor < vec.len l.m.data -> (
+    let id   := module.byte   l.m;
+    let size := module.number l.m;
+    let from := l.m.cursor;
+    let to   := from + size;
+    match id with
+      | 0 -> note_put o from to l out
+      | 1 -> (
+        let row   := row_at 0 from l;
+        let start := at (row + 2) l.modules;
+        let end   := at (row + 3) l.modules;
+        part_put 1 start end l.store out
+      )
+      | 4 -> (
+        let old := mut (vec.empty ());
+        let new := mut (vec.empty ());
+        put_run from to (vec.view l.m.data) old;
+        component o (vec.view old) new;
+        part_put 4 0 (vec.len new) new out
+      )
+      | _ -> part_put id from to l.m.data out;
+    l.m.cursor := to;
+    written o l out
+  )
+  | _ _ _ -> ()
+
+// The row of the module at a place.
+let row_at : u32 -> u32 -> ref level -> u32 / diverge :=
+  | i from l when i < vec.len l.modules -> match at i l.modules with
+    | one when one = from -> i
+    | _                   -> row_at (i + 5) from l
+  | i _ _ -> i
+
+let part_put : u32 -> u32 -> u32 -> ref (vec u8) -> mut (vec u8) -> () / work :=
+  | id from to data out -> (
+    put id out;
+    put_number (to - from) out;
+    put_run from to (vec.view data) out
+  )
+
+// The names of things and the compilers are for people only.
+let note_put : shrink.options -> u32 -> u32 -> ref level -> mut (vec u8) -> () / work :=
+  | o from to l out -> (
+    let is_for_people := module.is_note 0 from "component-name" l.m
+      ∨ module.is_note 0 from "producers" l.m;
+    match is_for_people ∧ ¬o.notes with
+      | true  -> ()
+      | false -> part_put 0 from to l.m.data out
+  )

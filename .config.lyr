@@ -120,6 +120,7 @@ let {pub} root := workspace (
     member (name := "sat",                 path := "pkgs/sat"),
     member (name := "kagura_core",         path := "pkgs/kagura_core"),
     member (name := "wac",                 path := "pkgs/wac"),
+    member (name := "wite",                path := "pkgs/wite"),
     member (name := "compare",             path := "compare"),
   ],
   profiles := [dev, release],

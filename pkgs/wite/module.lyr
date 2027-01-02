@@ -1,0 +1,348 @@
+// A core module: where its parts are in its bytes.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.deps.wac.cells.(
+  put, at, byte_at, problem, push, put_all, put_number, put_run, span, work,
+)
+
+let {pub} module := (
+  data   : vec u8,
+  cursor : u32,
+  // The number of each section, where its content starts, and where it ends.
+  sections : vec u32,
+  // Where each type starts and ends. Those of a group are types of their own.
+  types : vec u32,
+  // For each type: the first one of those that are told together with it.
+  groups : vec u32,
+  // The type of each function. The imported ones come first.
+  funcs : vec u32,
+  // For each import: the two names as places and sizes, the kind, and the type of a function.
+  imports : vec u32,
+  // For each export: the name as a place and a size, the kind, and the number.
+  exports : vec u32,
+  // Room for what others find out about it.
+  rows : vec u32,
+  list : vec u32,
+)
+
+let {pub} create : () -> module / alloc :=
+  | () ->
+    module (
+      data     := vec.empty (),
+      cursor   := 0,
+      sections := vec.empty (),
+      types    := vec.empty (),
+      groups   := vec.empty (),
+      funcs    := vec.empty (),
+      imports  := vec.empty (),
+      exports  := vec.empty (),
+      rows     := vec.empty (),
+      list     := vec.empty (),
+    )
+
+// Whether the bytes start as those of a core module do.
+let {pub} is_module : u32 -> ref (vec u8) -> bool :=
+  | from data -> (
+    let first := byte_at from data + byte_at (from + 1) data * 256;
+    let last  := byte_at (from + 4) data + byte_at (from + 6) data * 256;
+    decide_bool (first = 0x6100) ∧ decide_bool (last = 1)
+  )
+
+// Reading
+
+let {pub} byte : mut module -> u32 / alloc, fail oom, fail problem, state :=
+  | m when m.cursor < vec.len m.data -> (
+    let one := byte_at m.cursor m.data;
+    m.cursor := m.cursor + 1;
+    one
+  )
+  | _                                -> fail (problem "the module ends too early")
+
+let {pub} number : mut module -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | m -> more 0 0 m
+
+let more : u32 -> u32 -> mut module -> u32 / work :=
+  | shift sum m when shift < 35 -> (
+    let one := byte m;
+    let sum := sum | ((one & 127) << (shift & 31));
+    match one < 128 with
+      | true  -> sum
+      | false -> more (shift + 7) sum m
+  )
+  | _ _ m -> fail (problem "a number at ${m.cursor} of the module is too long")
+
+let {pub} peek : ref module -> u32 :=
+  | m -> byte_at m.cursor m.data
+
+// Step over a number of any size.
+let {pub} skip_number :
+  mut module -> () / alloc, fail oom, fail problem, state, diverge :=
+  | m -> match byte m < 128 with
+    | true  -> ()
+    | false -> skip_number m
+
+let {pub} skip : u32 -> mut module -> () / alloc, fail oom, fail problem, state :=
+  | n m when n ≤ vec.len m.data -> (
+    m.cursor := m.cursor + n;
+  )
+  | _ _ -> fail (problem "a part of the module is too long")
+
+// A name as its place and its size.
+let {pub} name :
+  mut module -> (u32, u32) / alloc, fail oom, fail problem, state, diverge :=
+  | m -> (
+    let size := number m;
+    let from := m.cursor;
+    skip size m;
+    (from, size)
+  )
+
+let {pub} scanned : mut module -> () / alloc, fail oom, fail problem, state, diverge :=
+  | m -> (
+    match is_module 0 m.data with
+      | true  -> ()
+      | false -> fail (problem "these bytes are no core module");
+    m.cursor := 8;
+    sections m
+  )
+
+let sections : mut module -> () / work :=
+  | m when m.cursor < vec.len m.data -> (
+    let id   := byte m;
+    let size := number m;
+    let from := m.cursor;
+    let to   := from + size;
+    match to ≤ vec.len m.data with
+      | true  -> ()
+      | false -> fail (problem "a section of the module is too long");
+    push id   m.sections;
+    push from m.sections;
+    push to   m.sections;
+    match id with
+      | 1 -> types 0xffffffff (number m) m
+      | 2 -> imports (number m) m
+      | 3 -> funcs (number m) m
+      | 7 -> exports (number m) m
+      | _ -> ();
+    m.cursor := to;
+    sections m
+  )
+  | _                                -> ()
+
+// Where a section starts and ends, or nothing.
+let {pub} section : u32 -> ref module -> option (u32, u32) / diverge :=
+  | id m -> section_from 0 id m
+
+let section_from : u32 -> u32 -> ref module -> option (u32, u32) / diverge :=
+  | i id m when i < vec.len m.sections -> match at i m.sections with
+    | one when one = id -> some (at (i + 1) m.sections, at (i + 2) m.sections)
+    | _                 -> section_from (i + 3) id m
+  | _ _ _ -> none
+
+// A group is given if the types belong to one.
+let types : u32 -> u32 -> mut module -> () / work :=
+  | _ 0 _     -> ()
+  | group n m -> (
+    match peek m with
+      | 0x4e -> (
+        let _ := byte m;
+        types (vec.len m.groups) (number m) m
+      )
+      | _    -> one_type group m;
+    types group (n - 1) m
+  )
+
+let one_type : u32 -> mut module -> () / work :=
+  | group m -> (
+    push (min group (vec.len m.groups)) m.groups;
+    push m.cursor m.types;
+    type_skipped m;
+    push m.cursor m.types
+  )
+
+let min : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let type_skipped : mut module -> () / work :=
+  | m -> match byte m with
+    | 0x50 -> (
+      numbers (number m) m;
+      type_skipped m
+    )
+    | 0x4f -> (
+      numbers (number m) m;
+      type_skipped m
+    )
+    | 0x60 -> (
+      value_types (number m) m;
+      value_types (number m) m
+    )
+    | 0x5f -> field_types (number m) m
+    | 0x5e -> field_types 1 m
+    | n    -> fail (problem "${n} is no kind of type in a module")
+
+let numbers : u32 -> mut module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    skip_number m;
+    numbers (n - 1) m
+  )
+
+let {pub} value_types :
+  u32 -> mut module -> () / alloc, fail oom, fail problem, state, diverge :=
+  | 0 _ -> ()
+  | n m -> (
+    value_type m;
+    value_types (n - 1) m
+  )
+
+// References with a type behind them have its number there.
+let {pub} value_type :
+  mut module -> () / alloc, fail oom, fail problem, state, diverge :=
+  | m -> match byte m with
+    | 0x63 -> skip_number m
+    | 0x64 -> skip_number m
+    | _    -> ()
+
+let field_types : u32 -> mut module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    value_type m;
+    let _ := byte m;
+    field_types (n - 1) m
+  )
+
+let imports : u32 -> mut module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    let (module_from, module_size) := name m;
+    let (from, size) := name m;
+    let kind := byte m;
+    let type := match kind with
+      | 0 -> (
+        let t := number m;
+        push t m.funcs;
+        t
+      )
+      | _ -> (
+        described kind m;
+        0
+      );
+    push module_from m.imports;
+    push module_size m.imports;
+    push from        m.imports;
+    push size        m.imports;
+    push kind        m.imports;
+    push type        m.imports;
+    imports (n - 1) m
+  )
+
+// Step over the type of a table, a memory, a global or a tag.
+let {pub} described :
+  u32 -> mut module -> () / alloc, fail oom, fail problem, state, diverge :=
+  | 1 m -> (
+    value_type m;
+    limits m
+  )
+  | 2 m -> limits m
+  | 3 m -> (
+    value_type m;
+    let _ := byte m;
+    ()
+  )
+  | 4 m -> (
+    let _ := byte m;
+    skip_number m
+  )
+  | n _ -> fail (problem "${n} is no kind of import in a module")
+
+let limits : mut module -> () / work :=
+  | m -> (
+    let flags := byte m;
+    skip_number m;
+    match flags & 1 with
+      | 0 -> ()
+      | _ -> skip_number m;
+    match flags & 8 with
+      | 0 -> ()
+      | _ -> skip_number m
+  )
+
+let funcs : u32 -> mut module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    push (number m) m.funcs;
+    funcs (n - 1) m
+  )
+
+let exports : u32 -> mut module -> () / work :=
+  | 0 _ -> ()
+  | n m -> (
+    let (from, size) := name m;
+    push from m.exports;
+    push size m.exports;
+    push (byte   m) m.exports;
+    push (number m) m.exports;
+    exports (n - 1) m
+  )
+
+// Writing
+
+// A number that is not negative, where a sign is read.
+let {pub} put_signed :
+  u32 -> mut (vec u8) -> () / alloc, fail oom, fail problem, state, diverge :=
+  | n out when n < 64 -> put n out
+  | n out -> (
+    put (n & 127 | 128) out;
+    put_signed (n >> 7) out
+  )
+
+// Put the module without the notes whose name starts with some word.
+let {pub} put_without :
+  str -> ref module -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | word m out -> (
+    put_run 0 8 (vec.view m.data) out;
+    put_sections 0 word m out
+  )
+
+let put_sections : u32 -> str -> ref module -> mut (vec u8) -> () / work :=
+  | i word m out when i < vec.len m.sections -> (
+    let id   := at i m.sections;
+    let from := at (i + 1) m.sections;
+    let to   := at (i + 2) m.sections;
+    match is_note id from word m with
+      | true  -> ()
+      | false -> (
+        put_number id out;
+        put_number (to - from) out;
+        put_run from to (vec.view m.data) out
+      );
+    put_sections (i + 3) word m out
+  )
+  | _ _ _ _ -> ()
+
+// Whether a section is a note whose name starts with some word.
+let {pub} is_note : u32 -> u32 -> str -> ref module -> bool / diverge :=
+  | 0 from word m when byte_at from m.data < 128 ->
+    str.len word ≤ byte_at from m.data ∧ starts 0 (from + 1) (str.bytes word) m
+  | 0 from word m ->
+    byte_at (from + 1) m.data < 128 ∧ starts 0 (from + 2) (str.bytes word) m
+  | _ _ _ _ -> false
+
+let starts : u32 -> u32 -> bytes -> ref module -> bool / diverge :=
+  | i from word m when i < slice.len word -> match byte_at (from + i) m.data with
+    | one when one = u32 word[i] -> starts (i + 1) from word m
+    | _                          -> false
+  | _ _ _ _ -> true
