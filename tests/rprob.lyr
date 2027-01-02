@@ -460,6 +460,27 @@ let counter : str := """
   }
   """
 
+// Transitions that read closures before and after a step, one of them only after join.
+let walk : str := """
+  model Walk {
+    entity Node
+    var next: Node -> set Node
+    init { no next }
+    behavior join(a: Node, b: Node) {
+      guard { no a.closure(next) & b.closure(next) }
+      update { next = next ++ a -> b }
+    }
+    behavior cut(a: Node) {
+      guard { #(a.next) < #(reachableFrom(a, next)) }
+      update { next[a] = none }
+    }
+    transition Grows { all n: Node | before(n.next) in after(n.closure(next)) }
+    transition Alike on join { all n: Node | before(n.next) = after(n.closure(next)) }
+    reachable Chain { some n: Node | n.closure(next) = Node - n }
+    scope Node = 3, steps = 4
+  }
+  """
+
 // The number of none has no meaning, but only where it is read.
 let shelf : str := """
   model Shelf {
@@ -537,6 +558,10 @@ let main :=
       expect (
         found rows 100
       ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "closures before and after a step"
+      expect (
+        found walk 100000
+      ) "Scope: Holds\nDeclarations: Holds\nChain: Reachable { depth: 2 }\nGrows: Violated { depth: 2 }\nAlike: Violated { depth: 1 }\naction join: Some(true)\naction cut: Some(true)\n"
     with it "a number that is read from nothing"
       expect (
         found shelf 1000

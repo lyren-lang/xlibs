@@ -77,7 +77,9 @@ let {pub} model := (
   // transitions with their conditions. Then when a transition reads a value that is not there,
   // and 1 if there is only one word to change and nothing else to look at. Last when a new
   // value is read from where nothing is, how many numbers the nodes of the step have in code,
-  // and how many steps to go on once this one is taken or if it cannot be. A condition for
+  // and how many steps to go on once this one is taken or if it cannot be. In place of how many
+  // numbers there are, once.lyr puts 1 if the step reads words of a state that are not computed
+  // for all of them, and 2 more if it reads words that are computed after a step. A condition for
   // several steps stands in front of them, with no action.
   steps : vec u32,
   moves : vec u64,
@@ -105,7 +107,8 @@ let {pub} model := (
   // assigns, each as a place and a number, the name of what it returns, and the node of that.
   actions : vec u32,
   // For each property its word, its kind, its formula and the condition made from that. The
-  // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock.
+  // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock. In place of the formula
+  // once.lyr puts whether the condition reads words that are not computed for all states.
   checks : vec u32,
   // For each question, which is an always reachable, its word, its condition, that of its
   // unless or 0, and where its parameters start in kids and how many there are. Then for each
@@ -230,6 +233,9 @@ let {pub} at_asked := 31
 
 let {pub} at_many  := 32
 
+// Where in each the nodes start that are left until a step or a property needs them.
+let {pub} at_rest := 33
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -277,7 +283,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 33 m.now;
+    zeros 34 m.now;
     m
   )
 

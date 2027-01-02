@@ -84,6 +84,15 @@ let {pub} wide_push : u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r 
     | ok _  -> ()
     | err _ -> fail (oom ())
 
+let {pub} wide_push_four :
+  u64 -> u64 -> u64 -> u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | a b c d xs -> (
+    let four : array u64 4 := [a, b, c, d];
+    match vec.append four[0..4] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
 let {pub} wide_zeros : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
   | n xs -> match vec.repeat 0 n xs with
     | ok _  -> ()

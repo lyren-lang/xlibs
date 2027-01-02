@@ -74,7 +74,7 @@ A comparison tests that both say the same about random models and about damaged 
 
 Sets are bits in the words of a state. A behavior becomes one step for each choice of its parameters, with its condition and what it does to the words, and what is known before the search is worked out then. Most conditions are a test of one word. Steps that each turn one bit, if it is not turned yet, are taken from the bits that are left, as in the crate.
 
-What the relations that do not change decide alone is computed once for each choice of them, and steps that this rules out are not tried in any state. Parts that several properties or steps ask for are found once and computed once for each state. A closure is computed for all its rows together where they fit into one word.
+What the relations that do not change decide alone is computed once for each choice of them, and steps that this rules out are not tried in any state. Parts that several properties or steps ask for are found once and computed once for each state, and those that only some steps need wait until one of these is taken. A closure is computed for all its rows together where they fit into one word.
 
 Each value of a `data` or `variant` that can be made from its parts is an atom of its own. A field is a relation from the values to those of the field, known before the search, and so is a payload. Values that break a `where` have atoms too, so that an update can make one and `Declarations` can say when.
 
@@ -95,26 +95,26 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| rprob.analyze/parcels/20 | 1.14 ms | 345 µs | 3.30 |
-| rprob.analyze/grants/10 | 2.00 ms | 1.09 ms | 1.83 |
-| rprob.analyze/heap/20 | 284 µs | 114 µs | 2.50 |
-| rprob.analyze/roads/10 | 115 µs | 92.7 µs | 1.25 |
-| rprob.analyze/shelves/10 | 1.00 ms | 949 µs | 1.06 |
-| rprob.analyze/trains/10 | 860 µs | 844 µs | 1.02 |
-| rprob.analyze/shop/5 | 13.5 ms | 6.05 ms | 2.24 |
-| rprob.analyze/mail/10 | 4.54 ms | 1.57 ms | 2.89 |
-| rprob.analyze/wards/10 | 6.73 ms | 3.51 ms | 1.92 |
-| rprob.analyze/counter/10 | 2.37 ms | 3.50 ms | 0.68 |
-| rprob.always_reachable/wards/10 | 5.95 ms | 4.45 ms | 1.34 |
-| rprob.analyze/small/500 | 64.4 µs | 20.6 µs | 3.11 |
-| rprob.analyze/names/2000 | 4.92 µs | 5.09 µs | 0.97 |
+| rprob.analyze/parcels/20 | 1.10 ms | 323 µs | 3.42 |
+| rprob.analyze/grants/10 | 1.96 ms | 1.09 ms | 1.79 |
+| rprob.analyze/heap/20 | 274 µs | 114 µs | 2.40 |
+| rprob.analyze/roads/10 | 116 µs | 92.8 µs | 1.25 |
+| rprob.analyze/shelves/10 | 993 µs | 953 µs | 1.04 |
+| rprob.analyze/trains/10 | 851 µs | 803 µs | 1.06 |
+| rprob.analyze/shop/5 | 13.5 ms | 4.99 ms | 2.72 |
+| rprob.analyze/mail/10 | 4.58 ms | 1.48 ms | 3.10 |
+| rprob.analyze/wards/10 | 6.65 ms | 3.00 ms | 2.21 |
+| rprob.analyze/counter/10 | 2.40 ms | 2.53 ms | 0.95 |
+| rprob.always_reachable/wards/10 | 6.00 ms | 4.04 ms | 1.48 |
+| rprob.analyze/small/500 | 64.6 µs | 20.7 µs | 3.12 |
+| rprob.analyze/names/2000 | 4.94 µs | 5.10 µs | 0.97 |
 
 x86_64, rustc 1.100.1, Lyren 8ed28ca01, 2027-01-02.
 <!-- /speed -->
 
 `just speeds rprob` times them again.
 
-On the 258 models of Idealis that both take the median was 3.2, and 2.9 for the 72 with `data`, `variant` or `sequence`. Four are about as fast as in the crate or a little slower, `merge`, `permissions`, `permissions-open` and `roracle-compare`. In two rounds of nine pairs of runs the middle was between 0.83 and 1.17 for each of them. The machine was not quiet, and single pairs went from 0.48 to 1.67. `counter` was written for the benchmark, to have many ifs in each other, and is the only case below 0.8.
+On the 258 models of Idealis that both take the median was 3.1, and 2.9 for the 72 with `data`, `variant` or `sequence`. Two are a little slower than in the crate, `permissions` with 0.85 and `permissions-open` with 0.86 in the middle of nine pairs of runs, and `merge` and `roracle-compare` are about as fast. The machine was not quiet, and single pairs of these four went from 0.57 to 1.67. `counter` was written for the benchmark, to have many ifs in each other.
 
 ## Licence
 
