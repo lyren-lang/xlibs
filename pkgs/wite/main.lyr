@@ -1,0 +1,326 @@
+// wite: put programs together from modules and components of any compiler.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(fs, host, host.(exit, failure, success), io, vec)
+let env.deps.(
+  wac.book,
+  wac.cells.(as_text, problem, push, work),
+  wac.compose, wac.decode, wac.graph, wac.plug, wac.show, wac.wit, wite.files,
+  wite.packages, wite.module, wite.shrink, wite.slim, wite.weigh, wite.wrap,
+)
+
+let main : () -> exit / io, fs.read, fs.write, work :=
+  | () -> (
+    let done := with attempt problem
+      command ();
+    match done with
+      | ok _ -> success
+      | err (problem why) -> (
+        host.warn "wite: ${why}";
+        failure 1
+      )
+  )
+
+let usage := raw """
+  wite: put programs together from modules and components of any compiler
+
+    wite show FILE|WIT                     what a component or a world imports and exports
+    wite new MODULE -o OUT                 make a component of a core module
+    wite plug SOCKET PLUG... -o OUT        give what the plugs export to the socket
+    wite compose FILE.wac -o OUT           put packages together as a document says
+    wite build FILE -o OUT                 make a module, a component or a document smaller
+    wite analyze FILE                      what the bytes are for
+
+  Core modules become components wherever one is needed.
+    --wit PATH --world NAME   the world of a module that does not say it itself
+    --encoding utf16          how its texts are in memory, if not as UTF-8
+
+  compose and build
+    --dep NAME=PATH           where a package is. Others are looked for in deps, or --deps DIR
+
+  new, plug, compose and build
+    -O1                       drop what nobody needs
+    -O2, -Os, -Oz             use less code too. This is what build does without a word on it
+    -O0                       change nothing
+    -g                        keep names and other notes for people
+
+  build and analyze
+    --exports NAME,NAME       what stays of the exports of a core module. Those that hosts
+                              look for stay too, but not with --no-protect
+    --limit N                 how many functions analyze names
+    --why NAME                what needs a function
+  """
+
+let command : () -> () / io, fs.read, fs.write, work :=
+  | () -> (
+    let word := word_at 0;
+    match string.view word with
+      | "show"    -> shown (file_named ())
+      | "plug"    -> plugged ()
+      | "new"     -> made ()
+      | "compose" -> composed ""
+      | "build"   -> built "-O2"
+      | "analyze" -> weighed ()
+      | ""        -> say "${usage}\n"
+      | "help"    -> say "${usage}\n"
+      | "--help"  -> say "${usage}\n"
+      | _ -> fail (problem "${word} is no command. Say help for those there are")
+  )
+
+// Arguments
+
+let word_at : u32 -> string / io, work :=
+  | i -> match host.argument i with
+    | some word -> word
+    | none      -> ""
+
+// The word behind an option, or nothing.
+let option_at : u32 -> str -> string / io, work :=
+  | i name -> match host.argument i with
+    | none -> ""
+    | some word -> match same (string.view word) name with
+      | true  -> word_at (i + 1)
+      | false -> option_at (i + 1) name
+
+let same : str -> str -> bool :=
+  | a b when a = b -> true
+  | _ _            -> false
+
+// The word that is no option, by its number.
+let plain_at : u32 -> u32 -> string / io, work :=
+  | i left -> match host.argument i with
+    | none -> ""
+    | some word -> match (words_taken (string.view word), left) with
+      | (0, 0) -> word
+      | (0, _) -> plain_at (i + 1) (left - 1)
+      | (n, _) -> plain_at (i + n) left
+
+// The file that a command is about.
+let file_named : () -> string / io, work :=
+  | () -> (
+    let path := plain_at 1 0;
+    match str.len (string.view path) with
+      | 0 -> fail (problem "the command needs a file. Say help for what it takes")
+      | _ -> path
+  )
+
+// How many words an option is, or 0 for a word that is no option.
+let words_taken : str -> u32 :=
+  | "-o"         -> 2
+  | "--wit"      -> 2
+  | "--world"    -> 2
+  | "--encoding" -> 2
+  | "--deps"     -> 2
+  | "--dep"      -> 2
+  | "--exports"  -> 2
+  | "--limit"    -> 2
+  | "--why"      -> 2
+  | word when str.len word < 2 -> 0
+  | word -> match files.starts "-" word with
+    | true  -> 1
+    | false -> 0
+
+// Commands
+
+let shown : string -> () / io, fs.read, work :=
+  | path -> match files.is_wit path with
+    | true  -> texts_shown path
+    | false -> (
+      let w := mut (book.create ());
+      let (from, to) := files.program path (options ()) w;
+      let id := decode.component 0 from to w;
+      say (show.world id w)
+    )
+
+let texts_shown : string -> () / io, fs.read, work :=
+  | path -> (
+    let w     := mut (book.create ());
+    let first := files.wit_loaded path w;
+    let all   := mut (vec.empty ());
+    let word  := option_at 1 "--world";
+    match str.len (string.view word) with
+      | 0 -> wit.worlds_of first all w
+      | _ -> (
+        let name := book.intern (string.view word) w;
+        push (wit.world_named first name w) all
+      );
+    worlds_shown 0 all w
+  )
+
+let worlds_shown : u32 -> ref (vec u32) -> mut book.book -> () / io, work :=
+  | i all w when i < vec.len all -> (
+    let id   := wit.world all[i] w;
+    let name := book.word (wit.decl_name all[i] w) w;
+    say "world ${name}\n";
+    say (show.world id w);
+    worlds_shown (i + 1) all w
+  )
+  | _ _ _ -> ()
+
+let options : () -> files.options / io, work :=
+  | () ->
+    files.options (
+      wit      := option_at 1 "--wit",
+      world    := option_at 1 "--world",
+      encoding := option_at 1 "--encoding",
+    )
+
+let made : () -> () / io, fs.read, fs.write, work :=
+  | () -> (
+    let path := file_named ();
+    let out  := files.wrapped path (options ());
+    finished "" (vec.view out)
+  )
+
+let plugged : () -> () / io, fs.read, fs.write, work :=
+  | () -> (
+    let w     := mut (book.create ());
+    let _     := file_named ();
+    let count := loaded 0 w;
+    plug.all 0 count w;
+    let out := graph.encode false w;
+    finished "" (vec.view out)
+  )
+
+let composed : str -> () / io, fs.read, fs.write, work :=
+  | level -> (
+    let w      := mut (book.create ());
+    let path   := file_named ();
+    let folder := match option_at 1 "--deps" with
+      | ""    -> "deps"
+      | other -> other;
+    let named := mut (vec.empty ());
+    all_named 1 named;
+    packages.composed path folder named (options ()) w;
+    let out := graph.encode false w;
+    compose.targeted w;
+    finished level (vec.view out)
+  )
+
+// A document, a module or a component, made smaller if nothing else is asked for.
+let built : str -> () / io, fs.read, fs.write, work :=
+  | level -> (
+    let path := file_named ();
+    match files.ends ".wac" (string.view path) with
+      | true  -> composed level
+      | false -> (
+        let data := mut (vec.empty ());
+        match fs.read_into path data with
+          | ok _  -> ()
+          | err _ -> fail (problem "${path} cannot be read");
+        finished level (vec.view data)
+      )
+  )
+
+// Write a program, and make it smaller before if an option says so.
+let finished : str -> bytes -> () / io, fs.write, work :=
+  | level data -> (
+    let asked := level_at 1 level;
+    match string.view asked with
+      | ""    -> save (option_at 1 "-o") data
+      | "-O0" -> save (option_at 1 "-o") data
+      | word  -> (
+        let out  := mut (vec.empty ());
+        let stay := exports_asked ();
+        let o    := shrink.options (
+          tidy  := ¬same word "-O1",
+          joins := ¬same word "-O1",
+          notes := has_word 1 "-g",
+        );
+        slim.slimmed o stay data out;
+        save (option_at 1 "-o") (vec.view out)
+      )
+  )
+
+let weighed : () -> () / io, fs.read, work :=
+  | () -> (
+    let path := file_named ();
+    let data := mut (vec.empty ());
+    match fs.read_into path data with
+      | ok _  -> ()
+      | err _ -> fail (problem "${path} cannot be read");
+    let stay := exports_asked ();
+    let out  := mut (vec.empty ());
+    let o    := weigh.options (most := most_asked (), why := option_at 1 "--why");
+    weigh.told o stay (vec.view data) out;
+    say (as_text out)
+  )
+
+let exports_asked : () -> slim.staying / io, work :=
+  | () -> (
+    let names := mut (vec.empty ());
+    files.words_of (string.view (option_at 1 "--exports")) names;
+    slim.staying (names := names, protects := ¬has_word 1 "--no-protect")
+  )
+
+let most_asked : () -> u32 / io, work :=
+  | () -> match string.view (option_at 1 "--limit") with
+    | ""   -> 10
+    | word -> as_number 0 0 (str.bytes word)
+
+let as_number : u32 -> u32 -> bytes -> u32 / work :=
+  | i n word when i < slice.len word -> match (u32 word[i] - 48, n < 100000) with
+    | (one, true) when one < 10 -> as_number (i + 1) (n * 10 + one) word
+    | _ -> fail (problem "the number behind --limit is none, or too high")
+  | _ n _ -> n
+
+// The last option that says how much smaller a program is to be.
+let level_at : u32 -> str -> string / io, work :=
+  | i last -> match host.argument i with
+    | none -> "${last}"
+    | some word -> match files.starts "-O" (string.view word) with
+      | true  -> level_at (i + 1) (string.view word)
+      | false -> level_at (i + 1) last
+
+let has_word : u32 -> str -> bool / io, work :=
+  | i name -> match host.argument i with
+    | none      -> false
+    | some word -> same (string.view word) name ∨ has_word (i + 1) name
+
+// The words behind each --dep.
+let all_named : u32 -> mut (vec string) -> () / io, work :=
+  | i named -> match host.argument i with
+    | none -> ()
+    | some word -> (
+      match same (string.view word) "--dep" with
+        | false -> ()
+        | true  -> match vec.push (word_at (i + 1)) named with
+          | ok _  -> ()
+          | err _ -> fail (oom ());
+      all_named (i + 1) named
+    )
+
+let loaded : u32 -> mut book.book -> u32 / io, fs.read, work :=
+  | i w -> (
+    let path := plain_at 1 i;
+    match str.len (string.view path) with
+      | 0 -> i
+      | _ -> (
+        let name := book.intern (string.view path) w;
+        let (from, to) := files.program path (options ()) w;
+        let _ := graph.add_package name from to w;
+        loaded (i + 1) w
+      )
+  )
+
+// Files
+
+let say : string -> () / io :=
+  | text -> match host.print text with
+    | _ -> ()
+
+let save : string -> bytes -> () / io, fs.write, work :=
+  | path data when str.len (string.view path) = 0 -> match host.write_output data with
+    | _ -> ()
+  | path data -> match fs.write path data with
+    | ok _  -> ()
+    | err _ -> fail (problem "${path} cannot be written")

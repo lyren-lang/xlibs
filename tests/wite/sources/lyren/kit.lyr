@@ -1,0 +1,55 @@
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(slice, text, vec, text.ascii)
+
+let {pub} stat := (
+  letters : u32,
+  words   : u32,
+)
+
+let {pub} spot := (
+  | nowhere
+  | at u32
+)
+
+let {pub} shout : str -> string / alloc, fail oom :=
+  | text -> (
+    let loud := ascii.upper text;
+    "${loud}!"
+  )
+
+let gaps : bytes -> u32 -> u32 -> u32 / diverge :=
+  | b i n when i < slice.len b -> match b[i] with
+    | 32 -> gaps b (i + 1) (n + 1)
+    | _  -> gaps b (i + 1) n
+  | _ _ n -> n
+
+let {pub} measure : str -> stat / diverge :=
+  | text -> (
+    let n := gaps (str.bytes text) 0 0;
+    stat (letters := str.len text - n, words := n + 1)
+  )
+
+let {pub} find : str -> str -> spot :=
+  | all part -> match text.find part all with
+    | some i -> at i
+    | none   -> nowhere
+
+let joined :
+  u32 -> slice string -> str -> string -> string / alloc, fail oom, diverge :=
+  | i parts between so_far when i < slice.len parts ->
+    joined (i + 1) parts between "${so_far}${between}${parts[i]}"
+  | _ _ _ so_far -> so_far
+
+let {pub} join : vec string -> str -> string / alloc, fail oom, diverge :=
+  | parts between -> match vec.len parts with
+    | 0 -> ""
+    | _ -> joined 1 (vec.view parts) between "${parts[0]}"

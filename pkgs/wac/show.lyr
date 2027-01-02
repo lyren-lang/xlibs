@@ -1,0 +1,215 @@
+// Writes types as WIT has them, for people and for tests.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  cells.(problem, put_text, span, work, as_text),
+  book.(
+    a_component, a_func, a_module, a_type, a_value, an_instance, borrow, closed,
+    enumeration, fixed_list, flags, func_of, future_of, get, interface, item, item_at,
+    list_of, map_of, named, option_of, own, primitive, record, resource, result_of,
+    shape_of, signature, stream_of, tuple, unknown, variant, world_of,
+  ),
+)
+let env.package.names
+let env.package.book
+
+// What a component imports and exports, one in a line.
+let {pub} world :
+  u32 -> ref book.book -> string / alloc, fail oom, fail problem, state, diverge :=
+  | id w -> (
+    let out := mut (vec.empty ());
+    each "import " (book.imports_of id w) w out;
+    each "export " (book.exports_of id w) w out;
+    as_text out
+  )
+
+let {pub} type_text :
+  u32 -> ref book.book -> string / alloc, fail oom, fail problem, state, diverge :=
+  | id w -> (
+    let out := mut (vec.empty ());
+    inner id w out;
+    as_text out
+  )
+
+let each : str -> span -> ref book.book -> mut (vec u8) -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | before s w out -> (
+    put_text before out;
+    one (item_at s.start w) w out;
+    put_text "\n" out;
+    each before (rest s) w out
+  )
+
+let one : item -> ref book.book -> mut (vec u8) -> () / work :=
+  | it w out -> (
+    match it.sort with
+      | a_type -> put_text "type " out
+      | _      -> ();
+    names.put_letters it.name w.names out;
+    match it.sort with
+      | a_type -> match shape_of it.node w with
+        | resource    -> put_text ": resource" out
+        | named other -> (
+          put_text " = " out;
+          inner other w out
+        )
+        | _ -> (
+          put_text " = " out;
+          inner it.node w out
+        )
+      | a_func -> (
+        put_text ": " out;
+        inner it.node w out
+      )
+      | an_instance -> (
+        put_text ": " out;
+        inner it.node w out
+      )
+      | a_component -> put_text ": component" out
+      | a_module    -> put_text ": module"    out
+      | a_value     -> put_text ": value"     out
+  )
+
+// A type that has a name is as_text as the name.
+let inner : u32 -> ref book.book -> mut (vec u8) -> () / work :=
+  | id w out -> match (get id w).name with
+    | 0    -> whole id w out
+    | name -> match shape_of id w with
+      | interface _ -> whole id w out
+      | _           -> names.put_letters name w.names out
+
+let whole : u32 -> ref book.book -> mut (vec u8) -> () / work :=
+  | id w out -> match shape_of id w with
+    | primitive code -> put_text (primitive_word code) out
+    | record s       -> parts "record { "  " }" s w out
+    | variant s      -> parts "variant { " " }" s w out
+    | flags s        -> parts "flags { "   " }" s w out
+    | enumeration s  -> parts "enum { "    " }" s w out
+    | tuple s        -> parts "tuple<"     ">"  s w out
+    | list_of t      -> around "list<"   t w out
+    | option_of t    -> around "option<" t w out
+    | own t          -> around "own<"    t w out
+    | borrow t       -> around "borrow<" t w out
+    | stream_of t    -> around "stream<" t w out
+    | future_of t    -> around "future<" t w out
+    | fixed_list (t, n)   -> (
+      let end := ", ${n}>";
+      put_text "list<" out;
+      inner t w out;
+      put_text (string.view end) out
+    )
+    | map_of (key, t)     -> (
+      put_text "map<" out;
+      inner key w out;
+      put_text ", " out;
+      inner t w out;
+      put_text ">" out
+    )
+    | result_of (0,    0) -> put_text "result" out
+    | result_of (good, bad) -> (
+      put_text "result<" out;
+      perhaps good w out;
+      put_text ", " out;
+      perhaps bad w out;
+      put_text ">" out
+    )
+    | resource    -> put_text "resource" out
+    | named other -> inner other w out
+    | func_of f   -> func_text f w out
+    | interface s -> (
+      put_text "{ " out;
+      things s w out;
+      put_text " }" out
+    )
+    | world_of _  -> put_text "component" out
+    | closed _    -> put_text "component" out
+    | unknown     -> put_text "?"         out
+
+let perhaps : u32 -> ref book.book -> mut (vec u8) -> () / work :=
+  | 0 _ out  -> put_text "_" out
+  | id w out -> inner id w out
+
+let around : str -> u32 -> ref book.book -> mut (vec u8) -> () / work :=
+  | before id w out -> (
+    put_text before out;
+    perhaps id w out;
+    put_text ">" out
+  )
+
+let func_text : signature -> ref book.book -> mut (vec u8) -> () / work :=
+  | f w out -> (
+    match f.is_async with
+      | true  -> put_text "async " out
+      | false -> ();
+    parts "func(" ")" f.params w out;
+    match f.result with
+      | 0 -> ()
+      | t -> (
+        put_text " -> " out;
+        inner t w out
+      )
+  )
+
+let parts : str -> str -> span -> ref book.book -> mut (vec u8) -> () / work :=
+  | before behind s w out -> (
+    put_text before out;
+    listed s w out;
+    put_text behind out
+  )
+
+// The parts of a type have a type behind their name, and may lack one of the two.
+let listed : span -> ref book.book -> mut (vec u8) -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s w out -> (
+    let it := item_at s.start w;
+    match (it.name, it.node) with
+      | (0, t)    -> inner t w out
+      | (name, 0) -> names.put_letters name w.names out
+      | (name, t) -> (
+        names.put_letters name w.names out;
+        put_text ": " out;
+        inner t w out
+      );
+    comma s out;
+    listed (rest s) w out
+  )
+
+let things : span -> ref book.book -> mut (vec u8) -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s w out -> (
+    one (item_at s.start w) w out;
+    comma s out;
+    things (rest s) w out
+  )
+
+let comma : span -> mut (vec u8) -> () / work :=
+  | s _ when s.count ≤ 1 -> ()
+  | _ out                -> put_text ", " out
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+let primitive_word : u32 -> str :=
+  | 0x7f -> "bool"
+  | 0x7e -> "s8"
+  | 0x7d -> "u8"
+  | 0x7c -> "s16"
+  | 0x7b -> "u16"
+  | 0x7a -> "s32"
+  | 0x79 -> "u32"
+  | 0x78 -> "s64"
+  | 0x77 -> "u64"
+  | 0x76 -> "f32"
+  | 0x75 -> "f64"
+  | 0x74 -> "char"
+  | 0x73 -> "string"
+  | _    -> "error-context"

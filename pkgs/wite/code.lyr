@@ -1,0 +1,634 @@
+// Goes through the code of a core module and writes it again: with other numbers for what it
+// refers to, without what never runs, and with fewer instructions where that is easy to see.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+)
+let env.std.vec
+let env.deps.(
+  wac.cells.(at, byte_at, problem, push, put, put_number, work),
+  wite.module, wite.yard,
+  wite.yard.(
+    a_data, a_func, a_global, a_memory, a_table, a_tag, a_type, an_elem, mapped, row,
+    short_of,
+  ),
+)
+
+// Parts of instructions
+
+// Copy a number of any size and sign.
+let number_kept : mut yard.yard -> () / work :=
+  | y -> (
+    let c := module.byte y.m;
+    put c y.body;
+    match c < 128 with
+      | true  -> ()
+      | false -> number_kept y
+  )
+
+let bytes_kept : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    put (module.byte y.m) y.body;
+    bytes_kept (n - 1) y
+  )
+
+let index : u32 -> mut yard.yard -> () / work :=
+  | kind y -> (
+    let i := module.number y.m;
+    put_number (mapped kind i y) y.body
+  )
+
+// A type by its number, where a negative number is one that every module has.
+let heap : mut yard.yard -> () / work :=
+  | y -> match module.peek y.m & 0xc0 with
+    | 0x40 -> bytes_kept 1 y
+    | _    -> (
+      let i := module.number y.m;
+      module.put_signed (mapped a_type i y) y.body
+    )
+
+let {pub} value_type :
+  mut yard.yard -> () / alloc, fail oom, fail problem, state, diverge :=
+  | y -> (
+    let c := module.byte y.m;
+    put c y.body;
+    match c with
+      | 0x63 -> heap y
+      | 0x64 -> heap y
+      | _    -> ()
+  )
+
+let {pub} value_types :
+  u32 -> mut yard.yard -> () / alloc, fail oom, fail problem, state, diverge :=
+  | 0 _ -> ()
+  | n y -> (
+    value_type y;
+    value_types (n - 1) y
+  )
+
+let block_type : mut yard.yard -> () / work :=
+  | y -> match module.peek y.m with
+    | 0x63 -> value_type y
+    | 0x64 -> value_type y
+    | _    -> heap y
+
+let counted : mut yard.yard -> u32 / work :=
+  | y -> (
+    let n := module.number y.m;
+    put_number n y.body;
+    n
+  )
+
+let numbers_kept : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    number_kept y;
+    numbers_kept (n - 1) y
+  )
+
+// A function that is named and not called. It is noted that it was.
+let {pub} func_index :
+  mut yard.yard -> () / alloc, fail oom, fail problem, state, diverge :=
+  | y -> (
+    let i := module.number y.m;
+    match (y.mode, y.dead) with
+      | (1, 0) -> push i y.named
+      | _      -> ();
+    put_number (mapped a_func i y) y.body
+  )
+
+// The place of a memory, and the memory if it is not the first one.
+let place : mut yard.yard -> () / work :=
+  | y -> (
+    let flags := module.number y.m;
+    let i     := match flags & 64 with
+      | 0 -> 0
+      | _ -> module.number y.m;
+    match mapped a_memory i y with
+      | 0 -> put_number (flags & 63) y.body
+      | n -> (
+        put_number (flags | 64) y.body;
+        put_number n y.body
+      );
+    number_kept y
+  )
+
+let handlers : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    let c := module.byte y.m;
+    put c y.body;
+    match c with
+      | 0 -> index a_tag y
+      | 1 -> index a_tag y
+      | _ -> ();
+    number_kept y;
+    handlers (n - 1) y
+  )
+
+// What stands behind the code of an instruction
+let operands : u32 -> mut yard.yard -> () / work :=
+  | op y -> match op with
+    | 0x02 -> block_type y
+    | 0x03 -> block_type y
+    | 0x04 -> block_type y
+    | 0x06 -> block_type y
+    | 0x07 -> index a_tag y
+    | 0x08 -> index a_tag y
+    | 0x09 -> number_kept y
+    | 0x0c -> number_kept y
+    | 0x0d -> number_kept y
+    | 0x0e -> numbers_kept (counted y + 1) y
+    | 0x10 -> index a_func y
+    | 0x11 -> (
+      index a_type  y;
+      index a_table y
+    )
+    | 0x12 -> index a_func y
+    | 0x13 -> (
+      index a_type  y;
+      index a_table y
+    )
+    | 0x14 -> index a_type y
+    | 0x15 -> index a_type y
+    | 0x18 -> number_kept y
+    | 0x1c -> value_types (counted y) y
+    | 0x1f -> (
+      block_type y;
+      handlers (counted y) y
+    )
+    | _    -> match op < 0x28 with
+      | true  -> variables op y
+      | false -> others op y
+
+let variables : u32 -> mut yard.yard -> () / work :=
+  | op y -> match op with
+    | 0x20 -> number_kept y
+    | 0x21 -> number_kept y
+    | 0x22 -> number_kept y
+    | 0x23 -> index a_global y
+    | 0x24 -> index a_global y
+    | 0x25 -> index a_table  y
+    | 0x26 -> index a_table  y
+    | _    -> ()
+
+let others : u32 -> mut yard.yard -> () / work :=
+  | op y when op < 0x3f -> place y
+  | op y -> match op with
+    | 0x3f             -> index a_memory y
+    | 0x40             -> index a_memory y
+    | 0x41             -> number_kept y
+    | 0x42             -> number_kept y
+    | 0x43             -> bytes_kept 4 y
+    | 0x44             -> bytes_kept 8 y
+    | 0xd0             -> heap y
+    | 0xd2             -> func_index y
+    | 0xd5             -> number_kept y
+    | 0xd6             -> number_kept y
+    | 0xfb             -> of_objects (counted y) y
+    | 0xfc             -> of_blocks  (counted y) y
+    | 0xfd             -> of_vectors (counted y) y
+    | 0xfe             -> of_threads (counted y) y
+    | _ when op ≤ 0xd6 -> ()
+    | _                -> fail (problem "${op} is no instruction that is known")
+
+// Objects with a garbage collector
+let of_objects : u32 -> mut yard.yard -> () / work :=
+  | op y when op < 2 -> index a_type y
+  | op y when op < 6 -> (
+    index a_type y;
+    number_kept y
+  )
+  | op y -> match op with
+    | 0x08 -> (
+      index a_type y;
+      number_kept y
+    )
+    | 0x09 -> (
+      index a_type y;
+      index a_data y
+    )
+    | 0x0a -> (
+      index a_type  y;
+      index an_elem y
+    )
+    | 0x0f -> ()
+    | 0x11 -> (
+      index a_type y;
+      index a_type y
+    )
+    | 0x12 -> (
+      index a_type y;
+      index a_data y
+    )
+    | 0x13 -> (
+      index a_type  y;
+      index an_elem y
+    )
+    | 0x18 -> cast y
+    | 0x19 -> cast y
+    | _ when op < 0x11 -> index a_type y
+    | _ when op < 0x18 -> heap y
+    | _ when op < 0x1f -> ()
+    | _ -> fail (problem "${op} is no instruction on objects that is known")
+
+let cast : mut yard.yard -> () / work :=
+  | y -> (
+    bytes_kept 1 y;
+    number_kept y;
+    heap y;
+    heap y
+  )
+
+// Whole parts of memories and tables
+let of_blocks : u32 -> mut yard.yard -> () / work :=
+  | op y -> match op with
+    | 8  -> (
+      index a_data   y;
+      index a_memory y
+    )
+    | 9  -> index a_data y
+    | 10 -> (
+      index a_memory y;
+      index a_memory y
+    )
+    | 11 -> index a_memory y
+    | 12 -> (
+      index an_elem y;
+      index a_table y
+    )
+    | 13 -> index an_elem y
+    | 14 -> (
+      index a_table y;
+      index a_table y
+    )
+    | 15 -> index a_table y
+    | 16 -> index a_table y
+    | 17 -> index a_table y
+    | _ when op < 8 ∨ (19 ≤ op ∧ op ≤ 22) -> ()
+    | _ -> fail (problem "${op} is no instruction on blocks that is known")
+
+let of_vectors : u32 -> mut yard.yard -> () / work :=
+  | op y when op < 12           -> place y
+  | op y when op < 14           -> bytes_kept 16 y
+  | op y when 21 ≤ op ∧ op < 35 -> bytes_kept 1  y
+  | op y when 84 ≤ op ∧ op < 92 -> (
+    place y;
+    bytes_kept 1 y
+  )
+  | op y when 92 ≤ op ∧ op < 94 -> place y
+  | _ _ -> ()
+
+let of_threads : u32 -> mut yard.yard -> () / work :=
+  | 3 y -> bytes_kept 1 y
+  | _ y -> place y
+
+// Code
+
+// Copy instructions up to the end that belongs to where the code starts.
+let {pub} code : mut yard.yard -> () / alloc, fail oom, fail problem, state, diverge :=
+  | y -> (
+    vec.truncate 0 y.steps;
+    y.depth := 1;
+    y.dead := 0;
+    instructions y
+  )
+
+let instructions : mut yard.yard -> () / work :=
+  | y -> (
+    instruction y;
+    match y.depth with
+      | 0 -> ()
+      | _ -> instructions y
+  )
+
+let {pub} instruction :
+  mut yard.yard -> () / alloc, fail oom, fail problem, state, diverge :=
+  | y -> (
+    let op := module.byte y.m;
+    entered op y;
+    let from := vec.len y.body;
+    match (op, y.dead) with
+      | (0x10, 0) -> called y
+      | (_,    0) -> (
+        put op y.body;
+        operands op y;
+        finished op from y
+      )
+      | _ -> (
+        operands op y;
+        vec.truncate from y.body
+      );
+    left op y
+  )
+
+let finished : u32 -> u32 -> mut yard.yard -> () / work :=
+  | op from y -> match y.tidy with
+    | true  -> settled op from y
+    | false -> ()
+
+// A call, or what the function does if that is as short
+let called : mut yard.yard -> () / work :=
+  | y -> (
+    let i := module.number y.m;
+    let r := row a_func i y;
+    match (short_of r y, y.inner < 8) with
+      | (0, _)     -> call_put i y
+      | (_, false) -> call_put i y
+      | (start, true) -> (
+        let back := y.m.cursor;
+        y.inner := y.inner + 1;
+        y.m.cursor := start;
+        up_to (at (r + 1) y.rows - 1) y;
+        y.m.cursor := back;
+        y.inner := y.inner - 1;
+      )
+  )
+
+let call_put : u32 -> mut yard.yard -> () / work :=
+  | i y -> (
+    let from := vec.len y.body;
+    put 0x10 y.body;
+    put_number (mapped a_func i y) y.body;
+    finished 0x10 from y
+  )
+
+let up_to : u32 -> mut yard.yard -> () / work :=
+  | end y when y.m.cursor < end -> (
+    instruction y;
+    up_to end y
+  )
+  | _ _ -> ()
+
+// Another arm of a block runs, even if the one before it never ends.
+let entered : u32 -> mut yard.yard -> () / work :=
+  | op y -> match is_arm op ∧ decide_bool (y.dead = y.depth) with
+    | true  -> (
+      y.dead := 0;
+    )
+    | false -> ()
+
+let is_arm : u32 -> bool :=
+  | 0x05 -> true
+  | 0x07 -> true
+  | 0x0b -> true
+  | 0x18 -> true
+  | 0x19 -> true
+  | _    -> false
+
+let left : u32 -> mut yard.yard -> () / work :=
+  | op y -> match op with
+    | 0x02 -> deeper y
+    | 0x03 -> deeper y
+    | 0x04 -> deeper y
+    | 0x06 -> deeper y
+    | 0x1f -> deeper y
+    | 0x0b -> (
+      y.depth := y.depth - 1;
+    )
+    | 0x18 -> (
+      y.depth := y.depth - 1;
+    )
+    | _    -> match (is_last op, y.dead) with
+      | (true, 0) -> (
+        y.dead := y.depth;
+      )
+      | _         -> ()
+
+let deeper : mut yard.yard -> () / work :=
+  | y -> (
+    y.depth := y.depth + 1;
+  )
+
+// Nothing behind these runs.
+let is_last : u32 -> bool :=
+  | 0x00 -> true
+  | 0x08 -> true
+  | 0x09 -> true
+  | 0x0a -> true
+  | 0x0c -> true
+  | 0x0e -> true
+  | 0x0f -> true
+  | 0x12 -> true
+  | 0x13 -> true
+  | 0x15 -> true
+  | _    -> false
+
+// Fewer instructions
+//
+// An instruction was written. Look at the one before it, and at the one before that.
+
+let settled : u32 -> u32 -> mut yard.yard -> () / work :=
+  | op from y -> (
+    let p := last 0 y;
+    match op with
+      | 0x01 -> vec.truncate from y.body
+      | 0x0b -> ended from p y
+      | 0x0d -> asked from p y
+      | 0x04 -> asked from p y
+      | 0x1a -> dropped from p y
+      | 0x20 -> got from p y
+      | 0x21 -> put_back from p y
+      | 0x22 -> teed from p y
+      | _    -> computed op from p y
+  )
+
+// Where the last instructions start, and a high number if there is none.
+let last : u32 -> ref yard.yard -> u32 :=
+  | n y when n < vec.len y.steps -> at (vec.len y.steps - 1 - n) y.steps
+  | _ _ -> 0xffffffff
+
+let kept : u32 -> mut yard.yard -> () / work :=
+  | from y -> push from y.steps
+
+// Take the last instructions away, back to a place.
+let undone : u32 -> u32 -> mut yard.yard -> () / work :=
+  | n to y -> (
+    vec.truncate to y.body;
+    vec.truncate (vec.len y.steps - n) y.steps
+  )
+
+let op_at : u32 -> ref yard.yard -> u32 :=
+  | p y -> byte_at p y.body
+
+// Whether two instructions have the same operands. The second one is the last.
+let alike : u32 -> u32 -> ref yard.yard -> bool / diverge :=
+  | p from y -> match decide_bool (from - p = vec.len y.body - from) with
+    | false -> false
+    | true  -> alike_from 1 p from y
+
+let alike_from : u32 -> u32 -> u32 -> ref yard.yard -> bool / diverge :=
+  | i p from y when from + i < vec.len y.body ->
+    match decide_bool (byte_at (p + i) y.body = byte_at (from + i) y.body) with
+      | true  -> alike_from (i + 1) p from y
+      | false -> false
+  | _ _ _ _ -> true
+
+let became : u32 -> u32 -> mut yard.yard -> () / work :=
+  | p op y when p < vec.len y.body -> (
+    y.body[p] := u8 (op & 255);
+  )
+  | _ _ _ -> ()
+
+// Set and get again is one instruction.
+let got : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> match decide_bool (op_at p y = 0x21) ∧ alike p from y with
+    | false -> kept from y
+    | true  -> (
+      vec.truncate from y.body;
+      became p 0x22 y
+    )
+
+let put_back : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> match (op_at p y, alike p from y) with
+    | (0x20, true) -> undone 1 p y
+    | (0x22, true) -> (
+      vec.truncate from y.body;
+      became p 0x21 y
+    )
+    | _            -> kept from y
+
+let teed : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> match (op_at p y, alike p from y) with
+    | (0x20, true) -> vec.truncate from y.body
+    | _            -> kept from y
+
+// A block with nothing in it
+let ended : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> match (op_at p y, decide_bool (op_at (p + 1) y = 0x40)) with
+    | (0x02, true) -> undone 1 p y
+    | (0x03, true) -> undone 1 p y
+    | (0x04, true) -> (
+      undone 1 p y;
+      again 0x1a y
+    )
+    | (0x05, _)    -> (
+      undone 1 p y;
+      again 0x0b y
+    )
+    | _            -> kept from y
+
+// Write an instruction without operands, and look at it too.
+let again : u32 -> mut yard.yard -> () / work :=
+  | op y -> (
+    let from := vec.len y.body;
+    put op y.body;
+    settled op from y
+  )
+
+// Nobody wants a value
+let dropped : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> match op_at p y with
+    | 0xff -> kept from y
+    | 0x22 when p < from -> (
+      vec.truncate from y.body;
+      became p 0x21 y
+    )
+    | op when p < from   -> match takes op with
+      | 0 -> undone 1 p y
+      | 1 -> (
+        undone 1 p y;
+        again 0x1a y
+      )
+      | 2 -> (
+        undone 1 p y;
+        again 0x1a y;
+        again 0x1a y
+      )
+      | _ -> kept from y
+    | _                  -> kept from y
+
+// How many values an instruction takes that does nothing but give one, or 9.
+let takes : u32 -> u32 :=
+  | 0x20 -> 0
+  | 0x23 -> 0
+  | 0x41 -> 0
+  | 0x42 -> 0
+  | 0x43 -> 0
+  | 0x44 -> 0
+  | 0x45 -> 1
+  | 0x50 -> 1
+  | 0xd0 -> 0
+  | 0xd1 -> 1
+  | 0xd2 -> 0
+  | op when 0x46 ≤ op ∧ op ≤ 0x66 -> 2
+  | op when 0x67 ≤ op ∧ op ≤ 0x69 -> 1
+  | op when 0x6a ≤ op ∧ op ≤ 0x6c -> 2
+  | op when 0x71 ≤ op ∧ op ≤ 0x78 -> 2
+  | op when 0x79 ≤ op ∧ op ≤ 0x7b -> 1
+  | op when 0x7c ≤ op ∧ op ≤ 0x7e -> 2
+  | op when 0x83 ≤ op ∧ op ≤ 0x8a -> 2
+  | op when 0x8b ≤ op ∧ op ≤ 0x91 -> 1
+  | op when 0x92 ≤ op ∧ op ≤ 0x98 -> 2
+  | op when 0x99 ≤ op ∧ op ≤ 0x9f -> 1
+  | op when 0xa0 ≤ op ∧ op ≤ 0xa6 -> 2
+  | 0xa7 -> 1
+  | 0xac -> 1
+  | 0xad -> 1
+  | op when 0xb2 ≤ op ∧ op ≤ 0xc4 -> 1
+  | _                             -> 9
+
+// A condition that is denied twice, or compared with 0
+let asked : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from p y -> (
+    let q := last 1 y;
+    match (op_at p y, op_at q y, op_at (q + 1) y) with
+      | (0x45, 0x45, _) -> closed from q y
+      | (0x47, 0x41, 0) -> closed from q y
+      | _               -> kept from y
+  )
+
+// Move the last instruction to a place before it, over the two in between.
+let closed : u32 -> u32 -> mut yard.yard -> () / work :=
+  | from q y -> (
+    let size := vec.len y.body - from;
+    moved 0 size from q y;
+    vec.truncate (q + size) y.body;
+    vec.truncate (vec.len y.steps - 2) y.steps;
+    settled (op_at q y) q y
+  )
+
+let moved : u32 -> u32 -> u32 -> u32 -> mut yard.yard -> () / work :=
+  | i size from to y when i < size -> (
+    became (to + i) (op_at (from + i) y) y;
+    moved (i + 1) size from to y
+  )
+  | _ _ _ _ _ -> ()
+
+// Nothing happens with 0 as the second number. A comparison with 0 is shorter.
+let computed : u32 -> u32 -> u32 -> mut yard.yard -> () / work :=
+  | op from p y -> match (op_at p y, decide_bool (op_at (p + 1) y = 0)) with
+    | (0x41, true) -> match op with
+      | 0x46 -> shorter 0x45 p y
+      | 0x6a -> undone 1 p y
+      | 0x6b -> undone 1 p y
+      | 0x72 -> undone 1 p y
+      | 0x73 -> undone 1 p y
+      | 0x74 -> undone 1 p y
+      | 0x75 -> undone 1 p y
+      | 0x76 -> undone 1 p y
+      | 0x77 -> undone 1 p y
+      | 0x78 -> undone 1 p y
+      | _    -> kept from y
+    | (0x42, true) -> match op with
+      | 0x51 -> shorter 0x50 p y
+      | 0x7c -> undone 1 p y
+      | 0x7d -> undone 1 p y
+      | 0x84 -> undone 1 p y
+      | 0x85 -> undone 1 p y
+      | 0x86 -> undone 1 p y
+      | 0x87 -> undone 1 p y
+      | 0x88 -> undone 1 p y
+      | _    -> kept from y
+    | _            -> kept from y
+
+let shorter : u32 -> u32 -> mut yard.yard -> () / work :=
+  | op p y -> (
+    undone 1 p y;
+    again op y
+  )

@@ -1,0 +1,327 @@
+// Whether something can be given for an import, and what has to stand between them if their
+// compilers do not put programs together in the same way.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.vec
+let env.package.(
+  cells.(problem, span, work),
+  book.(
+    written, drawn, bundle, made, a_func, a_type, an_instance, borrow, enumeration,
+    fixed_list, flags, func_of, future_of, get, interface, item, item_at, list_of,
+    map_of, named, option_of, own, primitive, push_item, record, resource, result_of,
+    shape_of, signature, stream_of, tuple, variant,
+  ),
+  graph.(piece_at),
+)
+let env.package.names
+let env.package.book
+let env.package.graph
+let env.package.show
+
+// Resources
+
+// A resource as two numbers and where they count: in an instance, or among the imports.
+let {pub} origin := (
+  place : u32,
+  first : u32,
+  next  : u32,
+)
+
+let outside : u32 := 0xffffffff
+
+// Follow a resource that an instance gets from others to the one who made it.
+let origin_of : u32 -> u32 -> mut book.book -> origin / work :=
+  | context id w -> (
+    let id    := book.plain id w;
+    let one   := get id w;
+    let owner := get one.owner w;
+    match (piece_at context w).kind with
+      | made k -> (
+        let wants := book.imports_of (graph.package_at k w).world w;
+        match (asked owner.name one.owner wants w, asked one.name id wants w) with
+          | (true, _) -> match graph.argument context owner.name w with
+            | none      -> imported owner.name one.name w
+            | some from -> exported from one.name w
+          | (_, true) -> match graph.argument context one.name w with
+            | none      -> imported one.name 0 w
+            | some from -> origin_of (context_of from w) (piece_at from w).node w
+          | _         -> origin (place := context, first := id, next := 0)
+      )
+      | _      -> imported owner.name one.name w
+  )
+
+let imported : u32 -> u32 -> mut book.book -> origin / work :=
+  | name inner w -> (
+    let track := book.track name w;
+    origin (place := outside, first := track, next := inner)
+  )
+
+let exported : u32 -> u32 -> mut book.book -> origin / work :=
+  | from name w -> (
+    let one := piece_at from w;
+    match one.kind with
+      | bundle s -> match book.find name s w with
+        | _ -> (
+          let inner := graph.inner_of name s w;
+          origin_of (context_of inner w) (piece_at inner w).node w
+        )
+      | _ -> match book.find name (book.exports_of one.node w) w with
+        | some it -> origin_of (context_of from w) it.node w
+        | none    -> origin (place := from, first := 0, next := name)
+  )
+
+// Whether an import has a name and a node.
+let asked : u32 -> u32 -> span -> ref book.book -> bool / diverge :=
+  | name node wants w -> match book.find name wants w with
+    | some it when it.node = node -> true
+    | _                           -> false
+
+// The instance in which the types of a piece mean something.
+let {pub} context_of : u32 -> ref book.book -> u32 / diverge :=
+  | id w -> match (piece_at id w).kind with
+    | drawn (from, _) -> context_of from w
+    | _               -> id
+
+// Types
+
+// Fail if the type of a piece is not what an instance wants.
+let {pub} fits :
+  u32 -> item -> u32 -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | to wish from w -> (
+    let have := piece_at from w;
+    match same_sort wish have with
+      | false -> (
+        let name := book.word wish.name w;
+        fail (problem "${name} gets something of another kind")
+      )
+      | true  -> match wish.sort with
+        | a_func      -> alike wish.name to wish.node (context_of from w) have.node w
+        | a_type      -> alike wish.name to wish.node (context_of from w) have.node w
+        | an_instance -> each (book.exports_of wish.node w) to from w
+        | _           -> ()
+  )
+
+let same_sort : item -> book.piece -> bool :=
+  | wish have -> match (wish.sort, have.sort) with
+    | (a_func, a_func)           -> true
+    | (a_type, a_type)           -> true
+    | (an_instance, an_instance) -> true
+    | (book.a_module,    book.a_module)    -> true
+    | (book.a_component, book.a_component) -> true
+    | _                                    -> false
+
+let each : span -> u32 -> u32 -> mut book.book -> () / work :=
+  | s _ _ _ when s.count = 0 -> ()
+  | s to from w -> (
+    let wish := item_at s.start w;
+    match given_part wish.name from w with
+      | none -> (
+        let name := book.word wish.name w;
+        let from := book.word (piece_at from w).name w;
+        fail (problem "${from} has no ${name}")
+      )
+      | some (context, node) -> alike wish.name to wish.node context node w;
+    each (rest s) to from w
+  )
+
+// The type of a part of a piece, and the instance in which it means something.
+let given_part : u32 -> u32 -> mut book.book -> option (u32, u32) / work :=
+  | name from w -> (
+    let one := piece_at from w;
+    match one.kind with
+      | bundle s -> match graph.inner_of name s w with
+        | 0xffffffff -> none
+        | inner      -> some (context_of inner w, (piece_at inner w).node)
+      | _ -> match book.find name (book.exports_of one.node w) w with
+        | some it -> some (context_of from w, it.node)
+        | none    -> none
+  )
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+// Fail if two types differ. Both are shown.
+let alike : u32 -> u32 -> u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | name a x b y w -> match equal a x b y w with
+    | true  -> ()
+    | false -> (
+      let name := book.word name w;
+      let want := show.type_text (book.plain x w) w;
+      let have := show.type_text (book.plain y w) w;
+      fail (problem "${name} should be ${want} but is ${have}")
+    )
+
+// Whether type x in the instance a is type y in the instance b.
+let {pub} equal :
+  u32 -> u32 -> u32 -> u32 -> mut book.book ->
+    bool / alloc, fail oom, fail problem, state, diverge :=
+  | a x b y w -> (
+    let x := book.plain x w;
+    let y := book.plain y w;
+    match (shape_of x w, shape_of y w) with
+      | (primitive m, primitive n)             -> decide_bool (m = n)
+      | (record      s, record      t)         -> parts a s b t w
+      | (variant     s, variant     t)         -> parts a s b t w
+      | (tuple       s, tuple       t)         -> parts a s b t w
+      | (flags       s, flags       t)         -> parts a s b t w
+      | (enumeration s, enumeration t)         -> parts a s b t w
+      | (list_of     s, list_of     t)         -> equal a s b t w
+      | (option_of   s, option_of   t)         -> equal a s b t w
+      | (stream_of   s, stream_of   t)         -> maybe a s b t w
+      | (future_of   s, future_of   t)         -> maybe a s b t w
+      | (own         s, own         t)         -> equal a s b t w
+      | (borrow      s, borrow      t)         -> equal a s b t w
+      | (fixed_list (s, m), fixed_list (t, n)) -> decide_bool (m = n) ∧ equal a s b t w
+      | (map_of    (k, s), map_of    (l, t))   -> equal a k b l w ∧ equal a s b t w
+      | (result_of (k, s), result_of (l, t))   -> maybe a k b l w ∧ maybe a s b t w
+      | (func_of f, func_of h)     -> (
+        match (f.is_async, h.is_async) with
+          | (true, false) -> false
+          | (false, true) -> false
+          | _ -> parts a f.params b h.params w ∧ maybe a f.result b h.result w
+      )
+      | (interface s, interface t) -> has_all a s b t w
+      | (resource, resource) -> (
+        let m := origin_of a x w;
+        let n := origin_of b y w;
+        decide_bool (m.place = n.place)
+          ∧ decide_bool (m.first = n.first)
+          ∧ decide_bool (m.next = n.next)
+      )
+      | _                    -> false
+  )
+
+let maybe : u32 -> u32 -> u32 -> u32 -> mut book.book -> bool / work :=
+  | _ 0 _ 0 _ -> true
+  | _ 0 _ _ _ -> false
+  | _ _ _ 0 _ -> false
+  | a x b y w -> equal a x b y w
+
+let parts : u32 -> span -> u32 -> span -> mut book.book -> bool / work :=
+  | _ s _ t _ when s.count = 0 -> decide_bool (t.count = 0)
+  | _ _ _ t _ when t.count = 0 -> false
+  | a s b t w -> (
+    let x := item_at s.start w;
+    let y := item_at t.start w;
+    match decide_bool (x.name = y.name) ∧ maybe a x.node b y.node w with
+      | true  -> parts a (rest s) b (rest t) w
+      | false -> false
+  )
+
+let has_all : u32 -> span -> u32 -> span -> mut book.book -> bool / work :=
+  | _ s _ _ _ when s.count = 0 -> true
+  | a s b t w -> (
+    let x := item_at s.start w;
+    match book.find x.name t w with
+      | none   -> false
+      | some y -> match equal a x.node b y.node w with
+        | true  -> has_all a (rest s) b t w
+        | false -> false
+  )
+
+// Between compilers
+//
+// Some export functions in an interface and others one by one, and some write a type that
+// another one only uses. What a piece has is the same, so a new instance can have it in the
+// way that is wanted.
+
+// What to give for an import if all that is at hand is a piece that has it in some way.
+let {pub} adapted :
+  item -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | wish from w -> match (wish.sort, (piece_at from w).sort) with
+    | (an_instance, an_instance) -> (
+      let wants := book.exports_of wish.node w;
+      match (lacks wants from w, by_name wish.name from w) with
+        | (false, _)         -> from
+        | (true, some inner) -> inner
+        | _                  -> gathered wish from w
+    )
+    | (_, an_instance) -> match (within wish.name from w, wish.sort) with
+      | (some inner, _) -> inner
+      | (none, a_type)  -> graph.add written wish.name a_type wish.node w
+      | _               -> from
+    | _                -> from
+
+// Whether a piece has not all names of a list.
+let lacks : span -> u32 -> mut book.book -> bool / work :=
+  | s _ _ when s.count = 0 -> false
+  | s from w -> match given_part (item_at s.start w).name from w with
+    | none   -> true
+    | some _ -> lacks (rest s) from w
+
+// What a piece exports under a name, or under one that can take its place.
+let {pub} by_name :
+  u32 -> u32 -> mut book.book ->
+    option u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name from w -> match graph.draw name from w with
+    | some inner -> some inner
+    | none -> (
+      let track := book.track name w;
+      by_track track (book.exports_of (piece_at from w).node w) from w
+    )
+
+let by_track : u32 -> span -> u32 -> mut book.book -> option u32 / work :=
+  | _ s _ _ when s.count = 0 -> none
+  | track s from w -> (
+    let name := (item_at s.start w).name;
+    match book.track name w with
+      | other when other = track -> graph.draw name from w
+      | _                        -> by_track track (rest s) from w
+  )
+
+// What a piece has under a name, or what the only one of its interfaces has that has it.
+let within : u32 -> u32 -> mut book.book -> option u32 / work :=
+  | name from w -> match graph.draw name from w with
+    | some inner -> some inner
+    | none -> (
+      let (count, where) := holders name (
+        book.exports_of (piece_at from w).node w
+      ) 0 0 w;
+      match count with
+        | 1 -> match graph.draw where from w with
+          | some inner -> graph.draw name inner w
+          | none       -> none
+        | _ -> none
+    )
+
+let holders : u32 -> span -> u32 -> u32 -> ref book.book -> (u32, u32) / diverge :=
+  | _ s count where _ when s.count = 0 -> (count, where)
+  | name s count where w -> (
+    let one := item_at s.start w;
+    match (one.sort, book.find name (book.exports_of one.node w) w) with
+      | (an_instance, some _) -> holders name (rest s) (count + 1) one.name w
+      | _                     -> holders name (rest s) count where w
+  )
+
+// An instance with the functions of a piece. Types that it has under no name are written.
+let gathered : item -> u32 -> mut book.book -> u32 / work :=
+  | wish from w -> (
+    let parts := mut (vec.empty ());
+    gather (book.exports_of wish.node w) from parts w;
+    graph.bundled wish.name parts w
+  )
+
+let gather : span -> u32 -> mut (vec item) -> mut book.book -> () / work :=
+  | s _ _ _ when s.count = 0 -> ()
+  | s from parts w -> (
+    let one   := item_at s.start w;
+    let inner := match (within one.name from w, one.sort) with
+      | (some inner, _) -> inner
+      | (none, a_type)  -> graph.add written one.name a_type one.node w
+      | _ -> (
+        let name := book.word one.name w;
+        let from := book.word (piece_at from w).name w;
+        fail (problem "${from} has no ${name}")
+      );
+    push_item (item (name := one.name, sort := one.sort, node := inner)) parts;
+    gather (rest s) from parts w
+  )

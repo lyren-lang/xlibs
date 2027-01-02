@@ -1,0 +1,1288 @@
+// Interfaces and worlds from texts in the language WIT. A text is only looked through at
+// first. Something in it becomes types where a world needs it, since each world has resources
+// of its own.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  cells.(at, found, keep, problem, push, put_text, set, span, work),
+  book.(
+    a_func, a_type, add, an_instance, func_of, interface, item, named, push_item,
+    resource, shape_of, signature,
+  ),
+  words.(
+    expect, ident, is_end, is_sign, is_word, later, pass, pass_statement, told, took,
+    took_word,
+  ),
+)
+let env.package.names
+let env.package.book
+let env.package.words
+
+// Where something stands that is read.
+let {pub} here := (
+  text : u32,
+  // What has the types: an interface or a world.
+  owner : u32,
+  // The world, and whether it exports what is read.
+  world    : u32,
+  exported : bool,
+  // New names for what another world has, by the number that stands for them.
+  renames : u32,
+)
+
+// Packages
+
+// Look through the texts of a package, from a number on. They say its name once.
+let {pub} package :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | first w -> (
+    let name := package_name first w;
+    noted first (text_count w) name w
+  )
+
+let text_count : ref book.book -> u32 :=
+  | w -> vec.len w.texts >> 2
+
+let package_name : u32 -> mut book.book -> u32 / work :=
+  | t w when t < text_count w -> (
+    w.turn := at (t * 4 + 2) w.texts;
+    let _ := gate w;
+    match took_word "package" w with
+      | false -> package_name (t + 1) w
+      | true  -> path w
+  )
+  | _ w -> fail (problem "no text says the name of the package")
+
+let noted : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | t count package w when t < count -> (
+    set (t * 4 + 3) package w.texts;
+    w.turn := at (t * 4 + 2) w.texts;
+    declarations t package w;
+    noted (t + 1) count package w
+  )
+  | _ _ _ _ -> ()
+
+let interface_kind : u32 := 1
+
+let world_kind : u32 := 2
+
+let declarations : u32 -> u32 -> mut book.book -> () / work :=
+  | t package w -> match is_end w ∨ is_sign "}" w with
+    | true  -> ()
+    | false -> (
+      match gate w with
+        | false -> pass_statement w
+        | true  -> declaration t package w;
+      declarations t package w
+    )
+
+let declaration : u32 -> u32 -> mut book.book -> () / work :=
+  | t package w -> (
+    let word := book.word (words.value w) w;
+    match string.view word with
+      | "package"   -> (
+        pass w;
+        let inner := path w;
+        match took "{" w with
+          | false -> expect ";" w
+          | true  -> (
+            // A package inside a text is as one in a text of its own.
+            let inside := virtual t inner w;
+            declarations inside inner w;
+            expect "}" w
+          )
+      )
+      | "interface" -> (
+        pass w;
+        declared interface_kind t package w
+      )
+      | "world"     -> (
+        pass w;
+        declared world_kind t package w
+      )
+      | "use" -> (
+        pass w;
+        let to   := path w;
+        let name := match took_word "as" w with
+          | true  -> ident w
+          | false -> names.last_word to w.names;
+        // The path may be of this package.
+        let full := match names.is_path to w.names with
+          | true  -> to
+          | false -> full_name package to w;
+        keep name (t + 2) full w.known;
+        expect ";" w
+      )
+      | _     -> fail (problem (told "this should start an interface or a world" w))
+  )
+
+// The part of a text that has a package of its own.
+let virtual : u32 -> u32 -> mut book.book -> u32 / work :=
+  | t package w -> (
+    let id := text_count w;
+    push (at (t * 4) w.texts) w.texts;
+    push (at (t * 4 + 1) w.texts) w.texts;
+    push w.turn w.texts;
+    push package w.texts;
+    id
+  )
+
+let declared : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | kind t package w -> (
+    let name := ident w;
+    let full := full_name package name w;
+    let id   := vec.len w.decls >> 2;
+    push kind w.decls;
+    push full w.decls;
+    push w.turn w.decls;
+    push t w.decls;
+    keep full 0 id w.known;
+    // The name without its version, for those who do not say one.
+    keep (names.plain full w.names) 1 id w.known;
+    pass_statement w
+  )
+
+// For a composition: if a statement tells an interface, a world or a type, note it and pass.
+let {pub} is_noted :
+  u32 -> here -> u32 -> mut book.book ->
+    bool / alloc, fail oom, fail problem, state, diverge :=
+  | first one package w -> (
+    let word := book.word (words.value w) w;
+    match string.view word with
+      | "interface" -> (
+        pass w;
+        declared interface_kind one.text package w;
+        true
+      )
+      | "world"     -> (
+        pass w;
+        declared world_kind one.text package w;
+        true
+      )
+      | kind when is_type_word kind -> (
+        type_noted first one w;
+        true
+      )
+      | _                           -> false
+  )
+
+// An interface that is known, as a type of its own.
+let {pub} interface_at :
+  u32 -> here -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | decl one w -> match at (decl * 4) w.decls with
+    | 1 -> (
+      let name := decl_name decl w;
+      let id   := add book.unknown 0 name w;
+      body_of decl id one w
+    )
+    | _ -> (
+      let name := book.word (decl_name decl w) w;
+      fail (problem "${name} is no interface")
+    )
+
+// The name of something in a package: io/streams@0.2.0 from io@0.2.0 and streams.
+let {pub} full_name :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | package name w -> (
+    let end  := names.version_at package w.names;
+    let size := names.length     package w.names;
+    let base := names.intern_part package 0   end  w.names;
+    let last := names.intern_part package end size w.names;
+    let out  := mut (vec.empty ());
+    names.put_letters base w.names out;
+    put_text "/" out;
+    names.put_letters name w.names out;
+    names.put_letters last w.names out;
+    names.intern_bytes (vec.view out) w.names
+  )
+
+// A name alone, or one with a package and perhaps a version in front and behind.
+let {pub} path : mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let out := mut (vec.empty ());
+    names.put_letters (ident w) w.names out;
+    path_rest out w;
+    names.intern_bytes (vec.view out) w.names
+  )
+
+let path_rest : mut (vec u8) -> mut book.book -> () / work :=
+  | out w -> match (took ":" w, took "/" w, took "@" w) with
+    | (true, _, _) -> (
+      put_text ":" out;
+      names.put_letters (ident w) w.names out;
+      path_rest out w
+    )
+    | (_, true, _) -> (
+      put_text "/" out;
+      names.put_letters (ident w) w.names out;
+      path_rest out w
+    )
+    | (_, _, true) -> (
+      put_text "@" out;
+      names.put_letters (words.number w) w.names out
+    )
+    | _            -> ()
+
+// Pass what is in front of a statement. The answer is false for what is not stable yet.
+let gate : mut book.book -> bool / work :=
+  | w -> match took "@" w with
+    | false -> true
+    | true  -> (
+      let unstable := is_word "unstable" w;
+      pass w;
+      match took "(" w with
+        | true  -> gate_end w
+        | false -> ();
+      gate w ∧ ¬unstable
+    )
+
+let gate_end : mut book.book -> () / work :=
+  | w -> match took ")" w with
+    | true  -> ()
+    | false -> (
+      pass w;
+      gate_end w
+    )
+
+// The declaration that a name in a text means.
+let {pub} resolved :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | t name w -> match found name (t + 2) w.known with
+    | some full -> known_by full w
+    | none -> match names.is_path name w.names with
+      | true  -> known_by name w
+      | false -> known_by (full_name (at (t * 4 + 3) w.texts) name w) w
+
+let known_by : u32 -> mut book.book -> u32 / work :=
+  | full w -> match declared_as full w with
+    | some id -> id
+    | none    -> (
+      let what    := "nothing is known of ${book.word full w}. Is its package missing?";
+      let message := told (string.view what) w;
+      fail (problem message)
+    )
+
+let declared_as : u32 -> ref book.book -> option u32 / diverge :=
+  | full w -> match found full 0 w.known with
+    | some id -> some id
+    | none    -> found full 1 w.known
+
+// Worlds
+
+// The worlds of the package that a text is in, each as its number.
+let {pub} worlds_of :
+  u32 -> mut (vec u32) -> ref book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t out w -> worlds_from 0 (at (t * 4 + 3) w.texts) out w
+
+let worlds_from : u32 -> u32 -> mut (vec u32) -> ref book.book -> () / work :=
+  | id package out w when id * 4 < vec.len w.decls -> (
+    let t    := at (id * 4 + 3) w.decls;
+    let same := decide_bool (at (t * 4 + 3) w.texts = package);
+    match same ∧ decide_bool (at (id * 4) w.decls = world_kind) with
+      | true  -> push id out
+      | false -> ();
+    worlds_from (id + 1) package out w
+  )
+  | _ _ _ _ -> ()
+
+let {pub} decl_name : u32 -> ref book.book -> u32 :=
+  | id w -> at (id * 4 + 1) w.decls
+
+// The number of a world by its name, in the package of a text or with a package in front.
+let {pub} world_named :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | t name w -> (
+    let id := resolved t name w;
+    match at (id * 4) w.decls with
+      | 2 -> id
+      | _ -> fail (problem "${book.word name w} is no world")
+  )
+
+// A world as a type, as if a component had it.
+let {pub} world :
+  u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | decl w when ¬(at (decl * 4) w.decls = world_kind) -> (
+    let name := book.word (decl_name decl w) w;
+    fail (problem "${name} is no world")
+  )
+  | decl w -> (
+    let back  := w.turn;
+    let id    := add book.unknown 0 (decl_name decl w) w;
+    let wants := vec.len w.wanted;
+    let gives := vec.len w.given_now;
+    let one   := here (
+      text     := at (decl * 4 + 3) w.decls,
+      owner    := id,
+      world    := id,
+      exported := false,
+      renames  := 0,
+    );
+    exported_by decl id w;
+    w.turn := at (decl * 4 + 2) w.decls;
+    expect "{" w;
+    world_body one w;
+    w.turn := back;
+    let imports := book.gathered_wants wants w;
+    let start   := vec.len w.items;
+    gives_moved gives w;
+    vec.truncate gives w.given_now;
+    let exports := book.since start w;
+    book.set_shape id (
+      book.world_of (book.world (imports := imports, exports := exports))
+    ) w;
+    id
+  )
+
+let gives_moved : u32 -> mut book.book -> () / work :=
+  | i w when i < vec.len w.given_now -> (
+    push_item w.given_now[i] w.items;
+    gives_moved (i + 1) w
+  )
+  | _ _ -> ()
+
+// Note which interfaces a world exports. Others that use one of them get the exported one.
+let exported_by : u32 -> u32 -> mut book.book -> () / work :=
+  | decl world w -> (
+    let t := at (decl * 4 + 3) w.decls;
+    w.turn := at (decl * 4 + 2) w.decls;
+    expect "{" w;
+    exports_noted t world w
+  )
+
+let exports_noted : u32 -> u32 -> mut book.book -> () / work :=
+  | t world w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      let stable := gate w;
+      let from   := w.turn;
+      match (stable, took_word "export" w, took_word "include" w) with
+        | (true, true, _) -> match is_described w with
+          | true  -> ()
+          | false -> (
+            let other := resolved t (path w) w;
+            keep other world 1 w.typed
+          )
+        | (true, _, true) -> (
+          let other := resolved t (path w) w;
+          let back  := w.turn;
+          exported_by other world w;
+          w.turn := back;
+        )
+        | _               -> ();
+      w.turn := from;
+      pass_statement w;
+      exports_noted t world w
+    )
+
+// Whether a name comes with what it is, and not as one of an interface.
+let is_described : ref book.book -> bool / diverge :=
+  | w -> later 1 ":" w ∧ ¬later 3 "/" w ∧ ¬later 3 ":" w
+
+let world_body : here -> mut book.book -> () / work :=
+  | one w -> (
+    let from := w.turn;
+    types_noted from one w;
+    w.turn := from;
+    parts one w
+  )
+
+let parts : here -> mut book.book -> () / work :=
+  | one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      match gate w with
+        | false -> pass_statement w
+        | true  -> part one w;
+      parts one w
+    )
+
+let part : here -> mut book.book -> () / work :=
+  | one w -> (
+    let word := book.word (words.value w) w;
+    match string.view word with
+      | "import"  -> (
+        pass w;
+        extern one w
+      )
+      | "export"  -> (
+        pass w;
+        let out := here (
+          text     := one.text,
+          owner    := one.owner,
+          world    := one.world,
+          exported := true,
+          renames  := one.renames,
+        );
+        extern out w
+      )
+      | "include" -> (
+        pass w;
+        included one w
+      )
+      | _         -> type_part one w
+  )
+
+// Put down something of an interface or a world. What a world has itself comes from outside.
+let {pub} is_type : u32 -> here -> ref book.book -> bool / diverge :=
+  | name one w -> match (found name one.owner w.typed, outer one w) with
+    | (some _, _) -> true
+    | (_, 0)      -> false
+    | (_, doc) -> match found name doc w.typed with
+      | some _ -> true
+      | none   -> false
+
+let push_type : item -> here -> mut book.book -> () / work :=
+  | part one w -> match decide_bool (one.owner = one.world) with
+    | true  -> push_item part w.wanted
+    | false -> push_item part w.kinds
+
+let push_func : item -> here -> mut book.book -> () / work :=
+  | part one w -> match decide_bool (one.owner = one.world) with
+    | true  -> push_item part w.wanted
+    | false -> push_item part w.open
+
+let extern : here -> mut book.book -> () / work :=
+  | one w -> match is_described w with
+    | false -> (
+      let decl := resolved one.text (path w) w;
+      let _    := interface_of decl one w;
+      expect ";" w
+    )
+    | true  -> (
+      let name := renamed (ident w) one w;
+      expect ":" w;
+      let (sort, node) := described name one w;
+      match (found name (given_at one) w.typed, found name one.owner w.typed) with
+        | (none, none) -> ()
+        | _            -> taken name w;
+      given (item (name := name, sort := sort, node := node)) one w
+    )
+
+let described : u32 -> here -> mut book.book -> (book.sort, u32) / work :=
+  | name one w -> match is_word "interface" w ∧ later 1 "{" w with
+    | true  -> (
+      pass w;
+      expect "{" w;
+      let id   := add book.unknown one.world name w;
+      let node := interface_body id one w;
+      let _    := took ";" w;
+      (an_instance, node)
+    )
+    | false -> match is_function w ∨ is_type (words.value w) one w with
+      | true  -> (
+        let node := function_at 0 one w;
+        expect ";" w;
+        (a_func, node)
+      )
+      | false -> (
+        // An interface under another name.
+        let decl := resolved one.text (path w) w;
+        let id   := add book.unknown one.world name w;
+        let node := body_of decl id one w;
+        expect ";" w;
+        (an_instance, node)
+      )
+
+// Put something among the parts of the world, once.
+let taken : u32 -> ref book.book -> () / alloc, fail oom, fail problem, diverge :=
+  | name w -> (
+    let what := "${book.word name w} is there already";
+    fail (problem (told (string.view what) w))
+  )
+
+let given_at : here -> u32 :=
+  | one -> 0x40000000 + one.world * 2 + given_key one.exported
+
+let given : item -> here -> mut book.book -> () / work :=
+  | part one w -> (
+    let key := given_at one;
+    match (found part.name key w.typed, one.exported) with
+      | (some _, _)   -> ()
+      | (none, true)  -> push_item part w.given_now
+      | (none, false) -> push_item part w.wanted;
+    keep part.name key 1 w.typed
+  )
+
+let given_key : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+let renamed : u32 -> here -> mut book.book -> u32 / work :=
+  | name one w -> match one.renames with
+    | 0 -> name
+    | k -> match found name k w.typed with
+      | some other -> (
+        keep name (was_renamed + k) 1 w.typed;
+        other
+      )
+      | none -> name
+
+let was_renamed : u32 := 0x70000000
+
+let has_method : u32 := 0x60000000
+
+// Take all that another world has.
+let included : here -> mut book.book -> () / work :=
+  | one w -> (
+    let decl    := resolved one.text (path w) w;
+    let asked   := w.turn + 2;
+    let renames := match took_word "with" w with
+      | false -> 0
+      | true  -> (
+        // A node of its own stands for the list of names.
+        let k := add book.unknown 0 0 w;
+        expect "{" w;
+        names_read k w;
+        k
+      );
+    let _    := took ";" w;
+    let back := w.turn;
+    w.turn := at (decl * 4 + 2) w.decls;
+    expect "{" w;
+    world_body (
+      here (
+        text     := at (decl * 4 + 3) w.decls,
+        owner    := one.owner,
+        world    := one.world,
+        exported := false,
+        renames  := renames,
+      )
+    ) w;
+    w.turn := asked;
+    match renames with
+      | 0 -> ()
+      | k -> names_checked k w;
+    w.turn := back;
+  )
+
+// Fail at a name that the other world does not have.
+let names_checked : u32 -> mut book.book -> () / work :=
+  | k w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      match found (words.value w) (was_renamed + k) w.typed with
+        | some _ -> ()
+        | none   -> fail (problem (told "the world has no such name" w));
+      pass w;
+      match took_word "as" w with
+        | true  -> pass w
+        | false -> ();
+      let _ := took "," w;
+      names_checked k w
+    )
+
+let names_read : u32 -> mut book.book -> () / work :=
+  | k w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      let old := ident w;
+      match took_word "as" w with
+        | false -> ()
+        | true  -> match found old k w.typed with
+          | some _ -> taken old w
+          | none   -> keep old k (ident w) w.typed;
+      let _ := took "," w;
+      names_read k w
+    )
+
+// Interfaces
+
+// The interface as a world has it: once as an import, and once as an export. It is among
+// the parts of the world behind those that it needs.
+let interface_of : u32 -> here -> mut book.book -> u32 / work :=
+  | decl one w -> (
+    let key := 0x80000000 + decl * 2 + given_key one.exported;
+    match found key one.world w.typed with
+      | some 0    -> (
+        let name := book.word (decl_name decl w) w;
+        fail (problem "${name} needs itself")
+      )
+      | some node -> node
+      | none -> (
+        keep key one.world 0 w.typed;
+        let name := decl_name decl w;
+        let id   := add book.unknown 0 name w;
+        let id   := body_of decl id one w;
+        keep key one.world id w.typed;
+        given (item (name := name, sort := an_instance, node := id)) one w;
+        id
+      )
+  )
+
+let body_of : u32 -> u32 -> here -> mut book.book -> u32 / work :=
+  | decl id one w -> (
+    let back := w.turn;
+    w.turn := at (decl * 4 + 2) w.decls;
+    expect "{" w;
+    let inside := here (
+      text     := at (decl * 4 + 3) w.decls,
+      owner    := id,
+      world    := one.world,
+      exported := one.exported,
+      renames  := 0,
+    );
+    let id := interface_body id inside w;
+    w.turn := back;
+    id
+  )
+
+let {pub} interface_body :
+  u32 -> here -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id one w -> (
+    let base   := vec.len w.open;
+    let kinds  := vec.len w.kinds;
+    let inside := here (
+      text     := one.text,
+      owner    := id,
+      world    := one.world,
+      exported := one.exported,
+      renames  := 0,
+    );
+    let from := w.turn;
+    types_noted from inside w;
+    w.turn := from;
+    members inside w;
+    types_apart base kinds w;
+    no_twice base w;
+    let start := vec.len w.items;
+    kinds_moved kinds w;
+    vec.truncate kinds w.kinds;
+    let _ := book.gathered base w;
+    book.set_shape id (interface (book.since start w)) w;
+    id
+  )
+
+// Fail if something has the name of a type.
+let types_apart : u32 -> u32 -> mut book.book -> () / work :=
+  | base i w when i < vec.len w.kinds -> (
+    match is_later w.kinds[i].name base w with
+      | true  -> taken w.kinds[i].name w
+      | false -> ();
+    types_apart base (i + 1) w
+  )
+  | _ _ _ -> ()
+
+let kinds_moved : u32 -> mut book.book -> () / work :=
+  | i w when i < vec.len w.kinds -> (
+    push_item w.kinds[i] w.items;
+    kinds_moved (i + 1) w
+  )
+  | _ _ -> ()
+
+let members : here -> mut book.book -> () / work :=
+  | one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      match gate w with
+        | false -> pass_statement w
+        | true  -> member one w;
+      members one w
+    )
+
+let member : here -> mut book.book -> () / work :=
+  | one w -> match later 1 ":" w with
+    | true  -> (
+      let name := ident w;
+      expect ":" w;
+      let node := function_at 0 one w;
+      expect ";" w;
+      push_item (item (name := name, sort := a_func, node := node)) w.open
+    )
+    | false -> type_part one w
+
+// Types by name
+
+// What stands for a type that was not read yet, with the place of its first word.
+let waiting : u32 := 0x80000000
+
+let is_type_word : str -> bool :=
+  | "type"     -> true
+  | "record"   -> true
+  | "variant"  -> true
+  | "enum"     -> true
+  | "flags"    -> true
+  | "resource" -> true
+  | _          -> false
+
+// Read what a body uses from elsewhere, and note where it tells its types. A type can be
+// used before that.
+let types_noted : u32 -> here -> mut book.book -> () / work :=
+  | from one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      let stable := gate w;
+      let word   := book.word (words.value w) w;
+      match (stable ∧ decide_bool (words.kind w = 1), string.view word) with
+        | (true, "use") -> (
+          pass w;
+          use_read one w
+        )
+        | (true, kind) when is_type_word kind -> type_noted from one w
+        | _                                   -> pass_statement w;
+      types_noted from one w
+    )
+
+// The body starts at a token. Two worlds that are put together can have the same types, but
+// one body cannot.
+let type_noted : u32 -> here -> mut book.book -> () / work :=
+  | from one w -> (
+    let name := at ((w.turn + 1) * 3 + 1) w.tokens;
+    match found name one.owner w.typed with
+      | some place when waiting + from ≤ place -> taken name w
+      | some _ -> ()
+      | none   -> keep name one.owner (waiting + w.turn) w.typed;
+    pass_statement w
+  )
+
+// The type behind a name, if there is one.
+let {pub} type_found :
+  u32 -> here -> mut book.book ->
+    option u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name one w -> match found name one.owner w.typed with
+    | some 0 -> (
+      let what := "${book.word name w} needs itself";
+      fail (problem (told (string.view what) w))
+    )
+    | some node when node < waiting -> some node
+    | some place -> (
+      let back := w.turn;
+      w.turn := place - waiting;
+      keep name one.owner 0 w.typed;
+      let node := type_read_at one w;
+      w.turn := back;
+      some node
+    )
+    | none -> match outer one w with
+      | 0 -> none
+      | doc when doc = one.owner -> none
+      | doc -> (
+        let there := here (
+          text     := 0,
+          owner    := doc,
+          world    := doc,
+          exported := false,
+          renames  := 0,
+        );
+        type_found name there w
+      )
+
+// A composition is a text that can tell types. What it has inside can use them.
+let outer : here -> ref book.book -> u32 / diverge :=
+  | one w when one.text = 0 -> match found 0 of_composition w.typed with
+    | some doc -> doc
+    | none     -> 0
+  | _ _ -> 0
+
+// The names of a composition are kept behind this number, and its own one as the name 0.
+let {pub} of_composition : u32 := 0x20000000
+
+// The type of an interface or a world behind a name.
+let type_at : u32 -> here -> mut book.book -> u32 / work :=
+  | name one w -> match type_found name one w with
+    | some node -> node
+    | none -> (
+      w.turn := w.turn - 1;
+      let what    := "no type has the name ${book.word name w} here";
+      let message := told (string.view what) w;
+      fail (problem message)
+    )
+
+let keep_type : u32 -> u32 -> here -> mut book.book -> () / work :=
+  | name node one w -> (
+    let id := add (named node) one.owner name w;
+    put_type name id one w
+  )
+
+let put_type : u32 -> u32 -> here -> mut book.book -> () / work :=
+  | name id one w -> (
+    keep name one.owner id w.typed;
+    push_type (item (name := name, sort := a_type, node := id)) one w
+  )
+
+// A statement about types, when its turn has come. What it uses from elsewhere is known.
+let {pub} type_part :
+  here -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | one w -> (
+    let word := book.word (words.value w) w;
+    let name := at ((w.turn + 1) * 3 + 1) w.tokens;
+    match string.view word with
+      | "use" -> pass_statement w
+      | "resource" -> (
+        let _ := type_found name one w;
+        resource_read one w
+      )
+      | kind when is_type_word kind -> (
+        let _ := type_found name one w;
+        pass_statement w
+      )
+      | _ -> fail (problem (told "this is no part of an interface or a world" w))
+  )
+
+// Read a type where it gets its name.
+let type_read_at : here -> mut book.book -> u32 / work :=
+  | one w -> (
+    let word := book.word (words.value w) w;
+    pass w;
+    let name := ident w;
+    match string.view word with
+      | "resource" -> put_type name (add resource one.owner name w) one w
+      | "type"     -> (
+        expect "=" w;
+        let node := match is_function w with
+          | true  -> function false 0 one w
+          | false -> type_named one w;
+        keep_type name node one w
+      )
+      | "record"   -> keep_type name (fields_read one w) one w
+      | "variant"  -> keep_type name (cases_read  one w) one w
+      | "enum"     -> (
+        let all := labels_read w;
+        keep_type name (add (book.enumeration all) 0 0 w) one w
+      )
+      | _ -> (
+        let all := labels_read w;
+        keep_type name (add (book.flags all) 0 0 w) one w
+      );
+    match found name one.owner w.typed with
+      | some node -> node
+      | none      -> 0
+  )
+
+let use_read : here -> mut book.book -> () / work :=
+  | one w -> (
+    let decl := resolved one.text (path w) w;
+    // What a world exports can use what it exports, and other things are imported.
+    let exported := match (one.exported, found decl one.world w.typed) with
+      | (true, some _) -> true
+      | _              -> false;
+    let side := here (
+      text     := one.text,
+      owner    := one.owner,
+      world    := one.world,
+      exported := exported,
+      renames  := 0,
+    );
+    let from := interface_of decl side w;
+    expect "." w;
+    expect "{" w;
+    used from one w;
+    expect ";" w
+  )
+
+let used : u32 -> here -> mut book.book -> () / work :=
+  | from one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      let name := ident w;
+      let node := match found name from w.typed with
+        | some node -> node
+        | none -> (
+          w.turn := w.turn - 1;
+          let owner   := book.word (book.get from w).name w;
+          let what    := "${owner} has no type ${book.word name w}";
+          let message := told (string.view what) w;
+          fail (problem message)
+        );
+      let name := match took_word "as" w with
+        | true  -> ident w
+        | false -> name;
+      match found name one.owner w.typed with
+        | some place when waiting ≤ place -> taken name w
+        | some _ -> ()
+        | none   -> keep_type name node one w;
+      let _ := took "," w;
+      used from one w
+    )
+
+// Types
+
+// Fail if two of the items from a place on have the same name.
+let no_twice : u32 -> mut book.book -> () / work :=
+  | i w when i < vec.len w.open -> (
+    match is_later w.open[i].name (i + 1) w with
+      | true  -> (
+        let what := "${book.word w.open[i].name w} is there twice";
+        fail (problem (told (string.view what) w))
+      )
+      | false -> ();
+    no_twice (i + 1) w
+  )
+  | _ _ -> ()
+
+let is_later : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | name i w when i < vec.len w.open -> match w.open[i].name with
+    | other when other = name -> true
+    | _                       -> is_later name (i + 1) w
+  | _ _ _ -> false
+
+let fields_read : here -> mut book.book -> u32 / work :=
+  | one w -> (
+    expect "{" w;
+    let base := vec.len w.open;
+    fields_until "}" one w;
+    no_twice base w;
+    let all := book.gathered base w;
+    add (book.record all) 0 0 w
+  )
+
+let fields_until : str -> here -> mut book.book -> () / work :=
+  | end one w -> match took end w with
+    | true  -> ()
+    | false -> (
+      let name := ident w;
+      expect ":" w;
+      let node := type_read one w;
+      push_item (item (name := name, sort := a_type, node := node)) w.open;
+      match took "," w with
+        | true  -> fields_until end one w
+        | false -> expect end w
+    )
+
+let cases_read : here -> mut book.book -> u32 / work :=
+  | one w -> (
+    expect "{" w;
+    let base := vec.len w.open;
+    cases_until one w;
+    no_twice base w;
+    let all := book.gathered base w;
+    add (book.variant all) 0 0 w
+  )
+
+let cases_until : here -> mut book.book -> () / work :=
+  | one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      let name := ident w;
+      let node := match took "(" w with
+        | false -> 0
+        | true  -> (
+          let node := type_read one w;
+          expect ")" w;
+          node
+        );
+      push_item (item (name := name, sort := a_type, node := node)) w.open;
+      match took "," w with
+        | true  -> cases_until one w
+        | false -> expect "}" w
+    )
+
+let labels_read : mut book.book -> span / work :=
+  | w -> (
+    expect "{" w;
+    let base := vec.len w.open;
+    labels_until w;
+    no_twice base w;
+    book.gathered base w
+  )
+
+let labels_until : mut book.book -> () / work :=
+  | w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      push_item (item (name := ident w, sort := a_type, node := 0)) w.open;
+      match took "," w with
+        | true  -> labels_until w
+        | false -> expect "}" w
+    )
+
+// A type behind another name can be a resource itself, and not one that is handed over.
+let type_named : here -> mut book.book -> u32 / work :=
+  | one w -> match later 1 ";" w with
+    | false -> type_read one w
+    | true  -> match type_found (words.value w) one w with
+      | none -> type_read one w
+      | some node -> (
+        pass w;
+        node
+      )
+
+let type_read : here -> mut book.book -> u32 / work :=
+  | one w -> match words.kind w with
+    | 1 -> (
+      let name := ident w;
+      let word := book.word name w;
+      match primitive_code (string.view word) with
+        | 0    -> made_type (string.view word) name one w
+        | code -> book.primitive_node code
+    )
+    | _ -> (
+      let name := ident w;
+      handed (type_at name one w) w
+    )
+
+// A resource by its name alone is one that is handed over.
+let handed : u32 -> mut book.book -> u32 / work :=
+  | node w -> match shape_of (book.plain node w) w with
+    | resource -> add (book.own node) 0 0 w
+    | _        -> node
+
+let primitive_code : str -> u32 :=
+  | "bool"          -> 0x7f
+  | "s8"            -> 0x7e
+  | "u8"            -> 0x7d
+  | "s16"           -> 0x7c
+  | "u16"           -> 0x7b
+  | "s32"           -> 0x7a
+  | "u32"           -> 0x79
+  | "s64"           -> 0x78
+  | "u64"           -> 0x77
+  | "f32"           -> 0x76
+  | "float32"       -> 0x76
+  | "f64"           -> 0x75
+  | "float64"       -> 0x75
+  | "char"          -> 0x74
+  | "string"        -> 0x73
+  | "error-context" -> 0x64
+  | _               -> 0
+
+let made_type : str -> u32 -> here -> mut book.book -> u32 / work :=
+  | word name one w -> match word with
+    | "list"   -> (
+      expect "<" w;
+      let t := type_read one w;
+      let n := match took "," w with
+        | true  -> number_of (words.number w) w
+        | false -> 0;
+      expect ">" w;
+      match n with
+        | 0 -> add (book.list_of t) 0 0 w
+        | _ -> add (book.fixed_list (t, n)) 0 0 w
+    )
+    | "map"    -> (
+      expect "<" w;
+      let key := type_read one w;
+      expect "," w;
+      let t := type_read one w;
+      expect ">" w;
+      add (book.map_of (key, t)) 0 0 w
+    )
+    | "option" -> add (book.option_of (inner       one w)) 0 0 w
+    | "own"    -> add (book.own       (handle      one w)) 0 0 w
+    | "borrow" -> add (book.borrow    (handle      one w)) 0 0 w
+    | "stream" -> add (book.stream_of (inner_maybe one w)) 0 0 w
+    | "future" -> add (book.future_of (inner_maybe one w)) 0 0 w
+    | "result" -> result_read one w
+    | "tuple"  -> (
+      expect "<" w;
+      let base := vec.len w.open;
+      tuple_read one w;
+      let all := book.gathered base w;
+      add (book.tuple all) 0 0 w
+    )
+    | _        -> handed (type_at name one w) w
+
+let number_of : u32 -> ref book.book -> u32 / diverge :=
+  | name w -> digits 0 0 name w
+
+let digits : u32 -> u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i sum name w when i < names.length name w.names ->
+    digits (i + 1) (sum * 10 + names.letter i name w.names - 48) name w
+  | _ sum _ _ -> sum
+
+let inner : here -> mut book.book -> u32 / work :=
+  | one w -> (
+    expect "<" w;
+    let t := type_read one w;
+    expect ">" w;
+    t
+  )
+
+let inner_maybe : here -> mut book.book -> u32 / work :=
+  | one w -> match is_sign "<" w with
+    | true  -> inner one w
+    | false -> 0
+
+let handle : here -> mut book.book -> u32 / work :=
+  | one w -> (
+    expect "<" w;
+    let t := type_at (ident w) one w;
+    match shape_of (book.plain t w) w with
+      | resource -> ()
+      | _        -> fail (problem (told "only a resource has handles" w));
+    expect ">" w;
+    t
+  )
+
+let result_read : here -> mut book.book -> u32 / work :=
+  | one w -> match took "<" w with
+    | false -> add (book.result_of (0, 0)) 0 0 w
+    | true  -> (
+      let good := match took "_" w with
+        | true  -> 0
+        | false -> type_read one w;
+      let bad := match took "," w with
+        | true  -> type_read one w
+        | false -> 0;
+      expect ">" w;
+      add (book.result_of (good, bad)) 0 0 w
+    )
+
+let tuple_read : here -> mut book.book -> () / work :=
+  | one w -> match took ">" w with
+    | true  -> ()
+    | false -> (
+      push_item (item (name := 0, sort := a_type, node := type_read one w)) w.open;
+      match took "," w with
+        | true  -> tuple_read one w
+        | false -> expect ">" w
+    )
+
+// Functions
+
+// A function of a resource gets the resource first, if self is its type.
+let function : bool -> u32 -> here -> mut book.book -> u32 / work :=
+  | bare self one w -> (
+    let is_async := took_word "async" w;
+    match bare with
+      | true  -> ()
+      | false -> expect_word "func" w;
+    expect "(" w;
+    let base := vec.len w.open;
+    match self with
+      | 0 -> ()
+      | _ -> (
+        let name := book.intern "self" w;
+        push_item (item (name := name, sort := a_type, node := self)) w.open
+      );
+    fields_until ")" one w;
+    no_twice base w;
+    let params := book.gathered base w;
+    let result := match took "->" w with
+      | true  -> type_read one w
+      | false -> 0;
+    match has_borrow result w with
+      | true  -> fail (problem (told "a function cannot give what it only borrows" w))
+      | false -> ();
+    add (
+      func_of (signature (params := params, result := result, is_async := is_async))
+    ) 0 0 w
+  )
+
+let has_borrow : u32 -> ref book.book -> bool / diverge :=
+  | 0 _  -> false
+  | id w -> match shape_of (book.plain id w) w with
+    | book.borrow    _       -> true
+    | book.list_of   t       -> has_borrow t w
+    | book.option_of t       -> has_borrow t w
+    | book.fixed_list (t, _) -> has_borrow t w
+    | book.stream_of t       -> has_borrow t w
+    | book.future_of t       -> has_borrow t w
+    | book.map_of    (a, b)  -> has_borrow a w ∨ has_borrow b w
+    | book.result_of (a, b)  -> has_borrow a w ∨ has_borrow b w
+    | book.record  s         -> some_borrow s w
+    | book.variant s         -> some_borrow s w
+    | book.tuple   s         -> some_borrow s w
+    | _                      -> false
+
+let some_borrow : span -> ref book.book -> bool / diverge :=
+  | s _ when s.count = 0 -> false
+  | s w -> match has_borrow (book.item_at s.start w).node w with
+    | true  -> true
+    | false -> some_borrow (span (start := s.start + 1, count := s.count - 1)) w
+
+let {pub} is_function : ref book.book -> bool / diverge :=
+  | w -> is_word "func" w ∨ (is_word "async" w ∧ later 1 "func" w)
+
+// What stands behind the name of a function: its type, or a name that the type has.
+let {pub} function_at :
+  u32 -> here -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | self one w -> match (is_function w, self) with
+    | (false, 0) -> (
+      let node := type_at (ident w) one w;
+      match shape_of (book.plain node w) w with
+        | func_of _ -> node
+        | _         -> fail (problem (told "this is no function" w))
+    )
+    | _          -> function false self one w
+
+let expect_word : str -> mut book.book -> () / work :=
+  | word w -> match took_word word w with
+    | true  -> ()
+    | false -> (
+      let what    := "${word} should be here";
+      let message := told (string.view what) w;
+      fail (problem message)
+    )
+
+// The functions of a resource that is known already.
+let resource_read : here -> mut book.book -> () / work :=
+  | one w -> (
+    pass w;
+    let name := ident w;
+    let id   := type_at name one w;
+    match took "{" w with
+      | true  -> methods name id one w
+      | false -> expect ";" w
+  )
+
+let methods : u32 -> u32 -> here -> mut book.book -> () / work :=
+  | name id one w -> match took "}" w with
+    | true  -> ()
+    | false -> (
+      match gate w with
+        | false -> pass_statement w
+        | true  -> method name id one w;
+      methods name id one w
+    )
+
+let method : u32 -> u32 -> here -> mut book.book -> () / work :=
+  | name id one w -> match is_word "constructor" w ∧ later 1 "(" w with
+    | true  -> (
+      pass w;
+      let node := function true 0 one w;
+      // Without a word on what it makes, it is the resource.
+      match shape_of node w with
+        | func_of f when f.result = 0 -> (
+          let own := add (book.own id) 0 0 w;
+          book.set_shape node (
+            func_of (signature (params := f.params, result := own, is_async := false))
+          ) w
+        )
+        | _                           -> ();
+      expect ";" w;
+      method_put "[constructor]" name 0 node one w
+    )
+    | false -> (
+      let word := ident w;
+      match found word (has_method + id) w.typed with
+        | some _ -> taken word w
+        | none   -> keep word (has_method + id) 1 w.typed;
+      expect ":" w;
+      match took_word "static" w with
+        | true  -> (
+          let node := function false 0 one w;
+          expect ";" w;
+          method_put "[static]" name word node one w
+        )
+        | false -> (
+          let self := add (book.borrow id) 0 0 w;
+          let node := function false self one w;
+          expect ";" w;
+          method_put "[method]" name word node one w
+        )
+    )
+
+let method_put : str -> u32 -> u32 -> u32 -> here -> mut book.book -> () / work :=
+  | sign name word node one w -> (
+    let out := mut (vec.empty ());
+    put_text sign out;
+    names.put_letters name w.names out;
+    match word with
+      | 0 -> ()
+      | _ -> (
+        put_text "." out;
+        names.put_letters word w.names out
+      );
+    let full := names.intern_bytes (vec.view out) w.names;
+    push_func (item (name := full, sort := a_func, node := node)) one w
+  )

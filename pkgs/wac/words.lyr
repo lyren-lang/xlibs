@@ -1,0 +1,331 @@
+// The words and signs of a text, for the languages of interfaces and of compositions.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.cells.(at, byte_at, problem, push, work)
+let env.package.names
+let env.package.book
+
+let an_end : u32 := 0
+
+let a_word : u32 := 1
+
+let a_sign : u32 := 2
+
+// A version, or any other word that starts with a digit.
+let a_number : u32 := 3
+
+let a_text : u32 := 4
+
+// A word behind %, which is never one of the language.
+let a_plain_word : u32 := 5
+
+// Take a text apart that is the last part of the data. The answer is its number.
+let {pub} tokenized :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name from w -> (
+    let id := vec.len w.texts >> 2;
+    push from w.texts;
+    push name w.texts;
+    push (token_count w) w.texts;
+    push 0 w.texts;
+    next_token from (vec.len w.data) w;
+    id
+  )
+
+let {pub} token_count : ref book.book -> u32 :=
+  | w -> div (vec.len w.tokens) 3
+
+let token : u32 -> u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | kind from to place w -> (
+    let name := names.intern_run from to (vec.view w.data) w.names;
+    push kind  w.tokens;
+    push name  w.tokens;
+    push place w.tokens
+  )
+
+let next_token : u32 -> u32 -> mut book.book -> () / work :=
+  | i to w when i < to -> (
+    let a := byte_at i w.data;
+    let b := byte_at (i + 1) w.data;
+    match (a, b) with
+      | (47, 47) -> next_token (line_end i to w) to w
+      | (47, 42) -> next_token (note_end (i + 2) to 1 w) to w
+      | (37, _)  -> (
+        let end := word_end (i + 1) to w;
+        token a_plain_word (i + 1) end i w;
+        next_token end to w
+      )
+      | (34, _)  -> (
+        let end := text_end (i + 1) to w;
+        token a_text (i + 1) end i w;
+        next_token (end + 1) to w
+      )
+      | (45, 62) -> (
+        token a_sign i (i + 2) i w;
+        next_token (i + 2) to w
+      )
+      | (46, 46) -> (
+        token a_sign i (i + 3) i w;
+        next_token (i + 3) to w
+      )
+      | _ when a ≤ 32     -> next_token (i + 1) to w
+      | _ when is_digit a -> (
+        let end := number_end i to w;
+        token a_number i end i w;
+        next_token end to w
+      )
+      | _ when is_letter a -> (
+        let end := word_end i to w;
+        token a_word i end i w;
+        next_token end to w
+      )
+      | _ -> (
+        token a_sign i (i + 1) i w;
+        next_token (i + 1) to w
+      )
+  )
+  | _ to w -> token an_end 0 0 to w
+
+let is_digit : u32 -> bool :=
+  | c -> 48 ≤ c ∧ c ≤ 57
+
+let is_letter : u32 -> bool :=
+  | c -> (97 ≤ c ∧ c ≤ 122) ∨ (65 ≤ c ∧ c ≤ 90)
+
+let line_end : u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i to w when i < to ∧ ¬(byte_at i w.data = 10) -> line_end (i + 1) to w
+  | i _ _ -> i
+
+// Notes can have others inside.
+let note_end : u32 -> u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i to depth w when i < to ∧ 0 < depth ->
+    match (byte_at i w.data, byte_at (i + 1) w.data) with
+      | (42, 47) -> note_end (i + 2) to (depth - 1) w
+      | (47, 42) -> note_end (i + 2) to (depth + 1) w
+      | _        -> note_end (i + 1) to depth w
+  | i _ _ _ -> i
+
+let text_end : u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i to w when i < to ∧ ¬(byte_at i w.data = 34) -> text_end (i + 1) to w
+  | i _ _ -> i
+
+// A - is a part of a word only between letters or digits.
+let word_end : u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i to w when i < to -> (
+    let a := byte_at i w.data;
+    let b := byte_at (i + 1) w.data;
+    match (is_part a, decide_bool (a = 45) ∧ is_part b) with
+      | (true, _) -> word_end (i + 1) to w
+      | (_, true) -> word_end (i + 1) to w
+      | _         -> i
+  )
+  | i _ _ -> i
+
+let is_part : u32 -> bool :=
+  | c -> is_letter c ∨ is_digit c
+
+// The same for the signs in a version.
+let number_end : u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | i to w when i < to -> (
+    let a    := byte_at i w.data;
+    let b    := byte_at (i + 1) w.data;
+    let sign := decide_bool (a = 45) ∨ decide_bool (a = 46) ∨ decide_bool (a = 43);
+    match (is_part a, sign ∧ is_part b) with
+      | (true, _) -> number_end (i + 1) to w
+      | (_, true) -> number_end (i + 1) to w
+      | _         -> i
+  )
+  | i _ _ -> i
+
+// The token whose turn it is
+
+let {pub} kind : ref book.book -> u32 :=
+  | w -> at (w.turn * 3) w.tokens
+
+let {pub} value : ref book.book -> u32 :=
+  | w -> at (w.turn * 3 + 1) w.tokens
+
+let {pub} pass : mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | w -> match kind w with
+    | 0 -> fail (problem (told "the text ends too early" w))
+    | _ -> (
+      w.turn := w.turn + 1;
+    )
+
+let {pub} is_end : ref book.book -> bool :=
+  | w -> decide_bool (kind w = an_end)
+
+let {pub} is_sign : str -> ref book.book -> bool / diverge :=
+  | sign w -> decide_bool (kind w = a_sign) ∧ spelled sign w
+
+let {pub} is_word : str -> ref book.book -> bool / diverge :=
+  | word w -> decide_bool (kind w = a_word) ∧ spelled word w
+
+let {pub} is_text : ref book.book -> bool :=
+  | w -> decide_bool (kind w = a_text)
+
+let spelled : str -> ref book.book -> bool / diverge :=
+  | letters w -> names.spells (str.bytes letters) (value w) w.names
+
+// Whether a token behind the one whose turn it is has these letters.
+let {pub} later : u32 -> str -> ref book.book -> bool / diverge :=
+  | n letters w ->
+    names.spells (str.bytes letters) (at ((w.turn + n) * 3 + 1) w.tokens) w.names
+
+// Pass the sign if it is there.
+let {pub} took :
+  str -> mut book.book -> bool / alloc, fail oom, fail problem, state, diverge :=
+  | sign w -> match is_sign sign w with
+    | true  -> (
+      pass w;
+      true
+    )
+    | false -> false
+
+let {pub} took_word :
+  str -> mut book.book -> bool / alloc, fail oom, fail problem, state, diverge :=
+  | word w -> match is_word word w with
+    | true  -> (
+      pass w;
+      true
+    )
+    | false -> false
+
+let {pub} expect :
+  str -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | sign w -> match took sign w with
+    | true  -> ()
+    | false -> (
+      let what := "${sign} should be here";
+      fail (problem (told (string.view what) w))
+    )
+
+// A name that the text gives to something, or has for it.
+let {pub} ident :
+  mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let name := value w;
+    match decide_bool (kind w = a_word) ∨ decide_bool (kind w = a_plain_word) with
+      | true  -> pass w
+      | false -> fail (problem (told "a name should be here" w));
+    name
+  )
+
+// A name that can have a package in front, and behind it a part of that and a version. Its
+// words are not apart.
+let {pub} reference :
+  mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let out := mut (vec.empty ());
+    names.put_letters (ident w) w.names out;
+    reference_rest out w;
+    names.intern_bytes (vec.view out) w.names
+  )
+
+let reference_rest : mut (vec u8) -> mut book.book -> () / work :=
+  | out w -> match joined 0 w ∧ joined 1 w with
+    | false -> ()
+    | true  -> match (is_sign ":" w ∨ is_sign "/" w, is_sign "@" w) with
+      | (true, _) -> (
+        names.put_letters (value w) w.names out;
+        pass w;
+        names.put_letters (ident w) w.names out;
+        reference_rest out w
+      )
+      | (_, true) -> (
+        names.put_letters (value w) w.names out;
+        pass w;
+        names.put_letters (number w) w.names out
+      )
+      | _         -> ()
+
+// Whether nothing is between a token and the one before it.
+let joined : u32 -> ref book.book -> bool :=
+  | n w -> (
+    let row  := (w.turn + n) * 3;
+    let size := names.length (at (row - 2) w.tokens) w.names;
+    let size := match at (row - 3) w.tokens with
+      | 5 -> size + 1
+      | _ -> size;
+    decide_bool (at (row - 1) w.tokens + size = at (row + 2) w.tokens)
+  )
+
+let {pub} number :
+  mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let name := value w;
+    match kind w with
+      | 3 -> pass w
+      | _ -> fail (problem (told "a number should be here" w));
+    name
+  )
+
+// The letters between two ".
+let {pub} quoted :
+  mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let name := value w;
+    match kind w with
+      | 4 -> pass w
+      | _ -> fail (problem (told "a name between \" should be here" w));
+    name
+  )
+
+// What is wrong, behind the place in the text.
+let {pub} told :
+  str -> ref book.book -> string / alloc, fail oom, fail problem, diverge :=
+  | what w -> (
+    let place := at (w.turn * 3 + 2) w.tokens;
+    let t     := text_at place 0 w;
+    let from  := at (t * 4) w.texts;
+    let name  := book.word (at (t * 4 + 1) w.texts) w;
+    let (line, column) := counted from place 1 1 w;
+    "${name}:${line}:${column}: ${what}"
+  )
+
+// The last text that starts before a place.
+let text_at : u32 -> u32 -> ref book.book -> u32 / diverge :=
+  | place t w ->
+    match (t * 4 + 4 < vec.len w.texts, at (t * 4 + 4) w.texts ≤ place) with
+      | (true, true) -> text_at place (t + 1) w
+      | _            -> t
+
+let counted : u32 -> u32 -> u32 -> u32 -> ref book.book -> (u32, u32) / diverge :=
+  | i to line column w when i < to -> match byte_at i w.data with
+    | 10 -> counted (i + 1) to (line + 1) 1 w
+    | _  -> counted (i + 1) to line (column + 1) w
+  | _ _ line column _ -> (line, column)
+
+// Pass a part in brackets, or all up to the end of a statement.
+let {pub} pass_statement :
+  mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | w -> pass_in 0 w
+
+let pass_in : u32 -> mut book.book -> () / work :=
+  | depth w -> (
+    let opens  := is_sign "{" w;
+    let closes := is_sign "}" w;
+    let ends   := is_sign ";" w;
+    pass w;
+    match (opens, closes, ends) with
+      | (true, _, _) -> pass_in (depth + 1) w
+      | (_, true, _) -> match depth ≤ 1 with
+        | true  -> (
+          let _ := took ";" w;
+          ()
+        )
+        | false -> pass_in (depth - 1) w
+      | (_, _, true) -> match depth with
+        | 0 -> ()
+        | _ -> pass_in depth w
+      | _            -> pass_in depth w
+  )

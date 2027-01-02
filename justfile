@@ -1,7 +1,7 @@
 compare := ".work/release/compare/compare"
 
 # Every package with a crate to compare with
-ports := `ls pkgs | grep -vxe oracle -e letters -e kagura_core | tr '\n' ' '`
+ports := `ls pkgs | grep -vxe oracle -e letters -e kagura_core -e wac -e wite | tr '\n' ' '`
 
 # List the recipes
 default:
@@ -27,7 +27,7 @@ speeds *packages=ports: (build packages)
 
 # Everything but the speed
 [parallel]
-ci: lint test check soundness
+ci: lint test components check soundness
 
 # Check layout, style and types
 lint:
@@ -36,6 +36,14 @@ lint:
 # Run the tests that need no crate
 test:
     . tools/env.sh && for file in tests/*.lyr; do lyr test "$file"; done
+
+# Build wite, which puts WebAssembly components together
+wite:
+    . tools/env.sh && lyr build //wite:wite --profile release
+
+# Put guests of several compilers together with wite, and run them in wasmtime
+components: wite
+    tests/wite/run.sh
 
 # Try to get wrong statements past the dependent checker, and see that it takes the right ones
 soundness seed="1" runs="2000": (build "sat")
