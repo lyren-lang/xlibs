@@ -100,6 +100,11 @@ let {pub} model := (
   // For each property its word, its kind, its formula and the condition made from that. The
   // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock.
   checks : vec u32,
+  // For each question, which is an always reachable, its word, its condition, that of its
+  // unless or 0, and where its parameters start in kids and how many there are. Then for each
+  // choice of the parameters of the one that is asked both conditions, as nodes of code.
+  questions : vec u32,
+  goals     : vec u32,
   // For each transition its word, the word of its action or 0, its formula and, without an
   // action, the condition.
   laws : vec u32,
@@ -209,6 +214,12 @@ let {pub} at_strays := 29
 // The name of the configuration that is chosen, as a word.
 let {pub} at_chosen := 30
 
+// The question that is asked, as one more than its place, or 0. Then 1 if its parameters have
+// too many choices.
+let {pub} at_asked := 31
+
+let {pub} at_many  := 32
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -242,6 +253,8 @@ let {pub} empty : () -> model / alloc, fail oom :=
         inits     := vec.empty (),
         actions   := vec.empty (),
         checks    := vec.empty (),
+        questions := vec.empty (),
+        goals     := vec.empty (),
         laws      := vec.empty (),
         locals    := vec.empty (),
         stack     := vec.empty (),
@@ -254,7 +267,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 31 m.now;
+    zeros 33 m.now;
     m
   )
 
@@ -401,6 +414,9 @@ let {pub} move_push : u64 -> grows :=
 
 let {pub} local_push : u32 -> grows :=
   | x m -> push x m.locals
+
+let {pub} question_at : u32 -> looks :=
+  | i m -> at i m.questions
 
 let {pub} check_at : u32 -> looks :=
   | i m -> at i m.checks

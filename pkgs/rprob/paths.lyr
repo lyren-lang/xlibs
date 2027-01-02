@@ -1,0 +1,407 @@
+// Whether steps lead from every state that can be reached to one where the condition of a
+// question holds. This is asked for up to 64 choices of its parameters at a time.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(at_config, at_state, at_many, model, now),
+  taking.(fill_slots, loaded, moved_to, put_after),
+  found.(none_yet, number_of, number_of_word, search),
+  cells.(at, bit, lowest, push, set, wide, wide_push, wide_set, work, zeros),
+  evaluate.(holds, next_one),
+)
+
+// The steps between the states of one choice of the relations that do not change, without
+// those that lead back to the same state.
+let graph := (
+  // Where the steps of each state start in next, and where the last ones end.
+  starts : vec u32,
+  // The states that they lead to.
+  next : vec u32,
+  // For each state the last one that was found to lead to it.
+  entered : vec u32,
+  // The states with a step that leaves the scope or breaks a declaration. Nobody knows what
+  // is behind it.
+  exits : vec u32,
+  // For each state its group: those that lead to each other have the same. A step out of a
+  // group leads to one with a lower number.
+  groups : vec u32,
+  // The states by their groups, and where each group ends.
+  members : vec u32,
+  ends    : vec u32,
+  // For each group the choices of the parameters for which it has a path, as bits.
+  reached : vec u64,
+  // What groups are found with. For each state when it was entered, or the least of that of
+  // the states behind it that have no group yet.
+  least : vec u32,
+  // The states that have no group yet, and the way to the present one: a state, when it was
+  // entered, and its next step.
+  pending : vec u32,
+  way     : vec u32
+)
+
+let most_steps := 0x10000000
+
+// false if there are too many steps. A model with too many choices is not judged at all.
+let {pub} judge_paths :
+  mut model -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | m s -> match (now at_many m, s.unjudged) with
+    | (0, false) -> (
+      let g := mut (
+        graph (
+          starts  := vec.empty (),
+          next    := vec.empty (),
+          entered := vec.empty (),
+          exits   := vec.empty (),
+          groups  := vec.empty (),
+          members := vec.empty (),
+          ends    := vec.empty (),
+          reached := vec.empty (),
+          least   := vec.empty (),
+          pending := vec.empty (),
+          way     := vec.empty ()
+        )
+      );
+      let count := at (vec.len s.depths - 1) s.depths;
+      filled count none_yet g.entered;
+      match followed 0 count g m s with
+        | false -> false
+        | true  -> (
+          filled count none_yet g.groups;
+          filled count none_yet g.least;
+          let _ := grouped 0 count 0 g;
+          blocks 0 count g m s;
+          true
+        )
+    )
+    | _ -> (
+      s.unjudged := true;
+      true
+    )
+
+let filled : u32 -> u32 -> mut (vec u32) -> () / work :=
+  | 0 _ _  -> ()
+  | n x xs -> (
+    push x xs;
+    filled (n - 1) x xs
+  )
+
+// Steps
+
+let followed : u32 -> u32 -> mut graph -> mut model -> mut search -> bool / work :=
+  | i count g m s -> (
+    push (vec.len g.next) g.starts;
+    match (i < count, vec.len g.next < most_steps) with
+      | (_, false) -> false
+      | (false, _) -> true
+      | _ -> (
+        present i m s;
+        steps_of 0 i g m s;
+        followed (i + 1) count g m s
+      )
+  )
+
+// Puts a state into the words, and what is computed of it.
+let present : u32 -> mut model -> mut search -> () / state, diverge :=
+  | i m s -> (
+    let config := now at_config m;
+    let width  := now at_state  m;
+    loaded (i * width) config (config + width) s;
+    fill_slots 0 (vec.view m.each) (vec.view m.code) s.words
+  )
+
+let steps_of : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :=
+  | i from g m s -> (
+    let i := next_one i 2 (vec.view s.active) (vec.view m.code) (vec.view s.words);
+    match i < vec.len s.active with
+      | false -> ()
+      | true  -> (
+        let step := at i s.active;
+        match at (step + 11) m.steps with
+          | 1 -> (
+            let state := moved_to (at (step + 4) m.steps) m s;
+            leads from (number_of_word state s) g
+          )
+          | 2 -> (
+            let guard := at (step + 1) m.steps;
+            let state := wide (now at_config m) s.words;
+            let bits  := (state & wide (guard + 2) m.code) ^ wide (guard + 3) m.code;
+            turned_bits bits state from g s
+          )
+          | _ -> full_step step from g m s;
+        steps_of (i + 2) from g m s
+      )
+  )
+
+let turned_bits : u64 -> u64 -> u32 -> mut graph -> mut search -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | bits state from g s -> (
+    let rest := bits & (bits - 1);
+    leads from (number_of_word (state ^ bits ^ rest) s) g;
+    turned_bits rest state from g s
+  )
+
+let full_step : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :=
+  | step from g m s -> (
+    let right := holds (vec.view m.code) (vec.view s.words) (at (step + 2) m.steps);
+    match right with
+      | false -> push from g.exits
+      | true  -> (
+        put_after step m s;
+        let config := now at_config m;
+        let width  := now at_state  m;
+        leads from (number_of (config + width + config) width s) g
+      )
+  )
+
+let leads : u32 -> u32 -> mut graph -> () / work :=
+  | from to g -> match (from ^ to, at to g.entered ^ from) with
+    | (0, _) -> ()
+    | (_, 0) -> ()
+    | _ -> (
+      set to from g.entered;
+      push to g.next
+    )
+
+// Groups, by the algorithm of Tarjan
+
+// Gives how many states were entered.
+let grouped : u32 -> u32 -> u32 -> mut graph -> u32 / work :=
+  | i count entered g when i < count -> (
+    match at i g.groups with
+      | 0xffffffff -> (
+        enter i entered g;
+        grouped (i + 1) count (walked (entered + 1) g) g
+      )
+      | _          -> grouped (i + 1) count entered g
+  )
+  | _ _ entered _ -> entered
+
+let enter : u32 -> u32 -> mut graph -> () / work :=
+  | id order g -> (
+    set id order g.least;
+    push id    g.pending;
+    push id    g.way;
+    push order g.way;
+    push (at id g.starts) g.way
+  )
+
+let walked : u32 -> mut graph -> u32 / work :=
+  | entered g -> match vec.len g.way with
+    | 0    -> entered
+    | size -> (
+      let id   := at (size - 3) g.way;
+      let step := at (size - 1) g.way;
+      match step < at (id + 1) g.starts with
+        | false -> (
+          left id (at (size - 2) g.way) (size - 3) g;
+          walked entered g
+        )
+        | true  -> (
+          let to := at step g.next;
+          set (size - 1) (step + 1) g.way;
+          match (at to g.least, at to g.groups) with
+            | (0xffffffff, _)     -> (
+              enter to entered g;
+              walked (entered + 1) g
+            )
+            | (other, 0xffffffff) -> (
+              lessen id other g;
+              walked entered g
+            )
+            | _                   -> walked entered g
+        )
+    )
+
+let lessen : u32 -> u32 -> mut graph -> () / state :=
+  | id order g -> match order < at id g.least with
+    | true  -> set id order g.least
+    | false -> ()
+
+// All steps of a state were followed. If none leads to one that was entered before it, the
+// states behind it that have no group yet are one.
+let left : u32 -> u32 -> u32 -> mut graph -> () / work :=
+  | id order size g -> (
+    vec.truncate size g.way;
+    let least := at id g.least;
+    match size with
+      | 0 -> ()
+      | _ -> lessen (at (size - 3) g.way) least g;
+    match least ^ order with
+      | 0 -> (
+        gathered id (vec.len g.ends) g;
+        push (vec.len g.members) g.ends
+      )
+      | _ -> ()
+  )
+
+let gathered : u32 -> u32 -> mut graph -> () / work :=
+  | id group g -> (
+    let last   := vec.len g.pending - 1;
+    let member := at last g.pending;
+    vec.truncate last g.pending;
+    set member group g.groups;
+    push member g.members;
+    match member ^ id with
+      | 0 -> ()
+      | _ -> gathered id group g
+  )
+
+// Choices of the parameters
+
+let blocks : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :=
+  | from count g m s -> match (from < vec.len m.goals, s.unjudged) with
+    | (true, false) -> (
+      let left := (vec.len m.goals - from) >> 1;
+      let all  := match left < 64 with
+        | true  -> bit left - 1
+        | false -> 0xffffffffffffffff;
+      vec.truncate 0 g.reached;
+      none_reached (vec.len g.ends) g.reached;
+      exits_reached 0 all g;
+      groups_reached 0 0 from all g m s;
+      match s.unjudged with
+        | true  -> ()
+        | false -> nearest 0 count from all g m s;
+      blocks (from + 128) count g m s
+    )
+    | _             -> ()
+
+let none_reached : u32 -> mut (vec u64) -> () / work :=
+  | 0 _  -> ()
+  | n xs -> (
+    wide_push 0 xs;
+    none_reached (n - 1) xs
+  )
+
+let exits_reached : u32 -> u64 -> mut graph -> () / state, diverge :=
+  | i all g when i < vec.len g.exits -> (
+    wide_set (at (at i g.exits) g.groups) all g.reached;
+    exits_reached (i + 1) all g
+  )
+  | _ _ _ -> ()
+
+// The groups behind a group come before it.
+let groups_reached :
+  u32 -> u32 -> u32 -> u64 -> mut graph -> mut model -> mut search -> () / work :=
+  | group start from all g m s -> match (group < vec.len g.ends, s.unjudged) with
+    | (true, false) -> (
+      let end   := at group g.ends;
+      let found := behind start end (wide group g.reached) all g;
+      let found := here start end found from all g m s;
+      wide_set group found g.reached;
+      groups_reached (group + 1) end from all g m s
+    )
+    | _             -> ()
+
+// What the steps from the members of a group lead to.
+let behind : u32 -> u32 -> u64 -> u64 -> mut graph -> u64 / state, diverge :=
+  | i end found all g -> match (i < end, found ^ all) with
+    | (_, 0)     -> found
+    | (false, _) -> found
+    | _ -> (
+      let id    := at i g.members;
+      let found := ahead (at id g.starts) (at (id + 1) g.starts) found g;
+      behind (i + 1) end found all g
+    )
+
+let ahead : u32 -> u32 -> u64 -> mut graph -> u64 / state, diverge :=
+  | i end found g when i < end ->
+    ahead (i + 1) end (found | wide (at (at i g.next) g.groups) g.reached) g
+  | _ _ found _ -> found
+
+// The members themselves, for the choices that nothing was found for.
+let here :
+  u32 -> u32 -> u64 -> u32 -> u64 -> mut graph -> mut model -> mut search ->
+    u64 / work :=
+  | i end found from all g m s -> match (i < end, found ^ all) with
+    | (_, 0)     -> found
+    | (false, _) -> found
+    | (_, asked) -> (
+      present (at i g.members) m s;
+      let found := (found | true_for asked from m s);
+      here (i + 1) end found from all g m s
+    )
+
+// For which of some choices the condition holds in the present state. The conditions of them
+// stand at every second place from one on.
+let true_for : u64 -> u32 -> mut model -> mut search -> u64 / state, diverge :=
+  | asked from m s -> match spent asked m s with
+    | false -> 0
+    | true  -> each_true asked from 0 m s
+
+let each_true : u64 -> u32 -> u64 -> mut model -> mut search -> u64 / state, diverge :=
+  | 0 _ found _ _ -> found
+  | asked from found m s -> (
+    let rest   := asked & (asked - 1);
+    let choice := lowest asked;
+    let id     := at (from + choice * 2) m.goals;
+    let found  := match holds (vec.view m.code) (vec.view s.words) id with
+      | true  -> (found | bit choice)
+      | false -> found;
+    each_true rest from found m s
+  )
+
+// Takes what is to be done from what is left. A question without parameters costs no more
+// than any property, and is not limited.
+let spent : u64 -> mut model -> mut search -> bool / state, diverge :=
+  | asked m s -> match vec.len m.goals < 3 with
+    | true  -> true
+    | false -> (
+      let count := ones asked 0;
+      match s.work < count with
+        | true  -> (
+          s.unjudged := true;
+          false
+        )
+        | false -> (
+          s.work := s.work - count;
+          true
+        )
+    )
+
+let ones : u64 -> u64 -> u64 / diverge :=
+  | 0 count -> count
+  | x count -> ones (x & (x - 1)) (count + 1)
+
+// Notes how deep the first state is that lacks a path. The nearest ones come first.
+let nearest :
+  u32 -> u32 -> u32 -> u64 -> mut graph -> mut model -> mut search -> () / work :=
+  | id count from all g m s -> match (id < count, s.unjudged) with
+    | (true, false) -> (
+      let reached := wide (at id g.groups) g.reached;
+      let lacks   := match reached ^ all with
+        | 0     -> 0
+        | lacks -> still_lacking id lacks from m s;
+      match lacks with
+        | 0 -> nearest (id + 1) count from all g m s
+        | _ -> trapped_at (depth_of 0 id s) s
+    )
+    | _             -> ()
+
+// Without the choices for which the state needs no path.
+let still_lacking : u32 -> u64 -> u32 -> mut model -> mut search -> u64 / work :=
+  | id lacks from m s -> match at (from + 1) m.goals with
+    | 0 -> lacks
+    | _ -> (
+      present id m s;
+      let free := true_for lacks (from + 1) m s;
+      lacks ^ free
+    )
+
+let trapped_at : u32 -> mut search -> () / state :=
+  | depth s -> match depth < s.trapped with
+    | true  -> (
+      s.trapped := depth;
+    )
+    | false -> ()
+
+let depth_of : u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | depth id s -> match id < at depth s.depths with
+    | true  -> depth
+    | false -> depth_of (depth + 1) id s

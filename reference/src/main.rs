@@ -2125,6 +2125,17 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.unwrap_or_else(|error| error.to_string()),
             )
         }
+        "rprob.always_reachable" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, names) = asked.split_once(' ').ok_or("no question")?;
+            let (question, config) = names.split_once(' ').unwrap_or((names, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || rprob_model(black_box(source), config).and_then(|model| rprob::always_reachable(&model, question, most).ok()),
+                |answer| answer.map_or("refused\n".into(), rprob_report),
+            )
+        }
         "rprob.analyze" => {
             let (asked, source) = input.split_once('\n').ok_or("no budget")?;
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
@@ -2132,7 +2143,7 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             timed(
                 runs,
                 || match rprob_model(black_box(source), config) {
-                    Some(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok(),
+                    Some(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok().map(|found| found.report),
                     _ => None,
                 },
                 |answer| answer.map_or("refused\n".into(), rprob_report),
@@ -2443,8 +2454,7 @@ fn rprob_model(source: &str, config: &str) -> Option<idealis_syntax::Model> {
 }
 
 /// What the program of rprob prints.
-fn rprob_report(analysis: rprob::SafetyAnalysis) -> String {
-    let report = analysis.report;
+fn rprob_report(report: idealis_semantics::reference::Report) -> String {
     let mut text = format!("Scope: {:?}\nDeclarations: {:?}\n", report.scope, report.declarations);
     for verdict in report.verdicts {
         text += &format!("{}: {:?}\n", verdict.check, verdict.outcome);

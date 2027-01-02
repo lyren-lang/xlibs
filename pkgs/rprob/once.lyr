@@ -55,6 +55,7 @@ let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
     noted (at_doubt + 3) v m;
     v.counts := false;
     checked 0 1 v m;
+    asked 0 v m;
     shared 0 v m
   )
 
@@ -159,6 +160,14 @@ let checked : u32 -> u32 -> mut survey -> mut model -> () / work :=
     checked (i + 4) reachables v m
   )
   | _ _ _ _ -> ()
+
+// The conditions of a question. They are looked at only once the search is over.
+let asked : u32 -> mut survey -> mut model -> () / work :=
+  | i v m when i < vec.len m.goals -> (
+    set i (reading (at i m.goals) v m) m.goals;
+    asked (i + 1) v m
+  )
+  | _ _ _ -> ()
 
 let ruled : u32 -> mut survey -> mut model -> () / work :=
   | i v m when i < vec.len m.laws -> (

@@ -23,6 +23,7 @@ let env.package.(
     negate, or, raised, simple
   ),
   records.(is_wide, sort_of),
+  goals.(goals),
   lower.(judge, lower),
   rows.(lower_for),
   parts.(next_of, noted),
@@ -45,6 +46,7 @@ let {pub} plan : mut model -> () / (alloc, diverge, fail oom, state) :=
     laws 0 m;
     note (at_doubt + 3) (all_doubts 0 m) m;
     checks 0 m;
+    goals m;
     actions 0 m;
     note (at_doubt + 2) (all_doubts 0 m) m
   )

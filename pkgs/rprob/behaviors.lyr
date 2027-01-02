@@ -27,7 +27,7 @@ let env.package.(
 // Actions
 
 // Leaves a word and the node of a set on the stack for each parameter.
-let params : mut model -> () / work :=
+let {pub} params : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> match take 91 m with
     | true  -> ()
     | false -> (
@@ -56,7 +56,7 @@ let header : mut model -> (u32, u32, u32, u32, u32) / work :=
     (word, start, count, includes, more)
   )
 
-let pairs : u32 -> mut model -> (u32, u32) / work :=
+let {pub} pairs : u32 -> mut model -> (u32, u32) / (alloc, diverge, fail oom, state) :=
   | from m -> (
     let count := (stack_len m - from) >> 1;
     let start := moved from m;
