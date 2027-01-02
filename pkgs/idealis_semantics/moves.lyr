@@ -42,7 +42,7 @@ let env.package.(
   nodes.(both, condition, first, from_sort, moved, node, op, second, to_sort),
   typed.(
     added, bind, domain, expected, expression, judged, new_slot, rows_of, sort_named,
-    on_step,
+    on_step, has_numbers_for,
   ),
   walks.(has),
 )
@@ -144,7 +144,10 @@ let parameters : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / wor
 // One more than the node of a set, or 0 for a whole sort, and the sort.
 let from_where : u32 -> mut model -> mut world -> (u32, u32) / work :=
   | over m w -> match (kind over m, sort_named (trees_first over m) m) with
-    | (1, sort) when sort < nothing -> (0, sort)
+    | (1, sort) when sort < nothing -> (
+      has_numbers_for sort m;
+      (0, sort)
+    )
     | _ -> (
       let (set, sort) := domain over m w;
       (set + 1, sort)

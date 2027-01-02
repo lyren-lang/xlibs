@@ -14,7 +14,7 @@ let env.package.(
     makes, mask_of, model, note, now, relation_at, relation_len, relation_set, sort_at,
     sort_four, sort_len, sort_set,
   ),
-  cells.(wide_push, bit, lowest, top, work),
+  cells.(at, wide_push, bit, lowest, top, work),
   arms.(all_covered),
   numbers.(below, wider),
   ranges.(fixed_number),
@@ -27,6 +27,10 @@ let env.package.(
 let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     built_in 76 1 m;
+    match now at_integers m < 66 with
+      | true  -> ()
+      | false -> fault "unsupported: more than 64 integers" m;
+    no_runs m;
     of_kind 0 0 m;
     of_kind 1 0 m;
     of_kind 2 0 m;
@@ -406,3 +410,17 @@ let field : u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
         (word, place + width)
       )
   )
+
+// What is said about whole runs is not judged.
+let no_runs : mut model -> () / work :=
+  | m -> match (vec.len m.temporals, vec.len m.fairness) with
+    | (0, 0) -> ()
+    | (0, _) -> fault "unsupported: fairness" m
+    | _ -> (
+      let name := match at 1 m.temporals with
+        | 2 -> "leads_to"
+        | 3 -> "until"
+        | 4 -> "unless"
+        | _ -> "eventually";
+      fault "unsupported: ${name}" m
+    )

@@ -35,6 +35,7 @@ let env.package.(
 let env.deps.(
   rprob.tables.(
     at_base, info_at, kid_at, local_at, local_cut, local_len, local_push, model,
+    at_integers,
   ),
   rprob.tables,
   rprob.cells.(work),
@@ -122,9 +123,20 @@ let all_values : u32 -> mut model -> mut world -> u32 / work :=
     node 4 start (start + sort_at (sort + 2) w) 0 sort nothing w
   )
 
+// A model that goes over all integers, or has a relation of them, needs to say which there are.
+let {pub} has_numbers_for : u32 -> mut model -> () / (alloc, fail oom, state) :=
+  | sort m ->
+    match (
+      tables.sort_at (sort + 1) m,
+      tables.now at_integers m,
+      tables.sort_at (sort + 7) m & 1,
+    ) with
+      | (3, 0, 0) -> fault "the scope has no integers" m
+      | _         -> ()
+
 let listed : u32 -> mut model -> mut world -> () / work :=
   | sort m w -> match is_listed sort w with
-    | true  -> ()
+    | true  -> has_numbers_for sort m
     | false -> (
       let name := name_of (tables.sort_at sort m) m;
       fault "unsupported: ${name} has too many values to look at each" m

@@ -118,6 +118,15 @@ let {pub} model := (
   // For each transition its word, the word of its action or 0, its formula and, without an
   // action, the condition.
   laws : vec u32,
+  // For each property of whole runs its word, its kind, its trigger and what has to hold until the
+  // last one, as conditions or 0, and that one. Then where its parameters start in kids, how many
+  // there are, and 1 if it has rules of its own. The kinds are 0 for eventually, 1 for eventually
+  // always, 2 for leads_to, 3 for until and 4 for unless.
+  temporals : vec u32,
+  // For each rule of fairness one more than the number of its property, or 0 for the model, 0 for
+  // weak and 1 for strong, with 2 more if it is about each choice of the parameters, and where
+  // the words of its behaviors start in kids and how many there are.
+  fairness : vec u32,
   // The names that are bound: a word, 1 for an atom or 2 for a let, the atom or the node, and
   // the sort.
   locals : vec u32,
@@ -272,6 +281,8 @@ let {pub} empty : () -> model / alloc, fail oom :=
         questions := vec.empty (),
         goals     := vec.empty (),
         laws      := vec.empty (),
+        temporals := vec.empty (),
+        fairness  := vec.empty (),
         locals    := vec.empty (),
         stack     := vec.empty (),
         code      := vec.empty (),

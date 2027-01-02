@@ -24,6 +24,10 @@ let {pub} unchecked : mut model -> () / (alloc, diverge, fail oom, state) :=
     let word := peek m;
     match (word - 12 < 2, word - 31 < 2, word) with
       | (_, _, 46)        -> ()
+      | (_, _, 37)        -> ()
+      | (_, _, 38)        -> ()
+      | (_, _, 39)        -> ()
+      | (_, _, 40)        -> ()
       | (false, false, _) -> unexpected "a property" m
       | _                 -> ()
   )

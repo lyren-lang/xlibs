@@ -14,7 +14,7 @@ let env.package.(
     law_four, nothing, note, now, relation_four, slots_new, stack_len, stack_push,
     values_new, world, at_carries, at_slots,
   ),
-  typed.(bind, judged, new_slot, on_step, sort_named),
+  typed.(bind, judged, new_slot, on_step, sort_named, has_numbers_for),
   nodes.(moved),
   values.(looked_at),
 )
@@ -77,7 +77,10 @@ let sort_of : u32 -> mut model -> u32 / work :=
         fault "${name} is not a sort" m;
         0
       )
-      | _          -> sort
+      | _ -> (
+        has_numbers_for sort m;
+        sort
+      )
   )
 
 // Conditions
