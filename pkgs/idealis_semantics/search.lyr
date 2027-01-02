@@ -40,7 +40,10 @@ let {pub} explore : mut world -> mut search -> () / (alloc, diverge, fail oom, s
     nones count s;
     zeros (action_len w >> 4) s.enabled;
     zeros 128 s.seen;
-    ask_all 0 w s;
+    match s.longest with
+      // What is asked for may hold behind the last steps.
+      | 0xffffffff -> ask_all 0 w s
+      | _          -> ();
     wide_steps 0 w s;
     match s.stop with
       | 0 -> (
@@ -229,9 +232,9 @@ let states : u32 -> u32 -> mut world -> mut search -> u32 / work :=
         let depth := at i s.depths;
         asked_here 0 i depth w s;
         judged 0 i depth w s;
-        let how := match how with
-          | 0 -> steps i depth w s
-          | _ -> how;
+        let how := match (how, depth < s.longest) with
+          | (0, true) -> steps i depth w s
+          | _         -> how;
         match how with
           | 2 -> 2
           | _ -> states (i + 1) how w s

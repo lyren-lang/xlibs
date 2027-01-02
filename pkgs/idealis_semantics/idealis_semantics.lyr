@@ -10,6 +10,7 @@ let env.core.(
   mem.(alloc, mut),
   num.(u32, u64),
   option.(option),
+  result.(result),
   text.(str, string),
   bool.(bool, true),
 )
@@ -25,6 +26,7 @@ let env.package.findings
 
 let env.package.asking
 
+let env.package.ends
 let env.package.paths
 
 let env.package.found
@@ -109,6 +111,19 @@ let {pub} analyze : mut world -> u64 -> search / (alloc, diverge, fail oom, stat
     s
   )
 
+// The same, but it takes first values from equations wherever that is possible, tries no more
+// choices of parameters than the second number says, and looks only at states that no more steps
+// than the third one lead to. What is found then says nothing of what is behind these.
+let {pub} analyze_within :
+  mut world -> u64 -> u64 -> u32 -> search / (alloc, diverge, fail oom, state) :=
+  | w most arguments steps -> (
+    let s := mut (found.empty most arguments);
+    s.from_equations := 1;
+    s.longest := steps;
+    explore w s;
+    s
+  )
+
 // A line for each finding.
 let {pub} report :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
@@ -164,6 +179,32 @@ let {pub} checks :
 let {pub} steps :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> runs.following m w s
+
+// Questions about the last state of a path
+
+// The values of some derives without parameters there, whose names stand in one line with blanks
+// between them. Or what is wrong with that.
+let {pub} derived_values :
+  str -> mut model -> mut world -> mut search ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | names m w s -> ends.derived names m w s
+
+// The first deadlock of the model that this state is one for. No more choices of parameters are
+// tried than the number says, and otherwise it says why there is no answer.
+let {pub} deadlock_here :
+  u64 -> mut model -> mut world -> mut search ->
+    result (option string) string / (alloc, diverge, fail oom, state) :=
+  | most m w s -> ends.stuck most m w s
+
+// Whether an always reachable fails for this state: for some values of its parameters no steps
+// lead on to its condition. Nothing is known if a step leads out of the scope or breaks what is
+// declared, and nothing else is found.
+let {pub} trapped_here :
+  str -> u64 -> mut model -> mut world -> mut search ->
+    result bool string / (alloc, diverge, fail oom, state) :=
+  | name most m w s -> ends.trapped name most m w s
+
+// First states
 
 // All first states, each as the beginning of a path, but no more than the number says. If there are
 // more, or 10,000,000 choices were tried, the last line is "...".

@@ -8,6 +8,7 @@ let env.core.(
   mem.(alloc, mut),
   num.(u32, u64),
   option.(none, some),
+  result.(err, ok),
   text.(bytes, str, string),
 )
 let env.std.text
@@ -19,31 +20,25 @@ let work : effect := (alloc, fail oom, state, diverge)
 // configuration if there is one. What is behind it is the source of a model. For a path the
 // question is in front of that, in a line of its own. A run is there up to an empty line. To
 // judge it the line in front of it has the name of a property and the number of the state where
-// the loop starts, or "-".
+// the loop starts, or "-". Each operation has its own first letter.
 let {pub} run : str -> str -> string / (alloc, fail oom, state, diverge) :=
   | op input -> (
     let (asked, rest) := line input;
-    match kind_of op with
-      | 0 -> analyzed asked rest
-      | 1 -> path asked rest
-      | 2 -> starts asked rest
-      | 3 -> replayed asked rest
-      | _ -> judged asked rest
+    match letter (str.bytes op) with
+      | 97  -> analyzed asked rest
+      | 106 -> judged asked rest
+      | 108 -> limited asked rest
+      | 114 -> replayed asked rest
+      | 115 -> starts asked rest
+      | 116 -> trapped asked rest
+      | 118 -> derived asked rest
+      | _   -> path asked rest
   )
 
-let kind_of : str -> u32 :=
-  | op -> match str.len op with
-    | 23 -> 4
-    | 24 -> (
-      match decide_bool (op = "idealis_semantics.starts") with
-        | true  -> 2
-        | false -> 3
-    )
-    | _  -> (
-      match decide_bool (op = "idealis_semantics.witness") with
-        | true  -> 1
-        | false -> 0
-    )
+// What stands behind "idealis_semantics." first.
+let letter : bytes -> u32 :=
+  | op when 18 < slice.len op -> u32 op[18]
+  | _                         -> 0
 
 let analyzed : str -> str -> string / work :=
   | asked source -> (
@@ -54,6 +49,26 @@ let analyzed : str -> str -> string / work :=
       | some _ -> "refused\n"
       | none   -> (
         let s := mut (idealis_semantics.analyze w (number most));
+        idealis_semantics.report m w s
+      )
+  )
+
+// A search with two more numbers: how many choices of parameters it may try, and how many steps
+// it may go.
+let limited : str -> str -> string / work :=
+  | asked rest -> (
+    let (most, config) := word asked;
+    let (limits, source) := line rest;
+    let (arguments, steps) := word limits;
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some _ -> "refused\n"
+      | none   -> (
+        let steps := u32 (number steps & 0xffffffff);
+        let s     := mut (
+          idealis_semantics.analyze_within w (number most) (number arguments) steps
+        );
         idealis_semantics.report m w s
       )
   )
@@ -104,6 +119,58 @@ let judged : str -> str -> string / work :=
           | none   -> judgement question (number most) m w s
       )
   )
+
+// The values of derives in the last state of a run. Their names are in front of it.
+let derived : str -> str -> string / work :=
+  | asked rest -> (
+    let (_, config) := word asked;
+    let (names, rest) := line rest;
+    let (steps, source) := halves rest;
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some _ -> "refused\n"
+      | none   -> (
+        let s := mut (idealis_semantics.replay steps m w);
+        match idealis_semantics.trouble m with
+          | some _ -> "refused\n"
+          | none   -> match idealis_semantics.derived_values names m w s with
+            | ok values -> values
+            | err why   -> "${why}\n"
+      )
+  )
+
+// Whether the last state of a run is a deadlock, for "-", or one that an always reachable fails
+// for.
+let trapped : str -> str -> string / work :=
+  | asked rest -> (
+    let (most, config) := word asked;
+    let (name, rest) := line rest;
+    let (steps, source) := halves rest;
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some _ -> "refused\n"
+      | none   -> (
+        let s := mut (idealis_semantics.replay steps m w);
+        match (idealis_semantics.trouble m, decide_bool (name = "-")) with
+          | (some _, _)   -> "refused\n"
+          | (none, true)  -> deadlocked (number most) m w s
+          | (none, false) ->
+            match idealis_semantics.trapped_here name (number most) m w s with
+              | ok true  -> "trapped\n"
+              | ok false -> "not trapped\n"
+              | err why  -> "undecided: ${why}\n"
+      )
+  )
+
+let deadlocked :
+  u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    mut idealis_semantics.search -> string / work :=
+  | most m w s -> match idealis_semantics.deadlock_here most m w s with
+    | ok (some name) -> "deadlock ${name}\n"
+    | ok none        -> "no deadlock\n"
+    | err why        -> "undecided: ${why}\n"
 
 let judgement :
   str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->

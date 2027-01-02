@@ -354,6 +354,13 @@ let {pub} carry_set : u32 -> u32 -> sets :=
 let {pub} carries_new : u32 -> grows :=
   | n w -> zeros n w.carried
 
+// Makes room for the binders of nodes that came later.
+let {pub} binders_new : grows :=
+  | w -> (
+    slots_new (at at_slots w.now + 1 - vec.len w.slots) w;
+    carries_new (at at_carries w.now * 2 + 2 - vec.len w.carried) w
+  )
+
 let {pub} value_at : u32 -> looks :=
   | i w -> at i w.values
 

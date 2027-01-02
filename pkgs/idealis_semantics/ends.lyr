@@ -1,0 +1,331 @@
+// Questions about one state: the last one of a path.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, ask_len, at_about, at_fault, at_floor, next_at,
+    nothing, note, now, pool_cut, world,
+  ),
+  arguments.(first_values, next_values),
+  asking.(word_named),
+  bindings.(bound, how_many),
+  evaluate.(all_true, is_true, set_of),
+  fields.(named),
+  found.(empty, loaded, noted, search),
+  lasso.(load),
+  machine.(in_sets),
+  nodes.(to_sort),
+  runs.(text_of),
+  search.(as_before, assigned),
+  spelled.(fault, put, rows),
+)
+let env.deps.rprob.(tables.(model), cells.(at, push, set, work, zeros), words.(name_of))
+
+// Makes the last state of a path the present one.
+let last : mut world -> mut search -> () / state, diverge :=
+  | w s -> load (vec.len s.calls >> 1) w s
+
+// What a fault says, which is no longer noted then.
+let {pub} faulty :
+  mut model -> mut world -> string / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    let out : vec u8 := mut (vec.empty ());
+    fault (now at_fault w) (now at_about w) m w out;
+    note at_fault 0 w;
+    text_of out
+  )
+
+// The values of some derives, whose names stand in one line, each as a relation of a path.
+let {pub} derived :
+  str -> mut model -> mut world -> mut search ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | names m w s -> (
+    let fields : vec u32 := mut (vec.empty ());
+    match named names true m w fields with
+      | some why -> err why
+      | none     -> (
+        let out : vec u8 := mut (vec.empty ());
+        last w s;
+        each_value 0 fields m w out;
+        match now at_fault w with
+          | 0 -> ok (text_of out)
+          | _ -> err (faulty m w)
+      )
+  )
+
+let {pub} each_value :
+  u32 -> mut (vec u32) -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | i fields m w out when i < vec.len fields -> (
+    let name := name_of (at i fields) m;
+    let id   := at (i + 1) fields;
+    let (start, end) := set_of id w;
+    put "  ${name}: " out;
+    rows start end (to_sort id w < nothing) m w out;
+    put "\n" out;
+    pool_cut (now at_floor w) w;
+    each_value (i + 2) fields m w out
+  )
+  | _ _ _ _ _ -> ()
+
+// Deadlocks
+
+// The first deadlock of the model that the last state is one for, or none. No more choices of
+// parameters are tried than the number says.
+let {pub} stuck :
+  u64 -> mut model -> mut world -> mut search ->
+    result (option string) string / (alloc, diverge, fail oom, state) :=
+  | most m w s when s.inside ∧ s.valid -> (
+    last w s;
+    s.left := most;
+    let how  := each_action 0 w s;
+    let word := match how with
+      | 0 -> first_deadlock 0 w
+      | _ -> 0;
+    match (now at_fault w, how, word) with
+      | (0, 2, _) -> err "deadlock verification work budget exhausted"
+      | (0, _, 0) -> ok none
+      | (0, _, _) -> ok (some (name_of word m))
+      | _         -> err (faulty m w)
+  )
+  | _ _ _ _ -> err "the path ends in a state that is not right"
+
+// 1 if a step can be taken, 2 if that was not found out, and otherwise 0.
+let each_action : u32 -> mut world -> mut search -> u32 / work :=
+  | action w s -> match action < action_len w with
+    | false -> 0
+    | true  -> (
+      let before := action_at (action + 3) w;
+      let place  := action_at (action + 1) w;
+      let n      := action_at (action + 2) w;
+      let how    := match all_true before (before + action_at (action + 4) w) w with
+        | false -> 0
+        | true  -> each_choice 0 (how_many place n w) action w s;
+      match how with
+        | 0   -> each_action (action + 16) w s
+        | how -> how
+    )
+
+// Goes over all values of the sorts, also where a parameter is from a set.
+let each_choice : u64 -> u64 -> u32 -> mut world -> mut search -> u32 / work :=
+  | k count action w s when k < count -> match s.left with
+    | 0 -> 2
+    | _ -> (
+      s.left := s.left - 1;
+      let place := action_at (action + 1) w;
+      let n     := action_at (action + 2) w;
+      let after := action_at (action + 5) w;
+      bound place n k w;
+      let can := all_true after (after + action_at (action + 6) w) w;
+      match can ∧ in_sets place n w with
+        | true  -> 1
+        | false -> each_choice (k + 1) count action w s
+    )
+  | _ _ _ _ _ -> 0
+
+let first_deadlock : u32 -> mut world -> u32 / work :=
+  | ask w -> match ask < ask_len w with
+    | false -> 0
+    | true  -> match ask_at (ask + 1) w with
+      | 2 -> match is_true (ask_at (ask + 2) w) w with
+        | true  -> first_deadlock (ask + 8) w
+        | false -> ask_at ask w
+      | _ -> first_deadlock (ask + 8) w
+
+// Always reachables
+
+// Whether the last state is one that an always reachable fails for: for some values of its
+// parameters no steps lead from there to a state where its condition holds, and its unless does
+// not hold either. No more choices of parameters are tried than the number says.
+let {pub} trapped :
+  str -> u64 -> mut model -> mut world -> mut search ->
+    result bool string / (alloc, diverge, fail oom, state) :=
+  | _ _ _ _ s when ¬(s.inside ∧ s.valid) ->
+    err "the path ends in a state that is not right"
+  | name most m w s -> match question_named (word_named name m) 0 w with
+    | 0xffffffff -> err "no always reachable property named ${name}"
+    | ask -> (
+      last w s;
+      let t := mut (empty 0 most);
+      each_var 0 w s t;
+      zeros 128 t.seen;
+      let count := how_many (ask_at (ask + 4) w) (ask_at (ask + 5) w) w;
+      let how   := match count ≤ most with
+        | false -> 2
+        | true  -> (
+          t.left := most - count;
+          lacking 0 count ask w t;
+          let _ := noted 0 t;
+          push 0 t.pending;
+          each_state ask w t
+        );
+      match (now at_fault w, how) with
+        | (0, 0) -> ok false
+        | (0, 1) -> ok true
+        | (0, 2) -> err "always reachable verification work budget exhausted"
+        | (0, _) ->
+          err
+            "a path from the state leaves the scope or breaks a declaration, so ${name} may hold beyond it"
+        | _      -> err (faulty m w)
+    )
+
+let question_named : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | word ask w -> match ask < ask_len w with
+    | false -> nothing
+    | true  -> match (ask_at ask w ^ word, ask_at (ask + 1) w) with
+      | (0, 3) -> ask
+      | _      -> question_named word (ask + 8) w
+
+// The state is the first one that is looked at.
+let each_var : u32 -> mut world -> mut search -> mut search -> () / work :=
+  | v w s t when v < vec.len s.vars -> (
+    let r := at v s.vars;
+    push r t.vars;
+    push (next_at r w) t.states;
+    each_var (v + 1) w s t
+  )
+  | _ _ _ _ -> ()
+
+// The choices of the parameters that the unless does not leave out go to goals. A fault may leave
+// it out.
+let lacking : u64 -> u64 -> u32 -> mut world -> mut search -> () / work :=
+  | k count ask w t when k < count -> (
+    let free := match ask_at (ask + 3) w with
+      | 0  -> false
+      | id -> may_hold (id - 1) ask k w t;
+    match free with
+      | true  -> ()
+      | false -> push (u32 (k & 0xffffffff)) t.goals;
+    lacking (k + 1) count ask w t
+  )
+  | _ _ _ _ _ -> ()
+
+// The first fault goes to where and what, as others may come behind it.
+let may_hold : u32 -> u32 -> u64 -> mut world -> mut search -> bool / work :=
+  | id ask k w t -> (
+    bound (ask_at (ask + 4) w) (ask_at (ask + 5) w) k w;
+    let holds := is_true id w;
+    match (now at_fault w, t.where) with
+      | (0, _)    -> holds
+      | (kind, 0) -> (
+        t.where := kind;
+        t.what := now at_about w;
+        note at_fault 0 w;
+        true
+      )
+      | _ -> (
+        note at_fault 0 w;
+        true
+      )
+  )
+
+// 0 if a state where the condition holds is found for each choice, 1 if there is none for one of
+// them, 2 if that was not found out, and 3 if it may be behind a step that is not followed.
+let each_state : u32 -> mut world -> mut search -> u32 / work :=
+  | ask w t -> match (vec.len t.pending, t.left < u64 (vec.len t.goals)) with
+    | (0, _)    -> match t.stop with
+      | 0 -> 1
+      | _ -> 3
+    | (_, true) -> 2
+    | (n, _)    -> (
+      let i := at (n - 1) t.pending;
+      vec.truncate (n - 1) t.pending;
+      loaded 0 (i * vec.len t.vars) w t;
+      t.left := t.left - u64 (vec.len t.goals);
+      let left := still 0 0 ask w t;
+      vec.truncate left t.goals;
+      let how := match left with
+        | 0 -> 0
+        | _ -> each_step 0 w t;
+      match (left, how, now at_fault w) with
+        | (0, _, _) -> (
+          note at_fault t.where w;
+          note at_about t.what  w;
+          0
+        )
+        | (_, 2, _) -> 2
+        | (_, _, 0) -> each_state ask w t
+        | _         -> 0
+    )
+
+// Keeps the choices whose condition does not hold here, and gives how many they are.
+let still : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | i kept ask w t when i < vec.len t.goals -> (
+    let k := at i t.goals;
+    match may_hold (ask_at (ask + 2) w) ask (u64 k) w t with
+      | true  -> still (i + 1) kept ask w t
+      | false -> (
+        set kept k t.goals;
+        still (i + 1) (kept + 1) ask w t
+      )
+  )
+  | _ kept _ _ _ -> kept
+
+// Takes all steps. 2 if there are too many.
+let each_step : u32 -> mut world -> mut search -> u32 / work :=
+  | action w t -> match action < action_len w with
+    | false -> 0
+    | true  -> (
+      let before := action_at (action + 3) w;
+      let place  := action_at (action + 1) w;
+      let n      := action_at (action + 2) w;
+      let can    := all_true before (before + action_at (action + 4) w) w
+        ∧ first_values place n w t;
+      let how := match can with
+        | false -> 0
+        | true  -> each_call action w t;
+      match how with
+        | 0   -> each_step (action + 16) w t
+        | how -> how
+    )
+
+let each_call : u32 -> mut world -> mut search -> u32 / work :=
+  | action w t -> match t.left with
+    | 0 -> 2
+    | _ -> (
+      t.left := t.left - 1;
+      let after := action_at (action + 5) w;
+      match all_true after (after + action_at (action + 6) w) w with
+        | true  -> taken action w t
+        | false -> ();
+      match next_values (action_at (action + 1) w) (action_at (action + 2) w) w t with
+        | true  -> each_call action w t
+        | false -> 0
+    )
+
+let taken : u32 -> mut world -> mut search -> () / work :=
+  | action w t -> (
+    let first := action_at (action + 7) w;
+    let end   := first + action_at (action + 8) w * 2;
+    t.inside := true;
+    t.valid := true;
+    assigned first end w t;
+    match t.inside ∧ t.valid with
+      | false -> (
+        t.stop := 1;
+      )
+      | true  -> (
+        each_next 0 w t;
+        let count := vec.len t.depths;
+        match noted 0 t < count with
+          | true  -> ()
+          | false -> push count t.pending
+      );
+    as_before first end w
+  )
+
+let each_next : u32 -> mut world -> mut search -> () / work :=
+  | v w t when v < vec.len t.vars -> (
+    push (next_at (at v t.vars) w) t.states;
+    each_next (v + 1) w t
+  )
+  | _ _ _ -> ()

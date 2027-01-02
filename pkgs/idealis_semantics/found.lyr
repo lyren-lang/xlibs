@@ -32,8 +32,11 @@ let {pub} search := (
   depths : vec u32,
   ways   : vec u32,
   args   : vec u64,
-  // The members of the sets that parameters are from.
+  // The members of the sets that parameters are from. Then, for arguments.lyr, for each parameter
+  // which of its values comes next, how many it has or where its members end, and where these
+  // start.
   members : vec u64,
+  levels  : vec u32,
   // How deep each property and each transition is violated or reached, or nothing. Then the same
   // for the first fault of each, with its kind and what it is about.
   depth_of : vec u32,
@@ -65,6 +68,8 @@ let {pub} search := (
   most     : u64,
   explored : u64,
   left     : u64,
+  // How many steps lead to a state at most, or nothing for any number.
+  longest : u32,
   // Why the search stopped: 0 if it did not, 1 for too many states, 2 for too many arguments, 3
   // for a fault, 4 for a parameter with too many values, 5 for a formula that tests too much and
   // 6 for a relation with too many values. Then two numbers that say where, and a count.
@@ -119,6 +124,7 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       ways            := vec.empty (),
       args            := vec.empty (),
       members         := vec.empty (),
+      levels          := vec.empty (),
       depth_of        := vec.empty (),
       faults          := vec.empty (),
       enabled         := vec.empty (),
@@ -135,6 +141,7 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       most            := most,
       explored        := 0,
       left            := left,
+      longest         := nothing,
       stop            := 0,
       where           := 0,
       what            := 0,

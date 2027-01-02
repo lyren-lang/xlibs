@@ -2149,6 +2149,40 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), semantics_report),
             )
         }
+        "idealis_semantics.limits" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (limits, source) = rest.split_once('\n').ok_or("no limits")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let (arguments, steps) = limits.split_once(' ').ok_or("no limit for steps")?;
+            let states = most.parse().map_err(|_| "a wrong budget")?;
+            let arguments = arguments.parse().map_err(|_| "a wrong budget")?;
+            let steps = steps.parse().map_err(|_| "a wrong limit for steps")?;
+            let budget = idealis_semantics::reference::SearchBudget { states, arguments };
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    Some(idealis_semantics::reference::analyze_actions_within(&model, budget, steps))
+                },
+                |answer| answer.map_or("refused\n".into(), semantics_report),
+            )
+        }
+        "idealis_semantics.values" | "idealis_semantics.trapped" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (question, rest) = rest.split_once('\n').ok_or("no question")?;
+            let (steps, source) = semantics_halves(rest).unwrap_or(("", ""));
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            let ends = if op.ends_with("values") { semantics_values_at_end } else { semantics_trapped };
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    ends(&model, steps, question, most).ok()
+                },
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
         "idealis_semantics.witness" => {
             let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
             let (question, source) = rest.split_once('\n').ok_or("no question")?;
@@ -2952,6 +2986,39 @@ fn semantics_judge(model: &idealis_syntax::Model, steps: &str, question: &str, m
         Ok(()) => "violated\n".into(),
         Err(LassoError::Invalid(why)) => format!("not shown: {why}\n"),
         Err(LassoError::Unverified(why)) => format!("undecided: {why}\n"),
+    })
+}
+
+/// The values of derives in the last state of a run.
+fn semantics_values_at_end(model: &idealis_syntax::Model, steps: &str, names: &str, _: u64) -> Result<String, String> {
+    let run = semantics_run(model, steps)?;
+    let names: Vec<String> = names.split_whitespace().map(String::from).collect();
+    let last = &run.states[run.states.len() - 1];
+    let found = run.runtime.derived_data(&run.config, last, &names);
+    Ok(match (run.runtime.evaluation_error(), found) {
+        (Some(why), _) | (None, Err(why)) => format!("{why}\n"),
+        (None, Ok(values)) => semantics_values(&values),
+    })
+}
+
+/// Whether the last state of a run is a deadlock, or one that an always reachable fails for.
+fn semantics_trapped(model: &idealis_syntax::Model, steps: &str, name: &str, most: u64) -> Result<String, String> {
+    let run = semantics_run(model, steps)?;
+    let last = &run.states[run.states.len() - 1];
+    if !run.right {
+        return Ok("undecided: the path ends in a state that is not right\n".into());
+    }
+    let found = if name == "-" {
+        run.runtime
+            .violated_deadlock(&run.config, last, most)
+            .map(|name| name.map_or("no deadlock".into(), |name| format!("deadlock {name}")))
+    } else {
+        let said = |is_trapped| if is_trapped { "trapped" } else { "not trapped" };
+        run.runtime.is_trapped(&run.config, last, name, most).map(|found| said(found).into())
+    };
+    Ok(match (run.runtime.evaluation_error(), found) {
+        (Some(why), _) | (None, Err(why)) => format!("undecided: {why}\n"),
+        (None, Ok(found)) => format!("{found}\n"),
     })
 }
 

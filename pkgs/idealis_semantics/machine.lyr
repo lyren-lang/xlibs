@@ -271,7 +271,8 @@ let {pub} perform :
   )
 
 // Whether each parameter that is from a set has a value of it.
-let in_sets : u32 -> u32 -> mut world -> bool / work :=
+let {pub} in_sets :
+  u32 -> u32 -> mut world -> bool / (alloc, diverge, fail oom, state) :=
   | _ 0 _     -> true
   | place n w -> match kid_at (place + 3) w with
     | 0 -> in_sets (place + 4) (n - 1) w

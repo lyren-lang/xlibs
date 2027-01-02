@@ -15,8 +15,8 @@ let env.core.(
 )
 let env.package.(
   worlds.(
-    action_at, action_len, case_at, kid_at, name_at, now, part_at, pool_at, relation_at,
-    span_at, world,
+    action_at, action_len, case_at, kid_at, name_at, nothing, now, part_at, pool_at,
+    relation_at, span_at, world,
   ),
   atoms.(is_integer, is_made, is_negative, maker, number, part, parts_count),
   sorts.(part_word),
@@ -111,10 +111,18 @@ let {pub} value :
   | r id m w out -> (
     let start := span_at (id * 2) w;
     let end   := span_at (id * 2 + 1) w;
+    rows start end (relation_at (r + 3) w < nothing) m w out
+  )
+
+// The same for what stands in the pool.
+let {pub} rows :
+  u32 -> u32 -> bool -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | start end is_pairs m w out -> (
     put "{" out;
-    match relation_at (r + 3) w with
-      | 0xffffffff -> each_atom start start end m w out
-      | _          -> each_pair start start end m w out;
+    match is_pairs with
+      | false -> each_atom start start end m w out
+      | true  -> each_pair start start end m w out;
     put "}" out
   )
 

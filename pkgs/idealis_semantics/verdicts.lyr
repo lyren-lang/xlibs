@@ -96,14 +96,18 @@ let {pub} verdict : u32 -> mut world -> mut search -> outcome / (diverge, state)
         | _               -> violated depth
     )
 
-// A fault in a condition leaves its property without an answer.
+// A fault in a condition leaves its property without an answer. If there is a limit for steps,
+// those from the last states are not known, and so neither is what depends on them.
 let missed : u32 -> u32 -> mut search -> outcome / state, diverge :=
   | i kind s -> match (at (i * 3) s.faults, coverage s, kind) with
     | (0xffffffff, empty, _) -> empty
     | (0xffffffff, holds, 1) -> unreachable
-    | (0xffffffff, holds, _) -> match is_unjudged i s with
-      | true  -> unknown
-      | false -> holds
+    | (0xffffffff, holds, _) -> (
+      let is_open := 1 < kind ∧ kind < 4 ∧ s.longest < nothing;
+      match is_open ∨ is_unjudged i s with
+        | true  -> unknown
+        | false -> holds
+    )
     | _                      -> unknown
 
 // The kind of the fault and what it is about, if that is why there is no answer.
