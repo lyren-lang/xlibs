@@ -82,7 +82,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [roff](pkgs/roff) | [roff](https://crates.io/crates/roff) 1.1.1 | man pages and other texts in ROFF | 6.31 to 6.31 |
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
-| [rprob](pkgs/rprob) | [rprob](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/rprob) at `2a0d17f` | explores all states of a model in the language of Idealis that can be reached, and says which of its properties hold | 0.68 to 3.30 |
+| [rprob](pkgs/rprob) | [rprob](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/rprob) at `2a0d17f` | explores all states of a model in the language of Idealis that can be reached, and says which of its properties hold | 0.95 to 3.42 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 1.31 to 33.01 |
@@ -145,7 +145,6 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [permutation.apply/scatter/1024](pkgs/permutation) | 0.67 |
 | [qoi.encode/rgba/4096](pkgs/qoi) | 0.67 |
 | [jumphash.slot/65536](pkgs/jumphash) | 0.68 |
-| [rprob.analyze/counter/10](pkgs/rprob) | 0.68 |
 | [integer_encoding.read_var/128](pkgs/integer_encoding) | 0.69 |
 | [fast_glob.glob_match/stars/1](pkgs/fast_glob) | 0.70 |
 | [permutation.apply/gather/1024](pkgs/permutation) | 0.70 |
