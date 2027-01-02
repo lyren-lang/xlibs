@@ -9,7 +9,7 @@ let env.core.(
 )
 let env.smt_terms.(
   add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, number,
-  sort, term, truth, value, values, var, variable, when_true
+  sort, term, truth, value, values, var, variable, when_true,
 )
 
 // A term with the opposite answer. The not goes inward where that is free, and terms of

@@ -18,7 +18,7 @@ let env.std.(encoding.hex, num.u32, text.builder, text.builder.(builder), vec)
 let {pub} data_url := (
   header : str,
   base64 : bool,
-  body   : str
+  body   : str,
 )
 
 let {pub} problem := (
@@ -41,7 +41,7 @@ let {pub} parse : str -> data_url / fail problem, diverge :=
     data_url (
       header := part head last text,
       base64 := base64,
-      body   := part (at + 1) end text
+      body   := part (at + 1) end text,
     )
   )
 

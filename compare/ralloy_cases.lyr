@@ -509,7 +509,7 @@ let parts := [
   " fact ",
   " some ",
   " else ",
-  " not "
+  " not ",
 ]
 
 let damaged : mut dice -> string / work :=

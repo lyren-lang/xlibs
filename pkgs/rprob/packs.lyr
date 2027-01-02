@@ -92,7 +92,7 @@ let {pub} read_closure : u32 -> u32 -> mut model -> () / state, diverge :=
     match (
       kind_at set m,
       other,
-      is_row lower by (code_at (id + 4) m) (raise_of id m)
+      is_row lower by (code_at (id + 4) m) (raise_of id m),
     ) with
       | (33, 0, true) -> (
         wide_set id (place | (u64 lower << 8) | 33) m.code;

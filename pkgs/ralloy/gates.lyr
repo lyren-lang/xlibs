@@ -36,7 +36,7 @@ let {pub} circuit := (
   atoms    : u32,
   width    : u32,
   // What the declarations ask for.
-  holds : u32
+  holds : u32,
 )
 
 // What a function does with a circuit: it adds to it, or it also gives a gate of it.

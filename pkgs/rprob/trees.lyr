@@ -45,7 +45,7 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    info_at, kid_len, kid_push, makes, model, node_at, stack_at, stack_cut, stack_len
+    info_at, kid_len, kid_push, makes, model, node_at, stack_at, stack_cut, stack_len,
   ),
   cells.(push_four, work),
   words.(fault),

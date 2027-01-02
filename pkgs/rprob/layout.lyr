@@ -11,7 +11,7 @@ let env.package.(
     at_atoms, at_config, at_first, at_integers, at_ints, at_lowest, at_numbers,
     at_state, changes, failed, field_push, info_at, info_set, kid_at, kid_len, kid_push,
     makes, mask_of, model, note, now, relation_at, relation_len, relation_set, sort_at,
-    sort_four, sort_len, sort_set
+    sort_four, sort_len, sort_set,
   ),
   cells.(wide_push, bit, lowest, top, work),
   declarations.(declare),

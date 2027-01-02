@@ -58,7 +58,7 @@ let search := (
   // For each atom that was told to a solver its place on the trail and the marks before it.
   log     : vec u32,
   graph   : graph.graph,
-  tableau : tableau.tableau
+  tableau : tableau.tableau,
 )
 
 let {pub} solve : mut problem -> answer / alloc, fail oom, state, diverge :=
@@ -317,7 +317,7 @@ let filled :
 let bounded := (
   form  : u32,
   bound : i64,
-  lit   : u32
+  lit   : u32,
 )
 
 let by_bound : ref bounded -> ref bounded -> ordering :=

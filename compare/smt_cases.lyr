@@ -190,7 +190,7 @@ let heads := [
   ">=",
   "let",
   "abs",
-  "x"
+  "x",
 ]
 
 let wild : u32 -> mut dice -> string / alloc, fail oom, state, diverge :=
@@ -242,7 +242,7 @@ let odd := [
   "(assert (< |a b| x))",
   "(assert (= p q true))",
   "(set-logic QF_UF)",
-  ")"
+  ")",
 ]
 
 let letters := "()|;\"x0 +=\\é-1"

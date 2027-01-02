@@ -8,7 +8,7 @@ let env.core.(
 let env.smt_terms.(when_true)
 let env.tla.(
   action, always, angle, back, behaviour, by_case, carry, chain, either, eventually,
-  implements, left, never, now, right, spec, square, step, weakly_fair
+  implements, left, never, now, right, spec, square, step, weakly_fair,
 )
 let env.tla_checked.(itself)
 let env.tla_liveness.(excluded, fair_step)

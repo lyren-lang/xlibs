@@ -7,11 +7,11 @@ let env.core.(
 )
 let env.smt_terms.(
   add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, number,
-  sort, term, truth, values, var, variable
+  sort, term, truth, values, var, variable,
 )
 let env.smt_negation.(
   flip, negate, negates, negate_add, negate_both, negate_bound, negate_ite, negate_less,
-  negate_mul, negate_not, negate_number, negate_truth, turned_law
+  negate_mul, negate_not, negate_number, negate_truth, turned_law,
 )
 let env.smt_induction.(induction)
 

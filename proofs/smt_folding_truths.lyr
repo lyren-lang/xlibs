@@ -7,7 +7,7 @@ let env.core.(
 )
 let env.smt_terms.(
   below, boolean, both, context, eval, integer, ite, less, not, number, sort, term,
-  truth, values, when_true
+  truth, values, when_true,
 )
 let env.smt_folding.(choose, compare, decided_law, deny, join, joined_law, seen)
 

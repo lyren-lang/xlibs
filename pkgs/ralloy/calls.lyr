@@ -13,7 +13,7 @@ let env.package.(
     assert_len, at_fresh, body_at, changes, command_at, command_set, field_at,
     formula_at, formula_set, info_at, info_set, judged_at, judged_set, kid_at, kid_len,
     kid_push, local_len, makes, model, note, pred_at, pred_len, reads, sig_at, stack_at,
-    stack_cut, stack_len, stack_push, stack_set, title
+    stack_cut, stack_len, stack_push, stack_set, title,
   ),
   arrows.(expanded, is_above, variables),
   cells.(at, larger, push, set, work),
@@ -21,7 +21,7 @@ let env.package.(
   trees.(
     arity, binary, body, boxed, declaration, domain, first, hidden, kid, kids_laid,
     laid, listed, member, name, part, quantified, redeclared, remade, restored, second,
-    tag, third, too_high, unbind, under, width
+    tag, third, too_high, unbind, under, width,
   ),
   words.(comes_before, fault, name_of),
 )
@@ -237,7 +237,7 @@ let command : u32 -> u32 -> makes :=
       kind | (tag holds m ^ 1),
       place,
       pred_at (place - 3) m,
-      pred_at (place - 2) m
+      pred_at (place - 2) m,
     ) with
       | (0, 0, _, _) -> resolved holds m
       | (0, _, 1, _) -> (

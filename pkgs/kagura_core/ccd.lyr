@@ -36,7 +36,7 @@ let sweep_point_box :
 
 let sweep_hit := (
   t       : f64,
-  carried : vec2
+  carried : vec2,
 )
 
 // Earlier bodies have moved already. Later ones still have their start poses.

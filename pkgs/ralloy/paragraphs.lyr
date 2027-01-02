@@ -14,12 +14,12 @@ let env.package.(
     command_four, command_len, decl_at, failed, field_at, field_four, field_len, flag,
     flag_as, info_at, info_set, kid_at, kid_len, kid_push, makes, model, name_at, note,
     now, pred_at, pred_len, scope_len, scope_push, sig_at, sig_four, sig_len, stack_at,
-    stack_cut, stack_len, stack_push, token_at, token_len
+    stack_cut, stack_len, stack_push, token_at, token_len,
   ),
   cells.(at, push, push_four, push_two, set, work),
   grammar.(
     block, declarations, expect, expression, how_many, named, names, peek, peek_next,
-    skip, take, take_many
+    skip, take, take_many,
   ),
   trees.(name),
   words.(fault, intern, name_of, number_of, scan, unqualified),

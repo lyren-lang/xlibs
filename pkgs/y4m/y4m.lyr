@@ -14,7 +14,7 @@ let env.std.(text, text.builder, text.builder.(builder), vec)
 
 let {pub} ratio := (
   num : u64,
-  den : u64
+  den : u64,
 )
 
 // How the colours are kept: with how many bits, and for how many pixels one value.
@@ -40,7 +40,7 @@ let {pub} format := (
   height : u64,
   rate   : ratio,
   aspect : ratio,
-  space  : space
+  space  : space,
 )
 
 // params is all that the header says, y, u and v are the sizes of the planes of a frame,
@@ -51,7 +51,7 @@ let {pub} video := (
   y      : u32,
   u      : u32,
   v      : u32,
-  frames : bytes
+  frames : bytes,
 )
 
 // rest is what follows the frame.
@@ -60,7 +60,7 @@ let {pub} frame := (
   y      : bytes,
   u      : bytes,
   v      : bytes,
-  rest   : bytes
+  rest   : bytes,
 )
 
 let {pub} problem := (
@@ -93,7 +93,7 @@ let {pub} open : bytes -> video / fail problem, diverge :=
       height := 0,
       rate   := ratio (num := 25, den := 1),
       aspect := ratio (num := 1,  den := 1),
-      space  := c420
+      space  := c420,
     );
     let format := each 0 params first;
     match (format.width, format.height) with
@@ -107,7 +107,7 @@ let {pub} open : bytes -> video / fail problem, diverge :=
       y      := y,
       u      := u,
       v      := v,
-      frames := part (end + 1) (slice.len data) data
+      frames := part (end + 1) (slice.len data) data,
     )
   )
 
@@ -133,7 +133,7 @@ let {pub} next_frame : video -> bytes -> frame / fail problem, diverge :=
       y      := part 0 video.y rest,
       u      := part video.y u rest,
       v      := part u v rest,
-      rest   := part v (slice.len rest) rest
+      rest   := part v (slice.len rest) rest,
     )
   )
 
@@ -170,7 +170,7 @@ let with_width : u64 -> format -> format :=
       height := f.height,
       rate   := f.rate,
       aspect := f.aspect,
-      space  := f.space
+      space  := f.space,
     )
 
 let with_height : u64 -> format -> format :=
@@ -180,7 +180,7 @@ let with_height : u64 -> format -> format :=
       height := n,
       rate   := f.rate,
       aspect := f.aspect,
-      space  := f.space
+      space  := f.space,
     )
 
 let with_rate : ratio -> format -> format :=
@@ -190,7 +190,7 @@ let with_rate : ratio -> format -> format :=
       height := f.height,
       rate   := r,
       aspect := f.aspect,
-      space  := f.space
+      space  := f.space,
     )
 
 let with_aspect : ratio -> format -> format :=
@@ -200,7 +200,7 @@ let with_aspect : ratio -> format -> format :=
       height := f.height,
       rate   := f.rate,
       aspect := r,
-      space  := f.space
+      space  := f.space,
     )
 
 let with_space : space -> format -> format :=
@@ -210,7 +210,7 @@ let with_space : space -> format -> format :=
       height := f.height,
       rate   := f.rate,
       aspect := f.aspect,
-      space  := s
+      space  := s,
     )
 
 let blank : u32 -> bytes -> u32 / diverge :=
@@ -338,7 +338,7 @@ let {pub} sizes : format -> (u32, u32, u32) / fail problem :=
       | true  -> (
         u32 (y      & 0x7fffffff),
         u32 (colour & 0x7fffffff),
-        u32 (colour & 0x7fffffff)
+        u32 (colour & 0x7fffffff),
       )
       | false -> fail too_large
   )

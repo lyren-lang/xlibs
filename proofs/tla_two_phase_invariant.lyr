@@ -6,15 +6,15 @@ let env.core.(
 )
 let env.smt_clauses.(absurd, or)
 let env.tla.(
-  always, back, behaviour, by_case, chain, either, invariant, left, now, onto, right
+  always, back, behaviour, by_case, chain, either, invariant, left, now, onto, right,
 )
 let env.tla_commit.(
   aborted, committed, except, except_law, is_committed, is_working, prepared, ready,
-  status, working
+  status, working,
 )
 let env.tla_two_phase.(
   deciding, hearing, preparing, rm_aborts, rm_commits, rm_gives_up, rm_prepares, starts,
-  state, stopping, telling, tm_aborts, tm_commits, tm_hears, two_spec, two_step, whole
+  state, stopping, telling, tm_aborts, tm_commits, tm_hears, two_spec, two_step, whole,
 )
 
 let clash : ∀ (b : bool) -> b = false -> b = true -> false = true := opaque

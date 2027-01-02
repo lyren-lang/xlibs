@@ -71,7 +71,7 @@ let env.core.(
 let env.package.(
   tables.(
     changes, code_at, code_len, code_push, doubt_at, doubt_len, doubt_set, makes, model,
-    stack_at, stack_cut, stack_len, stack_push, stack_set, test_at, test_len, test_push
+    stack_at, stack_cut, stack_len, stack_push, stack_set, test_at, test_len, test_push,
   ),
   cells.(wide_set, push, bit, down, lowest, ones, up, work),
 )

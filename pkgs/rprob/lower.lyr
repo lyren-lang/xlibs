@@ -14,21 +14,21 @@ let env.package.(
     at_step, changes, doubt_len, failed, field_at, info_at, info_set, kid_at, known_at,
     local_at, local_cut, local_len, local_push, makes, mask_of, model, note, now,
     relation_at, row_cut, row_len, sort_at, span, stack_at, stack_cut, stack_len,
-    stack_push
+    stack_push,
   ),
   cells.(set, wide, bit, lowest, work),
   trees.(first, kind, second, third),
   gates.(
     all_from, and, any_from, behind, behind_all, constant, doubted, either, empty,
-    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support
+    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support,
   ),
   numbers.(
-    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
+    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only,
   ),
   values.(
     agreed, any, as_number, as_relation, as_set, chosen, closure, equal_values,
     inside_value, is_integer, join, keys, many, new_rows, product, reached_from, row_to,
-    size, together, without_keys
+    size, together, without_keys,
   ),
   words.(fault, name_of),
 )

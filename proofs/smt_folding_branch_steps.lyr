@@ -1,7 +1,7 @@
 // The same for terms with a choice or a binding.
 let env.core.(proof.(elim, refl), universe.(type))
 let env.smt_terms.(
-  bind, boolean, bound, context, eval, ite, sort, term, value, values, when_true
+  bind, boolean, bound, context, eval, ite, sort, term, value, values, when_true,
 )
 let env.smt_folding.(choose, trans)
 let env.smt_folding_truths.(choose_law)

@@ -7,12 +7,12 @@ let env.core.(
 )
 let env.smt_clauses.(absurd)
 let env.tla.(
-  always, back, behaviour, by_case, carry, chain, either, invariant, now, spec
+  always, back, behaviour, by_case, carry, chain, either, invariant, now, spec,
 )
 let env.tla_commit.(
   aborted, aborts, commit_spec, commit_step, commits, committed, consistent, except,
   except_law, is_aborted, is_committed, prepared, prepares, ready, same_state,
-  starts_working, status, working
+  starts_working, status, working,
 )
 
 let {pub} not_both :

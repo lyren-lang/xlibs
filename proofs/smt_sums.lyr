@@ -67,7 +67,7 @@ let {pub} merged : ∀ (n : nat) -> row n -> row n -> row n :=
     elim (| (n : nat) -> row n -> row n -> row n) (| (a b : nat) -> a + b) (
       | (n : nat) (r : row n -> row n -> row n) (a b : (nat, row n)) -> (
         a.0 + b.0,
-        r a.1 b.1
+        r a.1 b.1,
       )
     ) n
 

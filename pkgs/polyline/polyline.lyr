@@ -15,7 +15,7 @@ let env.std.(num.f64, vec)
 // Degrees to the east and to the north.
 let {pub} place := (
   x : f64,
-  y : f64
+  y : f64,
 )
 
 // Each has the place in the list or in the text.

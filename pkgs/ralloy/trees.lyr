@@ -30,7 +30,7 @@ let env.package.(
   tables.(
     at_base, changes, decl_at, info_at, info_set, kid_at, kid_len, kid_push, local_at,
     local_len, makes, model, node_at, now, reads, stack_at, stack_cut, stack_len,
-    stack_push
+    stack_push,
   ),
   cells.(at, larger, push, push_four, push_two, set, work),
   words.(fault),

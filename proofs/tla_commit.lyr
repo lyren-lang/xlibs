@@ -10,7 +10,7 @@ let env.smt_terms.(when_true)
 let env.smt_clauses.(absurd)
 let env.tla.(
   action, always, behaviour, by_case, carry, either, invariant, now, spec, square,
-  extensional, onto
+  extensional, onto,
 )
 
 let {pub} status : type 0 := (
