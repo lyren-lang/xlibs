@@ -2,7 +2,7 @@
 let env.core.(
   arith.(bits),
   array.(slice),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
   mem.(alloc, mut),
@@ -188,10 +188,23 @@ let roll_on :
     roll_on bodies es before now table cells js m (frames - 1)
   )
 
-let run_shaped :
-  body3 -> body3 -> joint3 -> u32 -> vec3 -> u32 -> u32 ->
+// What the setters do to the second body, and then to the first.
+let setting := (
+  offset    : vec3,
+  bullet    : bool,
+  drag      : f64,
+  spin_drag : f64,
+  driven    : bool,
+  place     : vec3,
+  belt      : vec3,
+)
+
+let level : quat := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0)
+
+let run_set :
+  body3 -> body3 -> joint3 -> u32 -> setting -> u32 ->
     (u64, u64, u64) / state, diverge, fail bounds :=
-  | a b link links offset bullet frames -> (
+  | a b link links s frames -> (
     let bodies := mut [a, b];
     let one    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
     let two    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
@@ -250,8 +263,12 @@ let run_shaped :
       0,
       0,
     ];
-    physics3d.set_offset3 (mut bodies[0..2]) 1 offset;
-    physics3d.set_bullet3 (mut bodies[0..2]) 1 bullet;
+    physics3d.set_offset3 (mut bodies[0..2]) 1 s.offset;
+    physics3d.set_bullet3 (mut bodies[0..2]) 1 s.bullet;
+    physics3d.set_damping3 (mut bodies[0..2]) 1 s.drag s.spin_drag;
+    physics3d.set_kinematic3 (mut bodies[0..2]) 0 s.driven;
+    physics3d.set_pose3 (mut bodies[0..2]) 0 s.place level;
+    physics3d.set_velocity3 (mut bodies[0..2]) 0 s.belt;
     let _ := roll_on (mut bodies[0..2]) (mut es[0..2]) (mut one[0..4]) (mut two[0..4]) (
       mut table[0..32]
     ) (mut cells[0..16]) (mut js[0..links]) 0 frames;
@@ -259,10 +276,60 @@ let run_shaped :
     (bits.u64 p.x, bits.u64 p.y, bits.u64 bodies[1].rotation.w)
   )
 
+let run_shaped :
+  body3 -> body3 -> joint3 -> u32 -> vec3 -> bool -> u32 ->
+    (u64, u64, u64) / state, diverge, fail bounds :=
+  | a b link links offset bullet frames -> (
+    let s := setting (
+      offset    := offset,
+      bullet    := bullet,
+      drag      := 0.01,
+      spin_drag := 0.05,
+      driven    := false,
+      place     := a.p,
+      belt      := zero3,
+    );
+    run_set a b link links s frames
+  )
+
+// A ball falls on a belt.
+let ride : () -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | () -> (
+    let belt := physics3d.static_block zero3 (at3 3.0 0.5 3.0);
+    let ball := physics3d.ball (at3 0.0 1.0 0.0) zero3 0.5 1.0 0.4 zero3;
+    let s    := setting (
+      offset    := zero3,
+      bullet    := false,
+      drag      := 0.5,
+      spin_drag := 2.0,
+      driven    := true,
+      place     := at3 0.0 (-0.5) 0.0,
+      belt      := at3 1.0 0.0 0.0,
+    );
+    run_set belt ball (loose ()) 0 s 60
+  )
+
+// A fast ball meets a thin wall.
+let shoot : bool -> bool -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | driven bullet -> (
+    let wall := physics3d.static_block (at3 2.0 5.0 0.0) (at3 0.05 3.0 3.0);
+    let ball := physics3d.ball (at3 0.0 5.0 0.0) (at3 300.0 0.0 0.0) 0.2 1.0 0.4 zero3;
+    let s    := setting (
+      offset    := zero3,
+      bullet    := bullet,
+      drag      := 0.01,
+      spin_drag := 0.05,
+      driven    := driven,
+      place     := wall.p,
+      belt      := zero3,
+    );
+    run_set wall ball (loose ()) 0 s 4
+  )
+
 let run_pair :
   body3 -> body3 -> joint3 -> u32 -> u32 ->
     (u64, u64, u64) / state, diverge, fail bounds :=
-  | a b link links frames -> run_shaped a b link links zero3 0 frames
+  | a b link links frames -> run_shaped a b link links zero3 false frames
 
 let loose : () -> joint3 :=
   | () -> joints3d.ball_joint3 0 1 zero3 zero3 0.0 0.0
@@ -370,13 +437,26 @@ let main :=
     with it "3D bullets and offsets"
       let target := physics3d.ball (at3 3.0 5.1 0.0) zero3 0.5 2.0 0.4 zero3
       let shot := physics3d.ball (at3 0.0 5.0 0.0) (at3 300.0 0.0 0.0) 0.2 1.0 0.4 zero3
-      let (x, y, w) := run_shaped target shot (loose ()) 0 zero3 1 4
+      let (x, y, w) := run_shaped target shot (loose ()) 0 zero3 true 4
       expect
         "${x} ${y} ${w}" "4612897734950600551 4615186816312460626 4606081128964236451"
       let floor := physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0)
-      let flat  := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0)
       let half  := at3 0.5 0.3 0.4
-      let crate := physics3d.crate (at3 0.0 1.0 0.0) zero3 half 1.0 0.4 flat zero3
-      let (x, y, w) := run_shaped floor crate (loose ()) 0 (at3 0.2 0.1 0.0) 0 60
+      let crate := physics3d.crate (at3 0.0 1.0 0.0) zero3 half 1.0 0.4 level zero3
+      let (x, y, w) := run_shaped floor crate (loose ()) 0 (at3 0.2 0.1 0.0) false 60
       expect
         "${x} ${y} ${w}" "13804332933177128567 4596502617784684542 4606613083597585475"
+
+    with it "3D belts and damping"
+      let (x, y, w) := ride ()
+      expect
+        "${x} ${y} ${w}" "4598205934413358944 4602572621186461746 4606411445554234685"
+      let (x, y, w) := shoot true false
+      expect
+        "${x} ${y} ${w}" "4626320723850567471 4617289472400757254 4607182418800017408"
+      let (x, y, w) := shoot false false
+      expect
+        "${x} ${y} ${w}" "13843357580363578974 4617289472400757253 4607182418800017408"
+      let (x, y, w) := shoot true true
+      expect
+        "${x} ${y} ${w}" "13841506999208792649 4617296735647169161 4607178774724602138"

@@ -27,7 +27,7 @@ let env.package.(
   ),
   numbers.(clamp, lesser, magnitude, number, root),
   physics2d.(reciprocal, slop, softness, spring),
-  physics3d.(active, body3, constraint3, extent3, resistance, wake3),
+  physics3d.(active, body3, constraint3, extent3, is_bullet, resistance, wake3),
   sleep3d.(connect3, settle3, timers3),
   solver.(iterations),
 )
@@ -233,7 +233,7 @@ let prepare :
     cs[k].rat := rat;
     cs[k].rbt := rbt;
     let fast := dot3 (sub3 v.va v.vb) c.normal * step > slop;
-    let shot := a.bullet + b.bullet > 0 ∧ fast;
+    let shot := (is_bullet a ∨ is_bullet b) ∧ fast;
     let give := match shot with
       | true  -> 0.0
       | false -> soft.gamma;
@@ -353,11 +353,11 @@ let accelerate :
     match active b with
       | true  -> (
         let accel := add3 gravity (scale3 b.force b.inv_mass);
-        bs[i].v := scale3 (add3 b.v (scale3 accel dt)) (1.0 - 0.01 * dt);
+        bs[i].v := scale3 (add3 b.v (scale3 accel dt)) (1.0 - b.drag * dt);
         bs[i].spin := match spins b.spin b.torque with
           | true  -> (
             let gain := scale3 (scale3 b.torque b.inv_inertia) dt;
-            scale3 (add3 b.spin gain) (1.0 - 0.05 * dt)
+            scale3 (add3 b.spin gain) (1.0 - b.spin_drag * dt)
           )
           | false -> zero3;
       )
