@@ -28,7 +28,8 @@ let {pub} shorten : mut model -> () / (alloc, diverge, fail oom, state) :=
 // word and does nothing else, and with 2 that its condition has the bits that it turns.
 let short_steps : u32 -> u32 -> mut model -> () / work :=
   | i end m when i < vec.len m.steps -> (
-    let others := at (i + 7) m.steps | at (i + 9) m.steps | at (i + 10) m.steps;
+    let doubts := at (i + 10) m.steps | at (i + 12) m.steps;
+    let others := at (i + 7) m.steps | at (i + 9) m.steps | doubts;
     let end    := match (at (i + 2) m.steps, at (i + 5) m.steps, others) with
       | (1, 3, 0) -> (
         set (i + 11) 1 m.steps;
@@ -39,12 +40,12 @@ let short_steps : u32 -> u32 -> mut model -> () / work :=
           | way -> joined i end guard bit (way - 1) m
       )
       | _         -> kept 0 i end m;
-    short_steps (i + 12) end m
+    short_steps (i + 16) end m
   )
   | _ end m -> vec.truncate end m.steps
 
 let kept : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
-  | 12 _ end _ -> end + 12
+  | 16 _ end _ -> end + 16
   | k i end m  -> (
     set (end + k) (at (i + k) m.steps) m.steps;
     kept (k + 1) i end m
@@ -85,7 +86,7 @@ let joined : u32 -> u32 -> u32 -> u64 -> u32 -> makes :=
   | i end guard bit way m -> (
     let last := match end with
       | 0 -> 0
-      | _ -> end - 12;
+      | _ -> end - 16;
     let to    := at (last + 1) m.steps;
     let bits  := wide (to + 2) m.code;
     let other := (at last m.steps ^ at i m.steps) | (at (last + 11) m.steps ^ 2);

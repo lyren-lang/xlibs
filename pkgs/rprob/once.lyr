@@ -83,11 +83,12 @@ let parted : u32 -> mut survey -> mut model -> () / work :=
     settled (i + 2)  v m;
     settled (i + 3)  v m;
     settled (i + 10) v m;
+    settled (i + 12) v m;
     let sets := at (i + 6) m.steps;
     listed sets (sets + at (i + 7) m.steps * 4) 4 v m;
     let laws := at (i + 8) m.steps;
     listed (laws + 1) (laws + at (i + 9) m.steps * 2) 2 v m;
-    parted (i + 12) v m
+    parted (i + 16) v m
   )
   | _ _ _ -> ()
 

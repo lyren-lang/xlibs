@@ -1,5 +1,6 @@
 // Answers that follow from the meaning of the models.
 let env.core.(
+  bool.(false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
@@ -386,6 +387,119 @@ let vase : str := """
   }
   """
 
+// Its largest behavior is taken apart, and not by what a transition asks of the next state.
+let counter : str := """
+  model Counter {
+    enum Desk = East | West
+    enum Item = Map | Atlas | Globe
+    enum Mark = Kept | Turned | Mixed
+    data Order = { had: Item, wants: Item }
+    data Answer = { mark: Mark, round: Nat }
+
+    var stock: one Item
+    var round: one Nat
+    var orders: Desk -> lone Order
+    var answers: Desk -> lone Answer
+    var asking: lone Desk
+    var reply: lone Answer
+    var lost: one Bool
+
+    init {
+      stock = Map, round = 0, lost = false
+      no orders, no answers, no asking, no reply
+    }
+    behavior ask(desk: Desk, order: Order) {
+      guard { no asking }
+      update {
+        let next = round + 1
+        let kept = Answer { mark: Kept, round: next }
+        let turned = Answer { mark: Turned, round: round }
+        asking = desk
+        if { some desk.orders } then {
+          reply = if { order = desk.orders } then desk.answers
+            else Answer { mark: Mixed, round: round }
+        } else {
+          orders = orders ++ desk -> order
+          if { stock = order.had or stock = order.wants } then {
+            stock = order.wants
+            round = next
+            reply = kept
+            answers = answers ++ desk -> kept
+          } else {
+            reply = turned
+            answers = answers ++ desk -> turned
+          }
+        }
+      }
+    }
+    behavior drop() {
+      guard { some asking }
+      update {
+        if { asking = East } then { lost = true }
+        asking = none
+        reply = none
+      }
+    }
+    transition AskedAgain on ask {
+      order = before(desk.orders) implies after(reply) = before(desk.answers)
+    }
+    transition Rounds on ask {
+      after(round) = (if { after(stock) = Globe } then before(round) + 1 else before(round))
+    }
+    transition Marks on ask {
+      after(reply.mark) = (if { after(stock) = order.wants } then Kept
+        else if { after(stock) = Globe } then Mixed else Turned)
+    }
+    invariant Steady { no reply or some asking }
+    reachable Twice { lost, no asking, round = 2, stock = Globe }
+    reachable Answered {
+      reply = Answer { mark: Mixed, round: 1 }
+      East.orders = Order { had: Map, wants: Atlas }
+    }
+    scope Int = 0..3, steps = 10
+  }
+  """
+
+// The number of none has no meaning, but only where it is read.
+let shelf : str := """
+  model Shelf {
+    enum Kind = Old | New
+    data Book = { kind: Kind, room: Nat }
+    var free: set Nat
+    var last: lone Book
+    init { free = {1, 2}, no last }
+    behavior fill(n: Nat) {
+      guard { n in free }
+      update { free = difference(free, n) }
+    }
+    behavior put() {
+      guard { some free }
+      update { last = Book { kind: New, room: min(free) } }
+    }
+    reachable Second { last.room = 2 }
+    scope Int = 0..2
+  }
+  """
+
+let bare : str := """
+  model Shelf {
+    enum Kind = Old | New
+    data Book = { kind: Kind, room: Nat }
+    var free: set Nat
+    var last: lone Book
+    init { free = {1, 2}, no last }
+    behavior fill(n: Nat) {
+      guard { n in free }
+      update { free = difference(free, n) }
+    }
+    behavior put() {
+      update { last = Book { kind: New, room: min(free) } }
+    }
+    reachable Second { last.room = 2 }
+    scope Int = 0..2
+  }
+  """
+
 let main :=
   | () -> with suite
     with it "checks with the fewest steps that lead to them"
@@ -423,6 +537,15 @@ let main :=
       expect (
         found rows 100
       ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "a number that is read from nothing"
+      expect (
+        found shelf 1000
+      ) "Scope: Holds\nDeclarations: Holds\nSecond: Reachable { depth: 2 }\naction fill: Some(true)\naction put: Some(true)\n"
+      expect (found bare 1000) "nothing is found"
+    with it "a large step that is taken apart"
+      expect (
+        found counter 100000
+      ) "Scope: Holds\nDeclarations: Holds\nSteady: Holds\nTwice: Reachable { depth: 4 }\nAnswered: Reachable { depth: 3 }\nAskedAgain: Holds\nRounds: Violated { depth: 1 }\nMarks: Violated { depth: 3 }\naction ask: Some(true)\naction drop: Some(true)\n"
     with it "values with parts and values of several kinds"
       expect (
         found letters 100000
@@ -536,5 +659,7 @@ let told : u64 -> mut rprob.model -> string / alloc, fail oom, state, diverge :=
     | some text -> text
     | none -> (
       let s := mut (rprob.analyze m most);
-      rprob.report m s
+      match rprob.missing s with
+        | true  -> "nothing is found"
+        | false -> rprob.report m s
     )

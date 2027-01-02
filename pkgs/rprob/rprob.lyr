@@ -17,6 +17,7 @@ let env.core.(
 let env.package.(
   layout.(lay),
   steps.(plan),
+  branches.(take_apart),
   properties.(ask),
   short.(shorten),
   firsts.(prepare),
@@ -62,13 +63,14 @@ let {pub} configured : str -> str -> model / (alloc, diverge, fail oom, state) :
 
 // Nothing goes on after a fault.
 let passes : u32 -> mut model -> () / work :=
-  | i m when m.wrong ∨ 4 < i -> ()
+  | i m when m.wrong ∨ 5 < i -> ()
   | i m -> (
     match i with
       | 0 -> lay m
       | 1 -> prepare m
       | 2 -> plan m
-      | 3 -> shorten m
+      | 3 -> take_apart m
+      | 4 -> shorten m
       | _ -> settle m;
     passes (i + 1) m
   )

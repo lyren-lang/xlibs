@@ -1496,6 +1496,80 @@ let names : str := """
   }
   """
 
+// A counter that answers each order once and keeps its answer. One behavior has many ifs in each
+// other, and each new value is a data that comes from one of them.
+let counter : str := """
+  model Counter {
+    enum Desk = East | West
+    enum Item = Map | Atlas | Globe
+    enum Mark = Kept | Turned | Mixed
+    data Order = { had: Item, wants: Item }
+    data Answer = { mark: Mark, round: Nat }
+
+    var stock: one Item
+    var round: one Nat
+    var orders: Desk -> lone Order
+    var answers: Desk -> lone Answer
+    var asking: lone Desk
+    var reply: lone Answer
+    var lost: one Bool
+
+    init {
+      stock = Map, round = 0, lost = false
+      no orders, no answers, no asking, no reply
+    }
+    behavior ask(desk: Desk, order: Order) {
+      guard { no asking }
+      update {
+        let next = round + 1
+        let kept = Answer { mark: Kept, round: next }
+        let turned = Answer { mark: Turned, round: round }
+        asking = desk
+        if { some desk.orders } then {
+          reply = if { order = desk.orders } then desk.answers
+            else Answer { mark: Mixed, round: round }
+        } else {
+          orders = orders ++ desk -> order
+          if { stock = order.had or stock = order.wants } then {
+            stock = order.wants
+            round = next
+            reply = kept
+            answers = answers ++ desk -> kept
+          } else {
+            reply = turned
+            answers = answers ++ desk -> turned
+          }
+        }
+      }
+    }
+    behavior drop() {
+      guard { some asking }
+      update {
+        if { asking = East } then { lost = true }
+        asking = none
+        reply = none
+      }
+    }
+    transition AskedAgain on ask {
+      order = before(desk.orders) implies after(reply) = before(desk.answers)
+    }
+    transition Rounds on ask {
+      after(round) = (if { after(stock) = Globe } then before(round) + 1 else before(round))
+    }
+    transition Marks on ask {
+      after(reply.mark) = (if { after(stock) = order.wants } then Kept
+        else if { after(stock) = Globe } then Mixed else Turned)
+    }
+    invariant Steady { no reply or some asking }
+    reachable Twice { lost, no asking, round = 2, stock = Globe }
+    reachable Answered {
+      reply = Answer { mark: Mixed, round: 1 }
+      East.orders = Order { had: Map, wants: Atlas }
+    }
+    scope Int = 0..3, steps = 10
+  }
+  """
+
 // Patients and the beds that a configuration gives: behaviors that include others, matches, a fold
 // that carries a data, and questions about what can always be reached.
 let wards : str := """
@@ -1559,6 +1633,7 @@ let wards : str := """
 let benches : mut dice -> mut (vec case) -> () / work :=
   | _ out -> (
     let day  := "1000000 day\n${wards}";
+    let desk := "1000000\n${counter}";
     let beds := "1000000 First day\n${wards}";
     harness.add "rprob.analyze/parcels" 20 "${parcels}" out;
     harness.add "rprob.analyze/grants"  10 "${grants}"  out;
@@ -1568,7 +1643,8 @@ let benches : mut dice -> mut (vec case) -> () / work :=
     harness.add "rprob.analyze/trains"  10 "${trains}"  out;
     harness.add "rprob.analyze/shop"    5  "${shop}"    out;
     harness.add "rprob.analyze/mail"    10 "${mail}"    out;
-    harness.add "rprob.analyze/wards" 10 day out;
+    harness.add "rprob.analyze/wards"   10 day  out;
+    harness.add "rprob.analyze/counter" 10 desk out;
     harness.add "rprob.always_reachable/wards" 10 beds out;
     harness.add "rprob.analyze/small" 500  "${small}" out;
     harness.add "rprob.analyze/names" 2000 "${names}" out

@@ -324,6 +324,7 @@ let step : u32 -> mut model -> () / work :=
       | 0 -> ()
       | _ -> (
         let doubts := doubt_len m;
+        let begin  := code_len m;
         note at_strays 0 m;
         let (start, count) := match more with
           | 0 -> (
@@ -331,7 +332,9 @@ let step : u32 -> mut model -> () / work :=
             (action_at (action + 8) m, action_at (action + 9) m)
           )
           | _ -> made_values m;
-        enabled action start count base guard doubts m
+        enabled action start count base guard doubts m;
+        let numbers := code_len m - begin;
+        set (vec.len m.steps - 3) numbers m.steps
       );
     local_cut base m;
     row_cut rows m
@@ -353,10 +356,10 @@ let enabled : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> changes :=
     let from  := stack_len m;
     let moves := vec.len m.moves;
     let (exits, right) := assigned 0 start count moves 0 1 m;
-    let strays := now at_strays m;
-    let exits  := or exits (exits_of strays m) m;
-    let right  := and right (negate strays m) m;
-    behind doubts guard m;
+    let strays    := now at_strays m;
+    let exits     := or exits (exits_of strays m) m;
+    let right     := and right (negate strays m) m;
+    let missing   := all_doubts doubts m;
     let set_count := (stack_len m - from) >> 2;
     let sets      := moved from m;
     let right     := and (negate exits m) right m;
@@ -372,7 +375,8 @@ let enabled : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> changes :=
     let laws      := moved from m;
     step_four action guard right exits m;
     step_four moves (vec.len m.moves - moves) sets set_count m;
-    step_four laws law_count doubt 0 m
+    step_four laws law_count doubt 0 m;
+    step_four missing 0 0 0 m
   )
 
 // Gives when any assignment leaves the scope and when all are right. Leaves the sets that

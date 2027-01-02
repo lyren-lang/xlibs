@@ -75,7 +75,9 @@ let {pub} model := (
   // a number: in moves there are words, what they keep and what is added. In kids there are
   // the sets for fields, with the word, and by how much they are shifted down and up, and the
   // transitions with their conditions. Then when a transition reads a value that is not there,
-  // and 1 if there is only one word to change and nothing else to look at.
+  // and 1 if there is only one word to change and nothing else to look at. Last when a new
+  // value is read from where nothing is, how many numbers the nodes of the step have in code,
+  // and two zeros.
   steps : vec u32,
   moves : vec u64,
   // For each step its place in steps, and the parts of its condition that depend on the state

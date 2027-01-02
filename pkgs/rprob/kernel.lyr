@@ -510,11 +510,13 @@ let turned_bits : u64 -> u64 -> u32 -> mut search -> u32 / work :=
 
 let full_step : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
   | i count depth m s -> (
+    doubt (at (i + 12) m.steps) m s;
     let right := holds (vec.view m.code) (vec.view s.words) (at (i + 2) m.steps);
     match right with
       | true  -> taken i count depth m s
       | false -> (
-        failed (at (i + 3) m.steps) (depth + 1) m s;
+        let next := depth + 1;
+        failed (at (i + 3) m.steps) next m s;
         count
       )
   )

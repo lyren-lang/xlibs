@@ -1,0 +1,751 @@
+// Takes a step apart whose new values depend on the same test in several places, as those of an
+// update with an if. It becomes one step for the states where the test holds and one for the
+// others, and so on for what is left. Each of them has the test in its condition, and where the
+// test stood only what follows from it. Most new values are constants then, which the step puts
+// into the words at once.
+//
+// The steps that a step becomes stand in its place, and in no state more than one of them can be
+// taken. So the states are found in the same order as before.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_config, at_state, now, code_len, code_at, code_push, kid_at, kid_push, model,
+    move_at, move_push, stack_at, stack_cut, stack_len, stack_push
+  ),
+  cells.(
+    zeros, bit, at, down, push, push_four, set, up, wide, wide_push, wide_set, work
+  ),
+  numbers.(shifted),
+  gates.(
+    lowest_of, constant, pairs_node, is_constant, field, all_from, both, broken, cell,
+    empty, few, high, in_word, inside, kind_at, minus, negate, same, set_if, simple,
+    some, sole, support, test, union
+  ),
+)
+
+let cut := (
+  // What is known where a step is taken. For each test its word, its bits and their values, and
+  // 1 if the word has these there, or 0 if it does not.
+  known : vec u64,
+  // The tests that were decided, as nodes.
+  picked : vec u32,
+  // For each test that the ifs of a step look at where its numbers are in code, and how often
+  // it was met.
+  found : vec u32,
+  // The steps as they are to be.
+  made : vec u32,
+  // What nodes became that were looked at last: a node, a number for what was known then, and
+  // what it became.
+  seen : vec u32,
+  turn : u32,
+  // How many nodes may still be looked at. With many steps all of this would take longer than
+  // it saves.
+  left : u32
+)
+
+let {pub} take_apart : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let c := mut (
+      cut (
+        known  := vec.empty (),
+        picked := vec.empty (),
+        found  := vec.empty (),
+        made   := vec.empty (),
+        seen   := vec.empty (),
+        turn   := 0,
+        left   := 30000
+      )
+    );
+    each_step 0 c m;
+    vec.truncate 0 m.steps;
+    put_back 0 c m
+  )
+
+let put_back : u32 -> mut cut -> mut model -> () / work :=
+  | i c m when i < vec.len c.made -> (
+    push (at i c.made) m.steps;
+    put_back (i + 1) c m
+  )
+  | _ _ _ -> ()
+
+let each_step : u32 -> mut cut -> mut model -> () / work :=
+  | i c m when i < vec.len m.steps -> (
+    match 800 < at (i + 13) m.steps ∧ 0 < c.left with
+      | false -> as_before i (i + 16) c m
+      | true  -> (
+        match vec.len c.seen with
+          | 0 -> zeros 768 c.seen
+          | _ -> ();
+        vec.truncate 0 c.known;
+        vec.truncate 0 c.picked;
+        learn (at (i + 1) m.steps) c m;
+        let from := stack_len m;
+        parts i m;
+        branches i 0 from 0 c m;
+        stack_cut from m
+      );
+    each_step (i + 16) c m
+  )
+  | _ _ _ -> ()
+
+// Leaves all nodes on the stack that a step computes once its condition holds: when its values
+// are right, when one leaves the scope, when one is read from where nothing is, for new values
+// and for the transitions. Then the sets for new values, and the conditions of transitions.
+let parts : u32 -> mut model -> () / work :=
+  | step m -> (
+    stack_push (at (step + 2)  m.steps) m;
+    stack_push (at (step + 3)  m.steps) m;
+    stack_push (at (step + 12) m.steps) m;
+    stack_push (at (step + 10) m.steps) m;
+    let sets := at (step + 6) m.steps;
+    let laws := at (step + 8) m.steps;
+    every sets (sets + at (step + 7) m.steps * 4) 4 m;
+    every (laws + 1) (laws + at (step + 9) m.steps * 2) 2 m
+  )
+
+let every : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end by m when i < end -> (
+    stack_push (kid_at i m) m;
+    every (i + by) end by m
+  )
+  | _ _ _ _ -> ()
+
+let as_before : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    push (at i m.steps) c.made;
+    as_before (i + 1) end c m
+  )
+  | _ _ _ _ -> ()
+
+// Takes a step apart whose parts are on the stack from a place on. This goes on only while they
+// get shorter, which had so many nodes before the last test was decided. A step that is very
+// long does not get short enough to be worth it.
+let branches : u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step deep start before c m -> (
+    let from := stack_len m;
+    let left := c.left;
+    c.turn := c.turn + 1;
+    vec.truncate 0 c.found;
+    let change := assumed_parts start from 0 c m;
+    let count  := left - c.left;
+    let most   := match deep with
+      | 0 -> 400
+      | _ -> before;
+    let found := match deep < 3 ∧ 45 < count ∧ count < most with
+      | true  -> often 0 0 1 c
+      | false -> 0;
+    match (found, deep | change) with
+      | (0, 0) -> as_before step (step + 16) c m
+      | (0, _) -> leaf step from c m
+      | _ -> (
+        let test  := test_at found m;
+        let other := negate test m;
+        decided step deep from count test  c m;
+        decided step deep from count other c m
+      );
+    stack_cut from m
+  )
+
+// The steps where one more test is known to hold.
+let decided : u32 -> u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step deep from count test c m -> (
+    let known := vec.len c.known;
+    let picks := vec.len c.picked;
+    learn test c m;
+    push test c.picked;
+    branches step (deep + 1) from count c m;
+    vec.truncate known c.known;
+    vec.truncate picks c.picked
+  )
+
+// Leaves the parts on the stack as far as they are known, and gives 0 if they are the same.
+let assumed_parts : u32 -> u32 -> u32 -> mut cut -> mut model -> u32 / work :=
+  | i end change c m when i < end -> (
+    let old := stack_at i m;
+    let new := assumed old c m;
+    stack_push new m;
+    assumed_parts (i + 1) end (change | (old ^ new)) c m
+  )
+  | _ _ change _ _ -> change
+
+// What is known
+
+let learn : u32 -> mut cut -> mut model -> () / work :=
+  | id c m -> match kind_at id m with
+    | 2 -> fact (code_at (id + 1) m) (code_at (id + 2) m) (code_at (id + 3) m) 1 c
+    | 3 -> (
+      let bits   := code_at (id + 2) m;
+      let values := code_at (id + 3) m;
+      match bits & (bits - 1) with
+        | 0 -> fact (code_at (id + 1) m) bits (bits ^ values) 1 c
+        | _ -> fact (code_at (id + 1) m) bits values 0 c
+    )
+    | 4 -> (
+      let tests := id + 1 + test_count id m * 3;
+      learn_tests (id + 1) tests c m;
+      learn_others tests (tests + high (code_at id m)) c m
+    )
+    | _ -> ()
+
+let test_count : u32 -> mut model -> u32 :=
+  | id m -> u32 ((code_at id m >> 8) & 0xffffff)
+
+let fact : u64 -> u64 -> u64 -> u64 -> mut cut -> () / work :=
+  | word bits values holds c -> (
+    wide_push word   c.known;
+    wide_push bits   c.known;
+    wide_push values c.known;
+    wide_push holds  c.known
+  )
+
+let learn_tests : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    fact (code_at i m) (code_at (i + 1) m) (code_at (i + 2) m) 1 c;
+    learn_tests (i + 3) end c m
+  )
+  | _ _ _ _ -> ()
+
+let learn_others : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    learn (cell i m) c m;
+    learn_others (i + 1) end c m
+  )
+  | _ _ _ _ -> ()
+
+// Whether a word has these bits: 0 if not, 1 if it does, and 2 if this is not known.
+let verdict :
+  u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> mut cut -> u32 / state, diverge :=
+  | i word bits values sure own c when i < vec.len c.known -> (
+    let more := wide (i + 1) c.known;
+    let have := wide (i + 2) c.known;
+    match (wide i c.known ^ word, wide (i + 3) c.known) with
+      | (0, 1) -> verdict (i + 4) word bits values (sure | more) (own | have) c
+      | (0, _) -> (
+        // It does not have some of them if it has not what is asked of fewer bits.
+        match (more & (bits ^ 0xffffffffffffffff)) | ((values & more) ^ have) with
+          | 0 -> 0
+          | _ -> verdict (i + 4) word bits values sure own c
+      )
+      | _      -> verdict (i + 4) word bits values sure own c
+  )
+  | _ _ bits values sure own _ -> (
+    match ((values ^ own) & bits & sure, bits & (sure ^ 0xffffffffffffffff)) with
+      | (0, 0) -> 1
+      | (0, _) -> 2
+      | _      -> 0
+  )
+
+let verdict_at : u32 -> mut cut -> mut model -> u32 / state, diverge :=
+  | i c m -> verdict 0 (code_at i m) (code_at (i + 1) m) (code_at (i + 2) m) 0 0 c
+
+// A node where that is known. It is the same one if nothing of it is.
+let assumed : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m when id < 4 ∨ c.left < 1 -> id
+  | id c m -> match kind_at id m with
+    | 2    -> (
+      match verdict_at (id + 1) c m with
+        | 2   -> id
+        | one -> one
+    )
+    | 3    -> (
+      match verdict_at (id + 1) c m with
+        | 2   -> id
+        | one -> one ^ 1
+    )
+    | 32   -> id
+    | 33   -> assumed_field id c m
+    | 64   -> id
+    | kind -> (
+      let place := (id & 255) * 3;
+      match (at place c.seen ^ id) | (at (place + 1) c.seen ^ c.turn) with
+        | 0 -> at (place + 2) c.seen
+        | _ -> (
+          c.left := c.left - 1;
+          let made := assumed_node kind id c m;
+          set place id c.seen;
+          set (place + 1) c.turn c.seen;
+          set (place + 2) made c.seen;
+          made
+        )
+    )
+
+let assumed_node : u32 -> u32 -> mut cut -> mut model -> u32 / work :=
+  | kind id c m -> match kind with
+    | 4  -> assumed_all  id c m
+    | 37 -> assumed_if   id c m
+    | 38 -> assumed_rows id c m
+    | 39 -> assumed_keys id c m
+    | 41 -> (
+      let old := cell (id + 2) m;
+      let new := assumed old c m;
+      match new ^ old with
+        | 0 -> id
+        | _ -> lowest_of new m
+    )
+    | 44 -> assumed_shifted id c m
+    | 72 -> assumed_number  id c m
+    | kind when kind < 10 -> (
+      let old := cell (id + 1) m;
+      let new := assumed old c m;
+      match new ^ old with
+        | 0 -> id
+        | _ -> one_part kind new m
+    )
+    | kind -> match (kind ^ 10 < 2, kind - 34 < 3) with
+      | (false, false) -> id
+      | (true, _)      -> assumed_pair kind id (id + 1) c m
+      | _              -> assumed_pair kind id (id + 2) c m
+
+// What of a field is known. Its word may have been tested.
+let assumed_field : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let place := code_at id m;
+    let taken := code_at (id + 2) m;
+    let (sure, own) := bits_known 0 (place >> 32) 0 0 c;
+    let sure := from_word place sure & taken;
+    match sure with
+      | 0 -> id
+      | _ -> (
+        let always := code_at (id + 3) m | (from_word place own & sure);
+        field place (taken & (sure ^ 0xffffffffffffffff)) always m
+      )
+  )
+
+let from_word : u64 -> u64 -> u64 :=
+  | place bits -> (
+    let lower := u32 ((place >> 8)  & 255);
+    let raise := u32 ((place >> 16) & 255);
+    up (down bits lower) raise
+  )
+
+// The bits of a word that are known, and those of them that it has.
+let bits_known : u32 -> u64 -> u64 -> u64 -> mut cut -> (u64, u64) / state, diverge :=
+  | i word sure own c when i < vec.len c.known -> (
+    match (wide i c.known ^ word, wide (i + 3) c.known) with
+      | (0, 1) -> (
+        let sure := sure | wide (i + 1) c.known;
+        bits_known (i + 4) word sure (own | wide (i + 2) c.known) c
+      )
+      | _      -> bits_known (i + 4) word sure own c
+  )
+  | _ _ sure own _ -> (sure, own)
+
+// Atoms of integers that are raised by a number.
+let assumed_shifted : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let old := cell (id + 2) m;
+    let new := assumed old c m;
+    match (new ^ old, is_constant new m) with
+      | (0, _)     -> id
+      | (_, true)  -> (
+        let atoms := shifted (support new m) (code_at (id + 3) m);
+        constant (atoms & support id m) m
+      )
+      | (_, false) -> (
+        let made := code_len m;
+        code_push 44 m;
+        code_push (support id m) m;
+        code_push (u64 new) m;
+        code_push (code_at (id + 3) m) m;
+        made
+      )
+  )
+
+// The rows of the atoms of a set.
+let assumed_rows : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let from  := stack_len m;
+    let old   := cell (id + 2) m;
+    let new   := assumed old c m;
+    let end   := id + 3 + test_count id m * 2;
+    let atoms := support new m;
+    let (change, most) := some_rows (id + 3) end atoms 0 0 c m;
+    match (change | (old ^ new), is_constant new m, most) with
+      | (0, _, _)     -> (
+        stack_cut from m;
+        id
+      )
+      | (_, _, 0)     -> (
+        stack_cut from m;
+        2
+      )
+      | (_, true, _)  -> (
+        let all := joined (from + 1) 2 m;
+        stack_cut from m;
+        all
+      )
+      | (_, false, _) -> pairs_node 38 most (u64 new) from m
+  )
+
+// Leaves the rows on the stack whose atoms a set may have. Gives 0 if they are the same, and
+// all atoms of them.
+let some_rows :
+  u32 -> u32 -> u64 -> u32 -> u64 -> mut cut -> mut model -> (u32, u64) / work :=
+  | i end atoms change most c m when i < end -> (
+    let key := cell i m;
+    match atoms & bit key with
+      | 0 -> some_rows (i + 2) end atoms 1 most c m
+      | _ -> (
+        let old := cell (i + 1) m;
+        let new := assumed old c m;
+        match new with
+          | 2 -> ()
+          | _ -> (
+            stack_push key m;
+            stack_push new m
+          );
+        let change := change | (old ^ new);
+        some_rows (i + 2) end atoms change (most | support new m) c m
+      )
+  )
+  | _ _ _ change most _ _ -> (change, most)
+
+// The union of every second set that the stack has from a place on.
+let joined : u32 -> u32 -> mut model -> u32 / work :=
+  | i all m when i < vec.len m.stack -> (
+    let all := union all (stack_at i m) m;
+    joined (i + 2) all m
+  )
+  | _ all _ -> all
+
+// The keys whose rows have any atoms.
+let assumed_keys : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let from := stack_len m;
+    let end  := id + 3 + test_count id m * 2;
+    let sure := code_at (id + 2) m;
+    let (change, sure, most) := some_keys (id + 3) end 0 sure sure c m;
+    match (change, stack_len m - from) with
+      | (0, _) -> (
+        stack_cut from m;
+        id
+      )
+      | (_, 0) -> constant sure m
+      | _ -> (
+        let kind := (code_at id m >> 32 << 32) | 39;
+        pairs_node kind most sure from m
+      )
+  )
+
+let some_keys :
+  u32 -> u32 -> u32 -> u64 -> u64 -> mut cut -> mut model -> (u32, u64, u64) / work :=
+  | i end change sure most c m when i < end -> (
+    let key    := cell i m;
+    let old    := cell (i + 1) m;
+    let new    := assumed old c m;
+    let change := change | (old ^ new);
+    match change with
+      | 0 -> (
+        stack_push key m;
+        stack_push new m;
+        some_keys (i + 2) end 0 sure (most | bit key) c m
+      )
+      | _ -> match some new m with
+        | 0 -> some_keys (i + 2) end 1 sure most c m
+        | 1 -> some_keys (i + 2) end 1 (sure | bit key) (most | bit key) c m
+        | _ -> (
+          stack_push key m;
+          stack_push new m;
+          some_keys (i + 2) end 1 sure (most | bit key) c m
+        )
+  )
+  | _ _ change sure most _ _ -> (change, sure, most)
+
+let one_part : u32 -> u32 -> mut model -> u32 / work :=
+  | 5 id m    -> broken id m
+  | 6 id m    -> negate id m
+  | 7 id m    -> empty id m
+  | kind id m -> few kind id m
+
+let assumed_pair : u32 -> u32 -> u32 -> mut cut -> mut model -> u32 / work :=
+  | kind id i c m -> (
+    let a := cell i m;
+    let b := cell (i + 1) m;
+    let x := assumed a c m;
+    let y := assumed b c m;
+    match (a ^ x) | (b ^ y) with
+      | 0 -> id
+      | _ -> match kind with
+        | 10 -> inside x y m
+        | 11 -> same x y m
+        | 34 -> union x y m
+        | 36 -> minus x y m
+        | _  -> (
+          let set := both x y m;
+          match high (code_at id m) with
+            | 0 -> set
+            | _ -> sole set m
+        )
+  )
+
+let assumed_if : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let condition := cell (id + 2) m;
+    let a         := cell (id + 3) m;
+    let b         := cell (id + 4) m;
+    match assumed condition c m with
+      | 0   -> assumed b c m
+      | 1   -> assumed a c m
+      | one -> (
+        tests_of one c m;
+        let x := assumed a c m;
+        let y := assumed b c m;
+        match (condition ^ one) | (a ^ x) | (b ^ y) with
+          | 0 -> id
+          | _ -> set_if one x y m
+      )
+  )
+
+// An if between numbers.
+let assumed_number : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> match assumed (cell (id + 1) m) c m with
+    | 0 -> assumed (cell (id + 3) m) c m
+    | 1 -> assumed (cell (id + 2) m) c m
+    | _ -> id
+
+let assumed_all : u32 -> mut cut -> mut model -> u32 / work :=
+  | id c m -> (
+    let tests := id + 1 + test_count id m * 3;
+    match tests_known (id + 1) tests 2 c m with
+      | 0     -> 0
+      | known -> (
+        let from := stack_len m;
+        let made := match each_assumed tests (tests + high (code_at id m)) 0 c m with
+          | 0xffffffff -> 0
+          | change     -> match (known ^ 2) | change with
+            | 0 -> id
+            | _ -> (
+              open_tests (id + 1) tests c m;
+              all_from from m
+            );
+        stack_cut from m;
+        made
+      )
+  )
+
+// Gives 0 if one of the tests of an all is false, 1 if one of them is known, and otherwise 2.
+let tests_known : u32 -> u32 -> u32 -> mut cut -> mut model -> u32 / state, diverge :=
+  | i end found c m when i < end -> (
+    match verdict_at i c m with
+      | 0 -> 0
+      | 1 -> tests_known (i + 3) end 1     c m
+      | _ -> tests_known (i + 3) end found c m
+  )
+  | _ _ found _ _ -> found
+
+// Leaves the conditions of an all on the stack. Gives 0 if they are the same and 0xffffffff if
+// one of them is false.
+let each_assumed : u32 -> u32 -> u32 -> mut cut -> mut model -> u32 / work :=
+  | i end change c m when i < end -> (
+    let old := cell i m;
+    match assumed old c m with
+      | 0   -> 0xffffffff
+      | new -> (
+        stack_push new m;
+        each_assumed (i + 1) end (change | (old ^ new)) c m
+      )
+  )
+  | _ _ change _ _ -> change
+
+// Leaves the tests of an all on the stack that are not known.
+let open_tests : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    match verdict_at i c m with
+      | 2 -> (
+        let one := test_at i m;
+        stack_push one m
+      )
+      | _ -> ();
+    open_tests (i + 3) end c m
+  )
+  | _ _ _ _ -> ()
+
+let test_at : u32 -> mut model -> u32 / work :=
+  | i m -> test (code_at i m) (code_at (i + 1) m) (code_at (i + 2) m) m
+
+// Tests
+
+// Notes the tests in the condition of an if.
+let tests_of : u32 -> mut cut -> mut model -> () / work :=
+  | id c m -> match kind_at id m with
+    | 4 -> (
+      let tests := id + 1 + test_count id m * 3;
+      tests_in (id + 1) tests c m;
+      tests_in_others tests (tests + high (code_at id m)) c m
+    )
+    | 6 -> tests_of (cell (id + 1) m) c m
+    | kind when kind - 2 < 2 -> met 0 (id + 1) c m
+    | _                      -> ()
+
+let tests_in : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    met 0 i c m;
+    tests_in (i + 3) end c m
+  )
+  | _ _ _ _ -> ()
+
+let tests_in_others : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i end c m when i < end -> (
+    tests_of (cell i m) c m;
+    tests_in_others (i + 1) end c m
+  )
+  | _ _ _ _ -> ()
+
+// Notes that a test was met. Its opposite is the same one. Only the first ones count, and none
+// that looks at the state after the step, as those of transitions may.
+let met : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | i place c m when i < vec.len c.found -> (
+    let other := at i c.found;
+    let apart := (
+      code_at place m ^ code_at other m
+    ) | (
+      code_at (place + 1) m ^ code_at (other + 1) m
+    ) | (code_at (place + 2) m ^ code_at (other + 2) m);
+    match apart with
+      | 0 -> set (i + 1) (at (i + 1) c.found + 1) c.found
+      | _ -> met (i + 2) place c m
+  )
+  | i place c m when i < 24 -> (
+    match cell place m < now at_config m + now at_state m with
+      | false -> ()
+      | true  -> (
+        push place c.found;
+        push 1     c.found
+      )
+  )
+  | _ _ _ _ -> ()
+
+// The place of the test that was met most often, and more often than a number, or 0.
+let often : u32 -> u32 -> u32 -> mut cut -> u32 / state, diverge :=
+  | i best most c when i < vec.len c.found -> (
+    let count := at (i + 1) c.found;
+    match most < count with
+      | true  -> often (i + 2) (at i c.found) count c
+      | false -> often (i + 2) best most c
+  )
+  | _ best _ _ -> best
+
+// Steps
+
+// The step for what is known now. Its new values are on the stack from a place on.
+let leaf : u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step from c m -> (
+    let end := stack_len m;
+    stack_push (at (step + 1) m.steps) m;
+    each_picked 0 c m;
+    let guard := all_from end m;
+    match guard with
+      | 0 -> ()
+      | _ -> (
+        let old   := at (step + 4) m.steps;
+        let moves := vec.len m.moves;
+        moves_again old (old + at (step + 5) m.steps) m;
+        placed (from + 4) (
+          from + 4 + at (step + 7) m.steps
+        ) (at (step + 6) m.steps) moves m;
+        let set_count := (stack_len m - end) >> 2;
+        let sets      := listed end m;
+        let laws      := at (step + 8) m.steps;
+        let law_count := at (step + 9) m.steps;
+        each_law laws (laws + law_count * 2) (from + 4 + at (step + 7) m.steps) m;
+        let laws    := listed end m;
+        let right   := stack_at from m;
+        let exits   := stack_at (from + 1) m;
+        let missing := stack_at (from + 2) m;
+        let doubt   := stack_at (from + 3) m;
+        push_four (at step m.steps) guard right exits c.made;
+        push_four moves (vec.len m.moves - moves) sets set_count c.made;
+        push_four laws law_count doubt 0 c.made;
+        push_four missing 0 0 0 c.made
+      );
+    stack_cut from m
+  )
+
+let each_picked : u32 -> mut cut -> mut model -> () / work :=
+  | i c m when i < vec.len c.picked -> (
+    stack_push (at i c.picked) m;
+    each_picked (i + 1) c m
+  )
+  | _ _ _ -> ()
+
+let moves_again : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    move_push (move_at i m) m;
+    moves_again (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let each_law : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end holds m when i < end -> (
+    stack_push (kid_at   i     m) m;
+    stack_push (stack_at holds m) m;
+    each_law (i + 2) end (holds + 1) m
+  )
+  | _ _ _ _ -> ()
+
+// Takes what the stack has from a place on into kids.
+let listed : u32 -> mut model -> u32 / work :=
+  | from m -> (
+    let start := vec.len m.kids;
+    kids_from from m;
+    stack_cut from m;
+    start
+  )
+
+let kids_from : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.stack -> (
+    kid_push (stack_at i m) m;
+    kids_from (i + 1) m
+  )
+  | _ _ -> ()
+
+// Puts new values that are constants, or what a field has already, into the moves of words.
+// The others are left on the stack with their place, as in steps.lyr.
+let placed : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end sets moves m when i < end -> (
+    let set   := stack_at i m;
+    let word  := kid_at (sets + 1) m;
+    let lower := kid_at (sets + 2) m;
+    let raise := kid_at (sets + 3) m;
+    let here  := (u64 word << 32) | (u64 lower << 8) | (u64 raise << 16);
+    let (place, taken, always) := simple set m;
+    match (place, (place & 0xfffffffffeffff00) ^ here) with
+      | (1, _) -> (
+        let bits := up (down always raise) lower;
+        more_moved moves word 0 bits m
+      )
+      | (_, 0) when place & 255 = 33 -> (
+        more_moved moves word (in_word here taken) (in_word here always) m
+      )
+      | _ -> (
+        stack_push set   m;
+        stack_push word  m;
+        stack_push lower m;
+        stack_push raise m
+      );
+    placed (i + 1) end (sets + 4) moves m
+  )
+  | _ _ _ _ _ -> ()
+
+// A word that a step changes keeps more of its bits and gets others.
+let more_moved : u32 -> u32 -> u64 -> u64 -> mut model -> () / work :=
+  | i word keep more m when i < vec.len m.moves -> (
+    match move_at i m ^ u64 word with
+      | 0 -> (
+        wide_set (i + 1) (move_at (i + 1) m | keep) m.moves;
+        wide_set (i + 2) (move_at (i + 2) m | more) m.moves
+      )
+      | _ -> more_moved (i + 3) word keep more m
+  )
+  | _ word _ more m -> (
+    move_push (u64 word) m;
+    move_push 0xffffffffffffffff m;
+    move_push more m
+  )
