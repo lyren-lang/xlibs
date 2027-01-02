@@ -46,8 +46,8 @@ let packed : u32 -> u32 -> u32 -> bytes -> vec u8 / alloc, fail oom, state, dive
     let seen := mut (stack.array u32 64);
     let row  := mut (stack.array u8  1024);
     match channels with
-      | 3 -> pixels 3 0 0xff000000 0 0 false data seen row 0 out
-      | _ -> pixels 4 0 0xff000000 0 0 false data seen row 0 out;
+      | 3 -> threes 0 0xff000000 192 0 data seen row 0 out
+      | _ -> fours 0 0xff000000 192 0 data seen row 0 out;
     append ending[0..8] out;
     out
   )
@@ -71,67 +71,91 @@ let place_of : u32 -> u32 :=
     u32 (p * 0x030007000005000b >> 56) & 63
   )
 
-// The bytes wait in a row, which is cheaper than asking the vec for each of them.
-let pixels :
-  u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bytes -> mut {r} (array u32 64) ->
+// The bytes wait in a row, which is cheaper than asking the vec for each of them. There is
+// one loop for each size of a pixel, so that none asks for it. The place of the pixel that
+// all pictures begin with is 192, which as a byte is a run of one.
+let threes :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (array u32 64) ->
     mut {s} (array u8 1024) -> u32 -> mut {t} (vec u8) ->
     () / alloc, fail oom, state r, state s, state t, diverge :=
-  | n at before place run known data seen row to out
-    when to ≤ 1000 ∧ at < slice.len data -> (
-      let pixel := pixel_at n at data;
-      match pixel ^ before with
+  | at before place run data seen row to out
+    when to ≤ 1000 ∧ 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
+      let pixel := u32 data[at] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16);
+      let pixel := pixel | 0xff000000;
+      let (to, place, run) := stepped pixel before place run seen row to;
+      threes (at + 3) pixel place run data seen row to out
+    )
+  | at before place run data seen row to out when 1000 < to ∧ to ≤ 1024 -> (
+    append row[0..to] out;
+    threes at before place run data seen row 0 out
+  )
+  | _ _ _ run _ _ row to out -> ended run to row out
+
+let fours :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {r} (array u32 64) ->
+    mut {s} (array u8 1024) -> u32 -> mut {t} (vec u8) ->
+    () / alloc, fail oom, state r, state s, state t, diverge :=
+  | at before place run data seen row to out
+    when to ≤ 1000 ∧ 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+      let low   := u32 data[at] | (u32 data[at + 1] << 8);
+      let pixel := low | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+      let (to, place, run) := stepped pixel before place run seen row to;
+      fours (at + 4) pixel place run data seen row to out
+    )
+  | at before place run data seen row to out when 1000 < to ∧ to ≤ 1024 -> (
+    append row[0..to] out;
+    fours at before place run data seen row 0 out
+  )
+  | _ _ _ run _ _ row to out -> ended run to row out
+
+// What follows a pixel: the end of the row, the place of the pixel and how many were the
+// same.
+let stepped :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (array u32 64) -> mut {s} (array u8 1024) ->
+    u32 -> (u32, u32, u32) / state r, state s :=
+  | pixel before place run seen row to -> match pixel ^ before with
+    | 0 -> (
+      match run with
+        | 61 -> (
+          put to 253 row;
+          (to + 1, place, 0)
+        )
+        | _  -> (to, place, run + 1)
+    )
+    | _ -> (
+      let to    := waited run place to row;
+      let place := place_of pixel & 63;
+      match seen[place & 63] ^ pixel with
         | 0 -> (
-          match run ≥ 61 ∨ at + n ≥ slice.len data with
-            | true  -> (
-              put to (192 + run) row;
-              pixels n (at + n) before place 0 known data seen row (to + 1) out
-            )
-            | false ->
-              pixels n (at + n) before place (run + 1) known data seen row to out
+          put to place row;
+          (to + 1, place, 0)
         )
         | _ -> (
-          let to    := waited run place known to row;
-          let place := place_of pixel & 63;
-          match seen[place & 63] ^ pixel with
-            | 0 -> (
-              put to place row;
-              pixels n (at + n) pixel place 0 true data seen row (to + 1) out
-            )
-            | _ -> (
-              seen[place & 63] := pixel;
-              let to := changed pixel before to row;
-              pixels n (at + n) pixel place 0 true data seen row to out
-            )
+          seen[place & 63] := pixel;
+          let to := changed pixel before to row;
+          (to, place, 0)
         )
     )
-  | n at before place run known data seen row to out
-    when at < slice.len data ∧ to ≤ 1024 -> (
-      append row[0..to] out;
-      pixels n at before place run known data seen row 0 out
-    )
-  | _ _ _ _ _ _ _ _ row to out when to ≤ 1024 -> append row[0..to] out
-  | _ _ _ _ _ _ _ _ _ _ _ -> ()
 
-let pixel_at : u32 -> u32 -> bytes -> u32 :=
-  | 3 at data when 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
-    u32 data[at] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | 0xff000000
+// The last pixels may still wait.
+let ended :
+  u32 -> u32 -> mut {s} (array u8 1024) -> mut {t} (vec u8) ->
+    () / alloc, fail oom, state s, state t :=
+  | 0 to row out when to ≤ 1024   -> append row[0..to] out
+  | run to row out when to ≤ 1023 -> (
+    put to (191 + run) row;
+    append row[0..to + 1] out
   )
-  | _ at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    u32 data[
-      at
-    ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24)
-  )
-  | _ _ _ -> 0
+  | _ _ _ _ -> ()
 
-// Write the pixels that were the same. For a single one the crate gives its place, but not
-// if it is like the pixel that all pictures begin with.
-let waited : u32 -> u32 -> bool -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
-  | 0 _ _ to _ -> to
-  | 1 place true to row -> (
+// Write the pixels that were the same. For a single one the crate gives its place.
+let waited : u32 -> u32 -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
+  | 0 _ to _ -> to
+  | 1 place to row -> (
     put to place row;
     to + 1
   )
-  | run _ _ to row -> (
+  | run _ to row   -> (
     put to (191 + run) row;
     to + 1
   )
@@ -142,47 +166,44 @@ let put : u32 -> u32 -> mut {r} (array u8 1024) -> () / state r :=
   )
   | _ _ _ -> ()
 
-// A small change of the colours takes one or two bytes, any other four or five.
+// 1 for zero and 0 for any other number.
+let is_zero : u32 -> u32 :=
+  | x -> u32 ((u64 x - 1) >> 63)
+
+// A small change of the colours takes one or two bytes, any other four or five. The
+// processor cannot foresee which of the two it is, so there is a branch only between small
+// and large ones. Each writes the bytes of its longer form, and the next pixel overwrites
+// what is too much. What fits in one byte also fits in two.
 let changed : u32 -> u32 -> u32 -> mut {r} (array u8 1024) -> u32 / state r :=
   | pixel before to row when to ≤ 1010 -> (
-    match (pixel ^ before) >> 24 with
+    let red   := pixel - before;
+    let green := (pixel >> 8)  - (before >> 8);
+    let blue  := (pixel >> 16) - (before >> 16);
+    let r8    := red - green + 8 & 255;
+    let b8    := blue - green + 8 & 255;
+    let g32   := green + 32 & 255;
+    let alpha := (pixel ^ before) >> 24;
+    match (alpha << 8) | (g32 & 192) | ((r8 | b8) & 240) with
       | 0 -> (
-        let red   := pixel - before;
-        let green := (pixel >> 8)  - (before >> 8);
-        let blue  := (pixel >> 16) - (before >> 16);
         let r2    := red + 2 & 255;
         let g2    := green + 2 & 255;
         let b2    := blue + 2 & 255;
-        let g32   := green + 32 & 255;
-        let r8    := red - green + 8 & 255;
-        let b8    := blue - green + 8 & 255;
-        match ((r2 | g2 | b2) < 4, g32 < 64 ∧ (r8 | b8) < 16) with
-          | (true, _) -> (
-            let all := 64 | (r2 << 4) | (g2 << 2) | b2;
-            row[to] := u8 (all & 255);
-            to + 1
-          )
-          | (_, true) -> (
-            row[to] := u8 ((128 | g32) & 255);
-            let rest := (r8 << 4) | b8;
-            row[to + 1] := u8 (rest & 255);
-            to + 2
-          )
-          | _ -> (
-            row[to] := 254;
-            row[to + 1] := u8 (pixel & 255);
-            row[to + 2] := u8 (pixel >> 8 & 255);
-            row[to + 3] := u8 (pixel >> 16 & 255);
-            to + 4
-          )
+        let small := is_zero ((r2 | g2 | b2) >> 2);
+        let one   := 64 | (r2 << 4) | (g2 << 2) | b2;
+        let two   := 128 | g32;
+        let first := two ^ ((one ^ two) & (0 - small));
+        row[to] := u8 (first & 255);
+        row[to + 1] := u8 (((r8 << 4) | b8) & 255);
+        to + 2 - small
       )
       | _ -> (
-        row[to] := 255;
+        let opaque := is_zero alpha;
+        row[to] := u8 ((255 - opaque) & 255);
         row[to + 1] := u8 (pixel & 255);
         row[to + 2] := u8 (pixel >> 8 & 255);
         row[to + 3] := u8 (pixel >> 16 & 255);
         row[to + 4] := u8 (pixel >> 24);
-        to + 5
+        to + 5 - opaque
       )
   )
   | _ _ to _ -> to
