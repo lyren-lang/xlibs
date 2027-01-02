@@ -439,7 +439,7 @@ let part_by_part : u32 -> u32 -> mut model -> () / work :=
       match part_sort sort i m with
         | 0    -> ()
         | part -> (
-          zeros (now at_atoms m * 2) m.rows;
+          zeros (now at_atoms m * 3) m.rows;
           set (sort_at (sort + 7) m + 3 + i * 2) start m.kids;
           let (from, count) := all_atoms part m;
           each_row 0 from count start sort i m

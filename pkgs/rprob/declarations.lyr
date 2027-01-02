@@ -11,8 +11,8 @@ let env.core.(
 let env.package.(
   tables.(
     action_four, at_integers, at_ints, at_lowest, at_scoped, changes, info_at, info_set,
-    kid_at, makes, model, note, now, relation_four, sort_four, sort_len, stack_at,
-    stack_cut, stack_len, stack_push, stack_set
+    kid_at, makes, model, note, now, relation_four, sort_four, sort_len, sort_set,
+    stack_at, stack_cut, stack_len, stack_push, stack_set
   ),
   cells.(push_four, push, work),
   grammar.(
@@ -53,6 +53,7 @@ let types : mut model -> () / work :=
       | 42 -> shared word m
       | 43 -> shared word m
       | 44 -> shared word m
+      | 45 -> shared word m
       | _  -> expect 1 m
   )
 
@@ -79,7 +80,11 @@ let declarations : mut model -> () / work :=
 let declaration : u32 -> changes :=
   | word m -> match word with
     | 28 -> entity m
-    | 5  -> enumeration m
+    | 5  -> enumeration 0 m
+    | 45 -> (
+      expect 5 m;
+      enumeration 1 m
+    )
     | 6  -> sum m
     | 42 -> sequence m
     | 44 -> data m
@@ -114,6 +119,7 @@ let declaration : u32 -> changes :=
       sizes m
     )
     | 41 -> config m
+    | 47 -> unchecked m
     | 35 -> (
       expect 102 m;
       description m
@@ -122,6 +128,16 @@ let declaration : u32 -> changes :=
       let name := name_of word m;
       fault "unsupported: ${name}" m
     )
+
+// A property follows that is not asked for unless a configuration names it. It is read as all
+// others.
+let unchecked : changes :=
+  | m -> (
+    let word := peek m;
+    match (word - 12 < 2, word - 31 < 2) with
+      | (false, false) -> unexpected "a property" m
+      | _              -> ()
+  )
 
 // Notes what a word stands for. A word can stand for one thing only.
 let {pub} declare :
@@ -221,14 +237,16 @@ let members : mut model -> () / work :=
         | false -> expect 87 m
     )
 
-let enumeration : changes :=
-  | m -> (
+// Whether the members have an order is the last number of the sort.
+let enumeration : u32 -> changes :=
+  | has_order m -> (
     let word := named m;
     expect 102 m;
     drop 106 m;
     let from := stack_len m;
     parts 106 m;
-    new_sort word 1 from m
+    new_sort word 1 from m;
+    sort_set (sort_len m - 1) has_order m
   )
 
 let parts : u32 -> mut model -> () / work :=
@@ -872,6 +890,7 @@ let chosen : mut model -> () / work :=
     let here      := stack_len m;
     let condition := block m;
     expect 56 m;
+    not_expected m;
     expect 86 m;
     updates here m;
     let middle := stack_len m;

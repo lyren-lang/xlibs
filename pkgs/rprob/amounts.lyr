@@ -9,11 +9,14 @@ let env.core.(
   num.(u32, u64),
 )
 let env.package.(
-  tables.(at_ints, at_numbers, kid_at, makes, model, now, sort_at),
-  cells.(bit, work),
-  gates.(and, constant, empty, has, lowest_of, set_if),
-  numbers.(arithmetic, at_most, divided, greatest, only),
-  values.(as_number, as_set, is_integer),
+  tables.(at_ints, at_numbers, kid_at, makes, mask_of, model, now, sort_at),
+  cells.(bit, top, work),
+  gates.(
+    and, constant, doubted, empty, inside, is_constant, support, has, is_single,
+    lowest_of, negate, or, set_if
+  ),
+  numbers.(arithmetic, at_most, divided, greatest, less, literal, number_if, only),
+  values.(agreed, as_number, as_set, is_integer),
   words.(fault),
 )
 
@@ -60,14 +63,101 @@ let {pub} extreme :
     (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | op (1, sort, a, b) _ -> (1, sort, a, b)
   | op x m -> (
-    let (_, sort, set, out) := as_set x m;
-    match (is_integer sort m, out) with
-      | (true, 0) -> ()
-      | _         -> fault "unsupported: max or min of this set" m;
-    let found := match op with
-      | 5 -> greatest set m
-      | _ -> only (lowest_of set m) m;
-    (1, sort, found, empty set m)
+    let (what, sort, set, out) := as_set x m;
+    match (has_order sort m, what) with
+      | (true, 3) -> x
+      | (true, _) -> (2, sort, outer_member op set m, 0)
+      | _ -> (
+        match (is_integer sort m, out) with
+          | (true, 0) -> ()
+          | _         -> fault "unsupported: max or min of this set" m;
+        let found := match op with
+          | 5 -> greatest set m
+          | _ -> only (lowest_of set m) m;
+        (1, sort, found, empty set m)
+      )
+  )
+
+// Members of an enum with an order
+
+let {pub} has_order : u32 -> mut model -> bool :=
+  | 0xffff _ -> false
+  | sort m   -> match (sort_at (sort + 1) m, sort_at (sort + 7) m) with
+    | (1, 1) -> true
+    | _      -> false
+
+let outer_member : u32 -> u32 -> mut model -> u32 / work :=
+  | 5 set m -> from_top (support set m) set m
+  | _ set m -> lowest_of set m
+
+let from_top : u64 -> u32 -> mut model -> u32 / work :=
+  | 0 _ _ -> 2
+  | atoms set m -> (
+    let atom := top atoms;
+    let one  := constant atom m;
+    let more := from_top (atoms ^ atom) set m;
+    set_if (has atom set m) one more m
+  )
+
+let one_member : (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x m -> (
+    let (what, _, set, _) := as_set x m;
+    match (what, is_single set m) with
+      | (3, _)    -> ()
+      | (_, true) -> doubted set m
+      | _         -> fault "a comparison needs one member on each side" m;
+    set
+  )
+
+// Whether a member is declared before another one.
+let {pub} is_earlier :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | or_equal x y m -> (
+    let (_, sort, _, _) := x;
+    let (_, more, _, _) := y;
+    let all := mask_of (agreed sort more m) m;
+    let a   := one_member x m;
+    let b   := one_member y m;
+    match (is_constant a m, is_constant b m, or_equal) with
+      | (_, true, 0) -> inside a (constant (all & (support b m - 1)) m) m
+      | (_, true, _) -> inside a (constant (all & (support b m * 2 - 1)) m) m
+      | (true, _, 0) -> inside b (constant (all & (0 - support a m * 2)) m) m
+      | (true, _, _) -> inside b (constant (all & (0 - support a m)) m) m
+      | _ -> (
+        let a := only a m;
+        let b := only b m;
+        match or_equal with
+          | 0 -> less a b m
+          | _ -> at_most a b m
+      )
+  )
+
+// An integer that may be missing. Of other sets that are not known.
+let {pub} known_integer :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | (1,    sort, id,  missing) _ -> (1, sort, id, missing)
+  | (what, sort, set, out)     m -> match (what, out, is_single set m) with
+    | (0, _, _)    -> (1, sort, literal 0   m, 1)
+    | (3, 0, _)    -> (1, sort, only    set m, 0)
+    | (2, 0, true) -> (1, sort, only set m, empty set m)
+    | _ -> (
+      fault "unsupported: max or min of this set" m;
+      (1, sort, literal 0 m, 0)
+    )
+
+// The higher one (5) or the lower one (6) of two integers that may be missing.
+let {pub} further :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | _ x (_, _, _, 1) _ -> x
+  | op (_, sort, a, x) (_, _, b, y) m -> (
+    let better := match op with
+      | 5 -> less b a m
+      | _ -> less a b m;
+    let first := and (negate x m) (or y better m) m;
+    (1, sort, number_if first a b m, and x y m)
   )
 
 // The atoms of a sum are not in the order of their numbers, but in that of its parts.

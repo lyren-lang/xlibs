@@ -30,14 +30,14 @@ let env.package.(
     arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
   ),
   values.(
-    agreed, any, as_number, as_relation, as_set, closure, is_integer, new_rows,
-    reached_from, row_to
+    agreed, any, as_number, as_relation, as_set, closure, is_integer, known_number,
+    new_rows, number_to, reached_from, row_to
   ),
   made.(with_part),
   names.(atom_value, bind, found, hoped, may_name, relation, word_at),
   amounts.(
-    calculated, extreme, integers, is_between, leaves, lowest_in_order, shared_out,
-    signed
+    calculated, extreme, further, has_order, integers, is_earlier, known_integer,
+    is_between, leaves, lowest_in_order, shared_out, signed
   ),
   shapes.(mark),
   slots.(field_value, read),
@@ -486,26 +486,82 @@ let unary : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       fault "unsupported: unchanged as a value" m;
       (0, any, 0, 0)
     )
-    | _ -> (
-      let x := lower a m;
-      match op with
-        | 1  -> (1, now at_numbers m, size x m, 0)
-        | 2  -> (
-          let zero := literal 0 m;
-          (1, integers m, arithmetic 68 zero (as_number x m) m, 0)
-        )
-        | 3  -> keys x m
-        | 4  -> closure x m
-        | 10 -> (
-          let (_, sort, set, out) := as_set x m;
-          match out with
-            | 0 -> ()
-            | _ -> fault "unsupported: choose from integers that may leave the scope" m;
-          doubted set m;
-          (3, sort, lowest_in_order sort set m, 0)
-        )
-        | _  -> extreme op x m
+    | _ -> match (op, is_list a m) with
+      | (5, true) -> extreme_of 5 a m
+      | (6, true) -> extreme_of 6 a m
+      | _         -> operated op (lower a m) m
+
+let operated :
+  u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | op x m -> match op with
+    | 1  -> (1, now at_numbers m, size x m, 0)
+    | 2  -> (
+      let zero := literal 0 m;
+      (1, integers m, arithmetic 68 zero (as_number x m) m, 0)
     )
+    | 3  -> keys x m
+    | 4  -> closure x m
+    | 10 -> (
+      let (_, sort, set, out) := as_set x m;
+      match out with
+        | 0 -> ()
+        | _ -> fault "unsupported: choose from integers that may leave the scope" m;
+      doubted set m;
+      (3, sort, lowest_in_order sort set m, 0)
+    )
+    | _  -> extreme op x m
+
+// Whether a node is a set of several values that are written out.
+let is_list : u32 -> mut model -> bool :=
+  | id m -> match (kind id m, 1 < second id m) with
+    | (10, true) -> true
+    | _          -> false
+
+// The values are compared with each other if one of them may leave the scope.
+let extreme_of : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | op id m -> (
+    let from := stack_len m;
+    each_lowered (first id m) (second id m) m;
+    let end := stack_len m;
+    let all := each_together from end (0, any, 0, 0) m;
+    let (_, sort, _, out) := all;
+    let made := match (out, is_integer sort m) with
+      | (0, _)     -> extreme op all m
+      | (_, false) -> extreme op all m
+      | _          -> outermost op from end (1, sort, 0, 1) m;
+    stack_cut from m;
+    made
+  )
+
+let each_lowered : u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _ -> ()
+  | start count m -> (
+    let (what, sort, a, b) := lower (kid_at start m) m;
+    stack_push what m;
+    stack_push sort m;
+    stack_push a    m;
+    stack_push b    m;
+    each_lowered (start + 1) (count - 1) m
+  )
+
+let value_at : u32 -> mut model -> (u32, u32, u32, u32) :=
+  | i m -> (stack_at i m, stack_at (i + 1) m, stack_at (i + 2) m, stack_at (i + 3) m)
+
+let each_together :
+  u32 -> u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | i end all m when i < end ->
+    each_together (i + 4) end (together 1 0 all (value_at i m) m) m
+  | _ _ all _ -> all
+
+let outermost :
+  u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | op i end best m when i < end -> (
+    let one  := known_integer (value_at i m) m;
+    let best := further op one best m;
+    outermost op (i + 4) end best m
+  )
+  | _ _ _ best _ -> best
 
 // Inside of before (1) and after (2).
 let at_phase : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
@@ -752,6 +808,7 @@ let rows_made :
       | _ -> (
         let (kind, _, x, out) := as_set one m;
         row_to made atom (set_if inside x 2 m) (and inside out m) m;
+        number_to made atom (known_number one) out m;
         match (inside, kind) with
           | (1, 3) -> what
           | _      -> 4
@@ -982,9 +1039,17 @@ let is_bool : u32 -> mut model -> bool :=
 
 let ordered : u32 -> u32 -> u32 -> mut model -> u32 / work :=
   | or_equal a b m -> (
-    let x := as_number (lower a m) m;
-    let y := as_number (lower b m) m;
-    match or_equal with
-      | 0 -> less x y m
-      | _ -> at_most x y m
+    let x := lower a m;
+    let y := lower b m;
+    let (_, sort, _, _) := x;
+    let (_, more, _, _) := y;
+    match has_order sort m ∨ has_order more m with
+      | true  -> is_earlier or_equal x y m
+      | false -> (
+        let a := as_number x m;
+        let b := as_number y m;
+        match or_equal with
+          | 0 -> less a b m
+          | _ -> at_most a b m
+      )
   )

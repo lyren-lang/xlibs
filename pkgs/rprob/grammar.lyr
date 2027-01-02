@@ -362,7 +362,7 @@ let negative : u32 -> mut model -> u32 / work :=
       unary 2 (expression 4 m) m
     )
 
-// Behind else may stand that it is never read, and why. That is for the reader.
+// Behind then and else may stand that it is never read, and why. That is for the reader.
 let {pub} not_expected : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> match take 53 m with
     | false -> ()
@@ -376,6 +376,7 @@ let choice : mut model -> u32 / work :=
     skip m;
     let condition := block m;
     expect 56 m;
+    not_expected m;
     let yes := value false m;
     expect 57 m;
     not_expected m;
@@ -405,9 +406,9 @@ let bound : u32 -> mut model -> u32 / work :=
           | 31 -> (
             expect 93 m;
             let word := named m;
-            match peek m with
-              | 92 -> fault "unsupported: the type of what a fold carries" m
-              | _  -> ();
+            match take 92 m with
+              | true  -> shape m
+              | false -> ();
             expect 102 m;
             (word, expression 0 m)
           )
@@ -425,6 +426,19 @@ let bound : u32 -> mut model -> u32 / work :=
       );
     expect 91 m;
     made
+  )
+
+// The type of what a fold carries: a sort, a set of one, or a relation. It is not checked.
+let shape : mut model -> () / work :=
+  | m -> (
+    drop 15 m;
+    let _ := named m;
+    match take 81 m with
+      | false -> ()
+      | true  -> (
+        skip m;
+        let _ := named m;
+      )
   )
 
 // What a comma stands between, up to the word that ends it.
