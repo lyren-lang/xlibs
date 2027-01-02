@@ -2126,12 +2126,13 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
             )
         }
         "rprob.analyze" => {
-            let (most, source) = input.split_once('\n').ok_or("no budget")?;
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
             let most = most.parse().map_err(|_| "a wrong budget")?;
             timed(
                 runs,
-                || match idealis_syntax::parse(black_box(source)) {
-                    Ok(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok(),
+                || match rprob_model(black_box(source), config) {
+                    Some(model) if model.temporal.is_empty() => rprob::analyze_safety(&model, most).ok(),
                     _ => None,
                 },
                 |answer| answer.map_or("refused\n".into(), rprob_report),
@@ -2433,6 +2434,12 @@ fn main() -> std::io::Result<()> {
         writeln!(out, "{elapsed}\t{kind}\t{}", hex(payload))?;
     }
     out.flush()
+}
+
+/// A model in the configuration of a name, or as it is for none.
+fn rprob_model(source: &str, config: &str) -> Option<idealis_syntax::Model> {
+    let model = idealis_syntax::parse(source).ok()?;
+    if config.is_empty() { Some(model) } else { model.configured(config) }
 }
 
 /// What the program of rprob prints.

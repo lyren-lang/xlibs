@@ -17,22 +17,25 @@ let env.package.(
   cells.(push_four, push, work),
   behaviors.(behavior, not_steps, old_action),
   grammar.(
-    block, block_parts, block_rest, drop, expect, expression, is_name, lets, named,
-    number, peek, peek_next, signed, skip, take, unexpected, value
+    ends, block, block_parts, block_rest, drop, expect, expression, is_name, lets,
+    named, number, peek, peek_next, signed, skip, take, unexpected, value
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
+  configs.(choose, config, scope),
   words.(declare, fault, name_of),
   scanner.(create, scan),
 )
 
-let {pub} read : str -> model / (alloc, diverge, fail oom, state) :=
-  | source -> (
+// Reads the source of a model, in the configuration of a name or in none for "".
+let {pub} read : str -> str -> model / (alloc, diverge, fail oom, state) :=
+  | source name -> (
     let m := mut (create ());
     let _ := node 0 0 0 0 m;
     // No sort has the number 0, so that no relation has the sort of a set.
     sort_four 0 9 0 0 m;
     sort_four 0 0 0 0 m;
     scan source m;
+    choose name m;
     types m;
     let _ := named m;
     expect 86 m;
@@ -113,13 +116,7 @@ let declaration : u32 -> changes :=
     | 13 -> property 1 m
     | 32 -> deadlock m
     | 33 -> derivation m
-    | 14 -> (
-      match now at_scoped m with
-        | 0 -> ()
-        | _ -> fault "a second scope" m;
-      note at_scoped 1 m;
-      sizes m
-    )
+    | 14 -> scope m
     | 41 -> config m
     | 47 -> unchecked m
     | 21 -> (
@@ -143,17 +140,6 @@ let unchecked : changes :=
     match (word - 12 < 2, word - 31 < 2) with
       | (false, false) -> unexpected "a property" m
       | _              -> ()
-  )
-
-// Whether the word that is next starts a declaration or ends the model.
-let ends : mut model -> bool :=
-  | m -> (
-    let word := peek m;
-    match (word < 15, 27 < word ∧ word < 50, word) with
-      | (_, _, 21)    -> true
-      | (_, _, 87)    -> true
-      | (false, b, _) -> b
-      | _             -> true
   )
 
 // A text, or texts for several languages in braces.
@@ -613,79 +599,4 @@ let within : u32 -> u32 -> mut model -> u32 / work :=
       let one  := stack_at (top + 1) m;
       stack_cut top m;
       within from (node 13 word one body m) m
-    )
-
-// What is said of other first values, which are not looked at. The values that they give stay
-// open.
-let config : changes :=
-  | m -> (
-    let _ := named m;
-    expect 86 m;
-    braces 1 m;
-    match take 53 m with
-      | true  -> (
-        expect 86 m;
-        braces 1 m
-      )
-      | false -> ()
-  )
-
-// Goes behind the brace that ends as many as are open.
-let braces : u32 -> mut model -> () / work :=
-  | open m -> match (peek m, open) with
-    | (0, _)  -> unexpected "}" m
-    | (86, _) -> (
-      skip m;
-      braces (open + 1) m
-    )
-    | (87, 1) -> skip m
-    | (87, _) -> (
-      skip m;
-      braces (open - 1) m
-    )
-    | _ -> (
-      skip m;
-      braces open m
-    )
-
-let sizes : mut model -> () / work :=
-  | m -> (
-    size m;
-    match (take 93 m, ends m) with
-      | (true, false) -> sizes m
-      | _             -> ()
-  )
-
-let size : mut model -> () / work :=
-  | m -> match peek m with
-    | 73 -> (
-      skip m;
-      expect 102 m;
-      match number m with
-        | 0 -> fault "steps must be positive" m
-        | _ -> ()
-    )
-    | 74 -> (
-      skip m;
-      expect 102 m;
-      let low := signed m;
-      expect 108 m;
-      let high := signed m;
-      match (now at_ints m, high - low < 65) with
-        | (0, true) -> ()
-        | (0, _)    -> fault "unsupported: more than 64 integers" m
-        | _         -> fault "a second scope for Int" m;
-      note at_ints   1   m;
-      note at_lowest low m;
-      note at_integers (high - low + 1) m
-    )
-    | _  -> (
-      let word := named m;
-      expect 102 m;
-      let count := number m;
-      match (info_at (word * 4 + 3) m, count - 1 < 7) with
-        | (0, true) -> ()
-        | (0, _)    -> fault "the size ${count} is not one of 1 to 7" m
-        | _         -> fault "a second size in a scope" m;
-      info_set (word * 4 + 3) (count + 1) m
     )

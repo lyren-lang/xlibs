@@ -48,8 +48,12 @@ let {pub} outcome := (
 
 // Reads a model and plans how to explore it.
 let {pub} parse : str -> model / (alloc, diverge, fail oom, state) :=
-  | source -> (
-    let m := mut (declarations.read source);
+  | source -> configured source ""
+
+// The same for one of its configurations.
+let {pub} configured : str -> str -> model / (alloc, diverge, fail oom, state) :=
+  | source name -> (
+    let m := mut (declarations.read source name);
     start m;
     passes 0 m;
     m

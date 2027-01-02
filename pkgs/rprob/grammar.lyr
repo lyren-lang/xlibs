@@ -40,6 +40,17 @@ let {pub} take : u32 -> mut model -> bool / state :=
     )
     | _ -> false
 
+// Whether the word that is next starts a declaration or ends the model.
+let {pub} ends : mut model -> bool :=
+  | m -> (
+    let word := peek m;
+    match (word < 15, 27 < word ∧ word < 50, word) with
+      | (_, _, 21)    -> true
+      | (_, _, 87)    -> true
+      | (false, b, _) -> b
+      | _             -> true
+  )
+
 let {pub} drop : u32 -> mut model -> () / state :=
   | word m -> (
     let _ := take word m;

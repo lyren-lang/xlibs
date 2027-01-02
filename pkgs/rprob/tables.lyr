@@ -183,7 +183,7 @@ let {pub} at_doubt := 17
 // states.
 let {pub} at_late := 21
 
-// 1 behind a scope, since a model has one only.
+// 1 behind a scope, since a model has one only. 2 if that of a configuration counts.
 let {pub} at_scoped := 22
 
 // The last match that was read, as a node. See arms.lyr.
@@ -205,6 +205,9 @@ let {pub} at_reader := 28
 
 // When a key of a row that a step gives leaves the scope.
 let {pub} at_strays := 29
+
+// The name of the configuration that is chosen, as a word.
+let {pub} at_chosen := 30
 
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
@@ -251,7 +254,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 30 m.now;
+    zeros 31 m.now;
     m
   )
 
