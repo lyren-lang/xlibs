@@ -10,11 +10,11 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_asked, at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at,
-    span,
+    at_asked, at_config, at_doubt, at_facts, at_init, at_rest, at_state, model, now,
+    relation_at, span,
   ),
   paths.(judge_paths),
-  taking.(put_after, fill_slots, loaded, moved_to),
+  taking.(put_after, fill_rest, fill_slots, loaded, moved_to),
   found.(forgotten, none_yet, noted, noted_word, search),
   cells.(
     push_four, at, bit, lowest, push, set, up, wide, wide_push, wide_set, wide_zeros,
@@ -33,6 +33,7 @@ let {pub} explore : mut model -> u64 -> search / (alloc, diverge, fail oom, stat
     let s := mut (
       search (
         words    := vec.empty (),
+        whole    := false,
         active   := vec.empty (),
         spots    := vec.empty (),
         values   := vec.empty (),
@@ -361,7 +362,7 @@ let configuration : u64 -> mut model -> mut search -> bool / work :=
         | false -> (
           put_settled 0 1 m s.words;
           same_choices 0 m s;
-          fill_slots 0 (vec.view m.once) (vec.view m.code) s.words;
+          fill_slots 0 (vec.len m.once) (vec.view m.once) (vec.view m.code) s.words;
           first_states config width 0 m s
         );
       match (found, s.left) with
@@ -438,7 +439,8 @@ let level : u32 -> u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
       let config := now at_config m;
       let width  := now at_state  m;
       loaded (i * width) config (config + width) s;
-      fill_slots 0 (vec.view m.each) (vec.view m.code) s.words;
+      fill_slots 0 (now at_rest m) (vec.view m.each) (vec.view m.code) s.words;
+      s.whole := false;
       doubt (now (at_doubt + 2) m) m s;
       observed 0 0 depth m s;
       let (count, moves) := steps 0 count false depth m s;
@@ -460,6 +462,9 @@ let observed : u32 -> u32 -> u32 -> mut model -> mut search -> () / work :=
         let kind := at (i + 1) m.checks;
         match kind & 2 ^ only with
           | 0 -> (
+            match at (i + 2) m.checks with
+              | 0 -> ()
+              | _ -> fill_rest m s;
             let found := holds (vec.view m.code) (vec.view s.words) (
               at (i + 3) m.checks
             );
@@ -512,6 +517,9 @@ let turned_bits : u64 -> u64 -> u32 -> mut search -> u32 / work :=
 
 let full_step : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
   | i count depth m s -> (
+    match at (i + 13) m.steps & 1 with
+      | 0 -> ()
+      | _ -> fill_rest m s;
     doubt (at (i + 12) m.steps) m s;
     let right := holds (vec.view m.code) (vec.view s.words) (at (i + 2) m.steps);
     match right with
@@ -540,6 +548,10 @@ let failed : u32 -> u32 -> mut model -> mut search -> () / state, diverge :=
 let taken : u32 -> u32 -> u32 -> mut model -> mut search -> u32 / work :=
   | step count depth m s -> (
     put_after step m s;
+    match at (step + 13) m.steps & 2 with
+      | 0 -> ()
+      | _ ->
+        fill_slots 0 (vec.len m.later) (vec.view m.later) (vec.view m.code) s.words;
     doubt (now (at_doubt + 3) m) m s;
     doubt (at (step + 10) m.steps) m s;
     judged 0 (depth + 1) m s;

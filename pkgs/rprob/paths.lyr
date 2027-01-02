@@ -112,7 +112,7 @@ let present : u32 -> mut model -> mut search -> () / state, diverge :=
     let config := now at_config m;
     let width  := now at_state  m;
     loaded (i * width) config (config + width) s;
-    fill_slots 0 (vec.view m.each) (vec.view m.code) s.words
+    fill_slots 0 (vec.len m.each) (vec.view m.each) (vec.view m.code) s.words
   )
 
 let steps_of : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :=

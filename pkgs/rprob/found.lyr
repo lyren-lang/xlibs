@@ -14,6 +14,8 @@ let {pub} search := (
   // The words that do not change, those of the state, and as many again for the state after a
   // step.
   words : vec u64,
+  // Whether all words that are computed for a state are. Some are left until a step needs them.
+  whole : bool,
   // The steps that the present choice allows, each with what else must hold for it, and by how
   // many numbers to go on if it is taken and if not.
   active : vec u32,
