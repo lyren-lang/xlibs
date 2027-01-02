@@ -1,0 +1,725 @@
+// The language of wac. A document makes instances of packages, gives them to each other and
+// says what the whole exports.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  cells.(at, found, keep, problem, push, set, span, work),
+  book.(
+    a_component, a_func, a_type, an_instance, drawn, given, item, item_at, made, sort,
+    world_of, written,
+  ),
+  words.(
+    expect, ident, is_end, is_sign, is_text, is_word, later, pass, quoted, reference,
+    told, took, took_word,
+  ),
+)
+let env.package.names
+let env.package.book
+let env.package.words
+let env.package.wit
+let env.package.decode
+let env.package.graph
+let env.package.fit
+let env.package.plug
+
+// What has the names of a document in the table of names with types.
+let values : u32 := wit.of_composition
+
+// The world that the document is for is there as well.
+let target : u32 := 0x20000001
+
+let wrong : str -> ref book.book -> problem / alloc, fail oom, fail problem, diverge :=
+  | what w -> problem (told what w)
+
+// Packages
+
+// The packages that a document names, each once and in order, but not its own.
+let {pub} needs :
+  u32 -> mut (vec u32) -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t all w -> (
+    w.turn := at (t * 4 + 2) w.texts;
+    let own := match took_word "package" w with
+      | true  -> reference w
+      | false -> 0;
+    needed own all w
+  )
+
+let needed : u32 -> mut (vec u32) -> mut book.book -> () / work :=
+  | own all w -> match is_end w with
+    | true  -> ()
+    | false -> (
+      match words.kind w with
+        | 1 -> (
+          let name := reference w;
+          let from := names.package_of name w.names;
+          match decide_bool (
+            from = 0
+          ) ∨ decide_bool (from = own) ∨ is_in from 0 all with
+            | true  -> ()
+            | false -> push from all
+        )
+        | _ -> pass w;
+      needed own all w
+    )
+
+let is_in : u32 -> u32 -> ref (vec u32) -> bool / diverge :=
+  | x i xs when i < vec.len xs -> match at i xs with
+    | y when y = x -> true
+    | _            -> is_in x (i + 1) xs
+  | _ _ _ -> false
+
+// Whether texts in WIT tell a package.
+let {pub} is_told : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | name i w when i * 4 < vec.len w.texts -> match at (i * 4 + 3) w.texts with
+    | other when other = name -> true
+    | _                       -> is_told name (i + 1) w
+  | _ _ _ -> false
+
+let package_named : u32 -> u32 -> ref book.book -> option u32 / diverge :=
+  | name i w when i < vec.len w.packages -> match (graph.package_at i w).name with
+    | other when other = name -> some i
+    | _                       -> package_named name (i + 1) w
+  | _ _ _ -> none
+
+// Documents
+
+// Read a document into the pieces of the whole and what it exports.
+let {pub} composed :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | t w -> (
+    w.turn := at (t * 4 + 2) w.texts;
+    match took_word "package" w with
+      | true  -> ()
+      | false -> fail (wrong "a document starts with the name of its package" w);
+    let package := reference w;
+    set (t * 4 + 3) package w.texts;
+    let goal := match took_word "targets" w with
+      | true  -> reference w
+      | false -> 0;
+    expect ";" w;
+    let from := w.turn;
+    let doc  := book.add book.unknown 0 package w;
+    let one  := wit.here (
+      text     := t,
+      owner    := doc,
+      world    := doc,
+      exported := false,
+      renames  := 0,
+    );
+    keep 0 values doc w.typed;
+    told_first one package w;
+    w.turn := from;
+    statements one w;
+    match goal with
+      | 0 -> ()
+      | _ -> keep 0 target (wit.resolved t goal w + 1) w.typed
+  )
+
+// Note what the document tells itself, since it can be used before.
+let told_first : wit.here -> u32 -> mut book.book -> () / work :=
+  | one package w -> match is_end w with
+    | true  -> ()
+    | false -> (
+      match wit.is_noted (at (one.text * 4 + 2) w.texts) one package w with
+        | true  -> ()
+        | false -> passed 0 w;
+      told_first one package w
+    )
+
+// Pass a statement with all that is in brackets there.
+let passed : u32 -> mut book.book -> () / work :=
+  | depth w -> match (is_sign "{" w, is_sign "}" w, is_sign ";" w, depth) with
+    | (true, _, _, _) -> (
+      pass w;
+      passed (depth + 1) w
+    )
+    | (_, true, _, 0) -> fail (wrong "nothing was opened that ends here" w)
+    | (_, true, _, _) -> (
+      pass w;
+      passed (depth - 1) w
+    )
+    | (_, _, true, 0) -> pass w
+    | _ -> (
+      pass w;
+      passed depth w
+    )
+
+let statements : wit.here -> mut book.book -> () / work :=
+  | one w -> match is_end w with
+    | true  -> ()
+    | false -> (
+      let word := book.word (words.value w) w;
+      match string.view word with
+        | "import" -> (
+          pass w;
+          imported one w
+        )
+        | "let"    -> (
+          pass w;
+          let name := ident w;
+          expect "=" w;
+          let id := expression w;
+          expect ";" w;
+          define name id w
+        )
+        | "export" -> (
+          pass w;
+          exported w
+        )
+        | "interface" -> declared one w
+        | "world"     -> declared one w
+        | _           -> wit.type_part one w;
+      statements one w
+    )
+
+// Read what was noted, so that a mistake there is found.
+let declared : wit.here -> mut book.book -> () / work :=
+  | one w -> (
+    let is_world := took_word "world" w;
+    match is_world with
+      | true  -> ()
+      | false -> pass w;
+    let decl := wit.resolved one.text (ident w) w;
+    let back := w.turn;
+    let _    := match is_world with
+      | true  -> wit.world decl w
+      | false -> wit.interface_at decl one w;
+    w.turn := back;
+    words.pass_statement w
+  )
+
+// Names
+
+let define : u32 -> u32 -> mut book.book -> () / work :=
+  | name id w -> match found name values w.typed with
+    | some _ -> fail (problem "${book.word name w} is there already")
+    | none   -> keep name values id w.typed
+
+let value_of : u32 -> mut book.book -> u32 / work :=
+  | name w -> match (found name values w.typed, type_of name w) with
+    | (some id, _)   -> id
+    | (_, some node) -> graph.add written name a_type node w
+    | _ -> (
+      w.turn := w.turn - 1;
+      let what := "nothing has the name ${book.word name w}";
+      fail (wrong (string.view what) w)
+    )
+
+// A type that the document tells.
+let type_of : u32 -> mut book.book -> option u32 / work :=
+  | name w -> match found 0 values w.typed with
+    | none     -> none
+    | some doc -> (
+      let one := wit.here (
+        text     := 0,
+        owner    := doc,
+        world    := doc,
+        exported := false,
+        renames  := 0,
+      );
+      wit.type_found name one w
+    )
+
+// A name that is given with as: a word, or any name between signs.
+let other_name : mut book.book -> u32 / work :=
+  | w -> match is_text w with
+    | true  -> well_named (quoted w) w
+    | false -> ident w
+
+// The names that a component can have for what it imports and exports.
+let well_named : u32 -> mut book.book -> u32 / work :=
+  | name w -> match (is_well 0 name w, names.length name w.names) with
+    | (_, 0)    -> fail (wrong "a name has to have letters" w)
+    | (true, _) -> name
+    | _ -> fail (problem "${book.word name w} is no name for an import or an export")
+
+let is_well : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | i name w when i < names.length name w.names -> (
+    let c      := names.letter i name w.names;
+    let letter := (97 ≤ c ∧ c ≤ 122) ∨ (65 ≤ c ∧ c ≤ 90);
+    let inside := (47 ≤ c ∧ c ≤ 58)
+      ∨ decide_bool (c = 45)
+      ∨ decide_bool (c = 46)
+      ∨ decide_bool (c = 64)
+      ∨ decide_bool (c = 43)
+      ∨ decide_bool (c = 95);
+    match (letter, inside, i) with
+      | (true, _, _) -> is_well (i + 1) name w
+      | (_, _, 0)    -> false
+      | (_, true, _) -> is_well (i + 1) name w
+      | _            -> false
+  )
+  | _ _ _ -> true
+
+// The interface that an instance has, by its full name.
+let interface_of : u32 -> mut book.book -> u32 / work :=
+  | id w -> (
+    let one  := graph.piece_at id w;
+    let node := book.get (book.plain one.node w) w;
+    match (
+      one.sort,
+      names.is_path node.name w.names,
+      names.is_path one.name  w.names,
+    ) with
+      | (an_instance, true, _)    -> node.name
+      | (an_instance, _,    true) -> one.name
+      | _                         -> 0
+  )
+
+// The name under which a piece came.
+let name_of : u32 -> ref book.book -> u32 :=
+  | id w -> (
+    let one := graph.piece_at id w;
+    match one.kind with
+      | given   -> one.name
+      | drawn _ -> one.name
+      | _       -> 0
+  )
+
+// The part of a list that a short name means: the one with this name, or else the only
+// interface whose last word it is.
+let meant : u32 -> span -> mut book.book -> option item / work :=
+  | name s w -> match book.find name s w with
+    | some one -> some one
+    | none     -> only name s none w
+
+let only : u32 -> span -> option item -> mut book.book -> option item / work :=
+  | _ s so_far _ when s.count = 0 -> so_far
+  | name s so_far w -> (
+    let one   := item_at s.start w;
+    let is_it := match names.is_path one.name w.names with
+      | false -> false
+      | true  -> (
+        let last := names.last_word one.name w.names;
+        decide_bool (last = name)
+      );
+    match (is_it, so_far) with
+      | (false, _)     -> only name (rest s) so_far w
+      | (true, none)   -> only name (rest s) (some one) w
+      | (true, some _) -> none
+  )
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+// Imports
+
+let imported : wit.here -> mut book.book -> () / work :=
+  | one w -> (
+    let id    := ident w;
+    let other := match took_word "as" w with
+      | true  -> other_name w
+      | false -> 0;
+    expect ":" w;
+    let (sort, node, own) := import_type id one w;
+    expect ";" w;
+    let name := match (other, own) with
+      | (0, 0) -> id
+      | (0, _) -> own
+      | _      -> other;
+    match is_given name 0 w with
+      | true  -> fail (problem "${book.word name w} is imported twice")
+      | false -> ();
+    define id (graph.add given name sort node w) w
+  )
+
+let is_given : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | name i w when i < vec.len w.pieces -> match graph.piece_at i w with
+    | one when one.name = name -> match one.kind with
+      | given -> true
+      | _     -> is_given name (i + 1) w
+    | _                        -> is_given name (i + 1) w
+  | _ _ _ -> false
+
+// What is imported, its type, and a name that it has by itself.
+let import_type : u32 -> wit.here -> mut book.book -> (sort, u32, u32) / work :=
+  | id one w -> match is_word "interface" w ∧ later 1 "{" w with
+    | true  -> (
+      pass w;
+      pass w;
+      let node := book.add book.unknown 0 id w;
+      (an_instance, wit.interface_body node one w, 0)
+    )
+    | false -> match wit.is_function w ∨ wit.is_type (words.value w) one w with
+      | true  -> (a_func, wit.function_at 0 one w, 0)
+      | false -> (
+        let name := reference w;
+        let from := names.package_of name w.names;
+        match package_named from 0 w with
+          | some k -> in_package k name w
+          | none   -> (
+            let decl := wit.resolved one.text name w;
+            (an_instance, wit.interface_at decl one w, wit.decl_name decl w)
+          )
+      )
+
+// An interface from a package that is a component with types and nothing else.
+let in_package : u32 -> u32 -> mut book.book -> (sort, u32, u32) / work :=
+  | k name w -> match type_in k name w with
+    | some (item (name := _, sort := an_instance, node := node)) -> (
+      an_instance,
+      node,
+      name,
+    )
+    | _ -> fail (problem "${book.word name w} is no interface that is known")
+
+let type_in : u32 -> u32 -> mut book.book -> option item / work :=
+  | k name w -> (
+    let all := book.exports_of (graph.package_at k w).world w;
+    in_types name all w
+  )
+
+let in_types : u32 -> span -> mut book.book -> option item / work :=
+  | _ s _ when s.count = 0 -> none
+  | name s w -> (
+    let one := item_at s.start w;
+    let hit := match one.sort with
+      | a_type -> (
+        let outer := decode.opened one.node 0 0 book.none_yet w;
+        book.find name (book.exports_of outer w) w
+      )
+      | _      -> none;
+    match hit with
+      | none    -> in_types name (rest s) w
+      | some it -> (
+        let node := decode.opened it.node name 0 book.none_yet w;
+        some (item (name := name, sort := it.sort, node := node))
+      )
+  )
+
+// Expressions
+
+let expression : mut book.book -> u32 / work :=
+  | w -> (
+    let id := match (is_word "new" w, is_sign "(" w) with
+      | (true, _) -> (
+        pass w;
+        instance w
+      )
+      | (_, true) -> (
+        pass w;
+        let id := expression w;
+        expect ")" w;
+        id
+      )
+      | _         -> value_of (ident w) w;
+    drawn_out id w
+  )
+
+let drawn_out : u32 -> mut book.book -> u32 / work :=
+  | id w -> match (took "." w, took "[" w) with
+    | (true, _) -> (
+      let name := ident w;
+      let all  := parts_of id w;
+      let name := match meant name all w with
+        | some one -> one.name
+        | none     -> name;
+      drawn_out (part name id w) w
+    )
+    | (_, true) -> (
+      let name := quoted w;
+      let _    := parts_of id w;
+      expect "]" w;
+      drawn_out (part name id w) w
+    )
+    | _         -> id
+
+let parts_of : u32 -> mut book.book -> span / work :=
+  | id w -> match (graph.piece_at id w).sort with
+    | an_instance -> book.exports_of (graph.piece_at id w).node w
+    | _           -> fail (wrong "only an instance has exports" w)
+
+let part : u32 -> u32 -> mut book.book -> u32 / work :=
+  | name id w -> match graph.draw name id w with
+    | some inner -> inner
+    | none -> (
+      let what := "there is no export ${book.word name w}";
+      fail (wrong (string.view what) w)
+    )
+
+let instance : mut book.book -> u32 / work :=
+  | w -> (
+    let name := reference w;
+    let k    := match package_named name 0 w with
+      | some k -> k
+      | none   -> (
+        let what := "there is no package ${book.word name w}";
+        fail (wrong (string.view what) w)
+      );
+    let id := graph.instantiate k w;
+    expect "{" w;
+    let spread := mut (vec.empty ());
+    let fills  := arguments id spread w;
+    spread_all 0 id spread w;
+    match fills with
+      | true  -> ()
+      | false -> all_given (wants_of id w) id w;
+    id
+  )
+
+let wants_of : u32 -> ref book.book -> span / diverge :=
+  | id w -> match (graph.piece_at id w).kind with
+    | made k -> book.imports_of (graph.package_at k w).world w
+    | _      -> span (start := 0, count := 0)
+
+// Read what an instance gets. The answer is whether the rest is imported.
+let arguments : u32 -> mut (vec u32) -> mut book.book -> bool / work :=
+  | id spread w -> match took "}" w with
+    | true  -> false
+    | false -> match took "..." w with
+      | true  -> match is_sign "}" w ∨ is_sign "," w with
+        | true  -> (
+          let _ := took "," w;
+          expect "}" w;
+          true
+        )
+        | false -> (
+          let from := value_of (ident w) w;
+          let _    := parts_of from w;
+          push from spread;
+          more id spread w
+        )
+      | false -> (
+        argument id w;
+        more id spread w
+      )
+
+let more : u32 -> mut (vec u32) -> mut book.book -> bool / work :=
+  | id spread w -> match took "," w with
+    | true  -> arguments id spread w
+    | false -> (
+      expect "}" w;
+      false
+    )
+
+let argument : u32 -> mut book.book -> () / work :=
+  | id w -> (
+    let wants := wants_of id w;
+    match (is_text w, later 1 ":" w) with
+      | (true, _) -> (
+        let name := quoted w;
+        expect ":" w;
+        give name (book.find name wants w) (expression w) id w
+      )
+      | (_, true) -> (
+        let name := ident w;
+        expect ":" w;
+        let wish := meant name wants w;
+        give name wish (expression w) id w
+      )
+      | _ -> (
+        let name := ident w;
+        let from := value_of name w;
+        give name (inferred name from wants w) from id w
+      )
+  )
+
+// Which import gets a value that stands alone.
+let inferred : u32 -> u32 -> span -> mut book.book -> option item / work :=
+  | name from wants w -> (
+    let face := interface_of from w;
+    let came := name_of from w;
+    match (near face wants w, near came wants w) with
+      | (some one, _) -> some one
+      | (_, some one) -> some one
+      | _             -> meant name wants w
+  )
+
+// The part with a name, or with one that can take its place.
+let near : u32 -> span -> mut book.book -> option item / work :=
+  | 0 _ _    -> none
+  | name s w -> match book.find name s w with
+    | some one -> some one
+    | none     -> with_track (book.track name w) s w
+
+let with_track : u32 -> span -> mut book.book -> option item / work :=
+  | _ s _ when s.count = 0 -> none
+  | track s w -> (
+    let one := item_at s.start w;
+    match book.track one.name w with
+      | other when other = track -> some one
+      | _                        -> with_track track (rest s) w
+  )
+
+let give : u32 -> option item -> u32 -> u32 -> mut book.book -> () / work :=
+  | name wish from id w -> match wish with
+    | none -> (
+      let owner := book.word (graph.piece_at id w).name w;
+      fail (problem "${owner} does not import ${book.word name w}")
+    )
+    | some wish -> match graph.argument id wish.name w with
+      | some _ -> fail (problem "${book.word wish.name w} is given twice")
+      | none   -> given_well wish from id w
+
+// Give a piece. If it does not fit, it may have what is wanted in another way.
+let given_well : item -> u32 -> u32 -> mut book.book -> () / work :=
+  | wish from id w -> (
+    let done := with attempt problem
+      tried wish from id w;
+    match done with
+      | ok _ -> ()
+      | err (problem why) -> (
+        let again := with attempt problem
+          let other := fit.adapted wish from w
+          match other with
+            | same when same = from -> fail (problem "")
+            | _                     -> tried wish other id w;
+        match again with
+          | ok _  -> ()
+          | err _ -> fail (problem why)
+      )
+  )
+
+let tried : item -> u32 -> u32 -> mut book.book -> () / work :=
+  | wish from id w -> (
+    graph.give id wish.name from w;
+    fit.fits id wish from w
+  )
+
+let spread_all : u32 -> u32 -> ref (vec u32) -> mut book.book -> () / work :=
+  | i id all w when i < vec.len all -> (
+    match plug.filled id all[i] w with
+      | 0 -> (
+        let name := book.word (graph.piece_at all[i] w).name w;
+        fail (problem "nothing takes what ${name} exports. ${w.reason}")
+      )
+      | _ -> ();
+    spread_all (i + 1) id all w
+  )
+  | _ _ _ _ -> ()
+
+// A type that is no resource is no more than its text, so nobody has to give it.
+let all_given : span -> u32 -> mut book.book -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s id w -> (
+    let one := item_at s.start w;
+    match (graph.argument id one.name w, one.sort, graph.is_resource one.node w) with
+      | (some _, _, _)     -> ()
+      | (_, a_type, false) -> ()
+      | _ -> (
+        let owner := book.word (graph.piece_at id w).name w;
+        fail (problem "${owner} gets no ${book.word one.name w}")
+      );
+    all_given (rest s) id w
+  )
+
+// Exports
+
+let exported : mut book.book -> () / work :=
+  | w -> (
+    let id := expression w;
+    match took "..." w with
+      | true  -> (
+        expect ";" w;
+        match all_exported (parts_of id w) id 0 w with
+          | 0 -> fail (wrong "nothing is left to export from here" w)
+          | _ -> ()
+      )
+      | false -> (
+        let name := match took_word "as" w with
+          | true  -> other_name w
+          | false -> match (interface_of id w, name_of id w) with
+            | (0, 0)    -> fail (wrong "this needs a name with as" w)
+            | (0, name) -> name
+            | (name, _) -> name;
+        expect ";" w;
+        graph.export name id w
+      )
+  )
+
+// Export what an instance exports, but nothing under a name that is taken.
+let all_exported : span -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | s _ count _ when s.count = 0 -> count
+  | s id count w -> (
+    let one  := item_at s.start w;
+    let more := match graph.exported one.name 0 w with
+      | true  -> 0
+      | false -> (
+        graph.export one.name (part one.name id w) w;
+        1
+      );
+    all_exported (rest s) id (count + more) w
+  )
+
+// Targets
+
+// Fail if the whole is not what the world of the document says. It was written already,
+// since only then it is known what it imports.
+let {pub} targeted :
+  mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | w -> match found 0 target w.typed with
+    | none -> ()
+    | some decl -> (
+      let node    := wit.world (decl - 1) w;
+      let imports := book.imports_of node w;
+      let exports := book.exports_of node w;
+      wanted_there 0 imports w;
+      // The world as something that gets what the whole exports.
+      let side := world_of (book.world (imports := exports, exports := exports));
+      let id   := graph.add (made (vec.len w.packages)) 0 an_instance node w;
+      let all  := book.add side 0 0 w;
+      placed all w;
+      exports_there exports id w
+    )
+
+let placed : u32 -> mut book.book -> () / work :=
+  | node w -> (
+    let one := book.package (name := 0, from := 0, to := 0, world := node, place := 0);
+    match vec.push one w.packages with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+// Each thing that the whole imports has to be in the world.
+let wanted_there : u32 -> span -> mut book.book -> () / work :=
+  | g imports w when g < vec.len w.groups -> (
+    let one := w.groups[g];
+    match near one.name imports w with
+      | none     -> fail (problem "the world does not import ${book.word one.name w}")
+      | some has -> (
+        let from := graph.add given has.name has.sort has.node w;
+        all_there one.last one.name one.sort from w
+      );
+    wanted_there (g + 1) imports w
+  )
+  | _ _ _ -> ()
+
+// Several instances can want the same import, each with some of its parts.
+let all_there : u32 -> u32 -> sort -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | row name sort from w -> (
+    let node := at (row * 2) w.wishes;
+    fit.fits from (item (name := name, sort := sort, node := node)) from w;
+    all_there (at (row * 2 + 1) w.wishes) name sort from w
+  )
+
+let exports_there : span -> u32 -> mut book.book -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s id w -> (
+    let wish := item_at s.start w;
+    match export_at wish.name 0 w with
+      | none ->
+        fail (
+          problem "the world exports ${book.word wish.name w} and the whole does not"
+        )
+      | some from -> tried wish from id w;
+    exports_there (rest s) id w
+  )
+
+let export_at : u32 -> u32 -> ref book.book -> option u32 / diverge :=
+  | name i w when i < vec.len w.exports -> match w.exports[i] with
+    | one when one.name = name -> some one.node
+    | _                        -> export_at name (i + 1) w
+  | _ _ _ -> none

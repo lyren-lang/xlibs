@@ -1,0 +1,162 @@
+// Lists that are read and written by place, and a table from two numbers to a third. A place
+// outside reads as 0.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+
+// What is wrong, for a person to read.
+let {pub} problem := new string
+
+// What nearly every function here may do.
+let {pub} work : effect := (alloc, fail oom, fail problem, state, diverge)
+
+// Part of a list.
+let {pub} span := (
+  start : u32,
+  count : u32,
+)
+
+let {pub} at : u32 -> ref (vec u32) -> u32 :=
+  | i xs when i < vec.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} set : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | i x xs when i < vec.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} zeros : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | 0 _  -> ()
+  | n xs -> (
+    push 0 xs;
+    zeros (n - 1) xs
+  )
+
+let {pub} byte_at : u32 -> ref (vec u8) -> u32 :=
+  | i xs when i < vec.len xs -> u32 xs[i]
+  | _ _ -> 0
+
+let {pub} put : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push (u8 (x & 255)) xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} put_all : bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// A part of some bytes, or nothing if they have no such part.
+let {pub} put_run :
+  u32 -> u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | from to part xs when from ≤ to ∧ to ≤ slice.len part -> put_all part[from..to] xs
+  | _ _ _ _ -> ()
+
+let {pub} put_text : str -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | part xs -> put_all (str.bytes part) xs
+
+// A number in groups of 7 bits, the lowest first.
+let {pub} put_number : u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | n xs when n < 128 -> put n xs
+  | n xs -> (
+    put (n & 127 | 128) xs;
+    put_number (n >> 7) xs
+  )
+
+let {pub} as_text : ref (vec u8) -> string / alloc, fail oom :=
+  | xs -> match str.from_utf8 (vec.view xs) with
+    | ok word -> "${word}"
+    | err _   -> "?"
+
+// A table. Each row has the two numbers, the third one and 1, or only zeros.
+let {pub} table := (
+  rows : vec u32,
+  used : u32,
+)
+
+let {pub} empty_table : () -> table / alloc :=
+  | () -> table (rows := vec.empty (), used := 0)
+
+let {pub} found : u32 -> u32 -> ref table -> option u32 / diverge :=
+  | a b t -> match vec.len t.rows with
+    | 0    -> none
+    | size -> (
+      let i := seek (mixed a b & ((size >> 2) - 1)) a b t;
+      match at (i * 4 + 3) t.rows with
+        | 0 -> none
+        | _ -> some (at (i * 4 + 2) t.rows)
+    )
+
+// A second number for the same two takes the place of the first.
+let {pub} keep :
+  u32 -> u32 -> u32 -> mut table -> () / alloc, fail oom, state, diverge :=
+  | a b value t -> (
+    match vec.len t.rows < t.used * 8 + 8 with
+      | true  -> grown t
+      | false -> ();
+    write a b value t
+  )
+
+let write : u32 -> u32 -> u32 -> mut table -> () / state, diverge :=
+  | a b value t -> (
+    let mask := (vec.len t.rows >> 2) - 1;
+    let i    := seek (mixed a b & mask) a b t;
+    match at (i * 4 + 3) t.rows with
+      | 0 -> (
+        t.used := t.used + 1;
+      )
+      | _ -> ();
+    set (i * 4) a t.rows;
+    set (i * 4 + 1) b     t.rows;
+    set (i * 4 + 2) value t.rows;
+    set (i * 4 + 3) 1     t.rows
+  )
+
+// The row of two numbers, or the free one where they belong.
+let seek : u32 -> u32 -> u32 -> ref table -> u32 / diverge :=
+  | i a b t ->
+    match (at (i * 4 + 3) t.rows, at (i * 4) t.rows, at (i * 4 + 1) t.rows) with
+      | (0, _, _) -> i
+      | (_, x, y) when x = a ∧ y = b -> i
+      | _                            -> seek (i + 1 & ((vec.len t.rows >> 2) - 1)) a b t
+
+let grown : mut table -> () / alloc, fail oom, state, diverge :=
+  | t -> (
+    let size  := vec.len t.rows;
+    let wider := mut (empty_table ());
+    match size with
+      | 0 -> zeros 64 wider.rows
+      | _ -> zeros (size * 2) wider.rows;
+    moved 0 t wider;
+    t.rows := wider.rows;
+  )
+
+let moved : u32 -> mut table -> mut table -> () / state, diverge :=
+  | i t wider when i < vec.len t.rows -> (
+    match at (i + 3) t.rows with
+      | 0 -> ()
+      | _ -> write (at i t.rows) (at (i + 1) t.rows) (at (i + 2) t.rows) wider;
+    moved (i + 4) t wider
+  )
+  | _ _ _ -> ()
+
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | a b -> (
+    let h := (a * 0x9e3779b1 ^ b) * 0x85ebca6b;
+    h ^ (h >> 15)
+  )

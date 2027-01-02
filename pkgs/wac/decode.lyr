@@ -1,0 +1,612 @@
+// Reads the types of a component: what it imports and what it exports. The code of its
+// modules is passed over.
+//
+// A component that is put into another one can get types from around it, and what it exports
+// depends on what it gets. So its body is kept and read anew at each use. That also gives
+// each use resources of its own.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  cells.(at, byte_at, found, keep, problem, push, set, span, work),
+  book.(
+    a_component, a_func, a_module, a_type, a_value, an_instance, add, body, borrow,
+    closed, enumeration, field, fixed_list, flags, func_of, future_of, gathered,
+    gathered_wants, get, interface, item, list_of, map_of, named, option_of, own,
+    primitive_node, push_item, record, resource, result_of, set_shape, shape, shape_of,
+    signature, since, sort, stream_of, tuple, unknown, variant, world, world_of,
+  ),
+)
+let env.package.names
+let env.package.book
+
+// The component in a part of the data. Its node has what it imports and exports.
+let {pub} component :
+  u32 -> u32 -> u32 -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name from to w -> (
+    let around := inner_scope 0 w;
+    let one    := body (from := from, to := to, inside := around);
+    opened_world one name 0 (span (start := 0, count := 0)) w
+  )
+
+// Whether a part of the data starts as a component does.
+let {pub} is_component : u32 -> ref book.book -> bool :=
+  | from w -> match byte_at (from + 4) w.data + byte_at (from + 6) w.data * 256 with
+    | 0x10d -> true
+    | _     -> false
+
+// Reading
+
+let {pub} byte : mut book.book -> u32 / alloc, fail oom, fail problem, state :=
+  | w when w.cursor < vec.len w.data -> (
+    let one := byte_at w.cursor w.data;
+    w.cursor := w.cursor + 1;
+    one
+  )
+  | _                                -> fail (problem "the bytes end too early")
+
+let {pub} number :
+  mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> more 0 0 w
+
+let more : u32 -> u32 -> mut book.book -> u32 / work :=
+  | shift sum w when shift < 35 -> (
+    let one := byte w;
+    let sum := sum | ((one & 127) << (shift & 31));
+    match one < 128 with
+      | true  -> sum
+      | false -> more (shift + 7) sum w
+  )
+  | _ _ w -> fail (problem "a number at ${w.cursor} is too long")
+
+let peek : ref book.book -> u32 :=
+  | w -> byte_at w.cursor w.data
+
+// The next bytes as a name.
+let {pub} name : mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let size := number w;
+    let from := w.cursor;
+    match from + size ≤ vec.len w.data with
+      | true  -> (
+        w.cursor := from + size;
+        names.intern_run from (from + size) (vec.view w.data) w.names
+      )
+      | false -> fail (problem "a name at ${from} is too long")
+  )
+
+// Scopes
+
+let inner_scope : u32 -> mut book.book -> u32 / work :=
+  | around w -> (
+    let id := vec.len w.around;
+    push around w.around;
+    more_counts 8 w;
+    id
+  )
+
+let more_counts : u32 -> mut book.book -> () / work :=
+  | 0 _ -> ()
+  | n w -> (
+    push 0 w.counts;
+    more_counts (n - 1) w
+  )
+
+let code_of : sort -> u32 :=
+  | a_func      -> 1
+  | a_value     -> 2
+  | a_type      -> 3
+  | a_component -> 4
+  | an_instance -> 5
+  | a_module    -> 0
+
+let enter : u32 -> sort -> u32 -> mut book.book -> () / work :=
+  | s sort node w -> (
+    let space := s * 8 + code_of sort;
+    let i     := at space w.counts;
+    keep space i node w.spaces;
+    set space (i + 1) w.counts
+  )
+
+let thing : u32 -> sort -> u32 -> mut book.book -> u32 / work :=
+  | s sort i w -> match found (s * 8 + code_of sort) i w.spaces with
+    | some node -> node
+    | none      -> fail (problem "nothing has the number ${i} at ${w.cursor}")
+
+let outer : u32 -> u32 -> mut book.book -> u32 / work :=
+  | 0 s _ -> s
+  | n s w -> outer (n - 1) (at s w.around) w
+
+let sort_read : mut book.book -> sort / work :=
+  | w -> match byte w with
+    | 0 -> (
+      match byte w with
+        | 0x11 -> a_module
+        | _    -> fail (problem "a part of a module stands for one of a component")
+    )
+    | 1 -> a_func
+    | 2 -> a_value
+    | 3 -> a_type
+    | 4 -> a_component
+    | 5 -> an_instance
+    | n -> fail (problem "${n} at ${w.cursor} is no sort")
+
+// Sections
+
+let sections : u32 -> u32 -> u32 -> span -> mut book.book -> () / work :=
+  | to s owner args w when w.cursor < to -> (
+    let id   := byte w;
+    let size := number w;
+    let end  := w.cursor + size;
+    match end ≤ to with
+      | true  -> section id end s owner args w
+      | false -> fail (problem "a section is too long");
+    w.cursor := end;
+    sections to s owner args w
+  )
+  | _ _ _ _ _ -> ()
+
+let section : u32 -> u32 -> u32 -> u32 -> span -> mut book.book -> () / work :=
+  | id end s owner args w -> match id with
+    | 0  -> ()
+    | 1  -> enter s a_module 0 w
+    | 2  -> ()
+    | 3  -> ()
+    | 4  -> enter s a_component (kept w.cursor end s w) w
+    | 5  -> instances (number w) s w
+    | 6  -> aliases (number w) s w
+    | 7  -> types (number w) s w
+    | 8  -> functions (number w) s w
+    | 10 -> imports (number w) s owner args w
+    | 11 -> exports (number w) s owner w
+    | n  -> fail (problem "a section of kind ${n} is not supported")
+
+let kept : u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | from to s w -> (
+    let id := vec.len w.bodies;
+    match vec.push (body (from := from, to := to, inside := s)) w.bodies with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    add (closed id) 0 0 w
+  )
+
+let imports : u32 -> u32 -> u32 -> span -> mut book.book -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | n s owner args w -> (
+    import_read s owner args w;
+    imports (n - 1) s owner args w
+  )
+
+// Something that is given takes the place of what the component asks for.
+let import_read : u32 -> u32 -> span -> mut book.book -> () / work :=
+  | s owner args w -> (
+    let name := extern_name w;
+    let one  := described s owner name w;
+    match given_as name args w with
+      | some other -> enter s one.sort other.node w
+      | none -> (
+        enter s one.sort one.node w;
+        push_item one w.wanted
+      )
+  )
+
+let given_as : u32 -> span -> ref book.book -> option item / diverge :=
+  | name args w -> match args.count with
+    | 0 -> none
+    | _ -> match given_at args.start w with
+      | one when one.name = name -> some one
+      | _ -> given_as name (span (start := args.start + 1, count := args.count - 1)) w
+
+let given_at : u32 -> ref book.book -> item :=
+  | i w when i < vec.len w.given_now -> w.given_now[i]
+  | _ _ -> item (name := 0, sort := a_value, node := 0)
+
+let extern_name : mut book.book -> u32 / work :=
+  | w -> match byte w with
+    | 0 -> name w
+    | 1 -> name w
+    | _ -> fail (problem "names with options are not supported")
+
+let exports : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ _     -> ()
+  | n s owner w -> (
+    let name := extern_name w;
+    let sort := sort_read w;
+    let node := thing s sort (number w) w;
+    let told := match byte w with
+      | 0 -> node
+      | _ -> (
+        let one := described s owner name w;
+        match sort with
+          | a_func -> one.node
+          | _      -> node
+      );
+    let node := renamed sort told owner name w;
+    enter s sort node w;
+    push_item (item (name := name, sort := sort, node := node)) w.open;
+    exports (n - 1) s owner w
+  )
+
+// A type gets a name of its own where it is exported, and an interface the first one.
+let renamed : sort -> u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | a_type node owner name w -> add (named node) owner name w
+  | an_instance node owner name w -> (
+    let old := get node w;
+    match old.name with
+      | 0 -> add old.shape owner name w
+      | _ -> node
+  )
+  | _ node _ _ _ -> node
+
+let aliases : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    alias s w;
+    aliases (n - 1) s w
+  )
+
+let alias : u32 -> mut book.book -> () / work :=
+  | s w -> match byte w with
+    // Parts of modules, but for the modules themselves, are of no interest here.
+    | 0    -> (
+      let core := byte w;
+      match (core, byte w) with
+        | (0x11, 0) -> drawn s a_module w
+        | (0x11, 2) -> from_outer s a_module w
+        | (_,    2) -> (
+          let _ := number w;
+          let _ := number w;
+          ()
+        )
+        | _ -> (
+          let _ := number w;
+          let _ := name w;
+          ()
+        )
+    )
+    | code -> (
+      w.cursor := w.cursor - 1;
+      let sort := sort_read w;
+      match byte w with
+        | 0 -> drawn s sort w
+        | 2 -> from_outer s sort w
+        | _ -> fail (problem "${code} cannot be an alias")
+    )
+
+let drawn : u32 -> sort -> mut book.book -> () / work :=
+  | s sort w -> (
+    let instance := thing s an_instance (number w) w;
+    let name     := name w;
+    match book.find name (book.exports_of instance w) w with
+      | some one -> enter s sort one.node w
+      | none     -> fail (problem "an instance has no ${book.word name w}")
+  )
+
+let from_outer : u32 -> sort -> mut book.book -> () / work :=
+  | s sort w -> (
+    let levels := number w;
+    let i      := number w;
+    enter s sort (thing (outer levels s w) sort i w) w
+  )
+
+// Instances
+
+let instances : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    match byte w with
+      | 0 -> made s w
+      | _ -> (
+        let base := vec.len w.open;
+        bundled (number w) s w;
+        let parts := gathered base w;
+        enter s an_instance (add (interface parts) 0 0 w) w
+      );
+    instances (n - 1) s w
+  )
+
+let made : u32 -> mut book.book -> () / work :=
+  | s w -> (
+    let what := thing s a_component (number w) w;
+    let base := vec.len w.given_now;
+    arguments (number w) s w;
+    let args  := span (start := base, count := vec.len w.given_now - base);
+    let world := opened what 0 0 args w;
+    let parts := book.exports_of world w;
+    vec.truncate base w.given_now;
+    enter s an_instance (add (interface parts) 0 0 w) w
+  )
+
+let arguments : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    let name := name w;
+    let sort := sort_read w;
+    let node := thing s sort (number w) w;
+    push_item (item (name := name, sort := sort, node := node)) w.given_now;
+    arguments (n - 1) s w
+  )
+
+let bundled : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    let name := extern_name w;
+    let sort := sort_read w;
+    let node := thing s sort (number w) w;
+    push_item (item (name := name, sort := sort, node := node)) w.open;
+    bundled (n - 1) s w
+  )
+
+// Functions. Only those that are lifted out of a module add one to the component.
+
+let functions : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    function (byte w) s w;
+    functions (n - 1) s w
+  )
+
+let function : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 s w -> (
+    let _ := byte w;
+    let _ := number w;
+    options (number w) w;
+    enter s a_func (thing s a_type (number w) w) w
+  )
+  | 1 _ w -> (
+    let _ := byte w;
+    let _ := number w;
+    options (number w) w
+  )
+  | 9 _ w -> (
+    match byte w with
+      | 0 -> passed 1 w
+      | _ -> passed 1 w;
+    options (number w) w
+  )
+  | code _ w when code = 10 ∨ code = 11 ∨ code = 0x27 ∨ code = 0x41 -> passed 2 w
+  | code _ w when code = 0x1c ∨ code = 0x1d -> options (number w) w
+  | code _ w when code = 15 ∨ code = 16 ∨ code = 22 ∨ code = 23 -> (
+    passed 1 w;
+    options (number w) w
+  )
+  | code _ w when code = 17 ∨ code = 18 ∨ code = 24 ∨ code = 25 -> passed 2 w
+  | code _ w when code = 0x20 ∨ code = 0x21 -> passed 2 w
+  | code _ w when code ≤ 4 ∨ code = 6 ∨ code = 12 ∨ code = 14 ∨ code = 0x40 ->
+    passed 1 w
+  | code _ w when (19 ≤ code ∧ code ≤ 27) ∨ (0x29 ≤ code ∧ code ≤ 0x2f) -> passed 1 w
+  | _ _ _ -> ()
+
+let passed : u32 -> mut book.book -> () / work :=
+  | 0 _ -> ()
+  | n w -> (
+    let _ := number w;
+    passed (n - 1) w
+  )
+
+let options : u32 -> mut book.book -> () / work :=
+  | 0 _ -> ()
+  | n w -> (
+    match byte w with
+      | code when code < 3 ∨ code = 6 ∨ code = 9 -> ()
+      | _                                        -> passed 1 w;
+    options (n - 1) w
+  )
+
+// Types
+
+let types : u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ -> ()
+  | n s w -> (
+    enter s a_type (defined s w) w;
+    types (n - 1) s w
+  )
+
+// A type that stands on its own, or the number of another one.
+let value_type : u32 -> mut book.book -> u32 / work :=
+  | s w -> match peek w with
+    | code when 0x40 ≤ code ∧ code < 0x80 -> (
+      let _ := byte w;
+      primitive_node code
+    )
+    | _                                   -> thing s a_type (number w) w
+
+let perhaps : u32 -> mut book.book -> u32 / work :=
+  | s w -> match byte w with
+    | 0 -> 0
+    | _ -> value_type s w
+
+let defined : u32 -> mut book.book -> u32 / work :=
+  | s w -> match byte w with
+    | 0x72 -> with_fields record  true  false s w
+    | 0x71 -> with_fields variant true  true  s w
+    | 0x6f -> with_fields tuple   false false s w
+    | 0x6e -> with_labels flags w
+    | 0x6d -> with_labels enumeration w
+    | 0x70 -> plain (list_of   (value_type s w)) w
+    | 0x6b -> plain (option_of (value_type s w)) w
+    | 0x67 -> (
+      let inner := value_type s w;
+      plain (fixed_list (inner, number w)) w
+    )
+    | 0x63 -> (
+      let key := value_type s w;
+      plain (map_of (key, value_type s w)) w
+    )
+    | 0x6a -> (
+      let good := perhaps s w;
+      plain (result_of (good, perhaps s w)) w
+    )
+    | 0x69 -> plain (own    (thing s a_type (number w) w)) w
+    | 0x68 -> plain (borrow (thing s a_type (number w) w)) w
+    | 0x66 -> plain (stream_of (perhaps s w)) w
+    | 0x65 -> plain (future_of (perhaps s w)) w
+    | 0x40 -> func_read false s w
+    | 0x43 -> func_read true  s w
+    | 0x41 -> type_body 1 s w
+    | 0x42 -> type_body 0 s w
+    | 0x3f -> (
+      let _ := byte w;
+      match byte w with
+        | 0 -> ()
+        | _ -> passed 1 w;
+      plain resource w
+    )
+    | code when 0x64 ≤ code ∧ code < 0x80 -> primitive_node code
+    | code -> fail (problem "${code} at ${w.cursor} is no type")
+
+let plain : shape -> mut book.book -> u32 / alloc, fail oom, state :=
+  | shape w -> add shape 0 0 w
+
+let with_fields :
+  (span -> shape) -> bool -> bool -> u32 -> mut book.book -> u32 / work :=
+  | made has_names is_variant s w -> (
+    let start := vec.len w.items;
+    fields (number w) has_names is_variant s w;
+    plain (made (since start w)) w
+  )
+
+let fields : u32 -> bool -> bool -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | n has_names is_variant s w -> (
+    let label := match has_names with
+      | true  -> name w
+      | false -> 0;
+    match is_variant with
+      | true  -> (
+        field label (perhaps s w) w;
+        let _ := byte w;
+        ()
+      )
+      | false -> field label (value_type s w) w;
+    fields (n - 1) has_names is_variant s w
+  )
+
+let with_labels : (span -> shape) -> mut book.book -> u32 / work :=
+  | made w -> (
+    let start := vec.len w.items;
+    labels (number w) w;
+    plain (made (since start w)) w
+  )
+
+let labels : u32 -> mut book.book -> () / work :=
+  | 0 _ -> ()
+  | n w -> (
+    field (name w) 0 w;
+    labels (n - 1) w
+  )
+
+let func_read : bool -> u32 -> mut book.book -> u32 / work :=
+  | is_async s w -> (
+    let start := vec.len w.items;
+    fields (number w) true false s w;
+    let params := since start w;
+    let result := match byte w with
+      | 0 -> value_type s w
+      | _ -> (
+        let _ := byte w;
+        0
+      );
+    plain (
+      func_of (signature (params := params, result := result, is_async := is_async))
+    ) w
+  )
+
+// Read the declarations once to find their end.
+let type_body : u32 -> u32 -> mut book.book -> u32 / work :=
+  | kind s w -> (
+    let from   := w.cursor;
+    let open   := vec.len w.open;
+    let wanted := vec.len w.wanted;
+    declarations (number w) (inner_scope s w) 0 w;
+    vec.truncate open   w.open;
+    vec.truncate wanted w.wanted;
+    kept from kind s w
+  )
+
+let declarations : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | 0 _ _ _     -> ()
+  | n s owner w -> (
+    match byte w with
+      | 1 -> enter s a_type (defined s w) w
+      | 2 -> alias s w
+      | 3 -> import_read s owner (span (start := 0, count := 0)) w
+      | 4 -> (
+        let one := described s owner (extern_name w) w;
+        enter s one.sort one.node w;
+        push_item one w.open
+      )
+      | _ -> fail (problem "types of modules inside other types are not supported");
+    declarations (n - 1) s owner w
+  )
+
+// What an import or an export of a type says that it is.
+let described : u32 -> u32 -> u32 -> mut book.book -> item / work :=
+  | s owner name w -> (
+    let code := byte w;
+    let (sort, node) := match code with
+      | 0 -> (
+        let _ := byte w;
+        let _ := number w;
+        (a_module, 0)
+      )
+      | 1 -> (a_func, thing s a_type (number w) w)
+      | 3 -> (
+        match byte w with
+          | 0 -> (
+            let other := thing s a_type (number w) w;
+            (a_type, add (named other) owner name w)
+          )
+          | _ -> (a_type, add resource owner name w)
+      )
+      | 4 -> (a_component, thing s a_type (number w) w)
+      | 5 -> (an_instance, opened (thing s a_type (number w) w) name owner none_given w)
+      | _ -> fail (problem "values are not supported");
+    item (name := name, sort := sort, node := node)
+  )
+
+let none_given : span := span (start := 0, count := 0)
+
+// Read a body that was kept. The reader goes on where it was.
+let {pub} opened :
+  u32 -> u32 -> u32 -> span -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | node name owner args w -> match shape_of (book.plain node w) w with
+    | closed i when i < vec.len w.bodies -> opened_world w.bodies[i] name owner args w
+    | shape -> add shape owner name w
+
+let opened_world : body -> u32 -> u32 -> span -> mut book.book -> u32 / work :=
+  | one name owner args w -> (
+    let back   := w.cursor;
+    let id     := add unknown owner name w;
+    let open   := vec.len w.open;
+    let wanted := vec.len w.wanted;
+    let s      := inner_scope one.inside w;
+    w.cursor := one.from;
+    match one.to with
+      | to when to < 2 -> declarations (number w) s id w
+      | to -> (
+        match is_component one.from w with
+          | true  -> ()
+          | false -> fail (problem "these bytes are no component");
+        w.cursor := one.from + 8;
+        sections to s id args w
+      );
+    w.cursor := back;
+    let wants := gathered_wants wanted w;
+    let parts := gathered open w;
+    match one.to with
+      | 0 -> set_shape id (interface parts) w
+      | _ -> set_shape id (world_of (world (imports := wants, exports := parts))) w;
+    id
+  )

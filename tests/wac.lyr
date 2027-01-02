@@ -1,0 +1,114 @@
+// Components are read, described and put together. What comes of it is run in tests/wite.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(
+  wac.book,
+  wac.cells.(at, problem),
+  wac.names, wac.show, wac.wit, wac.words,
+)
+
+let main :=
+  | () -> suite (
+    | () -> (
+      it "gives equal names one number" (
+        | () -> (
+          let n     := mut (names.create ());
+          let count := many 1000 n;
+          expect "${count}" "2002"
+        )
+      );
+      it "knows which versions can take the place of each other" (
+        | () -> (
+          expect (tracked "a:b/c@0.2.3") "a:b/c@0.2";
+          expect (tracked "a:b/c@1.4.3") "a:b/c@1";
+          expect (tracked "a:b/c@0.0.3") "a:b/c@0.0.3";
+          expect (tracked "a:b/c")       "a:b/c";
+          expect (tracked "a:b/c@0.2.0-rc") "a:b/c@0.2.0-rc";
+          expect (newer "a:b/c@0.2.10" "a:b/c@0.2.9") "yes";
+          expect (newer "a:b/c@0.2.1"  "a:b/c@1.0.0") "no"
+        )
+      );
+      it "reads a world and the interfaces that it needs" (| () -> expect (world_of """
+          package demo:kit@0.1.0;
+          interface words {
+            record stat { letters: u32, words: u32 }
+            measure: func(text: string) -> stat;
+          }
+          interface more {
+            use words.{stat as size};
+            resource pen { constructor(colour: u8); draw: func() -> result<size, string>; }
+          }
+          world app { import more; export run: func(name: string) -> option<list<u8>>; }
+        """) """
+        import demo:kit/words@0.1.0: { type stat = record { letters: u32, words: u32 }, measure: func(text: string) -> stat }
+        import demo:kit/more@0.1.0: { type size = stat, type pen: resource, [constructor]pen: func(colour: u8) -> own<pen>, [method]pen.draw: func(self: borrow<pen>) -> result<size, string> }
+        export run: func(name: string) -> option<list<u8>>
+
+        """);
+      it "says where a text is wrong" (
+        | () -> (
+          expect (
+            world_of "package a:b;\nworld w { import x: func(a: nothing); }"
+          ) "test:2:29: no type has the name nothing here";
+          expect (
+            world_of "package a:b;\nworld w {\n  import c:d/e;\n}"
+          ) "test:3:15: nothing is known of c:d/e. Is its package missing?"
+        )
+      )
+    )
+  )
+
+// What the only world of a text has, or what is wrong with it.
+let world_of : str -> string / alloc, fail oom, state, diverge :=
+  | text -> (
+    let done := with attempt problem
+      read text;
+    match done with
+      | ok said           -> said
+      | err (problem why) -> why
+  )
+
+let read : str -> string / alloc, fail oom, fail problem, state, diverge :=
+  | text -> (
+    let w    := mut (book.create ());
+    let from := book.load (str.bytes text) w;
+    let _    := words.tokenized (book.intern "test" w) from w;
+    wit.package 0 w;
+    let all := mut (vec.empty ());
+    wit.worlds_of 0 all w;
+    let id := wit.world (at 0 all) w;
+    show.world id w
+  )
+
+let tracked : str -> string / alloc, fail oom, fail problem, state, diverge :=
+  | word -> (
+    let n := mut (names.create ());
+    names.text (names.track (names.intern word n) n) n
+  )
+
+let newer : str -> str -> string / alloc, fail oom, fail problem, state, diverge :=
+  | a b -> (
+    let n := mut (names.create ());
+    match names.newer (names.intern a n) (names.intern b n) n with
+      | true  -> "yes"
+      | false -> "no"
+  )
+
+let many :
+  u32 -> mut names.names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | 0 n -> vec.len n.rows
+  | i n -> (
+    let word := "name ${i}";
+    let _    := names.intern (string.view word) n;
+    let _    := names.intern (string.view word) n;
+    many (i - 1) n
+  )

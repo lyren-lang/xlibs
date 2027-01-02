@@ -1,0 +1,36 @@
+let env.std.build.(lib, package)
+
+let cells  := lib (name := "cells")
+
+let names  := lib (name := "names",  deps := [cells])
+
+let book   := lib (name := "book",   deps := [cells, names])
+
+let decode := lib (name := "decode", deps := [cells, names, book])
+
+let show   := lib (name := "show",   deps := [cells, names, book])
+
+let emit   := lib (name := "emit",   deps := [cells, names, book])
+
+let graph  := lib (name := "graph",  deps := [cells, names, book, decode, emit])
+
+let fit    := lib (name := "fit",    deps := [cells, names, book, show, graph])
+
+let plug   := lib (name := "plug",   deps := [cells, names, book, graph, fit])
+
+let words  := lib (name := "words",  deps := [cells, names, book])
+
+let wit    := lib (name := "wit",    deps := [cells, names, book, words])
+
+let compose :=
+  lib (
+    name := "compose",
+    deps := [cells, names, book, words, wit, decode, graph, fit, plug],
+  )
+
+let {pub} wac := package (
+  targets := [
+    cells, names, book, decode, show, emit, graph, fit, plug,
+    words, wit, compose,
+  ],
+)
