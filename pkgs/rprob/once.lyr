@@ -23,7 +23,8 @@ let env.package.(
 )
 
 let survey := (
-  // Three numbers for each node. First what it depends on: 1 if only on what does not change,
+  // Three numbers for each node, at the places that its own first three have in code. A constant
+  // may have only two places, and needs no more. First what it depends on: 1 if only on what does not change,
   // 2 more on the state and 4 more on the state after a step, or 0 before the node was looked
   // at. There are 8 more if it may read what waits for a step, and 16 more for what is computed
   // after one. Then the first node that is the same, and how many places use it, or for 1 the
@@ -61,8 +62,8 @@ let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
         counts := true,
       )
     );
-    zeros (code_len m * 3) v.seen;
-    zeros (size_for 64 (code_len m)) v.table;
+    zeros (code_len m) v.seen;
+    zeros (size_for 64 (code_len m >> 1)) v.table;
     guarded 0 v m;
     checked 0 0 v m;
     noted (at_doubt + 2) v m;
@@ -243,7 +244,7 @@ let noted : u32 -> mut survey -> changes :=
 
 // What a node depends on.
 let level_of : u32 -> mut survey -> mut model -> u32 / work :=
-  | id v m -> match at (id * 3) v.seen with
+  | id v m -> match at id v.seen with
     | 0     -> looked_at id v m
     | level -> level
 
@@ -256,7 +257,7 @@ let looked_at : u32 -> mut survey -> mut model -> u32 / work :=
     let level := match id < now at_late m with
       | true  -> level
       | false -> shortened id level v m;
-    set (id * 3) level v.seen;
+    set id level v.seen;
     level
   )
 
@@ -275,7 +276,7 @@ let shortened : u32 -> u32 -> mut survey -> mut model -> u32 / work :=
     let (first, by, count, length) := parts_of id m;
     replaced first by count level v m;
     let same := the_same id length v m;
-    set (id * 3 + 1) same v.seen;
+    set (id + 1) same v.seen;
     match (same ^ id, 1 < level, kind_at id m) with
       | (0, true, 6)  -> push id v.folds
       | (0, true, 7)  -> push id v.folds
@@ -287,7 +288,7 @@ let shortened : u32 -> u32 -> mut survey -> mut model -> u32 / work :=
         push id v.heavy;
         computed level v
       )
-      | _          -> at (same * 3) v.seen
+      | _          -> at same v.seen
   )
 
 let deepest : u32 -> u32 -> u32 -> u32 -> mut survey -> mut model -> u32 / work :=
@@ -309,7 +310,7 @@ let replaced : u32 -> u32 -> u32 -> u32 -> mut survey -> mut model -> () / work 
   )
 
 let first_same : u32 -> mut survey -> u32 :=
-  | id v -> match at (id * 3 + 1) v.seen with
+  | id v -> match at (id + 1) v.seen with
     | 0    -> id
     | same -> same
 
@@ -318,7 +319,7 @@ let reading : u32 -> mut survey -> mut model -> u32 / work :=
   | id v m -> (
     let level := level_of id v m;
     let id    := first_same id v;
-    let uses  := at (id * 3 + 2) v.seen;
+    let uses  := at (id + 2) v.seen;
     v.needs := v.needs | level;
     match (level, uses, is_short (kind_at id m)) with
       | (1, _, true) -> id
@@ -327,13 +328,13 @@ let reading : u32 -> mut survey -> mut model -> u32 / work :=
         push (next_slot v m) m.once;
         push id m.once;
         push 1  v.levels;
-        set (id * 3 + 2) made v.seen;
+        set (id + 2) made v.seen;
         made
       )
       | (1, made, _) -> made
       | _ -> (
         match v.counts with
-          | true  -> set (id * 3 + 2) (uses + 1) v.seen
+          | true  -> set (id + 2) (uses + 1) v.seen
           | false -> ();
         id
       )
@@ -414,7 +415,7 @@ let is_closure : u32 -> u32 -> u32 -> slice u64 -> bool / diverge :=
 let shared : u32 -> u32 -> mut survey -> mut model -> () / work :=
   | i end v m when i < end -> (
     let id := at i v.heavy;
-    match 1 < at (id * 3 + 2) v.seen with
+    match 1 < at (id + 2) v.seen with
       | false -> ()
       | true  -> (
         let (_, _, _, length) := parts_of id m;
@@ -422,7 +423,7 @@ let shared : u32 -> u32 -> mut survey -> mut model -> () / work :=
         let atoms := support id m;
         let copy  := code_len m;
         copied id (id + length) m;
-        slot (at (id * 3) v.seen) word copy v m;
+        slot (at id v.seen) word copy v m;
         wide_set id ((u64 word << 32) | 33) m.code;
         wide_set (id + 2) atoms m.code;
         wide_set (id + 3) 0     m.code

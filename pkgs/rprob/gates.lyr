@@ -339,14 +339,9 @@ let {pub} negate : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :
 
 // Marks the condition that a part of a value is not of its entity of numbers. To store such a
 // value breaks the declaration, and does not leave the scope. See limits.lyr.
-let {pub} broken : u32 -> mut model -> u32 / alloc, fail oom, state :=
+let {pub} broken : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | 0 _  -> 0
-  | id m -> (
-    let made := code_len m;
-    code_push 5 m;
-    code_push (u64 id) m;
-    made
-  )
+  | id m -> unary 5 id m
 
 // Reads what was computed for a node and put into a word.
 let {pub} in_slot :
