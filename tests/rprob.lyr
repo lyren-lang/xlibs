@@ -133,6 +133,137 @@ let lines : str := """
   }
   """
 
+// Letters that wait in boxes. A box holds nothing or a letter, which has two parts.
+let letters : str := """
+  model Letters {
+    enum Box = In | Out
+    enum Id = First | Second
+    data Letter = { id: Id, urgent: Bool }
+    variant State = Free | Holds(Letter)
+    var box: Box -> one State
+    var last: lone Id
+    var sent: one Nat
+    init { box = Box -> Free(), no last, sent = 0 }
+    behavior write(a: Letter) {
+      guard { is(In.box, Free), a.id != last }
+      update { box[In] = Holds(a) }
+    }
+    behavior pass() {
+      guard { is(In.box, Holds), is(Out.box, Free) }
+      update {
+        box[In] = Free()
+        box[Out] = In.box
+      }
+    }
+    behavior send(b: Box) {
+      guard { is(b.box, Holds), b = Out or (payload(b.box, Holds).urgent = true) }
+      update { box[b] = Free(), last = payload(b.box, Holds).id, sent = sent + 1 }
+    }
+    invariant Calm { all b: Box | is(b.box, Free) or b = In }
+    invariant Once { all a: Letter | In.box = Holds(a) implies Out.box != Holds(a) }
+    reachable Urgent { In.box = Holds(Letter { id: Second, urgent: true }), last = First }
+    transition Kept { is(In.before(box), Free) or some last }
+    scope Int = 0..3, steps = 20
+  }
+  """
+
+// The value behind 0 is 2, and the one behind that breaks the where.
+let even : str := """
+  model Even {
+    data Even = Int where { 0 <= value <= 2, value != 1 }
+    var n: one Even
+    init { n = Even(0) }
+    behavior up() { update { n = Even(n.value + 2) } }
+    invariant Small { n.value < 2 }
+    scope Int = 0..4, steps = 5
+  }
+  """
+
+let nested : str := """
+  model Nested {
+    entity User
+    enum Role = Reader | Writer
+    data Seat = { user: User, role: Role }
+    data Count = Nat where { value <= 2 }
+    variant Door = Shut | Open(Seat) | Queue(Count)
+    var door: one Door
+    init { door = Shut() }
+    behavior open(s: Seat) { guard { is(door, Shut) } update { door = Open(s) } }
+    behavior wait(n: Count) { guard { not is(door, Queue) } update { door = Queue(n) } }
+    reachable Written { some u: User | door = Open(Seat { role: Writer, user: u }) }
+    invariant Short { is(door, Queue) implies payload(door, Queue).value < 2 }
+    invariant Readers { is(door, Open) implies payload(door, Open).role = Reader }
+    scope User = 2, Int = 0..3, steps = 4
+  }
+  """
+
+// People and keys are both things. What is both a thing and a person is a person.
+let things : str := """
+  model Things {
+    entity Person
+    enum Key = Front | Back
+    type Thing = Person + Key
+    var here: set Thing
+    var people: set Person
+    var keys: Person -> set Key
+    init { here = Person, no people, keys = none -> Key }
+    behavior look(k: Key) {
+      update { people = here & Person, keys = Person -> k }
+    }
+    invariant Nobody { no people }
+    invariant No_keys { (Person -> none) = keys }
+    scope Person = 2, steps = 3
+  }
+  """
+
+// Jobs for a day, in the order in which they are to be done.
+let garden : str := """
+  model Garden {
+    enum Job = Mow | Rake | Rest
+    sequence Jobs = Job, max = 3
+    data Day = { jobs: Jobs, done: Nat }
+    var day: one Day
+    var next: lone Job
+    init { day = Day { jobs: Jobs[Mow, Rake], done: 0 }, no next }
+    behavior work(j: Job) {
+      guard { at(day.jobs, 0) = j }
+      update {
+        day = Day { jobs: tail(day.jobs), done: day.done + 1 }
+        next = at(day.jobs, 1)
+      }
+    }
+    behavior plan(j: Job) {
+      guard { len(day.jobs) < 3, day.done < 2 }
+      update { day = Day { jobs: append(day.jobs, j), done: day.done } }
+    }
+    behavior skip(n: Nat) {
+      guard { n < len(day.jobs) }
+      update { day = Day { jobs: removeAt(day.jobs, n), done: day.done } }
+    }
+    behavior give_up(j: Job) {
+      update { day = Day { jobs: removeAll(day.jobs, j), done: day.done } }
+    }
+    invariant Different { #elements(day.jobs) = len(day.jobs) }
+    invariant Calm { fold(j: day.jobs, n = 0 | if { j = Mow } then n + 1 else n) < 3 }
+    reachable Backwards { day.jobs = Jobs[Rest, Rake, Mow] }
+    transition Next on work { after(next) = at(after(day).jobs, 0) }
+    transition First on plan { take(after(day).jobs, 1) = take(before(day).jobs, 1) }
+    scope Int = 0..4, steps = 8
+  }
+  """
+
+// A sequence that gets longer than it may be.
+let long : str := """
+  model Long {
+    sequence Few = Bool, max = 2
+    var few: one Few
+    init { few = Few[] }
+    behavior more(b: Bool) { update { few = append(few, b) } }
+    reachable Both { few = Few[true, false] }
+    scope steps = 3
+  }
+  """
+
 let main :=
   | () -> with suite
     with it "checks with the fewest steps that lead to them"
@@ -170,9 +301,55 @@ let main :=
       expect (
         found rows 100
       ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "values with parts and values of several kinds"
+      expect (
+        found letters 100000
+      ) "Scope: Violated { depth: 8 }\nDeclarations: Unknown\nCalm: Violated { depth: 2 }\nOnce: Violated { depth: 3 }\nUrgent: Reachable { depth: 3 }\nKept: Violated { depth: 2 }\naction write: Some(true)\naction pass: Some(true)\naction send: Some(true)\n"
+      expect (
+        found nested 1000
+      ) "Scope: Holds\nDeclarations: Holds\nWritten: Reachable { depth: 1 }\nShort: Violated { depth: 1 }\nReaders: Violated { depth: 1 }\naction open: Some(true)\naction wait: Some(true)\n"
+    with it "a value that breaks the where of its data"
+      expect (
+        found even 1000
+      ) "Scope: Holds\nDeclarations: Violated { depth: 2 }\nSmall: Violated { depth: 1 }\naction up: Some(true)\n"
+    with it "sets of one sort that are a part of another"
+      expect (
+        found things 1000
+      ) "Scope: Holds\nDeclarations: Holds\nNobody: Violated { depth: 1 }\nNo_keys: Violated { depth: 1 }\naction look: Some(true)\n"
+      expect (found """
+        model M {
+          entity A
+          enum E = X | Y
+          type T = A + E
+          var r: A -> lone A
+          invariant No { no r.(X) }
+          scope A = 1, steps = 1
+        }
+        """ 1) "A and E do not go together"
+    with it "sequences"
+      expect (
+        found garden 100000
+      ) "Scope: Holds\nDeclarations: Holds\nDifferent: Violated { depth: 1 }\nCalm: Violated { depth: 3 }\nBackwards: Reachable { depth: 5 }\nNext: Holds\nFirst: Violated { depth: 3 }\naction work: Some(true)\naction plan: Some(true)\naction skip: Some(true)\naction give_up: Some(true)\n"
+      expect (
+        found long 100
+      ) "Scope: Violated { depth: 3 }\nDeclarations: Unknown\nBoth: Reachable { depth: 2 }\naction more: Some(true)\n"
     with it "what is wrong with a model"
       expect (found "model M { var x: one Color }" 1) "unsupported: Color as a sort"
-      expect (found "model M { data D = one }"     1) "unsupported: data"
+      expect (found "model M { always x }" 1) "unsupported: always"
+      expect (
+        found "data D = Int where { 1 < 2 } model M { }" 1
+      ) "expected a field, got } at token 9"
+      expect (
+        found "data D = Int where { value < 2 scope }" 1
+      ) "expected ,, got scope at token 9"
+      expect (
+        found
+          "model M { sequence S = Bool, max = 1 const s: one S fact { s = S[true, true] } }"
+          1
+      ) "S has 1 elements at most"
+      expect (
+        found "model M { sequence S = Bool, max = 1 const s: one S fact { #s = 1 } }" 1
+      ) "# counts the values of a set, and len the elements of a sequence"
 
 let found : str -> u64 -> string / alloc, fail oom, state, diverge :=
   | source most -> (

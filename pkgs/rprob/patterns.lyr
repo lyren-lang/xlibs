@@ -1,0 +1,145 @@
+// The bits that a state has for each value of a sort without atoms, as a list in the order of
+// the values. It is used where the values are tried one after the other. See shapes.lyr for
+// the leaves of a value and for the order.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(field_at, kid_at, model, sort_at),
+  cells.(bit, wide, wide_push, wide_set, work),
+  records.(is_wide, part_sort),
+  gates.(in_word),
+  shapes.(leaves_of, mark),
+  slots.(place),
+)
+
+// Whether all leaves of a part from a field on are in one word.
+let {pub} is_in_word : u32 -> u32 -> u32 -> mut model -> bool :=
+  | part own id m -> (
+    let last := id + (leaves_of part own m - 1) * 4;
+    match field_at id m ^ field_at last m with
+      | 0 -> true
+      | _ -> false
+  )
+
+// Puts the bits of all values of a part behind a list. Gives the field behind the part.
+let {pub} patterns :
+  u32 -> u32 -> u32 -> mut model -> mut {r} (vec u64) ->
+    u32 / (alloc, diverge, fail oom, state, state r) :=
+  | part own id m out -> match (part, is_wide part m) with
+    | (0, _)     -> (
+      wide_push (in_word (place id 0 m) (mark m)) out;
+      id + 4
+    )
+    | (_, false) -> (
+      each_atom 0 (sort_at (part + 3) m) (sort_at (part + 2) m) (place id 0 m) m out;
+      id + 4
+    )
+    | _ -> (
+      let (marked, id) := match own with
+        | 0 -> (0, id)
+        | _ -> (in_word (place id 0 m) (mark m), id + 4);
+      let from := vec.len out;
+      match sort_at (part + 1) m with
+        | 6 -> (
+          wide_push marked out;
+          longer 0 (sort_at (part + 7) m) (part_sort part 0 m) from id m out
+        )
+        | 7 -> (
+          wide_push marked out;
+          fields 0 part from id m out
+        )
+        | _ -> cases 0 part marked id m out
+    )
+
+let each_atom :
+  u32 -> u32 -> u32 -> u64 -> mut model -> mut {r} (vec u64) ->
+    () / (alloc, diverge, fail oom, state, state r) :=
+  | i count start here m out when i < count -> (
+    wide_push (in_word here (bit (kid_at (start + i) m))) out;
+    each_atom (i + 1) count start here m out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The sequences with one element more than those from a place on, behind them.
+let longer :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut {r} (vec u64) ->
+    u32 / (alloc, diverge, fail oom, state, state r) :=
+  | i most part from id m out when i < most -> (
+    let middle := vec.len out;
+    let id     := patterns part 1 id m out;
+    crossed from middle middle out;
+    longer (i + 1) most part middle id m out
+  )
+  | _ _ _ _ id _ _ -> id
+
+let fields :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut {r} (vec u64) ->
+    u32 / (alloc, diverge, fail oom, state, state r) :=
+  | i sort from id m out -> match i < sort_at (sort + 6) m with
+    | false -> id
+    | true  -> (
+      let middle := vec.len out;
+      let id     := patterns (part_sort sort i m) 0 id m out;
+      crossed from middle from out;
+      fields (i + 1) sort from id m out
+    )
+
+let cases :
+  u32 -> u32 -> u64 -> u32 -> mut model -> mut {r} (vec u64) ->
+    u32 / (alloc, diverge, fail oom, state, state r) :=
+  | i sort marked id m out -> match i < sort_at (sort + 6) m with
+    | false -> id
+    | true  -> (
+      let from := vec.len out;
+      let id   := patterns (part_sort sort i m) 1 id m out;
+      all_marked from marked out;
+      cases (i + 1) sort marked id m out
+    )
+
+let all_marked : u32 -> u64 -> mut {r} (vec u64) -> () / state r, diverge :=
+  | i marked out when i < vec.len out -> (
+    wide_set i (wide i out | marked) out;
+    all_marked (i + 1) marked out
+  )
+  | _ _ _ -> ()
+
+// All that are before the middle with all behind it, in the place of what is there from a
+// place on.
+let crossed :
+  u32 -> u32 -> u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
+  | from middle to out -> (
+    let end := vec.len out;
+    firsts from middle end out;
+    let count := vec.len out - end;
+    moved 0 count end to out;
+    vec.truncate (to + count) out
+  )
+
+let firsts :
+  u32 -> u32 -> u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
+  | i middle end out when i < middle -> (
+    seconds middle end (wide i out) out;
+    firsts (i + 1) middle end out
+  )
+  | _ _ _ _ -> ()
+
+let seconds :
+  u32 -> u32 -> u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
+  | i end one out when i < end -> (
+    wide_push (wide i out | one) out;
+    seconds (i + 1) end one out
+  )
+  | _ _ _ _ -> ()
+
+let moved : u32 -> u32 -> u32 -> u32 -> mut {r} (vec u64) -> () / state r, diverge :=
+  | i count from to out when i < count -> (
+    wide_set (to + i) (wide (from + i) out) out;
+    moved (i + 1) count from to out
+  )
+  | _ _ _ _ _ -> ()

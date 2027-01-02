@@ -3,8 +3,9 @@
 let env.core.(
   array.(vec),
   bool.(true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -15,7 +16,7 @@ let env.package.(
 
 let all_bits : u64 := 0xffffffffffffffff
 
-let {pub} shorten : changes :=
+let {pub} shorten : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     let others := vec.len m.laws + now (at_doubt + 3) m;
     match (now at_state m, others) with
@@ -50,7 +51,7 @@ let kept : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
   )
 
 // Gives 1 if a step takes a bit away that is there and 2 if it adds one that is not.
-let turned : u32 -> u64 -> u32 -> mut model -> u32 / state :=
+let turned : u32 -> u64 -> u32 -> mut model -> u32 :=
   | guard bit move m -> (
     let kind := wide guard m.code & 255;
     let word := low (wide (guard + 1) m.code);
