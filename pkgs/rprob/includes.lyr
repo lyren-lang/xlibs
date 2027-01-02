@@ -18,7 +18,8 @@ let env.package.(
   cells.(work),
   trees.(first, inner, kind, list_of, node, only_rows, second, seen, third),
   gates.(and, behind),
-  lower.(judge, lower, lower_for, rows_in),
+  lower.(judge, lower),
+  rows.(lower_for, rows_in),
   pieces.(may_join, no_rows),
   names.(bind, hoped, relation),
   parts.(

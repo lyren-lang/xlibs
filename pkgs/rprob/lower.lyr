@@ -60,7 +60,8 @@ let env.package.(
 
 // Names
 
-let named : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} named :
+  u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | word m -> (
     let place := found (local_len m) word m;
     let a     := info_at (word * 4 + 1) m;
@@ -302,11 +303,6 @@ let field_built :
     lower (hoped (part_sort sort i m) id m) m
   )
 
-// What is given to a relation.
-let {pub} lower_for :
-  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
-  | relation id m -> lower (hoped (relation_at (relation + 5) m) id m) m
-
 // Binds no name yet, since the values that follow may not see it.
 let given : u32 -> u32 -> u32 -> mut model -> () / work :=
   | i count start m when i < count -> (
@@ -350,8 +346,6 @@ let valued : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
     | (_, 8)    -> summed (first id m) (second id m) m
     | (_, 9)    -> mapped (first id m) (second id m) m
     | (_, 10)   -> items 0 (first id m) (second id m) (0, any, 0, 0) m
-    | (_, 11)   -> with_rows id m
-    | (_, 35)   -> with_rows id m
     | (_, 13)   -> (
       let here := local_len m;
       let_in id m;
@@ -385,7 +379,7 @@ let valued : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
 
 // Binds the name of a let. What no one reads may not be known yet in an update. See
 // includes.lyr.
-let let_in : u32 -> mut model -> () / work :=
+let {pub} let_in : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | id m -> match (now at_step m, seen (third id m) (first id m) 0 m) with
     | (2, 0) -> ()
     | _ -> (
@@ -548,74 +542,6 @@ let at_phase : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       fault "before and after belong into a transition" m;
       (0, any, 0, 0)
     )
-
-// A relation in which some keys have new rows.
-let with_rows : u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | id m -> (
-    let word := first id m;
-    match kind id m with
-      | 35 -> may_join word m
-      | _  -> ();
-    let (given, covered) := rows_in id 1 (no_rows word m) m;
-    replaced (named word m) given covered m
-  )
-
-// Adds the rows that a new value of a relation changes if a condition holds, and their keys.
-let {pub} rows_in :
-  u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) -> mut model ->
-    ((u32, u32, u32, u32), (u32, u32, u32, u32)) / (alloc, diverge, fail oom, state) :=
-  | id condition rows m -> match kind id m with
-    | 6  -> (
-      let holds := judge (first id m) m;
-      let from  := doubt_len m;
-      let rows  := rows_in (second id m) (and condition holds m) rows m;
-      behind from holds m;
-      let from  := doubt_len m;
-      let fails := negate holds m;
-      let rows  := rows_in (third id m) (and condition fails m) rows m;
-      behind from fails m;
-      rows
-    )
-    | 11 -> rows_given 0 (second id m) (third id m) condition rows m
-    | 13 -> (
-      let here := local_len m;
-      let_in id m;
-      let rows := rows_in (third id m) condition rows m;
-      local_cut here m;
-      rows
-    )
-    | 35 -> (
-      let rows := rows_in (second id m) condition rows m;
-      rows_in (third id m) condition rows m
-    )
-    | _  -> rows
-
-let rows_given :
-  u32 -> u32 -> u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) ->
-    mut model -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) / work :=
-  | i start count condition (given, covered) m when i < count -> (
-    let key     := lower (kid_at (start + i) m) m;
-    let one     := lower (kid_at (start + i + 1) m) m;
-    let key     := within (guarded condition key m) m;
-    let row     := product key one m;
-    let given   := together 1 0 given   row m;
-    let covered := together 1 0 covered key m;
-    rows_given (i + 2) start count condition (given, covered) m
-  )
-  | _ _ _ _ rows _ -> rows
-
-// A key that leaves the scope has no row. It is noted that the step does.
-let within : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
-  | key m -> (
-    let (what, sort, set, out) := as_set key m;
-    match out with
-      | 0 -> key
-      | _ -> (
-        let all := or (now at_strays m) out m;
-        note at_strays all m;
-        (what, sort, set, 0)
-      )
-  )
 
 // What a name goes over
 

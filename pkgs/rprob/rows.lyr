@@ -1,0 +1,179 @@
+// What an assignment gives to a relation, where a key may be a number that no row has. An
+// integer that is not of its entity of numbers breaks the declaration, whether it leaves the
+// scope or not. A key with an integer in it that leaves the scope does leave it, as a value
+// does. A key without a value has no row, and then nothing is wrong.
+let env.core.(
+  universe.(type),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    model, info_at, relation_at, now, note, kid_at, at_strays, doubt_len, local_cut,
+    local_len
+  ),
+  cells.(work),
+  trees.(first, kind, second, third),
+  records.(is_range),
+  gates.(and, behind, broken, negate, or),
+  names.(hoped),
+  pieces.(may_join, no_rows),
+  values.(as_set, is_integer),
+  wides.(chosen, guarded, is_there, product, replaced, together),
+  lower.(judge, let_in, lower, named),
+)
+
+let value : type := (u32, u32, u32, u32)
+
+// The value of an expression for a relation.
+let {pub} lower_for :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | relation id m -> (
+    let over := relation_at (relation + 5) m;
+    let id   := hoped over id m;
+    match relation_at (relation + 2) m with
+      | 0 -> lower id m
+      | _ -> rows_of over id 1 m
+  )
+
+// The rows of an expression, with values of a sort. Keys that no row has are noted if the
+// condition holds, and those that are only taken away never.
+let rows_of : u32 -> u32 -> u32 -> mut model -> value / work :=
+  | over id condition m -> match (kind id m, first id m) with
+    | (4, 1)  -> combined over 1 id condition m
+    | (4, 4)  -> combined over 4 id condition m
+    | (4, 12) -> combined over 1 id condition m
+    | (4, 2)  -> without over 2 id m
+    | (4, 3)  -> without over 3 id m
+    | (4, 13) -> without over 2 id m
+    | (4, 5)  -> (
+      let key := lower (second id m) m;
+      let one := lower (third  id m) m;
+      product (within key one over condition m) one m
+    )
+    | (6, _)  -> (
+      let holds := judge (first id m) m;
+      let from  := doubt_len m;
+      let yes   := rows_of over (second id m) (and condition holds m) m;
+      behind from holds m;
+      let from  := doubt_len m;
+      let fails := negate holds m;
+      let no    := rows_of over (third id m) (and condition fails m) m;
+      behind from fails m;
+      chosen holds yes no m
+    )
+    | (13, _) -> (
+      let here := local_len m;
+      let_in id m;
+      let rows := rows_of over (third id m) condition m;
+      local_cut here m;
+      rows
+    )
+    | (11, _) -> changed id condition m
+    | (35, _) -> (
+      may_join (first id m) m;
+      changed id condition m
+    )
+    | _       -> lower id m
+
+let combined : u32 -> u32 -> u32 -> u32 -> mut model -> value / work :=
+  | over op id condition m -> (
+    let x := rows_of over (second id m) condition m;
+    let (_, sort, _, _) := x;
+    let y := rows_of over (hoped (sort & 0xffff) (third id m) m) condition m;
+    together op 0 x y m
+  )
+
+let without : u32 -> u32 -> u32 -> mut model -> value / work :=
+  | over op id m -> (
+    let x := lower (second id m) m;
+    let (_, sort, _, _) := x;
+    let y := rows_of over (hoped (sort & 0xffff) (third id m) m) 0 m;
+    together op 0 x y m
+  )
+
+// A relation in which some keys have new rows.
+let changed : u32 -> u32 -> mut model -> value / work :=
+  | id condition m -> (
+    let word := first id m;
+    let (given, covered) := rows_in id condition (no_rows word m) m;
+    replaced (named word m) given covered m
+  )
+
+// Adds the rows that a new value of a relation changes if a condition holds, and their keys.
+let {pub} rows_in :
+  u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) -> mut model ->
+    ((u32, u32, u32, u32), (u32, u32, u32, u32)) / (alloc, diverge, fail oom, state) :=
+  | id condition rows m -> match kind id m with
+    | 6  -> (
+      let holds := judge (first id m) m;
+      let from  := doubt_len m;
+      let rows  := rows_in (second id m) (and condition holds m) rows m;
+      behind from holds m;
+      let from  := doubt_len m;
+      let fails := negate holds m;
+      let rows  := rows_in (third id m) (and condition fails m) rows m;
+      behind from fails m;
+      rows
+    )
+    | 11 -> (
+      let relation := info_at (first id m * 4 + 1) m;
+      let over     := relation_at (relation + 5) m;
+      rows_given 0 (second id m) (third id m) over condition rows m
+    )
+    | 13 -> (
+      let here := local_len m;
+      let_in id m;
+      let rows := rows_in (third id m) condition rows m;
+      local_cut here m;
+      rows
+    )
+    | 35 -> (
+      let rows := rows_in (second id m) condition rows m;
+      rows_in (third id m) condition rows m
+    )
+    | _  -> rows
+
+let rows_given :
+  u32 -> u32 -> u32 -> u32 -> u32 -> (value, value) -> mut model ->
+    (value, value) / work :=
+  | i start count over condition (given, covered) m when i < count -> (
+    let key     := lower (kid_at (start + i) m) m;
+    let one     := lower (kid_at (start + i + 1) m) m;
+    let key     := guarded condition (within key one over condition m) m;
+    let row     := product key one m;
+    let given   := together 1 0 given   row m;
+    let covered := together 1 0 covered key m;
+    rows_given (i + 2) start count over condition (given, covered) m
+  )
+  | _ _ _ _ _ rows _ -> rows
+
+// The keys that a row can have. It is noted when there is another one, and when the value of
+// its row leaves the scope, since no row tells that.
+let within : value -> value -> u32 -> u32 -> mut model -> value / work :=
+  | key one over condition m -> (
+    let (what, sort, set, out) := as_set key m;
+    match out with
+      | 0 -> key
+      | _ -> (
+        let given := and (and out condition m) (is_there one m) m;
+        let stray := match is_integer sort m with
+          | true  -> or (broken given m) (and given (beyond one over m) m) m
+          | false -> given;
+        let all := or (now at_strays m) stray m;
+        note at_strays all m;
+        (what, sort, set, 0)
+      )
+  )
+
+let beyond : value -> u32 -> mut model -> u32 / work :=
+  | (what, sort, a, b) over m -> match (what - 1 < 3, is_range over m) with
+    | (true, false) -> (
+      let (_, _, _, out) := as_set (what, sort, a, b) m;
+      out
+    )
+    | _             -> 0

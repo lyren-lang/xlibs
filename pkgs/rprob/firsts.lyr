@@ -10,10 +10,10 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_doubt, at_facts, at_fixed, at_init, at_start, changes, digit_four, giver_at,
-    giver_four, giver_len, giver_set, info_at, kid_at, known_at, known_set, local_cut,
-    local_len, model, note, relation_at, relation_len, row_cut, row_len, sort_at, span,
-    stack_at, stack_cut, stack_len, stack_set, tells
+    now, at_strays, at_doubt, at_facts, at_fixed, at_init, at_start, changes,
+    digit_four, giver_at, giver_four, giver_len, giver_set, info_at, kid_at, known_at,
+    known_set, local_cut, local_len, model, note, relation_at, relation_len, row_cut,
+    row_len, sort_at, span, stack_at, stack_cut, stack_len, stack_set, tells
   ),
   cells.(at, push_four, wide_set, wide_push, push, bit, small_bit, work),
   trees.(
@@ -21,7 +21,8 @@ let env.package.(
     node, second, third
   ),
   gates.(all_doubts, all_from, and, is_constant, negate, or, support),
-  lower.(lower_for, next_part),
+  lower.(next_part),
+  rows.(lower_for),
   names.(atom_value, bind, hoped),
   records.(is_wide),
   shapes.(leaves_of),
@@ -494,9 +495,10 @@ let all_written : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
 let pin_value : u32 -> u32 -> u32 -> changes :=
   | relation id is_var m -> (
     let rows := row_len m;
-    let x    := lower_for relation id m;
+    let (x, rows_fit) := given relation id m;
     let from := stack_len m;
     let (exits, right) := stored relation x m;
+    let right := and right rows_fit m;
     match (all_constant from true m, right, exits) with
       | (false, _, _) -> ()
       | (_, 1, 0)     -> (
@@ -514,16 +516,25 @@ let pin_value : u32 -> u32 -> u32 -> changes :=
     row_cut rows m
   )
 
+// The value of a relation, and when all its keys have rows.
+let given : u32 -> u32 -> mut model -> ((u32, u32, u32, u32), u32) / work :=
+  | relation id m -> (
+    note at_strays 0 m;
+    let x := lower_for relation id m;
+    (x, negate (now at_strays m) m)
+  )
+
 // Plans to give a relation its value. A value that is known is used wherever the relation is
 // read.
 let give : u32 -> u32 -> u32 -> bool -> changes :=
   | relation id is_var is_fixed m -> (
     let rows := row_len m;
-    let x    := lower_for relation id m;
+    let (x, rows_fit) := given relation id m;
     let from := stack_len m;
     // If what it reads is missing, the condition that it is from tells that.
     let doubt := all_doubts 0 m;
     let (exits, right) := stored relation x m;
+    let right     := and right rows_fit m;
     let all_known := all_constant from true m;
     match (is_fixed ∧ doubt < 1, all_known) with
       | (true, true) -> (

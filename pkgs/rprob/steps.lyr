@@ -23,7 +23,8 @@ let env.package.(
     negate, or, raised, simple
   ),
   records.(is_wide, sort_of),
-  lower.(judge, lower, lower_for),
+  lower.(judge, lower),
+  rows.(lower_for),
   parts.(next_of, noted),
   includes.(all_values, bound, guard_of, new_values, part_laws, root),
   orders.(sort_out),
