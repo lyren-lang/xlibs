@@ -1,0 +1,147 @@
+// Boxes that turn, and how deep they overlap with each other and with circles. The
+// normal points from the first shape to the second.
+let env.core.(
+  arith.(ieee),
+  bool.(false, true),
+  num.(f64, u32),
+  option.(none, option, some),
+)
+let env.package.(
+  numbers.(clamp, lesser, magnitude, number, root),
+  vector.(add, dot, face, rotate, scale, sub, vec2, zero2),
+)
+
+let {package} frame := (
+  p    : vec2,
+  half : vec2,
+  sin  : f64,
+  cos  : f64
+)
+
+let {package} touch := (
+  normal : vec2,
+  point  : vec2,
+  depth  : f64
+)
+
+let outward : frame -> vec2 -> vec2 :=
+  | f v -> rotate v f.sin f.cos
+
+// A direction as the box sees it.
+let {package} inward : f64 -> f64 -> vec2 -> vec2 :=
+  | sin cos v -> rotate v (-0.0 - sin) cos
+
+let {package} extent : vec2 -> f64 -> f64 -> vec2 :=
+  | half sin cos -> (
+    let s := magnitude sin;
+    let c := magnitude cos;
+    vec2 (x := half.x * c + half.y * s, y := half.x * s + half.y * c)
+  )
+
+// Half the width of the shadow that a box casts on an axis.
+let shadow : frame -> vec2 -> f64 :=
+  | f axis -> (
+    let x := dot (vec2 (x := f.cos,        y := f.sin)) axis;
+    let y := dot (vec2 (x := -0.0 - f.sin, y := f.cos)) axis;
+    magnitude (x * f.half.x) + magnitude (y * f.half.y)
+  )
+
+let side : frame -> frame -> u32 -> vec2 :=
+  | a _ 0 -> vec2 (x := a.cos,        y := a.sin)
+  | a _ 1 -> vec2 (x := -0.0 - a.sin, y := a.cos)
+  | _ b 2 -> vec2 (x := b.cos,        y := b.sin)
+  | _ b _ -> vec2 (x := -0.0 - b.sin, y := b.cos)
+
+// The boxes are apart if their shadows are, on any side of either. Otherwise push them
+// along the side with the smallest overlap.
+let least_overlap : frame -> frame -> u32 -> f64 -> vec2 -> option (f64, vec2) :=
+  | _ _ 0 depth normal    -> some (depth, normal)
+  | a b left depth normal -> (
+    let axis := side a b (4 - left);
+    let ca   := dot a.p axis;
+    let cb   := dot b.p axis;
+    let ra   := shadow a axis;
+    let rb   := shadow b axis;
+    let over := (ca + ra) - (cb - rb);
+    let back := (cb + rb) - (ca - ra);
+    match () with
+      | _ when ca + ra < cb - rb ∨ cb + rb < ca - ra -> none
+      | _ when lesser over back < depth -> (
+        let out := match dot (sub b.p a.p) axis ≥ 0.0 with
+          | true  -> axis
+          | false -> scale axis (-1.0);
+        least_overlap a b (left - 1) (lesser over back) out
+      )
+      | _                               -> least_overlap a b (left - 1) depth normal
+  )
+
+let corner : vec2 -> u32 -> vec2 :=
+  | half 4 -> vec2 (x := -0.0 - half.x, y := -0.0 - half.y)
+  | half 3 -> vec2 (x := half.x,        y := -0.0 - half.y)
+  | half 2 -> half
+  | half _ -> vec2 (x := -0.0 - half.x, y := half.y)
+
+// Add up the corners of the first box that lie in the second.
+let corners_inside : frame -> frame -> u32 -> vec2 -> u32 -> (vec2, u32) :=
+  | _ _ 0 sum count    -> (sum, count)
+  | a b left sum count -> (
+    let v := add a.p (outward a (corner a.half left));
+    let q := inward b.sin b.cos (sub v b.p);
+    match magnitude q.x ≤ b.half.x ∧ magnitude q.y ≤ b.half.y with
+      | true  -> corners_inside a b (left - 1) (add sum v) (count + 1)
+      | false -> corners_inside a b (left - 1) sum count
+  )
+
+let {package} box_box : frame -> frame -> option touch :=
+  | a b -> match least_overlap a b 4 1e30 zero2 with
+    | none -> none
+    | some (depth, normal) -> (
+      let (sum, n) := corners_inside a b 4 zero2 0;
+      let (sum, n) := corners_inside b a 4 sum n;
+      let point := match n with
+        | 0 -> (
+          // Two crossed beams.
+          let middle := scale (add a.p b.p) 0.5;
+          sub middle (scale normal (dot (sub b.p a.p) normal * 0.5))
+        )
+        | _ -> scale sum (1.0 / number n);
+      some (touch (normal := normal, point := point, depth := depth))
+    )
+
+let nearest_face : vec2 -> vec2 -> (f64, vec2) :=
+  | half p -> (
+    let first  := (half.x - p.x, vec2 (x := 1.0, y := 0.0));
+    let second := nearer first (half.x + p.x) (vec2 (x := -1.0, y := 0.0));
+    let third  := nearer second (half.y - p.y) (vec2 (x := 0.0, y := 1.0));
+    nearer third (half.y + p.y) (vec2 (x := 0.0, y := -1.0))
+  )
+
+let nearer : (f64, vec2) -> f64 -> vec2 -> (f64, vec2) :=
+  | (d, _) e n when e < d -> (e, n)
+  | best _ _              -> best
+
+let {package} box_circle : frame -> vec2 -> f64 -> option touch :=
+  | box center radius -> (
+    let p := inward box.sin box.cos (sub center box.p);
+    let q := vec2 (
+      x := clamp p.x (-0.0 - box.half.x) box.half.x,
+      y := clamp p.y (-0.0 - box.half.y) box.half.y,
+    );
+    let d     := sub p q;
+    let dd    := dot d d;
+    let point := add box.p (outward box q);
+    match () with
+      | _ when ieee.equal p.x q.x ∧ ieee.equal p.y q.y -> (
+        let (depth, n) := nearest_face box.half p;
+        some (touch (normal := outward box n, point := point, depth := depth + radius))
+      )
+      | _ when dd ≥ radius * radius -> none
+      | _ ->
+        some (
+          touch (
+            normal := outward box (face d),
+            point  := point,
+            depth  := radius - root dd
+          )
+        )
+  )

@@ -7,7 +7,7 @@ let env.core.(
   mem.(mut),
   num.(f64, u32),
 )
-let env.package.(physics2d.(body, face), vector.(add, length, scale, sub, vec2, zero2))
+let env.package.(physics2d.(body), vector.(add, face, length, scale, sub, vec2, zero2))
 
 let {pub} apply_force : mut (slice body) -> u32 -> vec2 -> () / state, fail bounds :=
   | bs i f -> (

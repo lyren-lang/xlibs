@@ -13,7 +13,7 @@ let env.package.(
   angle.(sin_cos),
   numbers.(magnitude),
   physics2d.(body, effective, reciprocal, softness, spring),
-  vector.(add, cross, dot, length, perpendicular, scale, sub, vec2, zero2),
+  vector.(add, cross, dot, length, perpendicular, rotate, scale, sub, vec2, zero2),
 )
 
 // The caller sets the fields up to damping. Each step works out the others.
@@ -88,7 +88,7 @@ let joint_spring : f64 -> f64 -> f64 -> softness :=
 let turned : vec2 -> f64 -> vec2 / diverge :=
   | v angle -> (
     let (s, c) := sin_cos angle;
-    vec2 (x := v.x * c - v.y * s, y := v.x * s + v.y * c)
+    rotate v s c
   )
 
 // Inverse of the matrix from a push at the anchor to the speed it gives. A push beside

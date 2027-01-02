@@ -20,7 +20,7 @@ Each module is a library of its own, such as `external (package := "kagura_core"
 | [packing](packing.lyr) | rectangles in a larger one, by MaxRects |
 | [vector](vector.lyr), [polygon](polygon.lyr), [math3d](math3d.lyr) | vectors in two and three dimensions, polygons, quaternions |
 | [sweep](sweep.lyr) | when moving circles and spheres hit something, and rays |
-| [physics2d](physics2d.lyr), [broadphase](broadphase.lyr), [solver](solver.lyr), [sleep](sleep.lyr) | circles and boxes that do not turn, contacts, friction, bodies at rest |
+| [physics2d](physics2d.lyr), [obb](obb.lyr), [broadphase](broadphase.lyr), [solver](solver.lyr), [sleep](sleep.lyr) | circles, boxes with and without rotation, contacts, friction, bodies at rest |
 | [joints](joints.lyr) | two bodies held at a distance or on one point, rigid or as a spring |
 | [forces](forces.lyr), [ccd](ccd.lyr) | forces and impulses, and fast circles that do not pass through walls |
 | [ecs](ecs.lyr) | entities with optional parts. This one is not from MoonBit |

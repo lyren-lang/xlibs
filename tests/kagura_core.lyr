@@ -85,6 +85,20 @@ let swing : joint -> u32 -> (u64, u64) / state, diverge, fail bounds :=
     (bits.u64 bodies[1].p.x, bits.u64 bodies[1].p.y)
   )
 
+// A box with a tilt falls onto a ramp.
+let tumble : u32 -> (u64, u64) / state, diverge, fail bounds :=
+  | frames -> (
+    let bodies := mut [
+      physics2d.static_rotated_box (at 0.0 0.0) (at 5.0 0.5) 0.3,
+      physics2d.rotated_box (at 0.0 2.0) zero2 (at 0.5 0.3) 1.0 0.4 0.0 1.0,
+    ];
+    let one := mut [blank ()];
+    let two := mut [blank ()];
+    let js  := mut [joints.revolute_joint 0 1 zero2 zero2 0.0 0.0];
+    fall (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) (mut js[0..0]) 0 frames;
+    (bits.u64 bodies[1].p.x, bits.u64 bodies[1].angle)
+  )
+
 // A board of three by two with a wall at the top.
 let way :
   () -> string / alloc, state, diverge, fail bounds, fail zero_divisor, fail oom :=
@@ -138,6 +152,9 @@ let main :=
     with it "physics2d"
       expect "${height 30}" "4605082679124715327"
       expect "${height 60}" "4602559630032847242"
+    with it "rotated boxes"
+      let (x, turn) := tumble 60
+      expect "${x} ${turn}" "4576668231392704228 4600364860310537038"
     with it "angle"
       let (s, c) := angle.sin_cos 2.5
       expect "${bits.u64 s} ${bits.u64 c}" "4603565777395632816 13828763316576947069"
