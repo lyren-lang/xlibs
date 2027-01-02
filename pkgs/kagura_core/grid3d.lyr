@@ -1,0 +1,217 @@
+// core/collision3d/broadphase.mbt. As in broadphase.lyr, cells keep the order in which
+// the bodies first visit them, by x, then y, then z, because the solver sees the pairs
+// in that order. Links are 1-based, so clearing a table only needs zeroes.
+let env.core.(
+  arith.(bits, ieee),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mem, mut),
+  num.(f64, u32, u64),
+)
+let env.package.(
+  grid.(nowhere),
+  math3d.(add3, scale3, sub3, vec3),
+  numbers.(number),
+  physics2d.(cell_bias, floor_cell),
+  physics3d.(body3, constraint3),
+)
+
+// The bits of first tell along which axes the cell is the first of its body.
+let {pub} cell_node3_fields := (
+  x     : f64,
+  y     : f64,
+  z     : f64,
+  id    : u32,
+  next  : u32,
+  tail  : u32,
+  first : u32,
+)
+
+let {pub} cell_node3 := layout c cell_node3_fields
+
+let {pub} cell_node3_stride : () -> u64 :=
+  | () -> mem.size_of cell_node3
+
+let {package} clear_words :
+  mut (slice u32) -> u32 -> () / state, diverge, fail bounds :=
+  | words i when i < slice.len words -> (
+    words[i] := 0;
+    clear_words words (i + 1)
+  )
+  | _ _ -> ()
+
+let cell_of : vec3 -> f64 -> vec3 :=
+  | p per_unit -> (
+    let q := scale3 p per_unit;
+    vec3 (x := floor_cell q.x, y := floor_cell q.y, z := floor_cell q.z)
+  )
+
+let word : f64 -> u32 :=
+  | x -> u32 (bits.u64 (x + cell_bias) & 0xffffffff)
+
+// Neighbours must not end up in neighbouring slots, or the probes pile up.
+let mixed : u32 -> u32 :=
+  | h -> (h ^ (h >> 16)) * 0x45d9f3b
+
+let cell_key : vec3 -> u32 :=
+  | c -> (
+    let h := mixed (
+      word c.x * 73856093 ^ (word c.y * 19349663) ^ (word c.z * 83492791)
+    );
+    h ^ (h >> 16)
+  )
+
+let same_cell : cell_node3 -> vec3 -> bool :=
+  | n c -> ieee.equal n.x c.x ∧ ieee.equal n.y c.y ∧ ieee.equal n.z c.z
+
+let cell_slot :
+  slice u32 -> slice cell_node3 -> vec3 -> u32 -> u32 / diverge, fail bounds :=
+  | table nodes c k -> (
+    let slot := k & (slice.len table - 1);
+    match table[slot] + 0 with
+      | 0 -> slot
+      | n -> (
+        let entry : cell_node3 := nodes[n - 1];
+        match same_cell entry c with
+          | true  -> slot
+          | false -> cell_slot table nodes c (slot + 1)
+      )
+  )
+
+let starts : vec3 -> vec3 -> u32 :=
+  | c lo -> starts_at c.x lo.x 1 + starts_at c.y lo.y 2 + starts_at c.z lo.z 4
+
+let starts_at : f64 -> f64 -> u32 -> u32 :=
+  | c lo bit when ieee.equal c lo -> bit
+  | _ _ _ -> 0
+
+let cover :
+  mut (slice u32) -> mut (slice cell_node3) -> u32 -> vec3 -> vec3 -> vec3 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | table nodes i lo hi c n -> (
+    let slot  := cell_slot table[0..slice.len table] nodes[0..n] c (cell_key c);
+    let first := table[slot] + 0;
+    let tail  := match first with
+      | 0 -> (
+        table[slot] := n + 1;
+        n + 1
+      )
+      | _ -> (
+        let last := nodes[first - 1].tail + 0;
+        nodes[last - 1].next := n + 1;
+        nodes[first - 1].tail := n + 1;
+        0
+      );
+    nodes[n] := cell_node3 (
+      x     := c.x,
+      y     := c.y,
+      z     := c.z,
+      id    := i,
+      next  := 0,
+      tail  := tail,
+      first := starts c lo,
+    );
+    let x := c.x;
+    match () with
+      | _ when c.z < hi.z ->
+        cover table nodes i lo hi (vec3 (x := x, y := c.y, z := c.z + 1.0)) (n + 1)
+      | _ when c.y < hi.y ->
+        cover table nodes i lo hi (vec3 (x := x, y := c.y + 1.0, z := lo.z)) (n + 1)
+      | _ when x < hi.x   ->
+        cover table nodes i lo hi (vec3 (x := x + 1.0, y := lo.y, z := lo.z)) (n + 1)
+      | _                 -> n + 1
+  )
+
+let fill :
+  slice body3 -> mut (slice u32) -> mut (slice cell_node3) -> f64 -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | bs table nodes per_unit i n when i < slice.len bs -> (
+    let b : body3 := bs[i];
+    let lo    := cell_of (sub3 b.p b.half) per_unit;
+    let hi    := cell_of (add3 b.p b.half) per_unit;
+    let sides := add3 (sub3 hi lo) (vec3 (x := 1.0, y := 1.0, z := 1.0));
+    match sides.x * sides.y * sides.z ≤ number (slice.len nodes - n) with
+      | true  -> (
+        let m := cover table nodes i lo hi lo n;
+        fill bs table nodes per_unit (i + 1) m
+      )
+      | false -> nowhere
+  )
+  | _ _ _ _ _ n -> n
+
+let overlap : body3 -> body3 -> bool :=
+  | a b -> (
+    let a0 := sub3 a.p a.half;
+    let a1 := add3 a.p a.half;
+    let b0 := sub3 b.p b.half;
+    let b1 := add3 b.p b.half;
+    let x  := a0.x ≤ b1.x ∧ a1.x ≥ b0.x;
+    let y  := a0.y ≤ b1.y ∧ a1.y ≥ b0.y;
+    x ∧ y ∧ a0.z ≤ b1.z ∧ a1.z ≥ b0.z
+  )
+
+// Two bodies can share many cells. Only the first of them along every axis counts.
+let cell_pairs :
+  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 -> u32 ->
+    u32 -> u32 / state, diverge, fail bounds :=
+  | _ _ _ _ _ 0 count -> count
+  | _ _ _ _ _ _ count when count = nowhere -> count
+  | bs cs nodes i first link count -> (
+    let other : cell_node3 := nodes[link - 1];
+    let near := match (first | other.first) < 7 with
+      | true  -> false
+      | false -> overlap bs[i] bs[other.id];
+    let n := match () with
+      | _ when ¬near                -> count
+      | _ when count ≥ slice.len cs -> nowhere
+      | _ -> (
+        cs[count].a := i;
+        cs[count].b := other.id;
+        count + 1
+      );
+    cell_pairs bs cs nodes i first other.next n
+  )
+
+let cell_rows :
+  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | _ _ _ 0 count -> count
+  | _ _ _ _ count when count = nowhere -> count
+  | bs cs nodes link count -> (
+    let node : cell_node3 := nodes[link - 1];
+    let next := node.next + 0;
+    let n    := cell_pairs bs cs nodes node.id node.first next count;
+    cell_rows bs cs nodes next n
+  )
+
+let pairs :
+  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | bs cs nodes i count when i < slice.len nodes -> (
+    let n := match nodes[i].tail + 0 with
+      | 0 -> count
+      | _ -> cell_rows bs cs nodes (i + 1) count;
+    pairs bs cs nodes (i + 1) n
+  )
+  | _ _ _ _ count -> count
+
+// Write the pairs of bodies whose bounds overlap into a and b of the constraints. The
+// answer is nowhere if they or the cells do not fit, and the bodies are untouched.
+let {package} find_pairs :
+  slice body3 -> mut (slice constraint3) -> mut (slice u32) -> mut (slice cell_node3) ->
+    f64 -> u32 / state, diverge, fail bounds :=
+  | bs cs table nodes cell -> (
+    let size := slice.len table;
+    match () with
+      | _ when size ≤ slice.len nodes ∨ size < slice.len bs ∨ (size & (size - 1)) > 0 ->
+        nowhere
+      | _ -> (
+        clear_words table 0;
+        let n := fill bs table nodes (1.0 / cell) 0 0;
+        match () with
+          | _ when n = nowhere -> nowhere
+          | _                  -> pairs bs cs nodes[0..n] 0 0
+      )
+  )

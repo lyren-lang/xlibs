@@ -13,10 +13,14 @@ let env.std.testing.(expect, it, suite)
 let env.deps.(
   kagura_core.angle, kagura_core.joints, kagura_core.pathfind, kagura_core.physics2d,
   kagura_core.random, kagura_core.solver, kagura_core.timestep, kagura_core.walls,
+  kagura_core.physics3d, kagura_core.solver3d,
   kagura_core.grid.(nowhere),
+  kagura_core.grid3d.(cell_node3),
   kagura_core.joints.(joint),
-  kagura_core.physics2d.(body, constraint),
-  kagura_core.vector.(vec2,    zero2),
+  kagura_core.math3d.(vec3,     zero3),
+  kagura_core.physics3d.(body3, constraint3),
+  kagura_core.physics2d.(body,  constraint),
+  kagura_core.vector.(vec2,     zero2),
 )
 
 let at : f64 -> f64 -> vec2 :=
@@ -135,6 +139,121 @@ let way :
     "${steps} ${n}: ${order[0]} ${order[1]} ${order[2]} ${order[3]} ${order[4]}"
   )
 
+let at3 : f64 -> f64 -> f64 -> vec3 :=
+  | x y z -> vec3 (x := x, y := y, z := z)
+
+let no_contact : () -> constraint3 :=
+  | () ->
+    constraint3 (
+      a         := 0,
+      b         := 0,
+      next      := 0,
+      levers    := 0,
+      normal    := zero3,
+      tangent   := zero3,
+      ra        := zero3,
+      rb        := zero3,
+      ran       := zero3,
+      rbn       := zero3,
+      rat       := zero3,
+      rbt       := zero3,
+      depth     := 0.0,
+      mass_n    := 0.0,
+      mass_hard := 0.0,
+      mass_t    := 0.0,
+      bounce    := 0.0,
+      friction  := 0.0,
+      jn        := 0.0,
+      jt        := 0.0,
+    )
+
+let no_cell : () -> cell_node3 :=
+  | () ->
+    cell_node3 (x := 0.0, y := 0.0, z := 0.0, id := 0, next := 0, tail := 0, first := 0)
+
+let roll_on :
+  mut (slice body3) -> mut (slice constraint3) -> mut (slice constraint3) ->
+    mut (slice u32) -> mut (slice cell_node3) -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | _ _ _ _ _ n 0 -> n
+  | bodies now before table cells n frames -> (
+    let counts  := solver.iterations (count := 4, velocity := 1, relax := 0);
+    let gravity := at3 0.0 (-9.8) 0.0;
+    let old     := mut before[0..n];
+    let m       := solver3d.step_3d bodies now (mut old) table cells 4.0 gravity (
+      1.0 / 60.0
+    ) 30.0 1.0 counts false;
+    roll_on bodies before now table cells m (frames - 1)
+  )
+
+// A ball is thrown over a floor and starts to roll.
+let roll : u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | frames -> (
+    let bodies := mut [
+      physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0),
+      physics3d.ball (at3 0.0 1.0 0.0) (at3 2.0 0.0 1.0) 0.5 1.0 0.4 zero3,
+    ];
+    let one   := mut [no_contact ()];
+    let two   := mut [no_contact ()];
+    let cells := mut [
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+      no_cell (),
+    ];
+    let table := mut [
+      u32 0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ];
+    let _ := roll_on (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) (
+      mut table[0..32]
+    ) (mut cells[0..16]) 0 frames;
+    let p := bodies[1].p;
+    (bits.u64 p.x, bits.u64 p.y, bits.u64 bodies[1].rotation.w)
+  )
+
 let main :=
   | () -> with suite
     with it "random"
@@ -177,3 +296,10 @@ let main :=
       expect "${x} ${y}" "13826867793708915331 4613513302995803770"
       let (x, y) := swing (joints.revolute_joint 0 1 zero2 (at (-2.0) 0.1) 0.0 0.0) 60
       expect "${x} ${y}" "13830037568144494785 4614461646629376296"
+    with it "physics3d"
+      let (x, y, w) := roll 30
+      expect
+        "${x} ${y} ${w}" "4606225941081271248 4602967749014569150 4606883342541407211"
+      let (x, y, w) := roll 60
+      expect
+        "${x} ${y} ${w}" "4609767842808295829 4602572620632641724 4602835921374076078"

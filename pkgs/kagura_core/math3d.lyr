@@ -2,18 +2,22 @@
 let env.core.num.(f64)
 let env.package.numbers.(root)
 
-let {pub} vec3 := (
+let {pub} vec3_fields := (
   x : f64,
   y : f64,
   z : f64,
 )
 
-let {pub} quat := (
+let {pub} vec3 := layout c vec3_fields
+
+let {pub} quat_fields := (
   x : f64,
   y : f64,
   z : f64,
   w : f64,
 )
+
+let {pub} quat := layout c quat_fields
 
 let {pub} add3 : vec3 -> vec3 -> vec3 :=
   | a b -> vec3 (x := a.x + b.x, y := a.y + b.y, z := a.z + b.z)
@@ -34,6 +38,11 @@ let {pub} cross3 : vec3 -> vec3 -> vec3 :=
       y := a.z * b.x - a.x * b.z,
       z := a.x * b.y - a.y * b.x,
     )
+
+let {pub} length3 : vec3 -> f64 :=
+  | a -> root (dot3 a a)
+
+let {pub} zero3 := vec3 (x := 0.0, y := 0.0, z := 0.0)
 
 let {pub} normalize3 : vec3 -> vec3 :=
   | v -> match root (dot3 v v) with

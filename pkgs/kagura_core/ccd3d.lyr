@@ -1,0 +1,126 @@
+// core/physics3d/ccd.mbt. A fast body does not get past a box that stands still. The box
+// takes away the motion into it, and the body goes on along its surface.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f64, u32),
+)
+let env.package.(
+  math3d.(add3, dot3, scale3, sub3, vec3, zero3),
+  numbers.(greater, lesser, magnitude),
+  physics2d.(slop),
+  physics3d.(body3),
+)
+
+let wall := (
+  t      : f64,
+  normal : vec3,
+  bounce : f64,
+)
+
+// When the body is inside the box along all axes so far.
+let span := (
+  enter  : f64,
+  leave  : f64,
+  normal : vec3,
+  apart  : bool,
+)
+
+// A body that moves less than this in a substep cannot get past the contacts.
+let slow_limit : body3 -> f64 :=
+  | b -> lesser (lesser b.half.x b.half.y) b.half.z * 0.25
+
+let along : span -> vec3 -> f64 -> f64 -> f64 -> f64 -> span :=
+  | s _ _ _ _ _ when s.apart -> s
+  | s _ at speed reach skim
+    when magnitude speed ≤ slop ∧ magnitude (at + speed) ≥ reach - skim ->
+      span (enter := s.enter, leave := s.leave, normal := s.normal, apart := true)
+  | s _ _ speed _ _ when magnitude speed < 1e-12 -> s
+  | s axis at speed reach _ -> (
+    let a      := (-0.0 - reach - at) / speed;
+    let b      := (reach - at) / speed;
+    let near   := lesser a b;
+    let leave  := lesser s.leave (greater a b);
+    let normal := match () with
+      | _ when near > s.enter ∧ speed > 0.0 -> scale3 axis (-1.0)
+      | _ when near > s.enter               -> axis
+      | _                                   -> s.normal;
+    let enter := greater near s.enter;
+    span (enter := enter, leave := leave, normal := normal, apart := enter > leave)
+  )
+
+// A body that rests on a box is slightly in it. It must not run into the side of the
+// next box, which is as high.
+let crossing : body3 -> vec3 -> vec3 -> body3 -> span :=
+  | b p motion box -> (
+    let skim  := lesser (slow_limit b) (4.0 * slop);
+    let at    := sub3 p box.p;
+    let reach := add3 box.half b.half;
+    let all   := span (enter := -1e30, leave := 1.0, normal := zero3, apart := false);
+    let ex    := vec3 (x := 1.0, y := 0.0, z := 0.0);
+    let ey    := vec3 (x := 0.0, y := 1.0, z := 0.0);
+    let ez    := vec3 (x := 0.0, y := 0.0, z := 1.0);
+    let sx    := along all ex at.x motion.x reach.x skim;
+    let sy    := along sx  ey at.y motion.y reach.y skim;
+    along sy ez at.z motion.z reach.z skim
+  )
+
+let first_wall :
+  slice body3 -> u32 -> vec3 -> vec3 -> u32 -> wall -> wall / diverge, fail bounds :=
+  | bs id p motion i best when i < slice.len bs -> (
+    let box : body3 := bs[i];
+    let next := match () with
+      | _ when box.inv_mass > 0.0 ∨ box.radius > 0.0 -> best
+      | _ -> (
+        let s     := crossing bs[id] p motion box;
+        let fresh := s.enter ≥ -1e-9 ∧ s.leave > 0.0 ∧ ¬s.apart;
+        match fresh ∧ s.enter ≤ lesser best.t 1.0 with
+          | true  ->
+            wall (
+              t      := greater s.enter 0.0,
+              normal := s.normal,
+              bounce := lesser bs[id].restitution box.restitution,
+            )
+          | false -> best
+      );
+    first_wall bs id p motion (i + 1) next
+  )
+  | _ _ _ _ _ best -> best
+
+let follow :
+  mut (slice body3) -> u32 -> vec3 -> vec3 -> f64 -> u32 ->
+    vec3 / state, diverge, fail bounds :=
+  | _ _ p _ _ 0 -> p
+  | bs i p motion left n -> (
+    let miss := wall (t := 2.0, normal := zero3, bounce := 0.0);
+    let hit  := first_wall bs[0..slice.len bs] i p motion 0 miss;
+    match () with
+      | _ when hit.t > 1.0 -> add3 p motion
+      | _ -> (
+        let v       := bs[i].v;
+        let closing := dot3 v hit.normal;
+        match () with
+          | _ when closing < 0.0 -> (
+            let push := (-0.0 - (1.0 + hit.bounce)) * closing;
+            bs[i].v := add3 v (scale3 hit.normal push);
+          )
+          | _                    -> ();
+        let rest := left * (1.0 - hit.t);
+        follow bs i (add3 p (scale3 motion hit.t)) (scale3 bs[i].v rest) rest (n - 1)
+      )
+  )
+
+// Where the body ends up after dt. Its velocity changes if it hits a wall.
+let {package} move_body3 :
+  mut (slice body3) -> u32 -> f64 -> vec3 / state, diverge, fail bounds :=
+  | bs i dt -> (
+    let b : body3 := bs[i];
+    let motion := scale3 b.v dt;
+    let limit  := slow_limit b;
+    match () with
+      | _ when dot3 motion motion < limit * limit -> add3 b.p motion
+      | _                                         -> follow bs i b.p motion dt 4
+  )
