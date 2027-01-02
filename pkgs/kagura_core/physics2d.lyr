@@ -1,4 +1,5 @@
-// core/physics2d. Circles and axis-aligned boxes, all centred on the body.
+// core/physics2d. Circles and boxes, all centred on the body. Only rotated boxes turn
+// with their angle.
 // A body's index is its stable id. Positions and velocities are in world units.
 let env.core.(
   arith.(ieee),
@@ -10,9 +11,12 @@ let env.core.(
   num.(f64, u32, u64),
   option.(none, option, some),
 )
+let env.package.obb
 let env.package.(
+  angle.(sin_cos),
   numbers.(clamp, greater, lesser, root),
-  vector.(add, dot, length, scale, sub, vec2, zero2),
+  obb.(extent, frame, touch),
+  vector.(add, cross, dot, face, scale, sub, vec2, zero2),
 )
 
 let {pub} body_fields := (
@@ -30,6 +34,7 @@ let {pub} body_fields := (
   sleeping    : u32,
   island      : u32,
   bullet      : u32,
+  turns       : u32,
   previous    : vec2,
   prev_angle  : f64,
   start       : vec2,
@@ -65,6 +70,27 @@ let {package} reciprocal : f64 -> f64 :=
   | x when x > 1e-12 -> 1.0 / x
   | _                -> 0.0
 
+// Resistance of both bodies to a push along the axis, at ra and rb from their centres.
+let {package} effective : body -> body -> vec2 -> vec2 -> vec2 -> f64 :=
+  | a b ra rb axis -> (
+    let x := cross ra axis;
+    let y := cross rb axis;
+    a.inv_mass + b.inv_mass + x * x * a.inv_inertia + y * y * b.inv_inertia
+  )
+
+let {package} softness := (
+  gamma : f64,
+  beta  : f64,
+)
+
+let {package} spring : f64 -> f64 -> f64 -> softness :=
+  | _ hz _ when ieee.equal hz 0.0 -> softness (gamma := 0.0, beta := 0.0)
+  | dt hz damping -> (
+    let omega := 2.0 * 3.141592653589793 * hz;
+    let gamma := 1.0 / (dt * (2.0 * damping * omega + dt * omega * omega));
+    softness (gamma := gamma, beta := dt * omega * omega * gamma)
+  )
+
 let make_body : vec2 -> vec2 -> f64 -> vec2 -> f64 -> f64 -> f64 -> f64 -> body :=
   | p v r half inv_mass inv_inertia friction spin ->
     body (
@@ -82,6 +108,7 @@ let make_body : vec2 -> vec2 -> f64 -> vec2 -> f64 -> f64 -> f64 -> f64 -> body 
       sleeping    := 0,
       island      := 0,
       bullet      := 0,
+      turns       := 0,
       previous    := p,
       prev_angle  := 0.0,
       start       := p,
@@ -107,16 +134,49 @@ let {pub} dynamic_box : vec2 -> vec2 -> vec2 -> f64 -> f64 -> f64 -> body :=
       reciprocal (mass / 3.0 * dot half half)
     ) friction spin
 
-let {package} face : vec2 -> vec2 :=
-  | v -> match length v with
-    | d when d < 1e-12 -> vec2 (x := 0.0, y := 1.0)
-    | d                -> scale v (1.0 / d)
+let rotated : body -> f64 -> body :=
+  | b angle ->
+    body (
+      p           := b.p,
+      v           := b.v,
+      angle       := angle,
+      spin        := b.spin,
+      radius      := b.radius,
+      half        := b.half,
+      inv_mass    := b.inv_mass,
+      inv_inertia := b.inv_inertia,
+      friction    := b.friction,
+      restitution := b.restitution,
+      idle        := b.idle,
+      sleeping    := b.sleeping,
+      island      := b.island,
+      bullet      := b.bullet,
+      turns       := 1,
+      previous    := b.previous,
+      prev_angle  := angle,
+      start       := b.start,
+      force       := b.force,
+      torque      := b.torque,
+    )
 
-let {package} touch := (
-  normal : vec2,
-  point  : vec2,
-  depth  : f64,
-)
+let {pub} static_rotated_box : vec2 -> vec2 -> f64 -> body :=
+  | p half angle -> rotated (static_box p half) angle
+
+let {pub} rotated_box : vec2 -> vec2 -> vec2 -> f64 -> f64 -> f64 -> f64 -> body :=
+  | p v half mass friction spin angle ->
+    rotated (dynamic_box p v half mass friction spin) angle
+
+// Sine and cosine of the angle of the shape, which is not that of the body if the shape
+// does not turn.
+let {package} heading : body -> (f64, f64) / diverge :=
+  | b when b.turns > 0 -> sin_cos b.angle
+  | _                  -> (0.0, 1.0)
+
+let box_frame : body -> frame / diverge :=
+  | b -> (
+    let (s, c) := heading b;
+    frame (p := b.p, half := b.half, sin := s, cos := c)
+  )
 
 let box_circle : body -> body -> option touch :=
   | box ball -> (
@@ -171,18 +231,24 @@ let box_box : body -> body -> option touch :=
         )
   )
 
-let {package} contact : body -> body -> option touch :=
+let flipped : option touch -> option touch :=
+  | none   -> none
+  | some t ->
+    some (touch (normal := scale t.normal (-1.0), point := t.point, depth := t.depth))
+
+// At least one of the two is a rotated box. The compiler does not copy a function that
+// calls itself into contact, which keeps the other shapes fast.
+let rotated_contact : body -> body -> option touch / diverge :=
+  | a b when a.radius > 0.0 -> flipped (rotated_contact b a)
+  | a b when b.radius > 0.0 -> obb.box_circle (box_frame a) b.p b.radius
+  | a b -> obb.box_box (box_frame a) (box_frame b)
+
+let {package} contact : body -> body -> option touch / diverge :=
   | a b when a.inv_mass < 1e-12 ∧ b.inv_mass < 1e-12 -> none
-  | a b when ieee.equal (a.radius + b.radius) 0.0    -> box_box    a b
-  | a b when ieee.equal a.radius 0.0                 -> box_circle a b
-  | a b when ieee.equal b.radius 0.0 -> (
-    match box_circle b a with
-      | none   -> none
-      | some t -> (
-        let normal := scale t.normal (-1.0);
-        some (touch (normal := normal, point := t.point, depth := t.depth))
-      )
-  )
+  | a b when a.turns + b.turns > 0                -> rotated_contact a b
+  | a b when ieee.equal (a.radius + b.radius) 0.0 -> box_box    a b
+  | a b when ieee.equal a.radius 0.0              -> box_circle a b
+  | a b when ieee.equal b.radius 0.0              -> flipped (box_circle b a)
   | a b -> (
     let diff   := sub b.p a.p;
     let radius := a.radius + b.radius;
@@ -217,14 +283,21 @@ let {package} cells := (
   top   : f64,
 )
 
-let {package} occupied : body -> cells :=
-  | b ->
+let {package} occupied : body -> cells / diverge :=
+  | b -> (
+    let half := match b.turns with
+      | 0 -> b.half
+      | _ -> (
+        let (s, c) := sin_cos b.angle;
+        extent b.half s c
+      );
     cells (
-      x     := floor_cell (b.p.x - b.half.x),
-      y     := floor_cell (b.p.y - b.half.y),
-      right := floor_cell (b.p.x + b.half.x),
-      top   := floor_cell (b.p.y + b.half.y),
+      x     := floor_cell (b.p.x - half.x),
+      y     := floor_cell (b.p.y - half.y),
+      right := floor_cell (b.p.x + half.x),
+      top   := floor_cell (b.p.y + half.y),
     )
+  )
 
 // The all-pairs fallback reconstructs the same order as the grid. Among
 // shared cells, the first body to visit one decides, then x, then y.

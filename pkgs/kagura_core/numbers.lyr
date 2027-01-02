@@ -12,6 +12,10 @@ let {pub} number : u32 -> f64 :=
 let {package} root : f64 -> f64 :=
   | x -> simd.lane 0 (simd.sqrt (simd.splat 2 x))
 
+// Clear the sign bit for a single comparison. NaN still fails the f64 test.
+let {package} magnitude : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+
 let {package} positive : f64 -> f64 :=
   | x when x > 0.0 -> x
   | _              -> 0.0
