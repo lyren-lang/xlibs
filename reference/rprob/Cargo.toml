@@ -1,0 +1,12 @@
+# rprob as it is in https://github.com/mizchi/idealis at the commit 2a0d17f8f, since the
+# published version is older and the repository is over a gigabyte. Only this file is new.
+[package]
+name = "rprob"
+version = "0.0.2"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+idealis-semantics = { path = "../idealis-semantics" }
+idealis-syntax = { path = "../idealis-syntax" }

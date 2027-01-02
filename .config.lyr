@@ -20,6 +20,8 @@ let {pub} root := workspace (
     member (name := "sha2",                path := "pkgs/sha2"),
     member (name := "md5",                 path := "pkgs/md5"),
     member (name := "smt",                 path := "pkgs/smt"),
+    member (name := "ralloy",              path := "pkgs/ralloy"),
+    member (name := "rprob",               path := "pkgs/rprob"),
     member (name := "snap",                path := "pkgs/snap"),
     member (name := "ulid",                path := "pkgs/ulid"),
     member (name := "seahash",             path := "pkgs/seahash"),

@@ -1,0 +1,53 @@
+let env.std.build.(lib, package)
+
+let cells   := lib (name := "cells")
+
+let tables  := lib (name := "tables", deps := [cells])
+
+let known   := lib (name := "known")
+
+let words   := lib (name := "words",   deps := [cells, tables, known])
+
+let trees   := lib (name := "trees",   deps := [cells, tables, words])
+
+let grammar := lib (name := "grammar", deps := [cells, tables, words, trees])
+
+let declarations := lib (name := "declarations", deps := [cells, tables, words, trees, grammar])
+
+let gates   := lib (name := "gates",   deps := [cells, tables])
+
+let numbers := lib (name := "numbers", deps := [cells, tables, words, gates])
+
+let layout  := lib (
+  name := "layout", deps := [cells, tables, words, trees, grammar, declarations]
+)
+
+let values := lib (name := "values", deps := [cells, tables, words, gates, numbers])
+
+let lower := lib (name := "lower", deps := [cells, tables, words, trees, gates, numbers, values])
+
+let storing := lib (name := "storing", deps := [cells, tables, words, gates, values, lower])
+
+let firsts := lib (name := "firsts", deps := [cells, tables, words, trees, gates, lower, storing])
+
+let steps := lib (name := "steps", deps := [cells, tables, words, trees, gates, layout, values, lower, storing])
+
+let short    := lib (name := "short",    deps := [cells, tables, gates])
+
+let packs    := lib (name := "packs",    deps := [cells, tables, gates])
+
+let once     := lib (name := "once",     deps := [cells, tables, gates, packs])
+
+let evaluate := lib (name := "evaluate", deps := [cells, gates, numbers])
+
+let kernel   := lib (name := "kernel",   deps := [cells, tables, evaluate, gates])
+
+let {pub} rprob := package (
+  targets := [
+    cells, tables, known, words, trees, grammar, declarations, gates, numbers, layout, values, lower, storing, firsts, steps, short, packs, once, evaluate, kernel,
+    lib (
+      name := "rprob",
+      deps := [cells, tables, words, declarations, gates, layout, firsts, steps, short, once, kernel],
+    ),
+  ],
+)

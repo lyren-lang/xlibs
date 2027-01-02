@@ -37,13 +37,13 @@ let {pub} trouble : mut problem -> option string / alloc, fail oom, state, diver
   | p -> source.trouble p
 
 // The variables and their names, from 0 on.
-let {pub} count : mut problem -> u32 / state :=
+let {pub} count : mut problem -> u32 :=
   | p -> vec.len p.declared
 
 let {pub} name : u32 -> mut problem -> string / alloc, fail oom, state, diverge :=
   | i p -> source.name_of (at i p.declared) p
 
-let {pub} is_integer : u32 -> mut problem -> bool / state :=
+let {pub} is_integer : u32 -> mut problem -> bool :=
   | i p -> match at (at i p.declared * 8) p.info & 1 with
     | 0 -> true
     | _ -> false
@@ -421,7 +421,7 @@ let joined : u32 -> mut problem -> mut search -> () / alloc, fail oom, state, di
   )
   | _ _ _ -> ()
 
-let is_difference : u32 -> u32 -> mut problem -> bool / state :=
+let is_difference : u32 -> u32 -> mut problem -> bool :=
   | start count p ->
     match (count, big_at start p.form_factors, big_at (start + 1) p.form_factors) with
       | (1, _, _)  -> true
@@ -470,7 +470,7 @@ let kept_places : u32 -> mut search -> () / state, diverge :=
   )
   | _ _ -> ()
 
-let place : u32 -> mut search -> u32 / state :=
+let place : u32 -> mut search -> u32 :=
   | slot s -> at (slot * 2 + 1) s.sets
 
 // The variables of the forms with more than one number come behind the others. The place of
@@ -667,7 +667,7 @@ let read :
   )
   | _ _ _ _ _ -> ()
 
-let truth : u32 -> mut problem -> mut sat.solver -> i64 / state :=
+let truth : u32 -> mut problem -> mut sat.solver -> i64 :=
   | gate p solver -> match at (gate * 4 + 3) p.gates with
     | 0    -> 0
     | code -> (

@@ -63,9 +63,8 @@ let use_stands :
       | h ->
         elim (
           | (t : table) (l : literal) (f : formula) (h : stands t l f) ->
-            ∀ (
-              x : nat -> whole
-            ) (p : nat -> bool) -> holds (given_by x p t) l = meaning x p f
+            ∀ (x : nat -> whole) (p : nat -> bool) ->
+              holds (given_by x p t) l = meaning x p f
         ) (
           | {t : table} {l : literal} {f : formula} (
             h :
@@ -94,9 +93,8 @@ let use_part :
       | h ->
         elim (
           | (f : formula) (g : formula) (h : part f g) ->
-            ∀ (
-              x : nat -> whole
-            ) (p : nat -> bool) -> meaning x p f = true -> meaning x p g = true
+            ∀ (x : nat -> whole) (p : nat -> bool) ->
+              meaning x p f = true -> meaning x p g = true
         ) (
           | {f : formula} {g : formula} (
             h :
@@ -127,11 +125,8 @@ let use_backs :
       | h ->
         elim (
           | (t : table) (f : formula) (c : clause) (h : backs t f c) ->
-            ∀ (
-              x : nat -> whole
-            ) (
-              p : nat -> bool
-            ) -> or (meaning x p f) (one_holds (given_by x p t) c) = true
+            ∀ (x : nat -> whole) (p : nat -> bool) ->
+              or (meaning x p f) (one_holds (given_by x p t) c) = true
         ) (
           | {t : table} {f : formula} {c : clause} (
             h :
@@ -162,9 +157,8 @@ let use_held :
       | h ->
         elim (
           | (f : formula) (t : table) (g : all_of) (h : held f t g) ->
-            ∀ (
-              x : nat -> whole
-            ) (p : nat -> bool) -> meaning x p f = true -> fit (given_by x p t) g = true
+            ∀ (x : nat -> whole) (p : nat -> bool) ->
+              meaning x p f = true -> fit (given_by x p t) g = true
         ) (
           | {f : formula} {t : table} {g : all_of} (
             h :
@@ -507,9 +501,8 @@ let up_to_law :
       | a b claim ->
         elim (
           | (a : nat) ->
-            ∀ (
-              b : nat
-            ) -> up_to a b = true -> (∀ (k : nat) -> a + k = b -> claim) -> claim
+            ∀ (b : nat) ->
+              up_to a b = true -> (∀ (k : nat) -> a + k = b -> claim) -> claim
         ) (
           | (b : nat) (h : true = true) (q : ∀ (k : nat) -> 0 + k = b -> claim) ->
             q b refl
@@ -521,9 +514,8 @@ let up_to_law :
           ) (b : nat) ->
             elim (
               | (b : nat) ->
-                up_to (
-                  a + 1
-                ) b = true -> (∀ (k : nat) -> a + 1 + k = b -> claim) -> claim
+                up_to (a + 1) b = true -> (∀ (k : nat) -> a + 1 + k = b -> claim) ->
+                  claim
             ) (
               | (h : false = true) (q : ∀ (k : nat) -> a + 1 + k = 0 -> claim) ->
                 absurd claim h
@@ -549,9 +541,8 @@ let below_law :
       | a b claim ->
         elim (
           | (a : nat) ->
-            ∀ (
-              b : nat
-            ) -> up_to a b = false -> (∀ (k : nat) -> b + 1 + k = a -> claim) -> claim
+            ∀ (b : nat) ->
+              up_to a b = false -> (∀ (k : nat) -> b + 1 + k = a -> claim) -> claim
         ) (
           | (b : nat) (h : true = false) (q : ∀ (k : nat) -> b + 1 + k = 0 -> claim) ->
             absurd claim (back true false h)
@@ -563,9 +554,8 @@ let below_law :
           ) (b : nat) ->
             elim (
               | (b : nat) ->
-                up_to (
-                  a + 1
-                ) b = false -> (∀ (k : nat) -> b + 1 + k = a + 1 -> claim) -> claim
+                up_to (a + 1) b = false ->
+                  (∀ (k : nat) -> b + 1 + k = a + 1 -> claim) -> claim
             ) (
               | (h : false = false) (q : ∀ (k : nat) -> 0 + 1 + k = a + 1 -> claim) ->
                 q a refl

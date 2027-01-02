@@ -1,0 +1,564 @@
+// The types of expressions: 0 for a formula, 1 for an integer, and for a relation how many
+// columns it has and 2. A relation of one column can stand for the sum of its integers.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    at_base, at_deepest, at_enums, at_several, at_several_columns, at_work, body_at,
+    changes, decl_at, failed, field_at, flag, flag_as, formula_at, info_at, judged_at,
+    judged_set, kid_at, local_at, local_len, makes, model, note, now, pred_at, sig_at,
+    sig_len, title
+  ),
+  cells.(larger, set, work),
+  trees.(
+    arity, bind_all, body, domain, first, kid, local, member, second, tag, third,
+    too_high, unbind
+  ),
+  words.(fault, name_of),
+)
+
+// Declarations
+
+let {pub} checked : changes :=
+  | m -> (
+    match flag at_several m with
+      | true  -> fault "Unsupported: subset signatures of several parents" m
+      | false -> ();
+    signatures 0 m;
+    ordered 0 m;
+    fields 0 m;
+    names 0 m;
+    formulas 0 m
+  )
+
+let signatures : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.sigs -> (
+    let word := sig_at i m;
+    match info_at (word * 8) m ^ ((i >> 3) + 1) with
+      | 0 -> ()
+      | _ -> (
+        let text := name_of word m;
+        fault "Type: duplicate signature ${text}" m
+      );
+    match sig_at (i + 2) m & 2 with
+      | 0 -> ()
+      | _ -> fault "Unsupported: var signatures" m;
+    signatures (i + 8) m
+  )
+  | _ _ -> ()
+
+// Puts all signatures into an order with each parent before its children.
+let ordered : u32 -> mut model -> () / work :=
+  | before m -> (
+    placed 0 m;
+    let count := vec.len m.order;
+    match ((failed m), count < sig_len m >> 3, before < count) with
+      | (true, _, _)     -> ()
+      | (_, false, _)    -> ()
+      | (_, true, false) -> fault "Type: cyclic signature hierarchy" m
+      | _                -> ordered count m
+  )
+
+// Slot 6 of a signature is 1 if it is in the order.
+let placed : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.sigs -> (
+    let kind   := sig_at (i + 3) m;
+    let parent := sig_at (i + 4) m;
+    let up     := info_at (parent * 8) m;
+    match (1 - sig_at (i + 6) m, kind, up) with
+      | (0, _, _) -> ()
+      | (_, 0, _) -> place i m
+      | (_, _, 0) -> (
+        let text := name_of parent m;
+        fault "Type: unknown parent ${text}" m
+      )
+      | _ -> (
+        set (i + 5) up m.sigs;
+        let under := (kind ^ 1) | (sig_at (up * 8 - 5) m ^ 2);
+        match (under, sig_at (up * 8 - 2) m) with
+          | (0, _) -> fault "Type: a signature cannot extend a subset signature" m
+          | (_, 0) -> ()
+          | _      -> place i m
+      );
+    placed (i + 8) m
+  )
+  | _ _ -> ()
+
+let place : u32 -> changes :=
+  | i m -> (
+    set (i + 6) 1 m.sigs;
+    match vec.push (i >> 3) m.order with
+      | _ -> ()
+  )
+
+let fields : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.fields -> (
+    let word := field_at i m;
+    match (info_at (word * 8) m, info_at (word * 8 + 1) m ^ ((i >> 3) + 1)) with
+      | (0, 0) -> ()
+      | _      -> fault "Unsupported: overloaded or duplicate field names" m;
+    match field_at (i + 7) m & 8 with
+      | 0 -> ()
+      | _ -> fault "Unsupported: var fields" m;
+    let text := name_of word m;
+    match flag at_enums m ∧ of_order (string.view text) with
+      | true  -> fault "Unsupported: the field ${text} beside an enum" m
+      | false -> ();
+    fields (i + 8) m
+  )
+  | _ _ -> ()
+
+// A predicate or an assertion has its name alone.
+let names : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.bodies -> (
+    let one   := body_at i m;
+    let word  := title one m;
+    let slot  := word * 8;
+    let other := info_at (slot + 4 - (one & 3)) m;
+    match info_at slot m | info_at (slot + 1) m | other with
+      | 0 -> ()
+      | _ -> (
+        let text := name_of word m;
+        fault "Type: duplicate declaration ${text}" m
+      );
+    names (i + 1) m
+  )
+  | _ _ -> ()
+
+let formulas : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.bodies -> (
+    let one := body_at i m;
+    let it  := formula_at one m;
+    match one & 3 with
+      | 0 -> whole_formula it m
+      | 1 -> (
+        let _ := predicate (one >> 5) 0 m;
+        ()
+      )
+      | 2 -> formula (typed it 0 m) m
+      | _ -> ();
+    formulas (i + 1) m
+  )
+  | _ _ -> ()
+
+// A formula without variables of several columns.
+let {pub} whole_formula : u32 -> changes :=
+  | i m -> (
+    flag_as at_several_columns false m;
+    formula (typed i 0 m) m;
+    match flag at_several_columns m with
+      | true  ->
+        fault
+          "Unsupported: quantifier domain must be unary (Alloy skolemizes only a some of a run, an all of a check and the parameters of a run pred)"
+          m
+      | false -> ()
+  )
+
+// Types
+
+let formula : u32 -> mut model -> () / work :=
+  | 0 _ -> ()
+  | _ m -> fault "Type: expected formula" m
+
+// How many columns a relation has.
+let relation : u32 -> mut model -> u32 / work :=
+  | kind m when kind < 2 -> (
+    fault "Type: expected relation" m;
+    1
+  )
+  | kind _ -> kind - 2
+
+let integer : u32 -> mut model -> () / work :=
+  | 1 _ -> ()
+  | 3 _ -> ()
+  | _ m -> fault "Type: expected integer" m
+
+// Looks at a predicate once. Later calls only count how deep it goes.
+let predicate : u32 -> u32 -> mut model -> u32 / work :=
+  | i deep m -> (
+    let slot := i * 4;
+    match (judged_at slot m, judged_at (slot + 3) m & 1) with
+      | (0, 1)    -> (
+        fault "Unsupported: recursive predicates" m;
+        0
+      )
+      | (0, _)    -> judged i slot deep m
+      | (kind, _) -> (
+        let reached := deep + judged_at (slot + 1) m;
+        match 63 < reached with
+          | true  -> too_high m
+          | false -> ();
+        note at_deepest (larger (now at_deepest m) reached) m;
+        match judged_at (slot + 3) m & 2 with
+          | 0 -> ()
+          | _ -> (
+            flag_as at_several_columns true m;
+          );
+        kind - 1
+      )
+  )
+
+let judged : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i slot deep m -> (
+    let outer         := flag at_several_columns m;
+    let outer_deepest := now at_deepest m;
+    let base          := now at_base    m;
+    let from          := local_len m;
+    flag_as at_several_columns false m;
+    note at_deepest deep m;
+    judged_set (slot + 3) 1 m;
+    note at_base (from >> 2) m;
+    let _    := parameters i deep true m;
+    let kind := typed (pred_at (i * 8 + 3) m) (deep + 1) m;
+    unbind from m;
+    note at_base base m;
+    match pred_at (i * 8 + 4) m with
+      | 0 -> formula kind m
+      | _ -> (
+        let _ := relation kind m;
+        ()
+      );
+    let mark := match flag at_several_columns m with
+      | true  -> 2
+      | false -> 0;
+    judged_set slot (kind + 1) m;
+    judged_set (slot + 1) (now at_deepest m - deep) m;
+    judged_set (slot + 3) mark m;
+    note at_deepest (larger (now at_deepest m) outer_deepest) m;
+    flag_as at_several_columns (flag at_several_columns m ∨ outer) m;
+    kind
+  )
+
+// Looks at what the parameters range over, and binds them if they shall be.
+let parameters : u32 -> u32 -> bool -> mut model -> () / work :=
+  | i deep binds m -> (
+    let start := pred_at (i * 8 + 1) m;
+    parameters_from start (start + pred_at (i * 8 + 2) m) deep binds m
+  )
+
+// What a parameter ranges over cannot have the parameters before it.
+let parameters_from : u32 -> u32 -> u32 -> bool -> mut model -> () / work :=
+  | i end deep binds m when i < end -> (
+    let decl := kid_at i m;
+    let base := now at_base m;
+    note at_base (local_len m >> 2) m;
+    let kind := typed (domain decl m) (deep + 1) m;
+    note at_base base m;
+    let columns := relation kind m;
+    set_columns decl columns m;
+    match binds with
+      | true  -> bind_all decl (columns + 2) 0 m
+      | false -> ();
+    parameters_from (i + 1) end deep binds m
+  )
+  | _ _ _ _ _ -> ()
+
+// The last number of a declaration also keeps its columns, times 2.
+let set_columns : u32 -> u32 -> mut model -> () / state :=
+  | decl columns m -> (
+    let slot := decl * 4 + 3;
+    set slot (decl_at slot m & 1 | columns * 2) m.decls
+  )
+
+let typed : u32 -> u32 -> mut model -> u32 / work :=
+  | _ _ m when m.wrong -> 0
+  | i deep m -> (
+    note at_work (now at_work m + 1) m;
+    match (63 < deep, 100000 < now at_work m) with
+      | (true, _) -> too_high m
+      | (_, true) -> fault "Resource: type checking limit" m
+      | _         -> ();
+    note at_deepest (larger (now at_deepest m) deep) m;
+    let a := first i m;
+    match tag i m with
+      | 0 -> 1
+      | 1 -> named a deep m
+      | 2 -> call a i deep m
+      | 3 -> (
+        all_alike false 0 (third i m) i deep m;
+        0
+      )
+      | 4 -> branches i deep m
+      | 5 -> quantifier a i deep m
+      | kind when kind < 25   -> one_sided kind (typed a (deep + 1) m) m
+      | kind when kind < 32   -> temporal m
+      | kind when 52   < kind -> temporal m
+      | kind -> (
+        let left  := typed a (deep + 1) m;
+        let right := typed (second i m) (deep + 1) m;
+        sides kind left right m
+      )
+  )
+
+// not, the tests for a number of tuples, the closures and the transpose, and a count.
+let one_sided : u32 -> u32 -> mut model -> u32 / work :=
+  | 16 inside m   -> (
+    formula inside m;
+    0
+  )
+  | kind inside m -> match (relation inside m, kind < 21, kind) with
+    | (_, true, _) -> 0
+    | (_, _, 24)   -> 1
+    | (2, _, _)    -> 4
+    | _ -> (
+      fault "Type: closure/transpose requires binary relation" m;
+      4
+    )
+
+let temporal : mut model -> u32 / work :=
+  | m -> (
+    fault "Unsupported: temporal operators" m;
+    0
+  )
+
+let named : u32 -> u32 -> mut model -> u32 / work :=
+  | word deep m -> match local word m with
+    | 0     -> global word deep m
+    | place -> local_at (place + 1) m
+
+let global : u32 -> u32 -> mut model -> u32 / work :=
+  | word deep m -> match word with
+    | 20 -> 4
+    | 24 -> 3
+    | 29 -> 3
+    | 43 -> 3
+    | 46 -> 3
+    | _  -> (
+      let slot := word * 8;
+      match (info_at slot m, info_at (slot + 1) m, info_at (slot + 2) m) with
+        | (0, 0, 0)     -> unknown word m
+        | (0, 0, place) -> (
+          match pred_at (place * 8 - 2) m with
+            | 0 -> predicate (place - 1) deep m
+            | _ -> (
+              let text := name_of word m;
+              fault "Type: ${text} needs arguments" m;
+              0
+            )
+        )
+        | (0, id, _)    -> field_at (id * 8 - 5) m + 3
+        | _             -> 3
+    )
+
+let unknown : u32 -> mut model -> u32 / work :=
+  | word m -> (
+    let text := name_of word m;
+    match (string.view text, flag at_enums m ∧ of_order (string.view text)) with
+      | ("pred/totalOrder", _) -> fault "Unsupported: ${text}" m
+      | (_, true)              -> fault "Unsupported: ${text} in the order of an enum" m
+      | (_, false)             -> fault "Type: unknown predicate ${text}" m;
+    0
+  )
+
+// The names that ralloy gives to the order of an enum.
+let of_order : str -> bool :=
+  | "first"   -> true
+  | "last"    -> true
+  | "next"    -> true
+  | "prev"    -> true
+  | "prevs"   -> true
+  | "nexts"   -> true
+  | "lt"      -> true
+  | "gt"      -> true
+  | "lte"     -> true
+  | "gte"     -> true
+  | "larger"  -> true
+  | "smaller" -> true
+  | "max"     -> true
+  | "min"     -> true
+  | _         -> false
+
+let call : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | word i deep m -> match (info_at (word * 8 + 2) m, 53 < word ∧ word < 60) with
+    | (0, true)  -> (
+      let wanted := match word with
+        | 59 -> 1
+        | _  -> 2;
+      let text := name_of word m;
+      match third i m ^ wanted with
+        | 0 -> ()
+        | _ -> fault "Type: ${text} takes ${wanted} arguments" m;
+      match word with
+        | 57 -> fault "Unsupported: ${text}" m
+        | 58 -> fault "Unsupported: ${text}" m
+        | _  -> ();
+      all_alike true 0 (third i m) i deep m;
+      1
+    )
+    | (0, false) -> unknown word m
+    | (place, _) -> (
+      let kind := predicate (place - 1) deep m;
+      parameters (place - 1) deep false m;
+      let arity := pred_at (place * 8 - 2) m;
+      match third i m ^ arity with
+        | 0 -> ()
+        | _ -> (
+          let text := name_of word m;
+          fault "Type: ${text} takes ${arity} arguments" m
+        );
+      let start := pred_at (place * 8 - 7) m;
+      let end   := start + pred_at (place * 8 - 6) m;
+      arguments start end 0 i deep m;
+      kind
+    )
+
+// Goes over the declarations of the parameters and as many arguments.
+let arguments : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | n end place i deep m when n < end -> (
+    let decl    := kid_at n m;
+    let columns := decl_at (decl * 4 + 3) m >> 1;
+    let next    := place + decl_at (decl * 4 + 1) m;
+    each_argument place next columns i deep m;
+    arguments (n + 1) end next i deep m
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_argument : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place end columns i deep m when place < end -> (
+    let given := relation (typed (kid i place m) (deep + 1) m) m;
+    match given ^ columns with
+      | 0 -> ()
+      | _ -> fault "Type: argument arity mismatch" m;
+    each_argument (place + 1) end columns i deep m
+  )
+  | _ _ _ _ _ _ -> ()
+
+// All arguments are integers, or all parts of a block are formulas.
+let all_alike : bool -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | counts place end i deep m when place < end -> (
+    let kind := typed (kid i place m) (deep + 1) m;
+    match counts with
+      | true  -> integer kind m
+      | false -> formula kind m;
+    all_alike counts (place + 1) end i deep m
+  )
+  | _ _ _ _ _ _ -> ()
+
+let branches : u32 -> u32 -> mut model -> u32 / work :=
+  | i deep m -> (
+    formula (typed (first i m) (deep + 1) m) m;
+    let yes := typed (second i m) (deep + 1) m;
+    let no  := typed (third  i m) (deep + 1) m;
+    match yes ^ no with
+      | 0 -> ()
+      | _ ->
+        fault
+          "Type: conditional branches must have matching types or relation arities" m;
+    yes
+  )
+
+let sides : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind left right m when kind < 36 -> (
+    formula left  m;
+    formula right m;
+    0
+  )
+  | kind left right m -> match (39 < kind ∧ kind < 44, kind < 38, left, right) with
+    | (true, _, _, _) -> two_integers left right m
+    | (_, true, 1, _) -> two_integers left right m
+    | (_, true, _, 1) -> two_integers left right m
+    | _ -> (
+      let a := relation left  m;
+      let b := relation right m;
+      match kind with
+        | 48 -> (
+          match 4 < a + b with
+            | true  -> fault "Unsupported: relations above arity four" m
+            | false -> ();
+          a + b + 2
+        )
+        | 52 -> (
+          match (a + b < 3, 7 < a + b) with
+            | (true, _) -> fault "Type: ill-typed join" m
+            | (_, true) -> fault "Unsupported: a join of more than five columns" m
+            | _         -> ();
+          larger (a + b) 3
+        )
+        | 50 -> restricted a b m
+        | 51 -> restricted b a m
+        | _  -> (
+          match a ^ b with
+            | 0 -> ()
+            | _ -> fault "Type: relation arity mismatch" m;
+          match kind < 40 with
+            | true  -> 0
+            | false -> a + 2
+        )
+    )
+
+let two_integers : u32 -> u32 -> makes :=
+  | left right m -> (
+    integer left  m;
+    integer right m;
+    0
+  )
+
+let restricted : u32 -> u32 -> makes :=
+  | set columns m -> (
+    match set with
+      | 1 -> ()
+      | _ -> fault "Type: restriction requires a set" m;
+    columns + 2
+  )
+
+let quantifier : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | kind i deep m -> (
+    let from  := local_len m;
+    let count := third i m;
+    ranges kind 0 count i from deep m;
+    let names := local_len m - from >> 2;
+    formula (typed (body i m) (deep + 1) m) m;
+    unbind from m;
+    match (kind, 5 < names) with
+      | (5, true)  -> (
+        fault "Unsupported: a set of more than five columns" m;
+        0
+      )
+      | (5, false) -> names + 2
+      | _          -> 0
+  )
+
+let ranges : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | kind place count i from deep m when place < count -> (
+    let decl    := kid i place m;
+    let columns := relation (typed (domain decl m) (deep + 1) m) m;
+    match (columns, kind) with
+      | (1, _) -> ()
+      | (_, 5) -> fault "Unsupported: a comprehension declares unary variables" m
+      | _ -> (
+        flag_as at_several_columns true m;
+      );
+    each_once 0 (arity decl m) decl from m;
+    bind_all decl (columns + 2) 0 m;
+    twice from (local_len m) m;
+    ranges kind (place + 1) count i from deep m
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Whether a name of the declaration is bound by the same quantifier.
+let each_once : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count decl from m when place < count -> (
+    match from < local (member decl place m) m with
+      | true  -> fault "Type: duplicate quantified variable" m
+      | false -> ();
+    each_once (place + 1) count decl from m
+  )
+  | _ _ _ _ _ -> ()
+
+// Whether one of the variables from a place on hides another one of them.
+let twice : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    match i < end ∧ local_len m < local_at (i + 1) m * 4 with
+      | true  -> fault "Type: duplicate quantified variable" m
+      | false -> ();
+    twice (i + 4) end m
+  )
+  | _ _ _ -> ()

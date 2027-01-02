@@ -271,7 +271,7 @@ let is_same : u32 -> bytes -> u32 -> mut (vec u8) -> bool / state, diverge :=
   )
   | _ _ _ _ -> true
 
-let {pub} letter_at : u32 -> mut (vec u8) -> u8 / state :=
+let {pub} letter_at : u32 -> mut (vec u8) -> u8 :=
   | i letters when i < vec.len letters -> letters[i]
   | _ _ -> 0
 
@@ -465,11 +465,11 @@ let late_end : u32 -> mut problem -> () / state :=
   | deep w when 64 < deep -> later 8 w
   | _ w -> later 9 w
 
-let {pub} kind : u32 -> mut problem -> u32 / state :=
+let {pub} kind : u32 -> mut problem -> u32 :=
   | i w -> at (i * 4) w.nodes
 
-let {pub} name : u32 -> mut problem -> u32 / state :=
+let {pub} name : u32 -> mut problem -> u32 :=
   | i w -> at (i * 4 + 1) w.nodes
 
-let {pub} behind : u32 -> mut problem -> u32 / state :=
+let {pub} behind : u32 -> mut problem -> u32 :=
   | i w -> at (i * 4 + 2) w.nodes

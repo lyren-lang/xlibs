@@ -1,0 +1,11 @@
+# idealis-semantics as it is in https://github.com/mizchi/idealis at the commit 2a0d17f8f.
+# rprob takes the first values of a model from it. Only this file is new.
+[package]
+name = "idealis-semantics"
+version = "0.0.2"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+idealis-syntax = { path = "../idealis-syntax" }

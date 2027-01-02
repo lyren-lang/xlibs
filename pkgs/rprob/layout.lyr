@@ -1,0 +1,324 @@
+// Gives every atom a bit of 64, and every relation its place in the words of a state.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_atoms, at_config, at_first, at_integers, at_ints, at_lowest, at_numbers,
+    at_state, changes, failed, field_push, info_at, info_set, kid_at, kid_len, kid_push,
+    makes, mask_of, model, note, now, relation_at, relation_len, relation_set, sort_at,
+    sort_four, sort_len, sort_set
+  ),
+  cells.(wide_push, bit, lowest, top, work),
+  declarations.(declare),
+  words.(fault, name_of),
+)
+
+let {pub} lay : changes :=
+  | m -> (
+    built_in 76 1 m;
+    of_kind 0 0 m;
+    of_kind 1 0 m;
+    of_kind 2 0 m;
+    // Without a scope for integers they have no atoms, and only what is counted is one.
+    note at_numbers (sort_len m) m;
+    match now at_ints m with
+      | 0 -> (
+        sort_four 0 3 0 0 m;
+        sort_four 0 0 0 0 m
+      )
+      | _ -> (
+        built_in 74 3 m;
+        built_in 75 3 m
+      );
+    note at_first (now at_atoms m) m;
+    of_kind 3 0 m;
+    sized 0 m;
+    masks 0 m;
+    match failed m with
+      | true  -> ()
+      | false -> (
+        let config := fields 0 0 0 0 m;
+        note at_config config m;
+        let all := fields 0 1 config 0 m;
+        note at_state (all - config) m
+      )
+  )
+
+// Bool, Int and Nat.
+let built_in : u32 -> u32 -> changes :=
+  | word kind m -> (
+    info_set (word * 4) 1 m;
+    info_set (word * 4 + 1) (sort_len m) m;
+    let start := kid_len m;
+    match kind with
+      | 1 -> (
+        kid_push 4 m;
+        kid_push 3 m
+      )
+      | _ -> ();
+    sort_four word kind 0 0 m;
+    sort_four 0 start (kid_len m - start) 0 m
+  )
+
+// Sorts
+
+// Gives their atoms to all sorts of a kind.
+let of_kind : u32 -> u32 -> mut model -> () / work :=
+  | kind sort m -> match (sort < sort_len m, failed m) with
+    | (true, false) -> (
+      match (sort_at (sort + 1) m ^ kind, kind, sort_at (sort + 3) m) with
+        | (0, 0, _) -> entity sort m
+        | (0, 1, _) -> new_atoms sort (sort_at (sort + 6) m) m
+        | (0, 2, 0) -> sum sort 0 m
+        | (0, 3, _) -> integers sort m
+        | _         -> ();
+      of_kind kind (sort + 8) m
+    )
+    | _             -> ()
+
+let entity : u32 -> changes :=
+  | sort m -> (
+    let word    := sort_at sort m;
+    let members := sort_at (sort + 6) m;
+    let size    := match (info_at (word * 4 + 3) m, members) with
+      | (0, 0) -> 0
+      | (0, _) -> members + 1
+      | (x, _) -> x;
+    match (size, members < size) with
+      | (0, _)     -> (
+        let name := name_of word m;
+        fault "the scope has no size for ${name}" m
+      )
+      | (_, false) -> (
+        let name := name_of word m;
+        fault "${name} has more members than atoms" m
+      )
+      | _          -> new_atoms sort (size - 1) m
+  )
+
+let new_atoms : u32 -> u32 -> changes :=
+  | sort count m -> (
+    let first := now at_atoms m;
+    match 64 < first + count with
+      | true  -> fault "unsupported: more than 64 atoms" m
+      | false -> (
+        sort_set (sort + 2) (kid_len m) m;
+        sort_set (sort + 3) count m;
+        each_atom 0 count first m;
+        note at_atoms (first + count) m;
+        members 0 first sort m
+      )
+  )
+
+let each_atom : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count first m when i < count -> (
+    kid_push (first + i) m;
+    each_atom (i + 1) count first m
+  )
+  | _ _ _ _ -> ()
+
+// The names of the first atoms of a sort.
+let members : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i first sort m -> match i < sort_at (sort + 6) m with
+    | false -> ()
+    | true  -> (
+      let word := kid_at (sort_at (sort + 5) m + i) m;
+      declare word 2 (first + i) sort m;
+      members (i + 1) first sort m
+    )
+
+// A sum has the atoms of its parts, in their order.
+let sum : u32 -> u32 -> mut model -> () / work :=
+  | sort deep m -> (
+    match 20 < deep with
+      | true  -> fault "a sum is part of itself" m
+      | false -> parts 0 sort deep m;
+    sort_set (sort + 2) (kid_len m) m;
+    let count := from_parts 0 sort 0 m;
+    sort_set (sort + 3) count m
+  )
+
+// Sees to it that the parts have their atoms.
+let parts : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i sort deep m -> match (i < sort_at (sort + 6) m, failed m) with
+    | (true, false) -> (
+      let word := kid_at (sort_at (sort + 5) m + i) m;
+      let part := info_at (word * 4 + 1) m;
+      let kind := sort_at (part + 1) m;
+      match (info_at (word * 4) m, sort_at (part + 4) m, kind < 3) with
+        | (1, 0, true) -> (
+          sort_set (part + 4) (sort + 1) m;
+          match (kind, sort_at (part + 3) m) with
+            | (2, 0) -> sum part (deep + 1) m
+            | _      -> ()
+        )
+        | _ -> (
+          let name := name_of word m;
+          fault "${name} cannot be part of a sum here" m
+        );
+      parts (i + 1) sort deep m
+    )
+    | _             -> ()
+
+let from_parts : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i sort count m -> match i < sort_at (sort + 6) m with
+    | false -> count
+    | true  -> (
+      let word  := kid_at (sort_at (sort + 5) m + i) m;
+      let part  := info_at (word * 4 + 1) m;
+      let more  := sort_at (part + 3) m;
+      let start := sort_at (part + 2) m;
+      copied 0 more start m;
+      from_parts (i + 1) sort (count + more) m
+    )
+
+let copied : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count start m when i < count -> (
+    kid_push (kid_at (start + i) m) m;
+    copied (i + 1) count start m
+  )
+  | _ _ _ _ -> ()
+
+let integers : u32 -> changes :=
+  | sort m -> (
+    let count := now at_integers m;
+    let first := now at_first    m;
+    let low   := now at_lowest   m;
+    match sort_at sort m with
+      | 74 -> new_atoms sort count m
+      | _  -> (
+        // How many of the integers are negative.
+        let skipped := match low < 0x80000000 with
+          | true  -> 0
+          | false -> (
+            match 0 - low < count with
+              | true  -> 0 - low
+              | false -> count
+          );
+        sort_set (sort + 2) (kid_len m) m;
+        sort_set (sort + 3) (count - skipped) m;
+        each_atom skipped count first m
+      )
+  )
+
+// Only entities have a size in the scope.
+let sized : u32 -> mut model -> () / work :=
+  | word m -> match word * 4 < vec.len m.info with
+    | false -> ()
+    | true  -> (
+      let sort := info_at (word * 4 + 1) m;
+      match (info_at (word * 4 + 3) m, info_at (word * 4) m, sort_at (sort + 1) m) with
+        | (0, _, _) -> ()
+        | (_, 1, 0) -> ()
+        | _ -> (
+          let name := name_of word m;
+          fault "the scope gives ${name} a size, which is not an entity" m
+        );
+      sized (word + 1) m
+    )
+
+let masks : u32 -> mut model -> () / work :=
+  | sort m -> match sort < sort_len m with
+    | false -> ()
+    | true  -> (
+      let atoms := mask 0 (sort_at (sort + 2) m) (sort_at (sort + 3) m) 0 m;
+      wide_push atoms m.masks;
+      masks (sort + 8) m
+    )
+
+let mask : u32 -> u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | i start count atoms m when i < count ->
+    mask (i + 1) start count (atoms | bit (kid_at (start + i) m)) m
+  | _ _ _ atoms _ -> atoms
+
+// Relations
+
+// Puts the relations that are vars, or those that are not, into words from one on. Gives the
+// place behind the last word.
+let fields : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | relation is_var word place m -> match relation < relation_len m with
+    | false -> (
+      match place with
+        | 0 -> word
+        | _ -> word + 1
+    )
+    | true  -> (
+      let (word, place) := match relation_at (relation + 1) m ^ is_var with
+        | 0 -> placed relation word place m
+        | _ -> (word, place);
+      fields (relation + 8) is_var word place m
+    )
+
+let placed : u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | relation word place m -> (
+    let binary := relation_at (relation + 2) m;
+    let over   := sort_of (relation_at (relation + 5) m) m;
+    relation_set (relation + 5) over m;
+    relation_set (relation + 6) (vec.len m.fields) m;
+    let atoms  := mask_of over m;
+    let single := match relation_at (relation + 3) m with
+      | 1 -> 256
+      | 2 -> 256
+      | _ -> 0;
+    match binary with
+      | 0 -> (
+        relation_set (relation + 7) 1 m;
+        field word place 0 single atoms m
+      )
+      | _ -> (
+        let from := sort_of (relation_at (relation + 4) m) m;
+        relation_set (relation + 4) from m;
+        let count := sort_at (from + 3) m;
+        relation_set (relation + 7) count m;
+        match sort_at (from + 1) m with
+          | 3 -> fault "unsupported: integers as keys" m
+          | _ -> ();
+        rows 0 count (sort_at (from + 2) m) word place single atoms m
+      )
+  )
+
+let rows :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
+  | i count start word place single atoms m when i < count -> (
+    let (word, place) := field word place (kid_at (start + i) m) single atoms m;
+    rows (i + 1) count start word place single atoms m
+  )
+  | _ _ _ word place _ _ _ -> (word, place)
+
+// One field. It is never in two words. With its place stands 256 if it has one atom at most.
+let field : u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
+  | word place key single atoms m -> (
+    let base  := lowest atoms;
+    let width := lowest (top atoms) - base + 1;
+    match 64 < place + width with
+      | true  -> (
+        field_push (word + 1) single base key atoms m;
+        (word + 1, width)
+      )
+      | false -> (
+        field_push word (place + single) base key atoms m;
+        (word, place + width)
+      )
+  )
+
+let {pub} sort_of : u32 -> makes :=
+  | word m -> match (info_at (word * 4) m, word) with
+    | (1, _)  -> info_at (word * 4 + 1) m
+    | (_, 74) -> (
+      fault "the scope has no integers" m;
+      0
+    )
+    | (_, 75) -> (
+      fault "the scope has no integers" m;
+      0
+    )
+    | _ -> (
+      let name := name_of word m;
+      fault "unsupported: ${name} as a sort" m;
+      0
+    )

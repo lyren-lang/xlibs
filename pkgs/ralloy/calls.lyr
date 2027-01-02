@@ -1,0 +1,536 @@
+// Finds out what names and brackets mean once all declarations are known.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    assert_len, at_fresh, body_at, changes, command_at, command_set, field_at,
+    formula_at, formula_set, info_at, info_set, judged_at, judged_set, kid_at, kid_len,
+    kid_push, local_len, makes, model, note, pred_at, pred_len, reads, sig_at, stack_at,
+    stack_cut, stack_len, stack_push, stack_set, title
+  ),
+  arrows.(expanded, is_above, variables),
+  cells.(at, larger, push, set, work),
+  paragraphs.(numbered),
+  trees.(
+    arity, binary, body, boxed, declaration, domain, first, hidden, kid, kids_laid,
+    laid, listed, member, name, part, quantified, redeclared, remade, restored, second,
+    tag, third, too_high, unbind, under, width
+  ),
+  words.(comes_before, fault, name_of),
+)
+
+// Formulas
+
+// Finds out where all formulas stand.
+let gathered : changes :=
+  | m -> (
+    each_place 3 8 1 (pred_len m) m;
+    each_place 0 1 0 (vec.len m.facts) m;
+    each_place 1 2 2 (assert_len m) m;
+    each_place 2 16 3 (vec.len m.commands) m
+  )
+
+let each_place : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i step kind end m when i < end -> (
+    let one  := i * 4 + kind;
+    let last := vec.len m.bodies;
+    push one m.bodies;
+    let to := place_in last one (title one m) m;
+    set to one m.bodies;
+    each_place (i + step) step kind end m
+  )
+  | _ _ _ _ _ -> ()
+
+// Makes room for a name among the ones of the same kind before it.
+let place_in : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i one word m when 0 < i -> (
+    let before := body_at (i - 1) m;
+    match ((before ^ one) & 3, comes_before word (title before m) m) with
+      | (0, true) -> (
+        set i before m.bodies;
+        place_in (i - 1) one word m
+      )
+      | _         -> i
+  )
+  | i _ _ _ -> i
+
+// Goes over all formulas to find out what they call, 0, to measure them, 1, or to expand
+// the arrows in them, 2.
+let each_formula : u32 -> u32 -> mut model -> () / work :=
+  | way i m when i < vec.len m.bodies -> (
+    let one   := body_at i m;
+    let slot  := one >> 2;
+    let old   := formula_at one m;
+    let start := pred_at (slot - 2) m;
+    let end   := start + pred_at (slot - 1) m;
+    let new   := match way * 4 + (one & 3) with
+      | 1 -> (
+        parameters start end m;
+        resolved old m
+      )
+      | 3 -> command (command_at (slot - 1) m) old m
+      | 5 -> (
+        limited (height_of (slot >> 3) 64 m) m;
+        old
+      )
+      | 9 -> (
+        variables start end "a parameter" m;
+        let inner := expanded old m;
+        unbind 0 m;
+        inner
+      )
+      | n when n < 4 -> resolved old m
+      | n when n < 8 -> (
+        limited (reach old 64 m) m;
+        old
+      )
+      | _            -> expanded old m;
+    formula_set one new m;
+    each_formula way (i + 1) m
+  )
+  | _ _ _ -> ()
+
+// Facts of signatures
+
+// sig A { ... } { body } is all this: A | body, where the fields of A and of what it extends
+// mean this.field unless a quantifier inside binds the name.
+let {pub} owned : changes :=
+  | m -> owned_from 0 (vec.len m.sig_facts) m
+
+let owned_from : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let owner := at i m.sig_facts;
+    marked 0 owner 1 m;
+    let holds := implicit (at (i + 1) m.sig_facts) m;
+    marked 0 owner 0 m;
+    let start := kid_len m;
+    kid_push 53 m;
+    let over := name owner m;
+    let decl := declaration start 1 over 0 m;
+    let from := stack_len m;
+    stack_push decl m;
+    push (quantified 0 from holds m) m.facts;
+    owned_from (i + 2) end m
+  )
+  | _ _ _ -> ()
+
+// Marks the fields of the signature and of those it extends.
+let marked : u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i owner mark m when i < vec.len m.fields -> (
+    match extends owner (field_at (i + 1) m) 64 m with
+      | true  -> info_set (field_at i m * 8 + 5) mark m
+      | false -> ();
+    marked (i + 8) owner mark m
+  )
+  | _ _ _ _ -> ()
+
+let extends : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ _ 0 _ -> false
+  | owner above deep m -> match owner ^ above with
+    | 0 -> true
+    | _ -> (
+      let id := info_at (owner * 8) m * 8;
+      match (id, sig_at (id - 5) m) with
+        | (0, _) -> false
+        | (_, 1) -> extends (sig_at (id - 4) m) above (deep - 1) m
+        | _      -> false
+    )
+
+let is_marked : u32 -> mut model -> bool / state :=
+  | word m -> match info_at (word * 8 + 5) m with
+    | 0 -> false
+    | _ -> true
+
+let implicit : u32 -> mut model -> u32 / work :=
+  | i m -> (
+    let word := first i m;
+    match (tag i m, is_marked word m) with
+      | (1, true) -> of_this word m
+      | (2, true) -> (
+        let from  := stack_len m;
+        let whole := of_this word m;
+        stack_push whole m;
+        laid i m;
+        all_implicit (from + 1) (stack_len m) m;
+        listed 2 60 from m
+      )
+      | (5, _)    -> (
+        let hides := local_len m;
+        let from  := stack_len m;
+        implicit_ranges 0 (third i m) i m;
+        let inner := implicit (body i m) m;
+        restored hides m;
+        quantified word from inner m
+      )
+      | _ -> (
+        let from := stack_len m;
+        laid i m;
+        all_implicit from (stack_len m) m;
+        remade i from m
+      )
+  )
+
+let all_implicit : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_set i (implicit (stack_at i m) m) m;
+    all_implicit (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let of_this : u32 -> makes :=
+  | word m -> (
+    let this  := name 53   m;
+    let field := name word m;
+    binary 52 this field m
+  )
+
+let implicit_ranges : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count i m when place < count -> (
+    let decl := kid i place m;
+    let over := implicit (domain decl m) m;
+    hidden decl 5 m;
+    stack_push (redeclared decl over m) m;
+    implicit_ranges (place + 1) count i m
+  )
+  | _ _ _ _ -> ()
+
+// Calls
+
+// name[a, b] is a call of a predicate or b.(a.name), a.p[b] is p[a, b], p.f is f[p] for a
+// function with parameters, and run p chooses the arguments of p.
+let {pub} called : changes :=
+  | m -> (
+    gathered m;
+    each_formula 0 0 m
+  )
+
+let parameters : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let decl := kid_at i m;
+    let over := resolved (domain decl m) m;
+    set (decl * 4 + 2) over m.decls;
+    parameters (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let over_commands : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.commands -> (
+    let holds := command_at (i + 2) m;
+    let new   := command (command_at (i + 1) m) holds m;
+    command_set (i + 2) new m;
+    over_commands (i + 16) m
+  )
+  | _ _ -> ()
+
+let command : u32 -> u32 -> makes :=
+  | kind holds m -> (
+    let word  := first holds m;
+    let place := info_at (word * 8 + 2) m * 8;
+    match (
+      kind | (tag holds m ^ 1),
+      place,
+      pred_at (place - 3) m,
+      pred_at (place - 2) m
+    ) with
+      | (0, 0, _, _) -> resolved holds m
+      | (0, _, 1, _) -> (
+        let text := name_of word m;
+        fault
+          "Unsupported: run of ${text}, whose set, lone or some parameters it would quantify"
+          m;
+        holds
+      )
+      | (0, _, _, 0) -> resolved holds m
+      | (0, _, _, _) -> chosen word (place - 8) m
+      | _            -> resolved holds m
+  )
+
+// Some values for the parameters make the predicate hold.
+let chosen : u32 -> u32 -> makes :=
+  | word place m -> (
+    let start := pred_at (place + 1) m;
+    let end   := start + pred_at (place + 2) m;
+    let from  := stack_len m;
+    names_of start end m;
+    let call := listed 2 word from m;
+    kids_laid start end m;
+    quantified 2 from call m
+  )
+
+let names_of : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let decl := kid_at i m;
+    members 0 (arity decl m) decl m;
+    names_of (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let members : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count decl m when place < count -> (
+    stack_push (name (member decl place m) m) m;
+    members (place + 1) count decl m
+  )
+  | _ _ _ _ -> ()
+
+// How many parameters a predicate has, and 1, or 0 if there is none of the name.
+let takes : u32 -> reads :=
+  | word m -> match info_at (word * 8 + 2) m with
+    | 0     -> 0
+    | place -> pred_at (place * 8 - 2) m + 1
+
+// The predicate of the same name with so many parameters, or 0.
+let other : u32 -> u32 -> makes :=
+  | word count m -> match info_at (word * 8 + 6) m with
+    | 0 -> 0
+    | _ -> (
+      let key := numbered word count m;
+      match info_at (key * 8 + 2) m with
+        | 0 -> 0
+        | _ -> key
+    )
+
+let is_builtin : u32 -> bool :=
+  | word -> 53 < word ∧ word < 60
+
+let resolved : u32 -> mut model -> u32 / work :=
+  | i m -> (
+    let word := first i m;
+    match tag i m with
+      | 1  -> (
+        match (takes word m, other word 0 m) with
+          | (0, _)   -> i
+          | (1, _)   -> i
+          | (_, 0)   -> i
+          | (_, key) -> name key m
+      )
+      | 2  -> call word i m
+      | 5  -> (
+        let from := stack_len m;
+        resolved_ranges 0 (third i m) i m;
+        let inner := resolved (body i m) m;
+        quantified word from inner m
+      )
+      | 52 -> (
+        let left := resolved word m;
+        dotted left (second i m) m
+      )
+      | _  -> (
+        let from := stack_len m;
+        arguments i m;
+        remade i from m
+      )
+  )
+
+// Leaves what is right below a node on the stack, resolved.
+let arguments : u32 -> mut model -> () / work :=
+  | i m -> (
+    let from := stack_len m;
+    laid i m;
+    all_resolved from (stack_len m) m
+  )
+
+let all_resolved : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_set i (resolved (stack_at i m) m) m;
+    all_resolved (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let resolved_ranges : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count i m when place < count -> (
+    let decl := kid i place m;
+    let over := resolved (domain decl m) m;
+    stack_push (redeclared decl over m) m;
+    resolved_ranges (place + 1) count i m
+  )
+  | _ _ _ _ -> ()
+
+let call : u32 -> u32 -> mut model -> u32 / work :=
+  | word i m -> (
+    let from  := stack_len m;
+    let count := third i m;
+    arguments i m;
+    match word with
+      | 60 -> joined from (from + 1) (stack_at from m) m
+      | _  -> (
+        let taken := takes word m;
+        let same  := match taken ^ (count + 1) with
+          | 0 -> 0
+          | _ -> other word count m;
+        match (same, taken, is_builtin word) with
+          | (0, 0, true)  -> listed 2 word from m
+          | (0, 0, false) -> joined from from (name word m) m
+          | (0, _, _)     -> (
+            // f[a, b] is f[a][b] if f has one parameter.
+            match taken < count + 1 with
+              | true  -> (
+                let inner := part_of word from (from + taken - 1) m;
+                joined from (from + taken - 1) inner m
+              )
+              | false -> listed 2 word from m
+          )
+          | (key, _, _)   -> listed 2 key from m
+      )
+  )
+
+// Joins what is on the stack from a place on with a node, and takes the stack back.
+let joined : u32 -> u32 -> u32 -> makes :=
+  | from i inner m -> (
+    let whole := boxed i (stack_len m) inner m;
+    stack_cut from m;
+    whole
+  )
+
+// A call with the arguments between two places of the stack.
+let part_of : u32 -> u32 -> u32 -> makes :=
+  | word i end m -> (
+    let top := stack_len m;
+    copied i end m;
+    listed 2 word top m
+  )
+
+let copied : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_push (stack_at i m) m;
+    copied (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// What stands behind a dot. The dot binds more than brackets do unless they are a call.
+let dotted : u32 -> u32 -> mut model -> u32 / work :=
+  | left right m -> (
+    let word  := first right m;
+    let from  := stack_len m;
+    let taken := takes word m;
+    match tag right m with
+      | 1 -> (
+        match taken < 2 with
+          | true  -> binary 52 left right m
+          | false -> (
+            match picks left word taken m with
+              | 0   -> (
+                stack_push left m;
+                listed 2 word from m
+              )
+              | key -> binary 52 left (name key m) m
+          )
+      )
+      | 2 -> (
+        match (taken, word ^ 60, is_builtin word) with
+          | (0, 0, _)    -> (
+            arguments right m;
+            let inner := binary 52 left (stack_at from m) m;
+            joined from (from + 1) inner m
+          )
+          | (0, _, true) -> binary 52 left (resolved right m) m
+          | (0, _, _)    -> (
+            arguments right m;
+            let inner := binary 52 left (name word m) m;
+            joined from from inner m
+          )
+          | _ -> (
+            stack_push left m;
+            arguments right m;
+            listed 2 word from m
+          )
+      )
+      | _ -> binary 52 left (resolved right m) m
+  )
+
+// The function without parameters if a name is that and a predicate of one parameter, which
+// cannot take the signature on the left.
+let picks : u32 -> u32 -> u32 -> makes :=
+  | left word taken m -> match (taken ^ 2) | (tag left m ^ 1) with
+    | 0 -> (
+      let key   := other word 0 m;
+      let place := info_at (word * 8 + 2) m * 8 - 8;
+      let over  := domain (kid_at (pred_at (place + 1) m) m) m;
+      let a     := first left m;
+      let b     := first over m;
+      let known := tag over m ^ 1;
+      match (known, info_at (a * 8) m, info_at (b * 8) m) with
+        | (_, 0, _) -> 0
+        | (_, _, 0) -> 0
+        | (0, _, _) -> (
+          match is_above a b 64 m ∨ is_above b a 64 m with
+            | true  -> 0
+            | false -> key
+        )
+        | _         -> 0
+    )
+    | _ -> 0
+
+// Heights
+//
+// What a call calls stands below the call.
+
+let {pub} measured : changes :=
+  | m -> each_formula 1 0 m
+
+let limited : u32 -> changes :=
+  | height m when 64 < height -> too_high m
+  | _ _ -> ()
+
+// The height of a predicate. 100 if calls go deeper than they may.
+let height_of : u32 -> u32 -> mut model -> u32 / work :=
+  | _ 0 _    -> 100
+  | i deep m -> match (judged_at (i * 4 + 3) m & 1, judged_at (i * 4 + 2) m) with
+    | (1, _) -> 0
+    | (_, 0) -> (
+      judged_set (i * 4 + 3) 1 m;
+      let inner := reach (pred_at (i * 8 + 3) m) (deep - 1) m;
+      let start := pred_at (i * 8 + 1) m;
+      let all   := domains start (start + pred_at (i * 8 + 2) m) inner (deep - 1) m;
+      judged_set (i * 4 + 3) 0   m;
+      judged_set (i * 4 + 2) all m;
+      all
+    )
+    | (_, x) -> x
+
+let domains : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i end most deep m when i < end -> (
+    let over := reach (domain (kid_at i m) m) deep m;
+    domains (i + 1) end (larger most over) deep m
+  )
+  | _ _ most _ _ -> most
+
+let below : u32 -> u32 -> mut model -> u32 / work :=
+  | word deep m -> match info_at (word * 8 + 2) m with
+    | 0     -> 1
+    | place -> height_of (place - 1) deep m + 1
+
+let reach : u32 -> u32 -> mut model -> u32 / work :=
+  | i deep m -> (
+    let most := match tag i m with
+      | 1 -> below (first i m) deep m
+      | 2 -> below (first i m) deep m
+      | _ -> 1;
+    reach_parts 0 (width i m) i most deep m
+  )
+
+// The arguments of a call stand below each other.
+let reach_parts : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | place count i most deep m when place < count -> (
+    let x    := reach (part i place m) deep m;
+    let more := match (tag i m, place) with
+      | (2, _)    -> count - place
+      | (kind, 0) -> under kind (second i m) m + 1
+      | _         -> 1;
+    reach_parts (place + 1) count i (larger most (x + more)) deep m
+  )
+  | _ _ _ most _ _ -> most
+
+// Arrows
+
+let {pub} arrows_expanded : changes :=
+  | m -> (
+    note at_fresh 0 m;
+    each_formula 2 0 m
+  )

@@ -62,7 +62,15 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 
 ## Limits
 
-The checker has one budget for the proofs of a whole program. This is why each package has a program of its own in [compare](compare).
+The checker has one budget for the proofs of a whole program, 400,000 steps. This is why each package has a program of its own in [compare](compare). The one of `rprob` needs 389,000. With `host.gather_input` it would be 434,000, so it calls `host.read_input_into` itself. `lyr check` with the name of a file counts otherwise and can pass where `lyr check` for all does not.
+
+The checker also has room for 32,768 types. Since Lyren 1c2cdd68 a program can need all of them or a third, and only the order of the imports decides. `ralloy` and `rprob` import their passes in the order that they run in and need about 10,000 and 12,300. With `firsts` in front of `steps` the check of `rprob` ended without an answer. What makes so many types is not known.
+
+The parser has a limit too: 65,520 nodes for a program with everything that it uses, except for what it never names of the library. `lyr build` compiles a larger program module by module, but `lyr check` refuses it. `ralloy` with its solver comes close to that, so [its program](compare/ralloy.lyr) has neither `harness` nor the digits of `encoding.hex`, which alone take a tenth of the room. `rprob` has room for 600 more.
+
+- `vec.push`, `vec.append`, `vec.repeat`, `vec.truncate`, `vec.view` and `vec.len` need no import. `let env.std.vec` takes 1,450 nodes even if nothing else of it is used, and `text.builder` brings it along.
+- `u32.parse` and `u64.parse` take 900 together, and a constant array one for each item, where a text of any length takes one in all.
+- A function with three inputs takes 22 nodes before its body, and half of that if a name stands for its type. This is not possible where functions call each other in a circle, since the checker then does not see `diverge`.
 
 ## To be investigated
 
@@ -86,3 +94,8 @@ The README lists every case below 0.8 with its speed. For the ones that are not 
 - The time that `sat` takes for a conflict goes mostly to branches that the processor cannot guess: whether the first literal of a watch holds, and whether a clause has a literal that is not false. Neither a look at the first literal before the loop nor to leave the watch in place, if the literal that was found holds, made it faster.
 - `smt` meets the goal. It computes with 64 bits where the crate has integers of any size, keeps one divisor for a whole row, and gets its guesses from `sat`. On 49 larger formulas of 13 kinds it was 7.8 times as fast in the mean: 2.3 for diamonds, 3.4 for long chains, 3.9 for pigeonholes, 4.1 for schedules that are too late and 5.8 for those that fit, 14 for queens and 74 for systems of random sums. Most of the time goes to reading if a formula needs no guesses, so words are hashed while a table tells where they end, and records of four numbers are appended at once.
 - To let the graph of `smt` tell the SAT solver what follows from its edges took at most 25 % of the conflicts away, mostly less than 10 %. Schedules, pigeonholes, queens and diamonds took 1.4 to 2.4 times as long with it, so it is not in the port. For diamonds it cannot help: each of the 2^n ways through them has to be refuted, since no atom of the formula says how far one diamond goes.
+- `ralloy` meets the goal. Its conditions for the symmetry of atoms cost more gates than easy commands are worth, so a search starts without them and gets them after 2,000 conflicts.
+- `rprob` meets the goal in its benchmark and for all 174 models of Idealis that it takes, the slowest with 0.81. Before, seven of these were between 0.53 and 0.78, and three changes helped. The crate looks at a guard that reads no `var` once for each configuration and then drops the step, where the port asked again in each state. Equal parts of all properties are now computed once for each state, which the crate does not do. And a closure of 3 × 3 bits takes three products and does not go row after row. With these `permissions-open` went from 0.65 to 0.85 and `paths` from 0.57 to 1.3. The notes on about 110 keywords are now a text that each model reads, and no longer made from the words: a model with one enum takes 4 µs and not 8.
+- To read two fields of a state in one condition took an eighth of the instructions of `permissions` away, but no time that could be measured, so it is not in `rprob`.
+- A model of `rprob` with closures before and after each step showed 0.61 only after it was in the benchmark, when all models of Idealis met the goal. Choose cases by the kind of work, and not only from models that exist.
+- Where each behavior of `rprob` adds or takes one pair, the port tested the condition of each step and had 0.36 times the speed of the crate. Now such steps are one, and the bits that are left say which can be taken, as in the crate. This made it 0.96.

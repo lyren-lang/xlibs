@@ -12,7 +12,7 @@ let env.core.(
   result.(err, ok, result),
   text.(string),
 )
-let env.std.(text, vec)
+let env.std.(cmp.(equal, greater, less, ordering), text, vec)
 let env.package
 let env.package.(case, matched, observation, reading, status, unknown)
 
@@ -168,7 +168,7 @@ let raised :
   u32 -> bool -> settings -> ref (vec reading) -> mut {r} (vec u32) ->
     bool / diverge, state r :=
   | i any how found runs when i < vec.len found ∧ i < vec.len runs -> (
-    let next   := oracle.next_runs how.target how.most found[i];
+    let next   := next_runs how.target how.most found[i];
     let before := runs[i];
     runs[i] := next;
     match next with
@@ -242,7 +242,7 @@ let keep_times :
   u32 -> ref (vec reading) -> mut {a} (vec u64) ->
     () / alloc, fail oom, diverge, state a :=
   | i found times when i < vec.len found -> (
-    let time := match oracle.per_run found[i] with
+    let time := match per_run found[i] with
       | some t -> t
       | none   -> 0;
     match vec.push time times with
@@ -288,7 +288,7 @@ let middle :
   | at width times -> (
     let own := mut (vec.empty ());
     match every at width times own with
-      | true  -> oracle.median own
+      | true  -> median own
       | false -> none
   )
 
@@ -303,3 +303,46 @@ let every :
         | err _ -> fail (oom ())
   )
   | _ _ _ _ -> true
+
+let by_size : ref u64 -> ref u64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+// The middle one of the times of a run in picoseconds, and none without any.
+let median : mut (vec u64) -> option u64 / state, diverge :=
+  | xs -> (
+    vec.sort_unstable by_size xs;
+    let half := vec.len xs >> 1;
+    match vec.len xs with
+      | 0 -> none
+      | n when (mod n 2 = 1) ∧ half < vec.len xs -> some xs[half]
+      | _ when 0 < half ∧ half < vec.len xs -> (
+        let low := xs[half - 1];
+        let gap := xs[half] - low;
+        some (low + (gap >> 1))
+      )
+      | _                                   -> none
+  )
+
+// Picoseconds of one run. A clock that did not move tells nothing.
+let per_run : ref reading -> option u64 :=
+  | r when 0 < r.elapsed ∧ 0 < r.runs -> some (div (r.elapsed * 1000) (u64 r.runs))
+  | _                                 -> none
+
+// The runs for the next round, so that it takes about as long as wanted. A round that
+// is long enough keeps its number.
+let next_runs : u64 -> u32 -> ref reading -> u32 :=
+  | wanted most r when r.elapsed < wanted -> (
+    let guess := match r.elapsed with
+      | 0 -> u64 r.runs * 100
+      | time when 0 < time -> ((div (wanted * u64 r.runs) time * 5) >> 2) + 1
+      | _                  -> u64 r.runs;
+    let step := match u64 r.runs * 100 < guess with
+      | true  -> u64 r.runs * 100
+      | false -> guess;
+    match u64 most < step with
+      | true  -> most
+      | false -> u32 (step & 0xffffffff)
+  )
+  | _ _ r -> r.runs

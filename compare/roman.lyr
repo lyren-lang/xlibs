@@ -57,7 +57,7 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
     harness.add "roman.read_lower"  i some_text      out
   )
 
-let written : option string -> string :=
+let written : option string -> string / alloc, fail oom :=
   | some text -> text
   | none      -> "IIII"
 

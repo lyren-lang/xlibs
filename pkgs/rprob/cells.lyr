@@ -1,0 +1,128 @@
+// Lists of numbers that are read and written by place. A place outside reads as 0, so that
+// nobody has to test one that is known to be right.
+let env.core.(
+  array.(array, slice, vec),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  result.(err, ok),
+)
+
+// What most functions here may do.
+let {pub} work : effect := (alloc, fail oom, state, diverge)
+
+// The compiler puts a function in the place of each call if it is small enough. One that
+// also finds the elements of the vec is not, so at and get are two.
+let {pub} at : u32 -> mut (vec u32) -> u32 :=
+  | i xs -> get i (mut xs[0..vec.len xs])
+
+let get : u32 -> mut (slice u32) -> u32 :=
+  | i xs when i < slice.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} set : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | i x xs -> put i x (mut xs[0..vec.len xs])
+
+let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i x xs when i < slice.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} push_four :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | a b c d xs -> (
+    let four : array u32 4 := [a, b, c, d];
+    match vec.append four[0..4] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | n xs -> match vec.repeat 0 n xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The same for numbers of 64 bits.
+let {pub} wide : u32 -> mut (vec u64) -> u64 :=
+  | i xs -> wide_get i (mut xs[0..vec.len xs])
+
+let {pub} wide_get : u32 -> mut (slice u64) -> u64 :=
+  | i xs when i < slice.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} wide_set : u32 -> u64 -> mut {r} (vec u64) -> () / state r :=
+  | i x xs -> wide_put i x (mut xs[0..vec.len xs])
+
+let {pub} wide_put : u32 -> u64 -> mut {r} (slice u64) -> () / state r :=
+  | i x xs when i < slice.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} wide_push : u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} wide_zeros : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | n xs -> match vec.repeat 0 n xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | hash x -> (
+    let hash := (hash ^ x) * 0x9e3779b1;
+    hash ^ (hash >> 15)
+  )
+
+// Shifts by less than 64 bits. Others give 0.
+let {pub} up : u64 -> u32 -> u64 :=
+  | x n when n < 64 -> x << n
+  | _ _             -> 0
+
+let {pub} down : u64 -> u32 -> u64 :=
+  | x n when n < 64 -> x >> n
+  | _ _             -> 0
+
+let {pub} bit : u32 -> u64 :=
+  | i -> up 1 i
+
+// The same in 32 bits.
+let {pub} small_bit : u32 -> u32 :=
+  | i -> small_up 1 i
+
+let small_up : u32 -> u32 -> u32 :=
+  | x n when n < 32 -> x << n
+  | _ _             -> 0
+
+// How many bits are 1.
+let {pub} ones : u64 -> u32 :=
+  | x -> (
+    let x := x - ((x >> 1) & 0x5555555555555555);
+    let x := (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    let x := (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0f;
+    u32 ((x * 0x0101010101010101) >> 56)
+  )
+
+// The place of the lowest bit that is 1, or 64.
+let {pub} lowest : u64 -> u32 :=
+  | x -> ones ((x & (0 - x)) - 1)
+
+// Only the highest bit that is 1.
+let {pub} top : u64 -> u64 :=
+  | x -> (
+    let x := x | (x >> 1);
+    let x := x | (x >> 2);
+    let x := x | (x >> 4);
+    let x := x | (x >> 8);
+    let x := x | (x >> 16);
+    let x := x | (x >> 32);
+    x - (x >> 1)
+  )

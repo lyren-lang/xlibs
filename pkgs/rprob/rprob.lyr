@@ -1,0 +1,213 @@
+// Port of https://github.com/mizchi/idealis, crates/rprob: explores all states of a model of
+// Idealis that can be reached and tells which of its properties hold.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(mut),
+  num.(u32, u64, u8),
+  result.(err, ok),
+  option.(none, option, some),
+  text.(str, string),
+)
+
+// The passes stand in the order that they run in. In other orders the checker of Lyren can
+// run out of types, see PERFORMANCE.md.
+let env.package.(
+  layout.(lay),
+  steps.(plan),
+  short.(shorten),
+  firsts.(prepare),
+  once.(settle),
+  kernel.(explore),
+  gates.(start),
+  cells.(at, work),
+  tables.(action_at, check_at, law_at),
+  words.(name_of),
+)
+let env.package.declarations
+let env.package.kernel
+let env.package.tables
+let env.package.words
+
+let {pub} model  := tables.model
+
+let {pub} search := kernel.search
+
+// What is found of a property. The numbers are how many steps lead there, at least.
+let {pub} outcome := (
+  | holds
+  | violated  u32
+  | reachable u32
+  | unreachable
+  // No configuration has a first state.
+  | empty
+  | unknown
+)
+
+// Reads a model and plans how to explore it.
+let {pub} parse : str -> model / work :=
+  | source -> (
+    let m := mut (declarations.read source);
+    start m;
+    passes 0 m;
+    m
+  )
+
+// Nothing goes on after a fault.
+let passes : u32 -> mut model -> () / work :=
+  | i m when m.wrong ∨ 4 < i -> ()
+  | i m -> (
+    match i with
+      | 0 -> lay m
+      | 1 -> prepare m
+      | 2 -> plan m
+      | 3 -> shorten m
+      | _ -> settle m;
+    passes (i + 1) m
+  )
+
+// What is wrong with the model, if anything is.
+let {pub} trouble : mut model -> option string / work :=
+  | m -> words.trouble m
+
+// Explores a model without a fault. Looks at no more configurations and states than the
+// number says.
+let {pub} analyze : mut model -> u64 -> search / work :=
+  | m most -> explore m most
+
+// Whether a model reads somewhere the integer of an empty set, or its least or greatest one, or
+// chooses from one. Then nothing is found.
+let {pub} missing : mut search -> bool :=
+  | s -> s.missing
+
+// Findings
+
+// What is known of a property that nothing was found for.
+let coverage : mut search -> outcome :=
+  | s -> match (s.complete, s.escaped, s.initial) with
+    | (true, 0xffffffff, true)  -> holds
+    | (true, 0xffffffff, false) -> empty
+    | _                         -> unknown
+
+let at_depth : u32 -> mut search -> outcome :=
+  | 0xffffffff s -> coverage s
+  | depth _      -> violated depth
+
+// Whether all assignments keep the multiplicities.
+let {pub} declared : mut search -> outcome :=
+  | s -> at_depth s.broken s
+
+// Whether no assignment leaves the scope of the integers.
+let {pub} scope : mut search -> outcome :=
+  | s -> at_depth s.escaped s
+
+// The properties other than transitions.
+let {pub} checks : mut model -> u32 :=
+  | m -> vec.len m.checks >> 2
+
+let {pub} check : u32 -> mut model -> mut search -> outcome / state :=
+  | i m s -> (
+    let depth := at i s.checks;
+    match (check_at (i * 4 + 1) m, depth) with
+      | (1, 0xffffffff) -> (
+        match coverage s with
+          | holds -> unreachable
+          | other -> other
+      )
+      | (1, _) -> reachable depth
+      | _      -> at_depth depth s
+  )
+
+let {pub} check_name : u32 -> mut model -> string / work :=
+  | i m -> name_of (check_at (i * 4) m) m
+
+let {pub} transitions : mut model -> u32 :=
+  | m -> vec.len m.laws >> 2
+
+let {pub} transition : u32 -> mut search -> outcome :=
+  | i s -> at_depth (at i s.laws) s
+
+let {pub} transition_name : u32 -> mut model -> string / work :=
+  | i m -> name_of (law_at (i * 4) m) m
+
+let {pub} actions : mut model -> u32 / state, diverge :=
+  | m -> actions_from 0 m
+
+let actions_from : u32 -> mut model -> u32 / state, diverge :=
+  | i m -> match i * 12 < vec.len m.actions with
+    | true  -> actions_from (i + 1) m
+    | false -> i
+
+// Whether an action can take place, if that is known.
+let {pub} enabled : u32 -> mut search -> option bool :=
+  | i s -> match (at (i * 12) s.enabled, coverage s) with
+    | (1, _)     -> some true
+    | (_, holds) -> some false
+    | _          -> none
+
+let {pub} action_name : u32 -> mut model -> string / work :=
+  | i m -> name_of (action_at (i * 12) m) m
+
+// A line for each finding.
+let {pub} report : mut model -> mut search -> string / work :=
+  | m s -> (
+    let out : vec u8 := mut (vec.empty ());
+    add "Scope: " (scope s) out;
+    add "Declarations: " (declared s) out;
+    checks_from 0 m s out;
+    transitions_from 0 m s out;
+    enabled_from 0 m s out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let add : string -> outcome -> mut (vec u8) -> () / work :=
+  | name found out -> (
+    let text := match found with
+      | holds           -> "Holds"
+      | violated depth  -> "Violated { depth: ${depth} }"
+      | reachable depth -> "Reachable { depth: ${depth} }"
+      | unreachable     -> "Unreachable"
+      | empty           -> "Empty"
+      | unknown         -> "Unknown";
+    put "${name}${text}\n" out
+  )
+
+let put : string -> mut (vec u8) -> () / work :=
+  | text out -> match vec.append (str.bytes (string.view text)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let checks_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
+  | i m s out -> match i < checks m with
+    | false -> ()
+    | true  -> (
+      let name := check_name i m;
+      add "${name}: " (check i m s) out;
+      checks_from (i + 1) m s out
+    )
+
+let transitions_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
+  | i m s out -> match i < transitions m with
+    | false -> ()
+    | true  -> (
+      let name := transition_name i m;
+      add "${name}: " (transition i s) out;
+      transitions_from (i + 1) m s out
+    )
+
+let enabled_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
+  | i m s out -> match i < actions m with
+    | false -> ()
+    | true  -> (
+      let name := action_name i m;
+      let text := match enabled i s with
+        | some true  -> "Some(true)"
+        | some false -> "Some(false)"
+        | none       -> "None";
+      put "action ${name}: ${text}\n" out;
+      enabled_from (i + 1) m s out
+    )

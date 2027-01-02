@@ -1,0 +1,448 @@
+// Truth values as gates. Each is an input, or holds just when two others do.
+//
+// A gate is twice the number of its node, and 1 more if it is the opposite. Node 0 never
+// holds, so 0 is false and 1 is true. Two gates of the same two gates are one.
+//
+// What is being translated lies on a stack, rows: gates, the bits of an integer as gates
+// with the lowest first, and tuples. A tuple is two numbers: its atoms, each in 6 bits, and
+// the gate that says whether it is there. The tuples of a relation are in order.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  universe.(type),
+)
+let env.std.vec
+let env.package.cells.(at, mixed, pop, push, push_four, push_two, set, work, zeros)
+let env.deps.sat
+
+let {pub} circuit := (
+  // The two gates of each node. An input has 0 twice.
+  nodes : vec u32,
+  // The places of the nodes by their gates, or 0.
+  table : vec u32,
+  rows  : vec u32,
+  // The values of the nodes in the solution.
+  values : vec u32,
+  // Where the tuples of each signature and then of each field start and end in rows.
+  spans : vec u32,
+  // For each signature with known atoms the first one that none of its children is known
+  // to have, the one after its last and 1.
+  blocks : vec u32,
+  // The end of the integers and of all atoms in rows, and how many bits an integer has.
+  integers : u32,
+  atoms    : u32,
+  width    : u32,
+  // What the declarations ask for.
+  holds : u32
+)
+
+// What a function does with a circuit: it adds to it, or it also gives a gate of it.
+let {pub} wires : type := mut circuit -> () / work
+
+let {pub} joins : type := mut circuit -> u32 / work
+
+let {pub} create : u32 -> circuit / work :=
+  | width -> (
+    let c := mut (
+      circuit (
+        nodes    := vec.empty (),
+        table    := vec.empty (),
+        rows     := vec.empty (),
+        values   := vec.empty (),
+        spans    := vec.empty (),
+        blocks   := vec.empty (),
+        integers := 0,
+        atoms    := 0,
+        width    := width,
+        holds    := 1,
+      )
+    );
+    push_two 0 0 c.nodes;
+    zeros 1024 c.table;
+    c
+  )
+
+// Rows
+
+let {pub} row_at : u32 -> mut circuit -> u32 :=
+  | i c -> at i c.rows
+
+let {pub} row_set : u32 -> u32 -> mut circuit -> () / state :=
+  | i x c -> set i x c.rows
+
+let {pub} row_push : u32 -> wires :=
+  | x c -> push x c.rows
+
+let {pub} tuple : u32 -> u32 -> wires :=
+  | key gate c -> push_two key gate c.rows
+
+let {pub} row_len : mut circuit -> u32 :=
+  | c -> vec.len c.rows
+
+let {pub} row_cut : u32 -> mut circuit -> () / state :=
+  | n c -> vec.truncate n c.rows
+
+// Gates
+
+let {pub} input : joins :=
+  | c -> (
+    push_two 0 0 c.nodes;
+    vec.len c.nodes - 2
+  )
+
+let {pub} both : u32 -> u32 -> joins :=
+  | a b c -> match (a < 2, b < 2, a ^ b) with
+    | (true, _, _) -> a * b
+    | (_, true, _) -> a * b
+    | (_, _, 0)    -> a
+    | (_, _, 1)    -> 0
+    | _ -> (
+      match vec.len c.table < vec.len c.nodes with
+        | true  -> wider c
+        | false -> ();
+      match a < b with
+        | true  -> kept (hash a b) a b c
+        | false -> kept (hash b a) b a c
+    )
+
+let {pub} either : u32 -> u32 -> joins :=
+  | a b c -> both (a ^ 1) (b ^ 1) c ^ 1
+
+let {pub} differ : u32 -> u32 -> joins :=
+  | a b c -> (
+    let neither := both (a ^ 1) (b ^ 1) c;
+    let all     := both a b c;
+    both (neither ^ 1) (all ^ 1) c
+  )
+
+// Asks for b where a holds.
+let {pub} require : u32 -> u32 -> wires :=
+  | a b c -> (
+    let broken := both a (b ^ 1) c;
+    c.holds := both c.holds (broken ^ 1) c;
+  )
+
+let hash : u32 -> u32 -> u32 :=
+  | a b -> mixed (mixed 0 a) b
+
+let kept : u32 -> u32 -> u32 -> mut circuit -> u32 / work :=
+  | place a b c -> (
+    let place := place & (vec.len c.table - 1);
+    match at place c.table with
+      | 0    -> (
+        push_two a b c.nodes;
+        let gate := vec.len c.nodes - 2;
+        set place gate c.table;
+        gate
+      )
+      | gate -> (
+        match (at gate c.nodes ^ a) | (at (gate + 1) c.nodes ^ b) with
+          | 0 -> gate
+          | _ -> kept (place + 1) a b c
+      )
+  )
+
+let wider : wires :=
+  | c -> (
+    let size := vec.len c.table * 4;
+    vec.truncate 0 c.table;
+    zeros size c.table;
+    placed 2 c
+  )
+
+let placed : u32 -> mut circuit -> () / state, diverge :=
+  | gate c when gate < vec.len c.nodes -> (
+    match at gate c.nodes with
+      | 0 -> ()
+      | a -> (
+        let b := at (gate + 1) c.nodes;
+        noted (hash a b) gate c
+      );
+    placed (gate + 2) c
+  )
+  | _ _ -> ()
+
+let noted : u32 -> u32 -> mut circuit -> () / state, diverge :=
+  | place gate c -> (
+    let place := place & (vec.len c.table - 1);
+    match at place c.table with
+      | 0 -> set place gate c.table
+      | _ -> noted (place + 1) gate c
+  )
+
+// How many of the gates hold, from a place up to an end with a step between them: 0 for
+// none, 1 for one, 2 for at most one and 3 for some.
+let {pub} tally : u32 -> u32 -> u32 -> u32 -> joins :=
+  | kind i end step c -> tallied kind i end step 0 1 c
+
+let tallied : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> u32 / work :=
+  | kind i end step some_ lone c when i < end -> (
+    let gate := row_at i c;
+    let lone := match kind - 1 < 2 with
+      | true  -> (
+        let twice := both some_ gate c;
+        both lone (twice ^ 1) c
+      )
+      | false -> 1;
+    tallied kind (i + step) end step (either some_ gate c) lone c
+  )
+  | kind _ _ _ some_ lone c -> match kind with
+    | 0 -> some_ ^ 1
+    | 1 -> both some_ lone c
+    | 2 -> lone
+    | _ -> some_
+
+// Integers. All have width bits, and what is too large for them is dropped.
+
+let {pub} constant : u32 -> u32 -> mut circuit -> () / work :=
+  | _ 0 _     -> ()
+  | x width c -> (
+    row_push (x & 1) c;
+    constant (x >> 1) (width - 1) c
+  )
+
+// The sum of two integers and a carry, 0 or 1. Each bit of the second one is changed if
+// flip is 1, so that a carry of 1 then gives the difference.
+let {pub} sum : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | _ _ _ _ 0 _ -> ()
+  | a b flip carry width c -> (
+    let x    := row_at a c;
+    let y    := row_at b c ^ flip;
+    let half := differ x y c;
+    row_push (differ half carry c) c;
+    let all  := both x    y     c;
+    let more := both half carry c;
+    sum (a + 1) (b + 1) flip (either all more c) (width - 1) c
+  )
+
+let {pub} product : u32 -> u32 -> u32 -> wires :=
+  | a b width c -> (
+    constant 0 width c;
+    products 0 a b (row_len c - width) width c
+  )
+
+// Leaves the sums of the first parts above each other.
+let products : u32 -> u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | i a b so_far width c when i < width -> (
+    constant 0 i c;
+    parts a (width - i) (row_at (b + i) c) c;
+    let part := so_far + width;
+    sum so_far part 0 0 width c;
+    products (i + 1) a b (part + width) width c
+  )
+  | _ _ _ _ _ _ -> ()
+
+let parts : u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | _ 0 _ _ -> ()
+  | a count gate c -> (
+    row_push (both (row_at a c) gate c) c;
+    parts (a + 1) (count - 1) gate c
+  )
+
+// Whether two integers are different.
+let {pub} unequal : u32 -> u32 -> u32 -> u32 -> mut circuit -> u32 / work :=
+  | _ _ 0 so_far _     -> so_far
+  | a b width so_far c -> (
+    let here := differ (row_at a c) (row_at b c) c;
+    unequal (a + 1) (b + 1) (width - 1) (either so_far here c) c
+  )
+
+// Whether the first integer is less. The highest bit is the sign.
+let {pub} less : u32 -> u32 -> u32 -> u32 -> mut circuit -> u32 / work :=
+  | _ _ 0 so_far _     -> so_far
+  | a b width so_far c -> (
+    let sign := match width - 1 with
+      | 0 -> 1
+      | _ -> 0;
+    let x       := row_at a c ^ sign;
+    let y       := row_at b c ^ sign;
+    let smaller := both (x ^ 1) y c;
+    let same    := differ x y c ^ 1;
+    let before  := both same so_far c;
+    less (a + 1) (b + 1) (width - 1) (either smaller before c) c
+  )
+
+// How many of the gates hold, as an integer.
+let {pub} count : u32 -> u32 -> u32 -> u32 -> wires :=
+  | i end step width c -> (
+    constant 0 width c;
+    counted i end step (row_len c - width) c
+  )
+
+let counted : u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | i end step total c when i < end -> (
+    one_more total (row_at i c) c;
+    counted (i + step) end step total c
+  )
+  | _ _ _ _ _ -> ()
+
+let one_more : u32 -> u32 -> mut circuit -> () / work :=
+  | _ 0 _ -> ()
+  | i carry c when i < vec.len c.rows -> (
+    let bit := row_at i c;
+    row_set i (differ bit carry c) c;
+    one_more (i + 1) (both bit carry c) c
+  )
+  | _ _ _ -> ()
+
+// Solutions
+
+// Looks for values of the inputs that make a gate hold: 0 if there are none, 1 if they are
+// in values, and 2 if there were more conflicts than the limit.
+let {pub} solved : u32 -> u32 -> joins :=
+  | root limit c -> match root with
+    | 0 -> 0
+    | _ -> (
+      let n     := vec.len c.nodes >> 1;
+      let marks := mut (vec.empty ());
+      // For each node its uses, its variable and 1, and whether it is needed true, 1, or
+      // false, 2.
+      zeros (n * 3) marks;
+      set (root >> 1) 2 marks;
+      used (root >> 1) c marks;
+      let count  := numbered 1 n 0 c marks;
+      let solver := mut (sat.create count);
+      set (n * 2 + (root >> 1)) (1 + (root & 1)) marks;
+      match root with
+        | 1 -> ()
+        | _ -> one_of (literal root n marks) solver;
+      let pending := mut (vec.empty ());
+      let leaves  := mut (vec.empty ());
+      clauses (root >> 1) n c marks pending leaves solver;
+      sat.begin solver;
+      let found := searched limit solver;
+      match found with
+        | 1 -> (
+          vec.truncate 0 c.values;
+          valued 0 n c marks solver
+        )
+        | _ -> ();
+      found
+    )
+
+// Nodes come after those they are made of. So each has all of its uses when it is reached
+// from above. A use as the opposite counts twice.
+let used : u32 -> mut circuit -> mut (vec u32) -> () / state, diverge :=
+  | 0 _ _ -> ()
+  | node c marks -> (
+    match at node marks with
+      | 0 -> ()
+      | _ -> (
+        let a := at (node * 2) c.nodes;
+        let b := at (node * 2 + 1) c.nodes;
+        use_of a marks;
+        use_of b marks
+      );
+    used (node - 1) c marks
+  )
+
+let use_of : u32 -> mut (vec u32) -> () / state :=
+  | gate marks -> set (gate >> 1) (at (gate >> 1) marks + 1 + (gate & 1)) marks
+
+// A node that is used once, and not as its opposite, needs no variable: what uses it takes
+// its gates.
+let numbered :
+  u32 -> u32 -> u32 -> mut circuit -> mut (vec u32) -> u32 / state, diverge :=
+  | node n count c marks when node < n -> (
+    match (at node marks, at (node * 2) c.nodes) with
+      | (0, _) -> numbered (node + 1) n count c marks
+      | (uses, left) when uses < 2 ∧ 0 < left -> numbered (node + 1) n count c marks
+      | _ -> (
+        set (n + node) (count + 1) marks;
+        numbered (node + 1) n (count + 1) c marks
+      )
+  )
+  | _ _ count _ _ -> count
+
+let literal : u32 -> u32 -> mut (vec u32) -> u32 :=
+  | gate n marks -> at (n + (gate >> 1)) marks * 2 - 2 + (gate & 1)
+
+let clauses :
+  u32 -> u32 -> mut circuit -> mut (vec u32) -> mut (vec u32) -> mut (vec u32) ->
+    mut sat.solver -> () / work :=
+  | 0 _ _ _ _ _ _ -> ()
+  | node n c marks pending leaves solver -> (
+    match (at (n + node) marks, at (node * 2) c.nodes) with
+      | (0, _) -> ()
+      | (_, 0) -> ()
+      | (variable, left) -> (
+        let needed := at (n * 2 + node) marks;
+        let holds  := variable * 2 - 2;
+        vec.truncate 0 leaves;
+        push_two left (at (node * 2 + 1) c.nodes) pending;
+        spread needed holds n c marks pending leaves solver;
+        match needed & 2 with
+          | 0 -> ()
+          | _ -> (
+            push holds leaves;
+            sat.add (vec.view leaves) solver
+          )
+      );
+    clauses (node - 1) n c marks pending leaves solver
+  )
+
+// Goes over all gates that have to hold for a node, and leaves their opposites.
+let spread :
+  u32 -> u32 -> u32 -> mut circuit -> mut (vec u32) -> mut (vec u32) -> mut (vec u32) ->
+    mut sat.solver -> () / work :=
+  | needed holds n c marks pending leaves solver when 0 < vec.len pending -> (
+    let gate := pop pending;
+    let node := gate >> 1;
+    match at (n + node) marks with
+      | 0 -> push_two (at (node * 2) c.nodes) (at (node * 2 + 1) c.nodes) pending
+      | _ -> (
+        let lit  := literal gate n marks;
+        let slot := n * 2 + node;
+        let here := match gate & 1 with
+          | 0 -> needed
+          | _ -> (needed << 1 | needed >> 1) & 3;
+        set slot (at slot marks | here) marks;
+        push (lit ^ 1) leaves;
+        match needed & 1 with
+          | 0 -> ()
+          | _ -> two_of (holds + 1) lit solver
+      );
+    spread needed holds n c marks pending leaves solver
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let one_of : u32 -> mut sat.solver -> () / work :=
+  | a solver -> (
+    let one : array u32 1 := [a];
+    sat.add one[0..1] solver
+  )
+
+let two_of : u32 -> u32 -> mut sat.solver -> () / work :=
+  | a b solver -> (
+    let two : array u32 2 := [a, b];
+    sat.add two[0..2] solver
+  )
+
+let searched : u32 -> mut sat.solver -> u32 / work :=
+  | limit solver -> match (sat.follow solver, limit < solver.now.conflicts) with
+    | (false, _) -> 0
+    | (_, true)  -> 2
+    | _ -> (
+      match sat.guess solver with
+        | true  -> searched limit solver
+        | false -> 1
+    )
+
+let valued :
+  u32 -> u32 -> mut circuit -> mut (vec u32) -> mut sat.solver -> () / work :=
+  | node n c marks solver when node < n -> (
+    let value := match (at (node * 2) c.nodes, at (n + node) marks) with
+      | (0, 0)        -> 0
+      | (0, variable) -> sat.value (variable * 2 - 2) solver & 1
+      | (left, _)     -> value_of left c & value_of (at (node * 2 + 1) c.nodes) c;
+    push value c.values;
+    valued (node + 1) n c marks solver
+  )
+  | _ _ _ _ _ -> ()
+
+// Whether a gate holds in the solution, 1 or 0.
+let {pub} value_of : u32 -> mut circuit -> u32 :=
+  | gate c -> at (gate >> 1) c.values ^ (gate & 1)

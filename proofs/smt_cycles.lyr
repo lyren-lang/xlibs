@@ -82,11 +82,8 @@ let {pub} two_steps :
             (q : within y z w) ->
               elim (
                 | (y z w : whole) (q : within y z w) ->
-                  ∀ (
-                    x v : whole
-                  ) (
-                    j : nat
-                  ) -> y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0 -> within x z (sum v w)
+                  ∀ (x v : whole) (j : nat) ->
+                    y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0 -> within x z (sum v w)
               ) (
                 | {y z w : whole} {k : nat} (q : z.0 + y.1 + w.1 + k = y.0 + z.1 + w.0)
                   (x v : whole) (j : nat) (p : y.0 + x.1 + v.1 + j = x.0 + y.1 + v.0) ->
@@ -141,8 +138,8 @@ let {pub} not_below :
                       ) (
                         elim (
                           | (y : whole) (s : x = y) ->
-                            y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0 -> x.0 + x.1 + w.1 + k
-                              = x.0 + x.1 + w.0
+                            y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0 ->
+                              x.0 + x.1 + w.1 + k = x.0 + x.1 + w.0
                         ) (| (p : x.0 + x.1 + w.1 + k = x.0 + x.1 + w.0) -> p) s p
                       )
                     )

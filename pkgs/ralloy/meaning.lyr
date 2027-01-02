@@ -1,0 +1,481 @@
+// What expressions mean for the atoms of a command.
+//
+// A value is three numbers. The first is the kind, as for the types: 0 for a formula, 1 for
+// an integer and 2 more than the columns for a relation. A formula has its gate next. The
+// others start and end in rows. They may lie in the part that was there before, as a field
+// does. Else they start where rows ended before.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+)
+let env.std.vec
+let env.package.(
+  atoms.(range, span, span_end),
+  cells.(moved, push_two, work),
+  gates.(
+    both, circuit, constant, count, differ, either, joins, less, product, row_at,
+    row_cut, row_len, row_push, sum, tally, tuple, unequal
+  ),
+  relations.(
+    closed, doubled, joined, prefixed, restricted, times, turned, uncovered, zipped
+  ),
+  tables.(
+    at_base, decl_at, field_at, info_at, kid_at, local_at, local_len, model, note, now,
+    pred_at, reads, sig_len, stack_at, stack_cut, stack_len
+  ),
+  trees.(
+    arity, bind, body, domain, first, kid, local, member, second, tag, third, unbind
+  ),
+)
+
+// The gate of a formula.
+let {pub} truth : u32 -> mut model -> mut circuit -> u32 / work :=
+  | i m c -> (
+    let (_, gate, _) := meant i m c;
+    gate
+  )
+
+let meant : u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | i m c -> (
+    let from := row_len c;
+    let a    := first i m;
+    match tag i m with
+      | 0    -> (
+        constant a c.width c;
+        (1, from, row_len c)
+      )
+      | 1    -> named a from m c
+      | 2    -> called a i from m c
+      | 3    -> (0, all_of 0 (third i m) 1 i m c, 0)
+      | 4    -> branches a i from m c
+      | 5    -> quantified a i from m c
+      | 16   -> (0, truth a m c ^ 1, 0)
+      | 32   -> (
+        let left  := truth a m c;
+        let right := truth (second i m) m c;
+        (0, either left right c, 0)
+      )
+      | 33   -> (
+        let left  := truth a m c;
+        let right := truth (second i m) m c;
+        (0, both left right c, 0)
+      )
+      | 34   -> (
+        let left  := truth a m c;
+        let right := truth (second i m) m c;
+        (0, differ left right c ^ 1, 0)
+      )
+      | 35   -> (
+        let left  := truth a m c;
+        let right := truth (second i m) m c;
+        (0, either (left ^ 1) right c, 0)
+      )
+      | kind -> (
+        let left := meant a m c;
+        match kind < 32 with
+          | true  -> one_side kind left from c
+          | false -> two_sides kind left (meant (second i m) m c) from c
+      )
+  )
+
+let all_of : u32 -> u32 -> u32 -> u32 -> mut model -> mut circuit -> u32 / work :=
+  | place count so_far i m c when place < count -> (
+    let here := truth (kid i place m) m c;
+    all_of (place + 1) count (both so_far here c) i m c
+  )
+  | _ _ so_far _ _ _ -> so_far
+
+// Takes what was made for a value away, and moves the value to where that started.
+let settled :
+  u32 -> (u32, u32, u32) -> mut circuit -> (u32, u32, u32) / state, diverge :=
+  | from (0, gate, _) c -> (
+    row_cut from c;
+    (0, gate, 0)
+  )
+  | from (kind, start, end) c when start < from -> (
+    row_cut from c;
+    (kind, start, end)
+  )
+  | from (kind, start, end) c -> (
+    row_cut end c;
+    moved start from c.rows;
+    (kind, from, row_len c)
+  )
+
+// Names
+
+let named : u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | word from m c -> match local word m with
+    | 0     -> global word from m c
+    | place -> (
+      let x := local_at (place + 1) m;
+      let y := local_at (place + 2) m;
+      match x with
+        | 0xffffffff -> (
+          tuple y 1 c;
+          (3, from, from + 2)
+        )
+        | _          -> (y & 7, x, y >> 3)
+    )
+
+let global : u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | word from m c ->
+    match (word ^ 20, info_at (word * 8 + 1) m, info_at (word * 8 + 2) m) with
+      | (0, _, _)     -> (
+        doubled 0 c.atoms c;
+        (4, from, row_len c)
+      )
+      | (_, 0, 0)     -> (
+        let (start, end) := range word m c;
+        (3, start, end)
+      )
+      | (_, 0, place) -> inner (place - 1) (local_len m) from m c
+      | (_, id, _)    -> (
+        let slot := (sig_len m >> 3) + id - 1;
+        (columns_of id m + 3, span slot c, span_end slot c)
+      )
+
+let columns_of : u32 -> reads :=
+  | id m -> field_at (id * 8 - 5) m
+
+// The body of a predicate. It sees only the variables from a place on.
+let inner : u32 -> u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | i seen from m c -> (
+    let base := now at_base m;
+    note at_base (seen >> 2) m;
+    let value := meant (pred_at (i * 8 + 3) m) m c;
+    note at_base base m;
+    unbind seen m;
+    settled from value c
+  )
+
+// Calls
+
+let called : u32 -> u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | word i from m c -> match info_at (word * 8 + 2) m with
+    | 0     -> (
+      let width := c.width;
+      let a     := whole (meant (kid i 0 m) m c) c;
+      match word with
+        | 54 -> (
+          let b := whole (meant (kid i 1 m) m c) c;
+          sum a b 0 0 width c
+        )
+        | 55 -> (
+          let b := whole (meant (kid i 1 m) m c) c;
+          sum a b 1 1 width c
+        )
+        | 56 -> (
+          let b := whole (meant (kid i 1 m) m c) c;
+          product a b width c
+        )
+        | _  -> (
+          constant 0 width c;
+          sum (row_len c - width) a 1 1 width c
+        );
+      let end := row_len c;
+      settled from (1, end - width, end) c
+    )
+    | place -> (
+      let top   := stack_len m;
+      let start := pred_at (place * 8 - 7) m;
+      let seen  := local_len m;
+      given 0 (third i m) i m c;
+      bound start (start + pred_at (place * 8 - 6) m) top m;
+      stack_cut top m;
+      inner (place - 1) seen from m c
+    )
+
+// Leaves the arguments on the stack: where each starts, and where it ends and its kind.
+let given : u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | place count i m c when place < count -> (
+    let (kind, start, end) := meant (kid i place m) m c;
+    push_two start (end << 3 | kind) m.stack;
+    given (place + 1) count i m c
+  )
+  | _ _ _ _ _ -> ()
+
+let bound : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end at m when i < end -> (
+    let decl  := kid_at i m;
+    let count := arity decl m;
+    bound_names 0 count decl at m;
+    bound (i + 1) end (at + count * 2) m
+  )
+  | _ _ _ _ -> ()
+
+let bound_names : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | place count decl at m when place < count -> (
+    bind (member decl place m) (stack_at at m) (stack_at (at + 1) m) m;
+    bound_names (place + 1) count decl (at + 2) m
+  )
+  | _ _ _ _ _ -> ()
+
+// Where the bits of an integer start. For a set that is the sum of the integers in it.
+let whole : (u32, u32, u32) -> mut circuit -> u32 / work :=
+  | (1, start, _)   _ -> start
+  | (_, start, end) c -> (
+    let width := c.width;
+    constant 0 width c;
+    summed start end (row_len c - width) width c
+  )
+
+let summed : u32 -> u32 -> u32 -> u32 -> mut circuit -> u32 / work :=
+  | i end so_far width c when i < end ∧ 0 < width -> (
+    let atom := row_at i c;
+    match atom * 2 < c.integers with
+      | false -> so_far
+      | true  -> (
+        // The lowest integer is the first atom, so its highest bit is the other one.
+        let start := row_len c;
+        masked atom width (row_at (i + 1) c) c;
+        sum so_far start 0 0 width c;
+        summed (i + 2) end (start + width) width c
+      )
+  )
+  | _ _ so_far _ _ -> so_far
+
+let masked : u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | _ 0 _ _ -> ()
+  | x width gate c -> (
+    let sign := match width with
+      | 1 -> 1
+      | _ -> 0;
+    row_push (gate * ((x & 1) ^ sign)) c;
+    masked (x >> 1) (width - 1) gate c
+  )
+
+// Choices
+
+let branches :
+  u32 -> u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | test i from m c -> match truth test m c with
+    | 0    -> meant (third  i m) m c
+    | 1    -> meant (second i m) m c
+    | gate -> (
+      let (kind, a, b) := meant (second i m) m c;
+      let (_, x, y) := meant (third i m) m c;
+      let top := row_len c;
+      match kind with
+        | 0 -> (0, chosen gate a x c, 0)
+        | 1 -> (
+          bits a b x gate c;
+          settled from (kind, top, row_len c) c
+        )
+        | _ -> (
+          prefixed a b 0 gate c;
+          let middle := row_len c;
+          prefixed x y 0 (gate ^ 1) c;
+          let end := row_len c;
+          zipped 44 top middle middle end c;
+          settled from (kind, end, row_len c) c
+        )
+    )
+
+let chosen : u32 -> u32 -> u32 -> joins :=
+  | gate yes no c -> (
+    let yes := both gate yes c;
+    let no  := both (gate ^ 1) no c;
+    either yes no c
+  )
+
+let bits : u32 -> u32 -> u32 -> u32 -> mut circuit -> () / work :=
+  | a end b gate c when a < end -> (
+    row_push (chosen gate (row_at a c) (row_at b c) c) c;
+    bits (a + 1) end (b + 1) gate c
+  )
+  | _ _ _ _ _ -> ()
+
+// Operators
+
+let one_side : u32 -> (u32, u32, u32) -> u32 -> mut circuit -> (u32, u32, u32) / work :=
+  | kind (_, a, b) from c when kind < 21 -> (
+    let wanted := match kind with
+      | 17 -> 0
+      | 18 -> 3
+      | 19 -> 1
+      | _  -> 2;
+    let gate := tally wanted (a + 1) b 2 c;
+    settled from (0, gate, 0) c
+  )
+  | kind (_, a, b) from c -> (
+    let top := row_len c;
+    match kind with
+      | 24 -> count (a + 1) b 2 c.width c
+      | 21 -> turned a b c
+      | _  -> closed a b c;
+    let middle := row_len c;
+    match kind with
+      | 24 -> settled from (1, top, middle) c
+      | 23 -> (
+        doubled 0 c.atoms c;
+        let end := row_len c;
+        zipped 44 top middle middle end c;
+        settled from (4, end, row_len c) c
+      )
+      | _  -> settled from (4, top, middle) c
+  )
+
+let two_sides :
+  u32 -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> mut circuit ->
+    (u32, u32, u32) / work :=
+  | kind (left, a, b) (right, x, y) from c when 47 < kind -> (
+    let top     := row_len c;
+    let columns := match kind with
+      | 52 -> (
+        joined a b x y (right * 6 - 18) c;
+        left + right - 4
+      )
+      | 50 -> (
+        restricted x y a b (right * 6 - 18) c;
+        right
+      )
+      | 51 -> (
+        restricted a b x y 0 c;
+        left
+      )
+      | _  -> (
+        times a b x y (right * 6 - 12) c;
+        left + right - 2
+      );
+    settled from (columns, top, row_len c) c
+  )
+  | kind (left, a, b) (right, x, y) from c when 43 < kind -> (
+    let top := row_len c;
+    match kind with
+      | 46 -> (
+        uncovered a b x y (left * 6 - 18) c;
+        let middle := row_len c;
+        zipped 44 top middle x y c;
+        settled from (left, middle, row_len c) c
+      )
+      | _  -> (
+        zipped kind a b x y c;
+        settled from (left, top, row_len c) c
+      )
+  )
+  | kind (left, a, b) (right, x, y) from c -> (
+    let gate := match (39 < kind, left, right) with
+      | (false, 1, _) -> compared kind (left, a, b) (right, x, y) c
+      | (false, _, 1) -> compared kind (left, a, b) (right, x, y) c
+      | (true, _, _)  -> compared kind (left, a, b) (right, x, y) c
+      | _ -> (
+        let top := row_len c;
+        match kind & 2 with
+          | 0 -> zipped 36 a b x y c
+          | _ -> zipped 45 a b x y c;
+        tally 0 (top + 1) (row_len c) 2 c ^ (kind & 1)
+      );
+    settled from (0, gate, 0) c
+  )
+
+// Compares two integers: 36 =, 37 !=, 40 <, 41 <=, 42 > and 43 >=.
+let compared : u32 -> (u32, u32, u32) -> (u32, u32, u32) -> mut circuit -> u32 / work :=
+  | kind left right c -> (
+    let width := c.width;
+    let a     := whole left  c;
+    let b     := whole right c;
+    match kind with
+      | 36 -> unequal a b width 0 c ^ 1
+      | 37 -> unequal a b width 0 c
+      | 40 -> less a b width 0 c
+      | 41 -> less b a width 0 c ^ 1
+      | 42 -> less b a width 0 c
+      | _  -> less a b width 0 c ^ 1
+  )
+
+// Quantifiers
+
+// Each case gives a gate: that it is there and the body does not hold for all, and that
+// both hold for the others. A set takes the atoms as well.
+let quantified :
+  u32 -> u32 -> u32 -> mut model -> mut circuit -> (u32, u32, u32) / work :=
+  | kind i from m c -> (
+    let names := local_len m;
+    cases kind 0 1 0 i m c;
+    unbind names m;
+    match kind with
+      | 5 -> (columns 0 2 i m, from, row_len c)
+      | _ -> (
+        let wanted := match kind with
+          | 2 -> 3
+          | 3 -> 1
+          | 4 -> 2
+          | _ -> 0;
+        let gate := tally wanted from (row_len c) 1 c;
+        settled from (0, gate, 0) c
+      )
+  )
+
+let columns : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | place so_far i m -> match place < third i m with
+    | true  -> columns (place + 1) (so_far + arity (kid i place m) m) i m
+    | false -> so_far
+
+// Goes over the atoms of the declarations from a place on. The atoms so far are in key.
+let cases : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | kind place guard key i m c -> match place < third i m with
+    | true  -> (
+      let decl := kid i place m;
+      let from := row_len c;
+      let top  := stack_len m;
+      let (_, start, end) := meant (domain decl m) m c;
+      copied start end m c;
+      row_cut from c;
+      let stop := stack_len m;
+      each_case top stop top kind place 0 guard key i m c;
+      stack_cut top m
+    )
+    | false -> (
+      let from  := row_len c;
+      let value := truth (body i m) m c;
+      row_cut from c;
+      let gate := match kind with
+        | 0 -> both guard (value ^ 1) c
+        | _ -> both guard value c;
+      match (gate, kind) with
+        | (0, _) -> ()
+        | (_, 5) -> tuple key gate c
+        | _      -> row_push gate c
+    )
+
+let copied : u32 -> u32 -> mut model -> mut circuit -> () / work :=
+  | i end m c when i < end -> (
+    push_two (row_at i c) (row_at (i + 1) c) m.stack;
+    copied (i + 2) end m c
+  )
+  | _ _ _ _ -> ()
+
+// The atoms of the name are on the stack from top to stop.
+let each_case :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    mut circuit -> () / work :=
+  | at stop top kind place name guard key i m c when at < stop -> (
+    let decl  := kid i place m;
+    let atom  := stack_at at m;
+    let here  := both guard (stack_at (at + 1) m) c;
+    let apart := (decl_at (decl * 4 + 3) m & 1) * name;
+    match here * free atom apart m with
+      | 0 -> ()
+      | _ -> (
+        let seen := local_len m;
+        bind (member decl name m) 0xffffffff atom m;
+        match name + 1 < arity decl m with
+          | true  ->
+            each_case top stop top kind place (name + 1) here (key << 6 | atom) i m c
+          | false -> (cases kind (place + 1) here (key << 6 | atom) i m c);
+        unbind seen m
+      );
+    each_case (at + 2) stop top kind place name guard key i m c
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+// 0 if one of the last variables, so many, already has the atom.
+let free : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | _ 0 _ -> 1
+  | atom before m -> match local_at (local_len m - before * 4 + 3) m ^ atom with
+    | 0 -> 0
+    | _ -> free atom (before - 1) m

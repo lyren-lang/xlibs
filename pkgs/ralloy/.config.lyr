@@ -1,0 +1,43 @@
+let env.std.build.(external, lib, package)
+
+let cells   := lib (name := "cells")
+
+let sat     := external (package := "sat", name := "sat")
+
+let tables  := lib (name := "tables",  deps := [cells])
+
+let words   := lib (name := "words",   deps := [cells, tables])
+
+let trees   := lib (name := "trees",   deps := [cells, tables, words])
+
+let grammar := lib (name := "grammar", deps := [cells, tables, words, trees])
+
+let paragraphs := lib (name := "paragraphs", deps := [cells, tables, words, trees, grammar])
+
+let arrows := lib (name := "arrows", deps := [cells, tables, words, trees])
+
+let calls  := lib (name := "calls",  deps := [cells, tables, words, trees, paragraphs])
+
+let types  := lib (name := "types",  deps := [cells, tables, words, trees])
+
+let scopes := lib (name := "scopes", deps := [cells, tables, words, trees, types])
+
+let gates  := lib (name := "gates",  deps := [cells, sat])
+
+let relations := lib (name := "relations", deps := [cells, gates])
+
+let atoms     := lib (name := "atoms",     deps := [cells, tables, gates, relations])
+
+let meaning := lib (name := "meaning", deps := [cells, tables, trees, gates, relations, atoms])
+
+let answers := lib (name := "answers", deps := [cells, tables, words, gates, relations, atoms, meaning])
+
+let {pub} ralloy := package (
+  targets := [
+    cells, tables, words, trees, grammar, paragraphs, arrows, calls, types, scopes, gates, relations, atoms, meaning, answers,
+    lib (
+      name := "ralloy",
+      deps := [cells, tables, words, paragraphs, arrows, calls, types, scopes, gates, answers],
+    ),
+  ],
+)

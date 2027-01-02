@@ -56,7 +56,7 @@ let rounds :
   )
   | _ _ _ _ -> ()
 
-let list : ref (vec case) -> exit / alloc, fail oom, state, diverge, io :=
+let list : ref (vec case) -> exit / alloc, fail oom, diverge, io :=
   | all -> (
     let room := arena 4294967295;
     let out  := mut (builder.empty_in room);
@@ -72,7 +72,7 @@ let list_from :
   )
   | _ _ _ -> ()
 
-let told : str -> exit / alloc, fail oom, io :=
+let told : str -> exit / io :=
   | text -> match host.write_output (str.bytes text) with
     | ok _  -> success
     | err _ -> failure 1
@@ -206,7 +206,7 @@ let {pub} reals :
   )
 
 // The bytes that the digits of an input stand for, and none for a wrong one.
-let {pub} octets : str -> vec u8 / alloc, fail oom, state :=
+let {pub} octets : str -> vec u8 / alloc :=
   | digits -> (
     let data := mut (vec.empty ());
     let done := with attempt hex.problem
@@ -220,7 +220,7 @@ let {pub} digits_of : bytes -> string / alloc, fail oom :=
 // Hand the bytes that an input stands for to a function that times.
 let {pub} on_bytes :
   (str -> u32 -> ref (vec u8) -> reading / e) -> str -> u32 -> str ->
-    reading / alloc, fail oom, state, e :=
+    reading / alloc, e :=
   | act name runs input -> (
     let data := octets input;
     act name runs data

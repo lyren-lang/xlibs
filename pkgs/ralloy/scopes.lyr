@@ -1,0 +1,328 @@
+// Finds how many atoms each signature may have in each command.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(string),
+)
+let env.std.vec
+let env.package.(
+  tables.(
+    assert_at, bound_at, bound_set, changes, command_at, command_set, failed, info_at,
+    model, order_at, scope_at, sig_at, sig_len, stack_at, stack_cut, stack_set
+  ),
+  cells.(at, larger, push, set, smaller, work, zeros),
+  trees.(first, tag),
+  types.(whole_formula),
+  words.(fault, name_of),
+)
+
+// bounds has two numbers for each signature in each command: first its scope and 1, or 0 if
+// there is none yet, then 1 if the command says exactly. At the end the scope alone.
+let {pub} scoped : mut model -> () / work :=
+  | m -> scoped_from 0 m
+
+let scoped_from : u32 -> mut model -> () / work :=
+  | i m when i < vec.len m.commands -> (
+    property i m;
+    whole_formula (command_at (i + 2) m) m;
+    let row := vec.len m.bounds;
+    match (5 < command_at (i + 4) m, 9 < command_at (i + 3) m) with
+      | (false, false) -> ()
+      | _ ->
+        fault "Resource: supported scope: 0-8 atoms per signature, 0-5 integer bits" m;
+    zeros (sig_len m >> 2) m.bounds;
+    let start := command_at (i + 5) m;
+    given start (start + command_at (i + 6) m) row m;
+    no_subset 0 (sig_len m) row m;
+    by_itself 0 (sig_len m) row m;
+    match failed m with
+      | true  -> ()
+      | false -> derived row (command_at (i + 3) m) m;
+    match failed m with
+      | true  -> ()
+      | false -> (
+        let count := vec.len m.order;
+        bounded 0 count row m;
+        grown count row m;
+        subsets 0 count row m;
+        let atoms := roots 0 (sig_len m) row 0 m + integers (command_at (i + 4) m);
+        match 64 < atoms with
+          | true  -> fault "Resource: universe exceeds 64 atoms" m
+          | false -> scoped_from (i + 16) m
+      )
+  )
+  | _ _ -> ()
+
+// 2 to the power of a number up to 5, but 0 for 0.
+let {pub} integers : u32 -> u32 :=
+  | 0 -> 0
+  | 1 -> 2
+  | 2 -> 4
+  | 3 -> 8
+  | 4 -> 16
+  | _ -> 32
+
+// check with the name of an assertion is about its body.
+let property : u32 -> changes :=
+  | i m -> (
+    let holds := command_at (i + 2) m;
+    match (command_at (i + 1) m ^ 1) | (tag holds m ^ 1) with
+      | 0 -> (
+        let word := first holds m;
+        match info_at (word * 8 + 3) m with
+          | 0     -> (
+            let text := name_of word m;
+            fault "Type: unknown assertion ${text}" m
+          )
+          | place -> command_set (i + 2) (assert_at (place * 2 - 1) m) m
+      )
+      | _ -> ()
+  )
+
+// The scopes that the command gives.
+let given : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end row m when i < end -> (
+    let word := scope_at i m;
+    let most := scope_at (i + 1) m;
+    let id   := info_at (word * 8) m;
+    let many := sig_at (id * 8 - 7) m;
+    let slot := row + id * 2 - 2;
+    let text := name_of word m;
+    match (id, 8 < most, bound_at slot m) with
+      | (0, _, _)    -> fault "Scope: unknown scoped signature ${text}" m
+      | (_, true, _) -> fault "Resource: signature scope exceeds 8"     m
+      | (_, _, 0)    -> ()
+      | _            -> fault "Scope: duplicate signature scope" m;
+    match suits many most with
+      | true  -> ()
+      | false -> fault "Scope: scope conflicts with signature multiplicity" m;
+    match failed m with
+      | true  -> ()
+      | false -> (
+        bound_set slot (most + 1) m;
+        bound_set (slot + 1) (scope_at (i + 2) m) m;
+        given (i + 3) end row m
+      )
+  )
+  | _ _ _ _ -> ()
+
+let suits : u32 -> u32 -> bool :=
+  | many most -> match many with
+    | 0 -> true
+    | 1 -> 0 < most ∧ most < 2
+    | 2 -> most < 2
+    | _ -> 0 < most
+
+let no_subset : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end row m when i < end -> (
+    let slot := row + (i >> 2);
+    match (sig_at (i + 3) m ^ 2, bound_at slot m) with
+      | (0, 0) -> ()
+      | (0, _) -> fault "Scope: scope for a subset signature" m
+      | _      -> ();
+    no_subset (i + 8) end row m
+  )
+  | _ _ _ _ -> ()
+
+// A signature of one atom, and one of at most one, have a scope without the command.
+let by_itself : u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i end row m when i < end -> (
+    let slot := row + (i >> 2);
+    let many := sig_at (i + 1) m;
+    match (sig_at (i + 3) m ^ 2, many ^ 1, (many ^ 2) | bound_at slot m) with
+      | (0, _, _) -> ()
+      | (_, 0, _) -> bound_set slot 2 m
+      | (_, _, 0) -> bound_set slot 2 m
+      | _         -> ();
+    by_itself (i + 8) end row m
+  )
+  | _ _ _ _ -> ()
+
+// The other scopes. Each rule runs until it changes nothing, and after any change the one
+// for abstract signatures is tried again.
+let derived : u32 -> u32 -> mut model -> () / work :=
+  | row overall m -> match failed m with
+    | true  -> ()
+    | false -> match any_derived row overall m with
+      | (true, _)    -> derived row overall m
+      | (_, 0)       -> ()
+      | (_, missing) -> no_scope missing m
+
+// Whether a rule changed something, and else a signature without a scope.
+let any_derived : u32 -> u32 -> mut model -> (bool, u32) / work :=
+  | row overall m -> (
+    let end := sig_len m;
+    match from_children 0 end row false m with
+      | true  -> (true, 0)
+      | false -> match from_overall 0 end row overall false m with
+        | true  -> (true, 0)
+        | false -> from_parent 0 end row false 0 m
+  )
+
+let no_scope : u32 -> changes :=
+  | word m -> (
+    let text := name_of word m;
+    fault "Scope: missing scope for ${text}" m
+  )
+
+// An abstract signature has the sum of its children, or its one child without a scope gets
+// what the others leave.
+let from_children : u32 -> u32 -> u32 -> bool -> mut model -> bool / state, diverge :=
+  | i end row changed m when i < end -> (
+    let slot    := row + (i >> 2);
+    let changed := match (sig_at (i + 3) m ^ 2, sig_at (i + 2) m & 1) with
+      | (0, _) -> changed
+      | (_, 0) -> changed
+      | _ -> (
+        // How many children there are, how many have no scope and the last of them, and the
+        // sum of the others.
+        let (count, without, last, sum) := children 0 end ((i >> 3) + 1) row 0 0 0 0 m;
+        match (count, bound_at slot m, without) with
+          | (0, _, _) -> changed
+          | (_, 0, 0) -> (
+            bound_set slot (sum + 1) m;
+            true
+          )
+          | (_, x, _) when 0 < x ∧ 0 < without ∧ without < 2 -> (
+            bound_set last (larger x (sum + 1) - sum) m;
+            true
+          )
+          | _                                                -> changed
+      );
+    from_children (i + 8) end row changed m
+  )
+  | _ _ _ changed _ -> changed
+
+let children :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | i end id row count without last sum m when i < end -> (
+    let slot := row + (i >> 2);
+    match ((sig_at (i + 3) m ^ 1) | (sig_at (i + 5) m ^ id), bound_at slot m) with
+      | (0, 0) -> children (i + 8) end id row (count + 1) (without + 1) slot sum m
+      | (0, x) -> children (i + 8) end id row (count + 1) without last (sum + x - 1) m
+      | _      -> children (i + 8) end id row count without last sum m
+  )
+  | _ _ _ _ count without last sum _ -> (count, without, last, sum)
+
+let from_overall : u32 -> u32 -> u32 -> u32 -> bool -> mut model -> bool / work :=
+  | i end row overall changed m when i < end -> (
+    let slot := row + (i >> 2);
+    match (sig_at (i + 3) m, bound_at slot m, overall) with
+      | (0, 0, 0) -> (
+        no_scope (sig_at i m) m;
+        false
+      )
+      | (0, 0, _) -> (
+        bound_set slot overall m;
+        from_overall (i + 8) end row overall true m
+      )
+      | _         -> from_overall (i + 8) end row overall changed m
+  )
+  | _ _ _ _ changed _ -> changed
+
+let from_parent :
+  u32 -> u32 -> u32 -> bool -> u32 -> mut model -> (bool, u32) / state, diverge :=
+  | i end row changed missing m when i < end -> (
+    let slot := row + (i >> 2);
+    let up   := row + sig_at (i + 5) m * 2 - 2;
+    match ((sig_at (i + 3) m ^ 1) | bound_at slot m, bound_at up m) with
+      | (0, 0) -> from_parent (i + 8) end row changed (sig_at i m) m
+      | (0, x) -> (
+        bound_set slot x m;
+        from_parent (i + 8) end row true missing m
+      )
+      | _      -> from_parent (i + 8) end row changed missing m
+  )
+  | _ _ _ changed missing _ -> (changed, missing)
+
+// No signature has more than its parent unless it is exact.
+let bounded : u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i end row m when i < end -> (
+    let id    := order_at i m;
+    let sig   := id * 8;
+    let slot  := row + id * 2;
+    let up    := bound_at (row + sig_at (sig + 5) m * 2 - 2) m;
+    let scope := bound_at slot m - 1;
+    let many  := sig_at (sig + 1) m;
+    let exact := bound_at (slot + 1) m | sig_at (sig + 7) m;
+    let kind  := sig_at (sig + 3) m;
+    let (most, exact) := match (many ^ 1, kind ^ 2) with
+      | (0, 0) -> (smaller 1 up, 1)
+      | (0, _) -> (1, 1)
+      | (_, 0) -> (
+        match many with
+          | 2 -> (smaller 1 up, 0)
+          | _ -> (up, 0)
+      )
+      | _ -> (
+        match (kind, exact) with
+          | (0, _) -> (scope, exact)
+          | (_, 0) -> (smaller scope up, 0)
+          | _      -> (scope, 1)
+      );
+    bound_set slot most m;
+    bound_set (slot + 1) exact m;
+    bounded (i + 1) end row m
+  )
+  | _ _ _ _ -> ()
+
+// Children first: each signature has at least the atoms that its exact children need. The
+// stack has what each signature needs.
+let grown : u32 -> u32 -> changes :=
+  | count row m -> (
+    stack_cut 0 m;
+    zeros count m.stack;
+    grown_from count row m;
+    stack_cut 0 m
+  )
+
+let grown_from : u32 -> u32 -> mut model -> () / state, diverge :=
+  | 0 _ _   -> ()
+  | i row m -> (
+    let id    := order_at (i - 1) m;
+    let slot  := row + id * 2;
+    let need  := stack_at id m;
+    let scope := larger need (bound_at slot m);
+    bound_set slot scope m;
+    match sig_at (id * 8 + 3) m with
+      | 1 -> (
+        let up   := sig_at (id * 8 + 5) m - 1;
+        let more := match bound_at (slot + 1) m with
+          | 1 -> scope
+          | _ -> need;
+        stack_set up (stack_at up m + more) m
+      )
+      | _ -> ();
+    grown_from (i - 1) row m
+  )
+
+// A subset signature can have all atoms of its parent.
+let subsets : u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i end row m when i < end -> (
+    let id  := order_at i m;
+    let sig := id * 8;
+    let few := sig_at (sig + 1) m - 1 < 2;
+    match (sig_at (sig + 3) m ^ 2, few) with
+      | (0, false) -> (
+        let up := bound_at (row + sig_at (sig + 5) m * 2 - 2) m;
+        bound_set (row + id * 2) up m
+      )
+      | _          -> ();
+    subsets (i + 1) end row m
+  )
+  | _ _ _ _ -> ()
+
+let roots : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i end row sum m when i < end -> (
+    match sig_at (i + 3) m with
+      | 0 -> (
+        let most := bound_at (row + (i >> 2)) m;
+        roots (i + 8) end row (sum + most) m
+      )
+      | _ -> roots (i + 8) end row sum m
+  )
+  | _ _ _ sum _ -> sum

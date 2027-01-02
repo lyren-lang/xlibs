@@ -35,7 +35,7 @@ let {pub} graph := (
   keys  : vec i64
 )
 
-let {pub} create : u32 -> graph / alloc, fail oom, state, diverge :=
+let {pub} create : u32 -> graph / alloc, fail oom, diverge :=
   | nodes -> (
     let heights := mut (vec.empty ());
     let falls   := mut (vec.empty ());
@@ -61,7 +61,7 @@ let {pub} create : u32 -> graph / alloc, fail oom, state, diverge :=
     )
   )
 
-let {pub} count : mut graph -> u32 / state :=
+let {pub} count : mut graph -> u32 :=
   | g -> vec.len g.weights
 
 // Takes the last edges away until so many are left.
@@ -253,5 +253,5 @@ let down : u32 -> u32 -> i64 -> mut graph -> () / state, diverge :=
   )
 
 // Nobody has to fall any more, so a node may be at its height.
-let {pub} height : u32 -> mut graph -> i64 / state :=
+let {pub} height : u32 -> mut graph -> i64 :=
   | node g -> big_at node g.heights

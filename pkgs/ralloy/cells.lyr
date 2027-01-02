@@ -1,0 +1,104 @@
+// Lists of numbers that are read and written by place. A place outside reads as 0, so that
+// nobody has to test one that is known to be right.
+let env.core.(
+  array.(array, slice, vec),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  result.(err, ok),
+)
+let env.std.vec
+
+// What most functions here may do.
+let {pub} work : effect := (alloc, fail oom, state, diverge)
+
+// The compiler puts a function in the place of each call if it is small enough. One that
+// also finds the elements of the vec is not, so at and get are two.
+let {pub} at : u32 -> mut (vec u32) -> u32 :=
+  | i xs -> get i (mut xs[0..vec.len xs])
+
+let get : u32 -> mut (slice u32) -> u32 :=
+  | i xs when i < slice.len xs -> xs[i]
+  | _ _ -> 0
+
+let {pub} set : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | i x xs -> put i x (mut xs[0..vec.len xs])
+
+let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i x xs when i < slice.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} push_two : u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | a b xs -> (
+    let two : array u32 2 := [a, b];
+    match vec.append two[0..2] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+let {pub} push_four :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | a b c d xs -> (
+    let four : array u32 4 := [a, b, c, d];
+    match vec.append four[0..4] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | n xs when 3 < n -> (
+    push_four 0 0 0 0 xs;
+    zeros (n - 4) xs
+  )
+  | 0 _  -> ()
+  | n xs -> (
+    push 0 xs;
+    zeros (n - 1) xs
+  )
+
+// Takes the last element away.
+let {pub} pop : mut {r} (vec u32) -> u32 / state r :=
+  | xs -> match vec.len xs with
+    | 0 -> 0
+    | n -> (
+      let last := at (n - 1) xs;
+      vec.truncate (n - 1) xs;
+      last
+    )
+
+// Moves the elements from a place on down to a lower one and drops what is behind them.
+let {pub} moved : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
+  | from to xs -> (
+    let count := vec.len xs - from;
+    shifted from to (mut xs[0..vec.len xs]);
+    vec.truncate (to + count) xs
+  )
+
+let shifted : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | from to xs when from < slice.len xs ∧ to < slice.len xs -> (
+    xs[to] := xs[from];
+    shifted (from + 1) (to + 1) xs
+  )
+  | _ _ _ -> ()
+
+let {pub} larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let {pub} smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | hash x -> (
+    let hash := (hash ^ x) * 0x9e3779b1;
+    hash ^ (hash >> 15)
+  )

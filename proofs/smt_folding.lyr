@@ -72,11 +72,9 @@ let {pub} joined :
     {x y : term g integer} (a : integer_view g x) (b : integer_view g y) ->
       elim (
         | (g : context) (x : term g integer) (a : integer_view g x) ->
-          ∀ (
-            s : sort
-          ) -> (
-            nat -> nat -> term g s
-          ) -> term g s -> ∀ (y : term g integer) -> integer_view g y -> term g s
+          ∀ (s : sort) ->
+            (nat -> nat -> term g s) -> term g s ->
+            ∀ (y : term g integer) -> integer_view g y -> term g s
       ) (
         | {g : context} {n : nat} (s : sort) (whole : nat -> nat -> term g s)
           (node : term g s) (y : term g integer) (b : integer_view g y) ->
@@ -208,17 +206,14 @@ let {pub} joined_law :
         (a : integer_view g x) (b : integer_view g y) ->
           elim (
             | (g : context) (x : term g integer) (a : integer_view g x) ->
-              ∀ (s : sort) (
-                claim : term g integer -> term g integer -> term g s -> type 0
-              ) (whole : nat -> nat -> term g s) (
-                node : term g integer -> term g integer -> term g s
-              ) -> (
-                ∀ (n m : nat) -> claim (number n) (number m) (whole n m)
-              ) -> (
-                ∀ (x y : term g integer) -> claim x y (node x y)
-              ) -> ∀ (y : term g integer) (
-                b : integer_view g y
-              ) -> claim x y (joined whole (node x y) a b)
+              ∀ (s : sort)
+                  (claim : term g integer -> term g integer -> term g s -> type 0)
+                  (whole : nat -> nat -> term g s)
+                  (node : term g integer -> term g integer -> term g s) ->
+                (∀ (n m : nat) -> claim (number n) (number m) (whole n m)) ->
+                (∀ (x y : term g integer) -> claim x y (node x y)) ->
+                ∀ (y : term g integer) (b : integer_view g y) ->
+                claim x y (joined whole (node x y) a b)
           ) (
             | {g : context} {n : nat} (s : sort)
               (claim : term g integer -> term g integer -> term g s -> type 0)
@@ -229,19 +224,15 @@ let {pub} joined_law :
               (y : term g integer) (b : integer_view g y) ->
                 elim (
                   | (g : context) (y : term g integer) (b : integer_view g y) ->
-                    ∀ (
-                      claim : term g integer -> term g s -> type 0
-                    ) (whole : nat -> term g s) (
-                      node : term g integer -> term g s
-                    ) -> (
-                      ∀ (m : nat) -> claim (number m) (whole m)
-                    ) -> (
-                      ∀ (y : term g integer) -> claim y (node y)
-                    ) -> claim y (
-                      joined (| (n m : nat) -> whole m) (node y) (
-                        numeral {g := g} {n := n}
-                      ) b
-                    )
+                    ∀ (claim : term g integer -> term g s -> type 0)
+                        (whole : nat -> term g s) (node : term g integer -> term g s) ->
+                      (∀ (m : nat) -> claim (number m) (whole m)) ->
+                      (∀ (y : term g integer) -> claim y (node y)) ->
+                      claim y (
+                        joined (| (n m : nat) -> whole m) (node y) (
+                          numeral {g := g} {n := n}
+                        ) b
+                      )
                 ) (
                   | {g : context} {m : nat}
                     (claim : term g integer -> term g s -> type 0)
@@ -279,15 +270,11 @@ let {pub} decided_law :
         (a : boolean_view g c) ->
           elim (
             | (g : context) (c : term g boolean) (a : boolean_view g c) ->
-              ∀ (s : sort) (
-                claim : term g boolean -> term g s -> type 0
-              ) (whole : bool -> term g s) (
-                node : term g boolean -> term g s
-              ) -> (
-                ∀ (b : bool) -> claim (truth b) (whole b)
-              ) -> (
-                ∀ (c : term g boolean) -> claim c (node c)
-              ) -> claim c (decided whole (node c) a)
+              ∀ (s : sort) (claim : term g boolean -> term g s -> type 0)
+                  (whole : bool -> term g s) (node : term g boolean -> term g s) ->
+                (∀ (b : bool) -> claim (truth b) (whole b)) ->
+                (∀ (c : term g boolean) -> claim c (node c)) ->
+                claim c (decided whole (node c) a)
           ) (
             | {g : context} {b : bool} (s : sort)
               (claim : term g boolean -> term g s -> type 0) (whole : bool -> term g s)
