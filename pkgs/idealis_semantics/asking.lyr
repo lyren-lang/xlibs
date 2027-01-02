@@ -24,7 +24,7 @@ let {pub} deadlock : str -> mut model -> string / (alloc, diverge, fail oom, sta
   | unless m -> (
     let condition := match str.len unless with
       | 0 -> node 21 0 0 0 m
-      | _ -> condition_of (named unless m) 0 m;
+      | _ -> condition_of (word_named unless m) 0 m;
     match condition with
       | 0 -> fault "no reachable completion condition named ${unless}" m
       | _ -> ();
@@ -50,7 +50,7 @@ let condition_of : u32 -> u32 -> mut model -> u32 / work :=
 let {pub} step :
   str -> str -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | behavior condition m -> (
-    let on := named behavior m;
+    let on := word_named behavior m;
     match (info_at (on * 4) m, info_at (on * 4 + 2) m) with
       | (5, 1) -> ()
       | _      -> fault "no action named ${behavior}" m;
@@ -70,7 +70,8 @@ let {pub} step :
     name
   )
 
-let named : str -> mut model -> u32 / work :=
+// The word with some letters.
+let {pub} word_named : str -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | name m -> (
     let letters : vec u8 := mut (vec.empty ());
     match vec.append (str.bytes name) letters with
@@ -83,7 +84,7 @@ let named : str -> mut model -> u32 / work :=
 let fresh : string -> u32 -> mut model -> (u32, string) / work :=
   | start i m -> (
     let name := "${start}${i}";
-    let word := named (string.view name) m;
+    let word := word_named (string.view name) m;
     match is_asked word 0 m ∨ is_law word 0 m with
       | true  -> fresh start (i + 1) m
       | false -> (word, name)

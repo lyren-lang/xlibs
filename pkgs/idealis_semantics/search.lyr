@@ -156,14 +156,14 @@ let configuration : u32 -> mut world -> mut search -> u32 / work :=
         )
     )
 
-let each_fact : u32 -> mut world -> bool / work :=
+let {pub} each_fact : u32 -> mut world -> bool / (alloc, diverge, fail oom, state) :=
   | i w -> match i < fact_len w with
     | false -> true
     | true  -> match is_true (fact_at i w) w with
       | true  -> each_fact (i + 1) w
       | false -> false
 
-let each_init : u32 -> mut world -> bool / work :=
+let {pub} each_init : u32 -> mut world -> bool / (alloc, diverge, fail oom, state) :=
   | i w -> match i < init_len w with
     | false -> true
     | true  -> match is_true (init_at i w) w with
@@ -421,7 +421,8 @@ let one_step : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
 
 // Gives relations their next values. A value that is wrong is noted and still counts as the next
 // one.
-let assigned : u32 -> u32 -> mut world -> mut search -> () / work :=
+let {pub} assigned :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
   | place end w s when place < end -> (
     let r := kid_at place w;
     let (i, last) := set_of (kid_at (place + 1) w) w;
@@ -442,7 +443,7 @@ let assigned : u32 -> u32 -> mut world -> mut search -> () / work :=
   )
   | _ _ _ _ -> ()
 
-let as_before : u32 -> u32 -> mut world -> () / state, diverge :=
+let {pub} as_before : u32 -> u32 -> mut world -> () / (diverge, state) :=
   | place end w when place < end -> (
     let r := kid_at place w >> 3;
     next_set r (value_at r w) w;
@@ -450,7 +451,7 @@ let as_before : u32 -> u32 -> mut world -> () / state, diverge :=
   )
   | _ _ _ -> ()
 
-let changes : u32 -> u32 -> mut world -> bool / state, diverge :=
+let {pub} changes : u32 -> u32 -> mut world -> bool / (diverge, state) :=
   | place end w when place < end -> (
     let r := kid_at place w >> 3;
     match next_at r w ^ value_at r w with

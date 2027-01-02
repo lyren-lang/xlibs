@@ -58,9 +58,16 @@ let {pub} world := (
   actions : vec u32,
   asks    : vec u32,
   laws    : vec u32,
-  facts   : vec u32,
-  inits   : vec u32,
-  stack   : vec u32,
+  // For each property of whole runs its word, its kind, which is that of the front end, one more
+  // than its trigger and than what has to hold until its last condition, or 0, that one, where
+  // its parameters are in kids and how many there are, and 1 if it has rules of its own. For
+  // each rule of fairness its property and its kind as in the front end, and where its steps
+  // are in kids and how many.
+  temporals : vec u32,
+  fairness  : vec u32,
+  facts     : vec u32,
+  inits     : vec u32,
+  stack     : vec u32,
   // For each node the number of the last walk that came by.
   marks : vec u32,
   // What behaviors return that can be read now: the word of the behavior, or 0 if its result can
@@ -156,6 +163,8 @@ let {pub} empty : () -> world / alloc, fail oom :=
         actions   := vec.empty (),
         asks      := vec.empty (),
         laws      := vec.empty (),
+        temporals := vec.empty (),
+        fairness  := vec.empty (),
         facts     := vec.empty (),
         inits     := vec.empty (),
         stack     := vec.empty (),

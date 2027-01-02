@@ -1,0 +1,285 @@
+// Takes a model through the steps that a text says, and from a state to all that follow it.
+//
+// The text looks like a path of paths.lyr: what Given and Start say of the relations, and then
+// the steps. Behind a step there can be the state that it leads to.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, at_fault, kid_at, next_at, next_set, note, nothing, now,
+    relation_at, relation_len, slot_set, value_at, value_set, world, slot_at, pool_cut,
+    at_floor,
+  ),
+  evaluate.(all_true, set_of),
+  found.(empty, find_vars, search),
+  reading.(atom, value),
+  sorts.(holds),
+  search.(assigned, each_fact, each_init),
+  asking.(word_named),
+)
+let env.deps.(
+  rprob.tables,
+  rprob.tables.(at_place, failed, info_at, model),
+  rprob.cells.(at, push, wide_push, work),
+  rprob.grammar.(drop, expect, named, peek, peek_next, unexpected),
+  rprob.scanner.(scan),
+  rprob.words.(fault, name_of),
+)
+
+// Reads a text and takes its steps. What is wrong with it is a fault of the model. The last
+// step may leave the scope or break what the model declares, which inside and valid say.
+let {pub} replay :
+  str -> mut model -> mut world -> search / (alloc, diverge, fail oom, state) :=
+  | text m w -> (
+    let s := mut (empty 0 0);
+    find_vars 0 w s;
+    let start := vec.len m.tokens;
+    tables.note at_place start m;
+    scan text m;
+    heading "Given" m;
+    no_values 0 0 w;
+    values 0 m w;
+    all_given 0 0 m w;
+    match (failed m, each_fact 0 w) with
+      | (false, false) -> fault "the facts do not hold" m
+      | _              -> ();
+    heading "Start" m;
+    no_values 0 1 w;
+    values 1 m w;
+    all_given 0 1 m w;
+    match (failed m, each_init 0 w) with
+      | (false, false) -> fault "this is no first state" m
+      | _              -> ();
+    sound w m;
+    config 0 w s;
+    kept 0 w s;
+    s.has_path := true;
+    steps m w s;
+    s
+  )
+
+let heading : string -> mut model -> () / work :=
+  | name m -> (
+    let word := word_named (string.view name) m;
+    match peek m ^ word with
+      | 0 -> ()
+      | _ -> unexpected name m;
+    let _ := named m;
+    expect 92 m
+  )
+
+// A fault of the evaluation makes what was found worthless.
+let sound : mut world -> mut model -> () / work :=
+  | w m -> match now at_fault w with
+    | 0 -> ()
+    | _ -> (
+      note at_fault 0 w;
+      fault "a value is read that is not there" m
+    )
+
+let no_values : u32 -> u32 -> mut world -> () / state, diverge :=
+  | r vars w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match relation_at (r + 1) w ^ vars with
+        | 0 -> value_set (r >> 3) nothing w
+        | _ -> ();
+      no_values (r + 8) vars w
+    )
+
+// Lines with a name and a value, for the relations that change or for those that do not.
+let values : u32 -> mut model -> mut world -> () / work :=
+  | vars m w -> match (is_relation (peek m) m, peek_next m, failed m) with
+    | (true, 92, false) -> (
+      let (r, id) := line vars true m w;
+      match (r, failed m) with
+        | (_, true)  -> ()
+        | (r, false) -> (
+          value_set (r >> 3) id w;
+          values vars m w
+        )
+    )
+    | _                 -> ()
+
+let is_relation : u32 -> mut model -> bool :=
+  | word m -> match info_at (word * 4) m with
+    | 3 -> true
+    | _ -> false
+
+let line : u32 -> bool -> mut model -> mut world -> (u32, u32) / work :=
+  | vars strict m w -> (
+    let word := named m;
+    let r    := info_at (word * 4 + 1) m;
+    expect 92 m;
+    match decide_bool (relation_at (r + 1) w = vars) with
+      | true  -> (r, value r strict m w)
+      | false -> (
+        let name := name_of word m;
+        fault "${name} does not stand here" m;
+        (0, 0)
+      )
+  )
+
+let all_given : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | r vars m w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match (relation_at (r + 1) w ^ vars, value_at (r >> 3) w) with
+        | (0, 0xffffffff) -> (
+          let name := name_of (relation_at r w) m;
+          fault "${name} has no value" m;
+          value_set (r >> 3) 0 w
+        )
+        | _               -> ();
+      next_set (r >> 3) (value_at (r >> 3) w) w;
+      all_given (r + 8) vars m w
+    )
+
+let config : u32 -> mut world -> mut search -> () / work :=
+  | r w s -> match r * 8 < relation_len w with
+    | false -> ()
+    | true  -> (
+      push (value_at r w) s.config;
+      config (r + 1) w s
+    )
+
+// Puts the next values behind the path. They are the present ones from now on.
+let kept : u32 -> mut world -> mut search -> () / work :=
+  | v w s when v < vec.len s.vars -> (
+    let r := at v s.vars;
+    push (next_at r w) s.path;
+    value_set r (next_at r w) w;
+    kept (v + 1) w s
+  )
+  | _ _ _ -> ()
+
+let steps : mut model -> mut world -> mut search -> () / work :=
+  | m w s -> match (failed m, peek m) with
+    | (true, _) -> ()
+    | (_, 0)    -> ()
+    | _ -> match s.inside ∧ s.valid with
+      | false -> fault "no step follows a state that is not right" m
+      | true  -> (
+        step m w s;
+        steps m w s
+      )
+
+let step : mut model -> mut world -> mut search -> () / work :=
+  | m w s -> (
+    let word   := named m;
+    let action := action_named word 0 w;
+    let name   := name_of word m;
+    expect 90 m;
+    match action with
+      | 0xffffffff -> fault "no action named ${name}" m
+      | _ -> (
+        arguments 0 action m w s;
+        expect 91 m;
+        drop 92 m;
+        match failed m with
+          | true  -> ()
+          | false -> (
+            let how := perform action w s;
+            sound w m;
+            match how with
+              | 3 -> fault "${name} cannot be taken" m
+              | _ -> ();
+            push action s.calls;
+            push (vec.len s.given - action_at (action + 2) w) s.calls;
+            same_values name m w;
+            kept 0 w s
+          )
+      )
+  )
+
+let action_named : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | word action w -> match action < action_len w with
+    | false -> nothing
+    | true  -> match action_at action w ^ word with
+      | 0 -> action
+      | _ -> action_named word (action + 16) w
+
+// The arguments with their names, in the order of the behavior.
+let arguments : u32 -> u32 -> mut model -> mut world -> mut search -> () / work :=
+  | i action m w s -> match i < action_at (action + 2) w ∧ ¬(failed m) with
+    | false -> ()
+    | true  -> (
+      let place := action_at (action + 1) w + i * 4;
+      match i with
+        | 0 -> ()
+        | _ -> expect 93 m;
+      match peek m ^ kid_at place w with
+        | 0 -> ()
+        | _ -> (
+          let name := name_of (kid_at place w) m;
+          unexpected name m
+        );
+      let _ := named m;
+      expect 92 m;
+      let x := atom (kid_at (place + 2) w) m w;
+      slot_set (kid_at (place + 1) w) x w;
+      wide_push x s.given;
+      arguments (i + 1) action m w s
+    )
+
+// The state behind a step, where it is given.
+let same_values : string -> mut model -> mut world -> () / work :=
+  | name m w -> match (is_relation (peek m) m, peek_next m, failed m) with
+    | (true, 92, false) -> (
+      let (r, id) := line 1 false m w;
+      match (failed m, decide_bool (next_at (r >> 3) w = id)) with
+        | (false, false) -> (
+          let var := name_of (relation_at r w) m;
+          fault "${name} gives ${var} another value" m
+        )
+        | _              -> ();
+      same_values name m w
+    )
+    | _                 -> ()
+
+// Takes a step with the values that its parameters have now. It leads to the next values, and
+// gives 0 for a state, 1 for one that breaks what the model declares, 2 for one with an integer
+// that is out of the scope, and 3 if the step cannot be taken.
+let {pub} perform :
+  u32 -> mut world -> mut search -> u32 / (alloc, diverge, fail oom, state) :=
+  | action w s -> (
+    let place := action_at (action + 14) w;
+    let can   := match in_sets (action_at (action + 1) w) (
+      action_at (action + 2) w
+    ) w with
+      | true  -> all_true place (place + action_at (action + 15) w) w
+      | false -> false;
+    match can with
+      | false -> 3
+      | true  -> (
+        let first := action_at (action + 7) w;
+        s.inside := true;
+        s.valid := true;
+        assigned first (first + action_at (action + 8) w * 2) w s;
+        match (s.inside, s.valid) with
+          | (false, _) -> 2
+          | (_, false) -> 1
+          | _          -> 0
+      )
+  )
+
+// Whether each parameter that is from a set has a value of it.
+let in_sets : u32 -> u32 -> mut world -> bool / work :=
+  | _ 0 _     -> true
+  | place n w -> match kid_at (place + 3) w with
+    | 0 -> in_sets (place + 4) (n - 1) w
+    | behind -> (
+      let (i, end) := set_of (behind - 1) w;
+      let is_in := holds i end (slot_at (kid_at (place + 1) w) w) w;
+      pool_cut (now at_floor w) w;
+      match is_in with
+        | true  -> in_sets (place + 4) (n - 1) w
+        | false -> false
+    )

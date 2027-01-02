@@ -17,6 +17,7 @@ let env.package.(
   layout.(lay),
   build.(read),
   moves.(actions),
+  lasting.(whole_runs),
   firsts.(find),
   search.(explore),
 )
@@ -27,6 +28,13 @@ let env.package.asking
 let env.package.paths
 
 let env.package.found
+
+let env.package.lasso
+
+let env.package.machine
+
+let env.package.runs
+
 let env.package.worlds
 let env.deps.(
   rprob.arms.(all_covered),
@@ -43,6 +51,15 @@ let {pub} model := tables.model
 let {pub} world  := worlds.world
 
 let {pub} search := found.search
+
+// Whether a run breaks a property of whole runs.
+let {pub} judgement := (
+  | violated
+  // It does not, or it is no run that can show it.
+  | not_shown string
+  // That was not found out.
+  | undecided string
+)
 
 // Reads a model in the configuration of a name, or in none for "".
 let {pub} parse : str -> str -> model / (alloc, diverge, fail oom, state) :=
@@ -72,6 +89,7 @@ let passes : u32 -> mut model -> mut world -> () / alloc, fail oom, state, diver
         | 6 -> actions m w
         | 7 -> (
           read 3 m w;
+          whole_runs m w;
           read 4 m w
         )
         | _ -> find m w;
@@ -124,3 +142,43 @@ let {pub} find_path :
 let {pub} path :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> paths.told m w s
+
+// Runs
+
+// Takes the steps of a text that looks like a path: what it says under Given and Start, and then
+// each step, with the state behind it or without. What is wrong with the text, or a step that
+// cannot be taken, is in trouble then.
+let {pub} replay :
+  str -> mut model -> mut world -> search / (alloc, diverge, fail oom, state) :=
+  | text m w -> machine.replay text m w
+
+// A line for each state of a path with the invariants that do not hold there, and one for each
+// step with the transitions that it breaks. A path can end in a state that is out of the scope
+// or breaks a declaration. Then the last lines say how.
+let {pub} checks :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> runs.judged m w s
+
+// Each step from the last state of a path, with the state that it leads to and what the behavior
+// returns.
+let {pub} steps :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> runs.following m w s
+
+// All first states, each as the beginning of a path. No more choices are tried than the number
+// says. If there are more, the last line is "...".
+let {pub} first_states :
+  mut model -> mut world -> u64 -> string / (alloc, diverge, fail oom, state) :=
+  | m w most -> runs.beginnings m w most
+
+// Judges an eventually, a leads_to, an until or an unless on a path whose last state is the same
+// as the one with a number, so that the steps from there on go on for ever. Without such a state,
+// which is 0xffffffff, a path can only break until and unless. No more conditions and steps are
+// tried than the other number says.
+let {pub} judge :
+  str -> u32 -> u64 -> mut model -> mut world -> mut search ->
+    judgement / (alloc, diverge, fail oom, state) :=
+  | name loop most m w s -> match lasso.judge name loop most m w s with
+    | (0, _)   -> violated
+    | (1, why) -> not_shown why
+    | (_, why) -> undecided why

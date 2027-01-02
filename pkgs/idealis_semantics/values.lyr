@@ -157,7 +157,8 @@ let {pub} in_scope : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :
         )
     )
 
-let every : u32 -> u32 -> u32 -> u32 -> bool -> mut world -> bool / state, diverge :=
+let {pub} every :
+  u32 -> u32 -> u32 -> u32 -> bool -> mut world -> bool / (diverge, state) :=
   | i end step sort strict w when i < end -> (
     match contains sort (pool_at i w) strict w with
       | true  -> every (i + step) end step sort strict w

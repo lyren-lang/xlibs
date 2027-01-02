@@ -221,7 +221,10 @@ let each_given :
       each_given (r + 8) m w s out
     )
 
-let line : u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+// A relation with a value.
+let {pub} line :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
   | r id m w out -> (
     let name := name_of (relation_at r w) m;
     put "  ${name}: " out;

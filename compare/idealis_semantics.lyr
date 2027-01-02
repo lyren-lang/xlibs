@@ -14,7 +14,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(host, host.(exit, failure, success), text)
-let env.deps.idealis_semantics
+let env.package.idealis_semantics_answers.(run)
 
 let work : effect := (alloc, fail oom, state, diverge)
 
@@ -116,74 +116,6 @@ let repeated : str -> str -> u32 -> u64 -> u64 / work :=
     let made := run op input;
     repeated op input (runs - 1) (sum + u64 (str.len (string.view made)))
   )
-
-// The first line of the input is how many states may be looked at, and then the name of a
-// configuration if there is one. For a path the next line is the question.
-let run : str -> str -> string / work :=
-  | op input -> (
-    let (asked, rest) := line input;
-    let (most, config) := word asked;
-    let most := number 0 (str.bytes most) 0;
-    match decide_bool (op = "idealis_semantics.witness") with
-      | false -> (
-        let m := mut (idealis_semantics.parse rest config);
-        let w := mut (idealis_semantics.build m);
-        match idealis_semantics.trouble m with
-          | none     -> (
-            let s := mut (idealis_semantics.analyze w most);
-            idealis_semantics.report m w s
-          )
-          | some why -> "refused: ${why}\n"
-      )
-      | true  -> (
-        let (question, source) := line rest;
-        let m := mut (idealis_semantics.parse source config);
-        path question most m
-      )
-  )
-
-// A question is question and a name, with the values of its parameters behind it if only these
-// are asked about, deadlock or quiet with or without the name of a reachable, or step, a behavior
-// and a condition.
-let path : str -> u64 -> mut idealis_semantics.model -> string / work :=
-  | question most m -> (
-    let (kind, rest) := word question;
-    let (name, more) := word rest;
-    let is_step  := decide_bool (kind = "step");
-    let is_named := decide_bool (kind = "question");
-    let asked    := match (is_step, is_named) with
-      | (true, _) -> idealis_semantics.ask_step name more m
-      | (_, true) -> "${name}"
-      | _         -> idealis_semantics.ask_deadlock name m;
-    let values := match is_named with
-      | true  -> more
-      | false -> "";
-    let w := mut (idealis_semantics.build m);
-    match idealis_semantics.trouble m with
-      | some why -> "refused: ${why}\n"
-      | none     -> (
-        let found := idealis_semantics.find_path (string.view asked) values (
-          decide_bool (kind = "quiet")
-        ) m w most;
-        match found with
-          | none   -> "refused: no such question\n"
-          | some s -> (
-            let s := mut s;
-            idealis_semantics.path m w s
-          )
-      )
-  )
-
-let line : str -> (str, str) :=
-  | input -> match text.cut_ascii 10 input with
-    | some parts -> parts
-    | none       -> (input, "")
-
-// The first word of a line and what is behind it.
-let word : str -> (str, str) :=
-  | line -> match text.cut_ascii 32 line with
-    | some parts -> parts
-    | none       -> (line, "")
 
 let add : string -> mut (vec u8) -> () / work :=
   | text out -> match vec.append (str.bytes (string.view text)) out with

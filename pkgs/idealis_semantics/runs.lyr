@@ -1,0 +1,368 @@
+// What holds along a path, which steps follow it, and where paths can start, as text.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, ask_len, at_about, at_fault, at_floor, kid_at,
+    law_at, next_at, nothing, note, now, pool_at, pool_cut, relation_at, relation_len,
+    slot_set, span_at, value_at, world,
+  ),
+  bindings.(members),
+  evaluate.(is_true, set_of),
+  findings.(each_argument),
+  found.(empty, find_vars, search),
+  lasso.(load),
+  machine.(perform),
+  paths.(line),
+  search.(as_before, each_fact, each_init),
+  sorts.(nth, size),
+  spelled.(atom, fault, put),
+  starts.(choices, computed, first_choice, next_choice),
+  values.(admits, every, in_scope),
+)
+let env.deps.(
+  rprob.tables,
+  rprob.tables.(model),
+  rprob.cells.(at, wide, work),
+  rprob.words.(name_of),
+)
+
+let {pub} text_of : mut (vec u8) -> string / (alloc, fail oom) :=
+  | out -> match str.from_utf8 (vec.view out) with
+    | ok text -> "${text}"
+    | err _   -> ""
+
+// A line for each state with the invariants that do not hold there, and one for each step with
+// the transitions that it breaks. At the end what is wrong with the last state, if it leaves the
+// scope or breaks what the model declares.
+let {pub} judged :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out : vec u8 := mut (vec.empty ());
+    let inside := s.inside;
+    let valid  := s.valid;
+    let right  := inside ∧ valid;
+    each_state 0 ((vec.len s.calls >> 1) + 1) right m w s out;
+    s.inside := inside;
+    s.valid := valid;
+    match right with
+      | true  -> ()
+      | false -> wrongs 0 m w s out;
+    text_of out
+  )
+
+let each_state :
+  u32 -> u32 -> bool -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / work :=
+  | i count right m w s out when i < count ∧ (right ∨ i + 1 < count) -> (
+    load i w s;
+    put "State ${i}:" out;
+    invariants 0 m w out;
+    put "\n" out;
+    match i + 1 < count ∧ (right ∨ i + 2 < count) with
+      | false -> ()
+      | true  -> (
+        let action := at (i * 2) s.calls;
+        given (action_at (action + 1) w) (
+          action_at (action + 2) w
+        ) (at (i * 2 + 1) s.calls) w s;
+        let _ := perform action w s;
+        put "Step ${i + 1}:" out;
+        let place := action_at (action + 10) w;
+        transitions place (place + action_at (action + 11) w * 2) m w out;
+        put "\n" out;
+        note at_fault 0 w
+      );
+    each_state (i + 1) count right m w s out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Gives the parameters of a step the values that they have in a path.
+let given : u32 -> u32 -> u32 -> mut world -> mut search -> () / state, diverge :=
+  | _ 0 _ _ _     -> ()
+  | place n i w s -> (
+    slot_set (kid_at (place + 1) w) (wide i s.given) w;
+    given (place + 4) (n - 1) (i + 1) w s
+  )
+
+let invariants : u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | ask m w out -> match ask < ask_len w with
+    | false -> ()
+    | true  -> (
+      match ask_at (ask + 1) w with
+        | 0 -> named_if_false (ask_at ask w) (ask_at (ask + 2) w) m w out
+        | _ -> ();
+      invariants (ask + 8) m w out
+    )
+
+let transitions : u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | place end m w out when place < end -> (
+    named_if_false (law_at (kid_at place w * 4) w) (kid_at (place + 1) w) m w out;
+    transitions (place + 2) end m w out
+  )
+  | _ _ _ _ _ -> ()
+
+let named_if_false :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | word id m w out -> (
+    let holds := is_true id w;
+    let name  := name_of word m;
+    match (now at_fault w, holds) with
+      | (0, true)  -> ()
+      | (0, false) -> put " ${name}" out
+      | (kind, _)  -> (
+        put " ${name} (" out;
+        fault kind (now at_about w) m w out;
+        put ")" out;
+        note at_fault 0 w
+      )
+  )
+
+let wrongs : u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | v m w s out when v < vec.len s.vars -> (
+    let r     := at v s.vars;
+    let id    := at (vec.len s.path - vec.len s.vars + v) s.path;
+    let start := span_at (id * 2) w;
+    let end   := span_at (id * 2 + 1) w;
+    let name  := name_of (relation_at (r * 8) w) m;
+    match (in_scope (r * 8) start end w, admits (r * 8) start end w) with
+      | (false, _) -> put "${name} leaves the scope\n" out
+      | (_, false) -> (
+        let many := match relation_at (r * 8 + 2) w with
+          | 1 -> "one"
+          | 2 -> "lone"
+          | _ -> "some";
+        put "${name} is not ${many}\n" out
+      )
+      | _          -> wrong_sort (r * 8) start end name m w out;
+    wrongs (v + 1) m w s out
+  )
+  | _ _ _ _ _ -> ()
+
+let wrong_sort :
+  u32 -> u32 -> u32 -> string -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | r start end name m w out -> (
+    let from := relation_at (r + 3) w;
+    let over := relation_at (r + 4) w;
+    let sort := match from with
+      | 0xffffffff -> match every start end 1 over true w with
+        | true  -> nothing
+        | false -> over
+      | _ ->
+        match (every start end 2 from true w, every (start + 1) end 2 over true w) with
+          | (false, _) -> from
+          | (_, false) -> over
+          | _          -> nothing;
+    match sort with
+      | 0xffffffff -> ()
+      | _ -> (
+        let sort := name_of (tables.sort_at sort m) m;
+        put "${name} has a value that is none of ${sort}\n" out
+      )
+  )
+
+// All steps from the last state of a path, for each choice of the parameters, with the state that
+// they lead to and what the behavior returns. A "-" stands for a step that cannot be taken. From
+// a state that is not right there are none.
+let {pub} following :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out : vec u8 := mut (vec.empty ());
+    match s.inside ∧ s.valid with
+      | false -> ()
+      | true  -> (
+        load (vec.len s.calls >> 1) w s;
+        each_action 0 m w s out
+      );
+    text_of out
+  )
+
+let each_action :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | action m w s out -> match action < action_len w with
+    | false -> ()
+    | true  -> (
+      over (action_at (action + 1) w) (action_at (action + 2) w) action m w s out;
+      vec.truncate 0 s.members;
+      each_action (action + 16) m w s out
+    )
+
+// Goes over all values of the parameters from a place on.
+let over :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | _ 0 action m w s out     -> one action m w s out
+  | place n action m w s out -> match kid_at (place + 3) w with
+    | 0 -> each_value 0 (size (kid_at (place + 2) w) w) place n action m w s out
+    | _ -> (
+      let start := vec.len s.members;
+      members place w s;
+      each_member start (vec.len s.members) place n action m w s out;
+      vec.truncate start s.members
+    )
+
+let each_value :
+  u64 -> u64 -> u32 -> u32 -> u32 -> mut model -> mut world -> mut search ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | k count place n action m w s out when k < count -> (
+    slot_set (kid_at (place + 1) w) (nth (kid_at (place + 2) w) k w) w;
+    over (place + 4) (n - 1) action m w s out;
+    each_value (k + 1) count place n action m w s out
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let each_member :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> mut search ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | k end place n action m w s out when k < end -> (
+    slot_set (kid_at (place + 1) w) (wide k s.members) w;
+    over (place + 4) (n - 1) action m w s out;
+    each_member (k + 1) end place n action m w s out
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let one : u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | action m w s out -> (
+    let name := name_of (action_at action w) m;
+    put "${name}(" out;
+    each_argument 0 (action_at (action + 1) w) (action_at (action + 2) w) m w out;
+    put "):" out;
+    let how   := perform action w s;
+    let first := action_at (action + 7) w;
+    match (now at_fault w, how) with
+      | (0, 3)    -> put " -\n" out
+      | (0, _)    -> (
+        let text := match how with
+          | 0 -> "\n"
+          | 1 -> " breaks a declaration\n"
+          | _ -> " leaves the scope\n";
+        put "${text}" out;
+        nexts 0 m w s out;
+        returned (action_at (action + 12) w) m w out;
+        as_before first (first + action_at (action + 8) w * 2) w
+      )
+      | (kind, _) -> (
+        put " " out;
+        fault kind (now at_about w) m w out;
+        put "\n" out;
+        as_before first (first + action_at (action + 8) w * 2) w
+      );
+    note at_fault 0 w
+  )
+
+let nexts : u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | v m w s out when v < vec.len s.vars -> (
+    let r := at v s.vars;
+    line (r * 8) (next_at r w) m w out;
+    nexts (v + 1) m w s out
+  )
+  | _ _ _ _ _ -> ()
+
+let returned : u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | 0 _ _ _ -> ()
+  | back m w out -> (
+    let (i, end) := set_of (back - 1) w;
+    put "  returns {" out;
+    each_atom i i end m w out;
+    put "}\n" out;
+    pool_cut (now at_floor w) w
+  )
+
+let each_atom :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | i start end m w out when i < end -> (
+    match i ^ start with
+      | 0 -> ()
+      | _ -> put ", " out;
+    atom (pool_at i w) m w out;
+    each_atom (i + 1) start end m w out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The first states for each choice of the relations that do not change, each as the beginning of
+// a path. No more are tried than the number says.
+let {pub} beginnings :
+  mut model -> mut world -> u64 -> string / (alloc, diverge, fail oom, state) :=
+  | m w most -> (
+    let out : vec u8 := mut (vec.empty ());
+    let s := mut (empty most 0);
+    find_vars 0 w s;
+    s.from_equations := 1;
+    choices 0 0 w s;
+    let statics := vec.len s.choices;
+    choices 0 1 w s;
+    match s.stop with
+      | 0 -> match first_choice 0 statics w s with
+        | true  -> each_config statics m w s out
+        | false -> ()
+      | _ -> (
+        let name := name_of (relation_at s.where w) m;
+        put "${name} has too many first values\n" out
+      );
+    text_of out
+  )
+
+let has_more : mut search -> mut (vec u8) -> bool / alloc, fail oom, state :=
+  | s out -> match s.explored < s.most with
+    | true  -> (
+      s.explored := s.explored + 1;
+      true
+    )
+    | false -> (
+      match s.stop with
+        | 0 -> put "...\n" out
+        | _ -> ();
+      s.stop := 1;
+      false
+    )
+
+let each_config :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | statics m w s out -> match has_more s out with
+    | false -> ()
+    | true  -> (
+      let right := computed 0 w s ∧ each_fact 0 w;
+      match right ∧ first_choice statics (vec.len s.choices) w s with
+        | true  -> each_first statics m w s out
+        | false -> ();
+      note at_fault 0 w;
+      match next_choice 0 statics w s with
+        | true  -> each_config statics m w s out
+        | false -> ()
+    )
+
+let each_first :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | statics m w s out -> match has_more s out with
+    | false -> ()
+    | true  -> (
+      match computed 1 w s ∧ each_init 0 w with
+        | true  -> (
+          put "Given:\n" out;
+          each_line 0 0 m w out;
+          put "Start:\n" out;
+          each_line 0 1 m w out
+        )
+        | false -> ();
+      match next_choice statics (vec.len s.choices) w s with
+        | true  -> each_first statics m w s out
+        | false -> ()
+    )
+
+let each_line : u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | r vars m w out -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match relation_at (r + 1) w ^ vars with
+        | 0 -> line r (value_at (r >> 3) w) m w out
+        | _ -> ();
+      each_line (r + 8) vars m w out
+    )

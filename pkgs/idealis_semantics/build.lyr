@@ -175,7 +175,9 @@ let question : u32 -> mut model -> mut world -> () / work :=
     ask_four start count 0 0 w
   )
 
-let parameters : u32 -> u32 -> mut model -> mut world -> () / work :=
+// Leaves four numbers for each parameter on the stack, as for an action.
+let {pub} parameters :
+  u32 -> u32 -> mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
   | _ 0 _ _     -> ()
   | place n m w -> (
     let word := tables.kid_at place m;

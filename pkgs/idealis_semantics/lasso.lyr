@@ -1,0 +1,444 @@
+// Judges a property of whole runs on one run: a path whose last state is the same as an earlier
+// one, so that the steps between them can go on for ever. A path that does not do that can only
+// break until and unless.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, at_about, at_fault, kid_at, next_at, next_set, note, nothing,
+    now, value_at, value_set, world,
+  ),
+  bindings.(bound, how_many, too_wide),
+  evaluate.(is_true),
+  found.(search),
+  machine.(perform),
+  search.(as_before, changes),
+  spelled.(fault),
+)
+let env.deps.rprob.(tables.(model), cells.(at, work), words.(name_of))
+
+// What a run is in this module: the search that has the path, with what is left of the number of
+// conditions and steps that may be tried in left. Why it ended is in stop: 2 for that number, 3
+// for a fault, with its kind and what it is about in where and what, and 7 for parameters with
+// too many values.
+
+// Judges a property by its name: 0 if the run breaks it, 1 if it does not or cannot show it, and
+// 2 if that was not found out, each of these with the reason. loop is the number of the state that the last one is the same
+// as, from 0, or nothing for a path without one.
+let {pub} judge :
+  str -> u32 -> u64 -> mut model -> mut world -> mut search ->
+    (u32, string) / (alloc, diverge, fail oom, state) :=
+  | name loop most m w s -> (
+    s.left := most;
+    s.stop := 0;
+    let t      := property_named name 0 m w;
+    let count  := (vec.len s.calls >> 1) + 1;
+    let closes := match loop with
+      | 0xffffffff -> 0
+      | _ -> match loop + 1 < count with
+        | false -> 1
+        | true  -> match same_state loop (count - 1) s with
+          | true  -> 0
+          | false -> 2;
+    match (t, closes) with
+      | (0xffffffff, _) -> (1, "no temporal property named ${name}")
+      | (_, 1)          -> (1, "loopStart must name a state before the closing edge")
+      | (_, 2)          -> (1, "last replayed step does not close the loop")
+      | _ -> match at (t + 1) w.temporals with
+        | 3 -> (
+          let breaks := waits t loop count w s;
+          match (s.stop, breaks, loop) with
+            | (0, true,  _)          -> (0, "")
+            | (0, false, 0xffffffff) -> (1, "path does not violate ${name}")
+            | (0, false, _)          -> on_loop name t loop count m w s
+            | _                      -> ended m w s
+        )
+        | 4 -> (
+          let breaks := waits t loop count w s;
+          match (s.stop, breaks) with
+            | (0, true)  -> (0, "")
+            | (0, false) -> (1, "path does not violate ${name}")
+            | _          -> ended m w s
+        )
+        | _ -> match loop with
+          | 0xffffffff -> (1, "temporal witness requires loopStart")
+          | _          -> on_loop name t loop count m w s
+  )
+
+let property_named : str -> u32 -> mut model -> mut world -> u32 / work :=
+  | name i m w -> match i < vec.len w.temporals with
+    | false -> nothing
+    | true  -> (
+      let own := name_of (at i w.temporals) m;
+      match decide_bool (string.view own = name) with
+        | true  -> i
+        | false -> property_named name (i + 8) m w
+    )
+
+// Why nothing was found out.
+let ended : mut model -> mut world -> mut search -> (u32, string) / work :=
+  | m w s -> match s.stop with
+    | 2 -> (2, "temporal verification work budget exhausted")
+    | 3 -> (
+      let out : vec u8 := mut (vec.empty ());
+      fault s.where s.what m w out;
+      match str.from_utf8 (vec.view out) with
+        | ok text -> (1, "${text}")
+        | err _   -> (1, "")
+    )
+    | _ -> (2, "temporal parameter domains exceed the reference enumeration range")
+
+// States
+
+let same_state : u32 -> u32 -> mut search -> bool / state, diverge :=
+  | a b s -> (
+    let width := vec.len s.vars;
+    same (a * width) (b * width) width s
+  )
+
+let same : u32 -> u32 -> u32 -> mut search -> bool / state, diverge :=
+  | _ _ 0 _ -> true
+  | i j n s -> match at i s.path ^ at j s.path with
+    | 0 -> same (i + 1) (j + 1) (n - 1) s
+    | _ -> false
+
+// Makes a state of the path the present one and for now also the next one.
+let {pub} load : u32 -> mut world -> mut search -> () / (diverge, state) :=
+  | i w s -> (
+    configured 0 w s;
+    loaded 0 (i * vec.len s.vars) w s
+  )
+
+let configured : u32 -> mut world -> mut search -> () / state, diverge :=
+  | r w s when r < vec.len s.config -> (
+    value_set r (at r s.config) w;
+    next_set r (at r s.config) w;
+    configured (r + 1) w s
+  )
+  | _ _ _ -> ()
+
+let loaded : u32 -> u32 -> mut world -> mut search -> () / state, diverge :=
+  | v from w s when v < vec.len s.vars -> (
+    let r  := at v s.vars;
+    let id := at (from + v) s.path;
+    value_set r id w;
+    next_set r id w;
+    loaded (v + 1) from w s
+  )
+  | _ _ _ _ -> ()
+
+// Conditions
+
+// Whether one more condition or step may be tried. If not, all ends.
+let counts : mut search -> bool / state :=
+  | s -> match (s.stop, s.left) with
+    | (0, 0) -> (
+      s.stop := 2;
+      false
+    )
+    | (0, _) -> (
+      s.left := s.left - 1;
+      true
+    )
+    | _      -> false
+
+// Ends all if there is a fault.
+let sound : mut world -> mut search -> () / state :=
+  | w s -> match now at_fault w with
+    | 0 -> ()
+    | _ -> (
+      s.stop := 3;
+      s.where := now at_fault w;
+      s.what := now at_about w;
+      note at_fault 0 w
+    )
+
+// Whether a condition holds in a state, for a choice of the parameters of its property.
+let holds : u32 -> u32 -> u32 -> u64 -> mut world -> mut search -> bool / work :=
+  | id i t k w s -> match counts s with
+    | false -> false
+    | true  -> (
+      load i w s;
+      bound (at (t + 5) w.temporals) (at (t + 6) w.temporals) k w;
+      let yes := is_true id w;
+      sound w s;
+      yes
+    )
+
+// How many choices there are. All ends if they cannot be numbered.
+let choices : u32 -> u32 -> mut world -> mut search -> u64 / state, diverge :=
+  | place n w s -> (
+    let count := how_many place n w;
+    let (is_wide, _) := too_wide place n w;
+    match (is_wide, count < 0x1000000000000000) with
+      | (0, true) -> ()
+      | _ -> (
+        s.stop := 7;
+      );
+    count
+  )
+
+// until and unless
+
+// Whether there is a state where a wait has not ended and what has to hold until then does not.
+// A wait starts where the trigger holds and ends where the last condition does. The path goes
+// round the loop twice, so that a wait that starts late reaches its first states again.
+let waits : u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | t loop count w s -> (
+    let all  := choices (at (t + 5) w.temporals) (at (t + 6) w.temporals) w s;
+    let more := match loop with
+      | 0xffffffff -> 0
+      | _          -> count - 1 - loop;
+    each_wait 0 all t loop count (count + more) w s
+  )
+
+// Of a second choice only what is in front of the first break is looked at.
+let each_wait :
+  u64 -> u64 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | k all t loop count end w s when k < all -> match s.stop with
+    | 0 -> (
+      let first := wait 0 false k t loop count end w s;
+      let later := each_wait (k + 1) all t loop count first w s;
+      first < end ∨ later
+    )
+    | _ -> false
+  | _ _ _ _ _ _ _ _ -> false
+
+let wait :
+  u32 -> bool -> u64 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    u32 / alloc, fail oom, state, diverge :=
+  | place waiting k t loop count end w s when place < end -> match s.stop with
+    | 0 -> (
+      let i := match place < count with
+        | true  -> place
+        | false -> loop + 1 + (place - count);
+      let starts := match waiting with
+        | true  -> true
+        | false -> holds (at (t + 2) w.temporals - 1) i t k w s;
+      let goes_on := match starts with
+        | false -> false
+        | true  -> ¬(holds (at (t + 4) w.temporals) i t k w s);
+      let breaks := match goes_on with
+        | false -> false
+        | true  -> ¬(holds (at (t + 3) w.temporals - 1) i t k w s);
+      match breaks with
+        | true  -> place
+        | false -> wait (place + 1) goes_on k t loop count end w s
+    )
+    | _ -> end
+  | _ _ _ _ _ _ end _ _ -> end
+
+// On a loop
+
+let on_loop :
+  str -> u32 -> u32 -> u32 -> mut model -> mut world -> mut search ->
+    (u32, string) / alloc, fail oom, state, diverge :=
+  | name t loop count m w s -> (
+    let of := match at (t + 7) w.temporals with
+      | 0 -> 0
+      | _ -> (t >> 3) + 1;
+    let rule := unfair 0 of loop count w s;
+    match (s.stop, rule) with
+      | (0, 0xffffffff) -> (
+        let all    := choices (at (t + 5) w.temporals) (at (t + 6) w.temporals) w s;
+        let breaks := each_choice 0 all t loop count w s;
+        match (s.stop, breaks) with
+          | (0, true)  -> (0, "")
+          | (0, false) -> (1, "lasso does not violate ${name}")
+          | _          -> ended m w s
+      )
+      | (0, _) -> (
+        let what := subject rule m w;
+        (1, "lasso does not satisfy fairness for ${what}")
+      )
+      | _      -> ended m w s
+  )
+
+// What a rule is about, as it is written.
+let subject : u32 -> mut model -> mut world -> string / work :=
+  | rule m w -> (
+    let place := at (rule + 2) w.fairness;
+    let count := at (rule + 3) w.fairness;
+    let first := name_of (action_at (kid_at place w) w) m;
+    match (count, at (rule + 1) w.fairness & 2) with
+      | (1, 0) -> first
+      | (1, _) -> "${first}(*)"
+      | _ -> (
+        let all := joined (place + 1) (count - 1) first m w;
+        "(${all})"
+      )
+  )
+
+let joined : u32 -> u32 -> string -> mut model -> mut world -> string / work :=
+  | _ 0 text _ _     -> text
+  | place n text m w -> (
+    let name := name_of (action_at (kid_at place w) w) m;
+    joined (place + 1) (n - 1) "${text} | ${name}" m w
+  )
+
+// The first rule that the loop does not keep, or nothing.
+let unfair : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | rule of loop count w s -> match rule < vec.len w.fairness with
+    | false -> nothing
+    | true  -> match (at rule w.fairness ^ of, s.stop) with
+      | (0, 0) -> match keeps rule loop count w s with
+        | true  -> unfair (rule + 4) of loop count w s
+        | false -> rule
+      | _      -> unfair (rule + 4) of loop count w s
+
+let keeps : u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | rule loop count w s -> (
+    let place := at (rule + 2) w.fairness;
+    let n     := at (rule + 3) w.fairness;
+    countable place n w s;
+    match (s.stop, n, at (rule + 1) w.fairness & 2) with
+      | (0, 1, 2) -> (
+        let action := kid_at place w;
+        let all    := choices_of action w s;
+        each_fair 0 all rule loop count w s
+      )
+      | (0, _, _) -> is_fair loop false nothing rule count w s
+      | _         -> false
+  )
+
+let countable : u32 -> u32 -> mut world -> mut search -> () / state, diverge :=
+  | _ 0 _ _     -> ()
+  | place n w s -> (
+    let _ := choices_of (kid_at place w) w s;
+    countable (place + 1) (n - 1) w s
+  )
+
+let choices_of : u32 -> mut world -> mut search -> u64 / state, diverge :=
+  | action w s -> choices (action_at (action + 1) w) (action_at (action + 2) w) w s
+
+// Whether the loop is fair to each choice of the parameters of a step.
+let each_fair :
+  u64 -> u64 -> u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | k all rule loop count w s when k < all -> match s.stop with
+    | 0 -> match is_fair loop false (u32 (k & 0xffffffff)) rule count w s with
+      | true  -> each_fair (k + 1) all rule loop count w s
+      | false -> false
+    | _ -> false
+  | _ _ _ _ _ _ _ -> true
+
+// Whether what a rule is about is taken somewhere in the loop, or cannot always be taken, or
+// never for a strong one. It can be taken if it changes something. Goes over the steps from a
+// state on, for one choice of parameters or for all.
+let is_fair :
+  u32 -> bool -> u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | i ever k rule count w s when i + 1 < count -> match s.stop with
+    | 0 -> (
+      let how := match k with
+        | 0xffffffff ->
+          any_of (at (rule + 3) w.fairness) 0 (at (rule + 2) w.fairness) i w s
+        | _          -> sample (kid_at (at (rule + 2) w.fairness) w) (u64 k) i w s;
+      match (how, at (rule + 1) w.fairness & 1) with
+        | (2, _) -> true
+        | (0, 0) -> true
+        | (0, _) -> is_fair (i + 1) ever k rule count w s
+        | _      -> is_fair (i + 1) true k rule count w s
+    )
+    | _ -> false
+  | _ ever _ _ _ _ _ -> ¬ever
+
+// The same for all steps of a rule and all of their parameters.
+let any_of : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | n best place i w s -> match n with
+    | 0 -> best
+    | _ -> (
+      let action := kid_at place w;
+      let all    := choices_of action w s;
+      match any_choice 0 all best action i w s with
+        | 2    -> 2
+        | best -> any_of (n - 1) best (place + 1) i w s
+    )
+
+let any_choice :
+  u64 -> u64 -> u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | k all best action i w s when k < all -> match s.stop with
+    | 0 -> match sample action k i w s with
+      | 2 -> 2
+      | 1 -> any_choice (k + 1) all 1    action i w s
+      | _ -> any_choice (k + 1) all best action i w s
+    | _ -> best
+  | _ _ best _ _ _ _ -> best
+
+// 0 if a step cannot be taken in a state or changes nothing, 2 if it leads to the next state of
+// the path, and otherwise 1.
+let sample : u32 -> u64 -> u32 -> mut world -> mut search -> u32 / work :=
+  | action k i w s -> match counts s with
+    | false -> 0
+    | true  -> (
+      load i w s;
+      bound (action_at (action + 1) w) (action_at (action + 2) w) k w;
+      let how   := perform action w s;
+      let first := action_at (action + 7) w;
+      let end   := first + action_at (action + 8) w * 2;
+      let found := match how with
+        | 3 -> 0
+        | _ -> match changes first end w with
+          | false -> 0
+          | true  -> match leads_to 0 ((i + 1) * vec.len s.vars) w s with
+            | true  -> 2
+            | false -> 1;
+      as_before first end w;
+      sound w s;
+      found
+    )
+
+let leads_to : u32 -> u32 -> mut world -> mut search -> bool / state, diverge :=
+  | v from w s when v < vec.len s.vars -> (
+    match next_at (at v s.vars) w ^ at (from + v) s.path with
+      | 0 -> leads_to (v + 1) from w s
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+// Whether the property is broken for one choice of its parameters.
+let each_choice :
+  u64 -> u64 -> u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | k all t loop count w s when k < all -> match s.stop with
+    | 0 -> (
+      let breaks := match at (t + 1) w.temporals with
+        | 1 -> fails loop (count - 1) k t w s
+        | _ -> open (count - 1) (decide_bool (at (t + 2) w.temporals = 0)) k t loop w s;
+      match breaks with
+        | true  -> true
+        | false -> each_choice (k + 1) all t loop count w s
+    )
+    | _ -> false
+  | _ _ _ _ _ _ _ -> false
+
+// Whether the loop has a state where the condition does not hold.
+let fails : u32 -> u32 -> u64 -> u32 -> mut world -> mut search -> bool / work :=
+  | i end k t w s when i < end -> match holds (at (t + 4) w.temporals) i t k w s with
+    | true  -> fails (i + 1) end k t w s
+    | false -> decide_bool (s.stop = 0)
+  | _ _ _ _ _ _ -> false
+
+// Goes back from the end of the path. What is asked for in the loop answers all. In front of it
+// it answers only what was asked before.
+let open : u32 -> bool -> u64 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | 0 is_open _ _ _ _ _    -> is_open
+  | i is_open k t loop w s -> match s.stop with
+    | 0 -> (
+      let trigger := at (t + 2) w.temporals;
+      match (holds (at (t + 4) w.temporals) (i - 1) t k w s, loop < i, trigger) with
+        | (true, true, _) -> false
+        | (true, _,    0) -> false
+        | (true, _,    _) -> is_open
+        | (_, _, 0)       -> open (i - 1) is_open k t loop w s
+        | _ -> (
+          let asks := holds (trigger - 1) (i - 1) t k w s;
+          open (i - 1) (is_open ∨ asks) k t loop w s
+        )
+    )
+    | _ -> false
