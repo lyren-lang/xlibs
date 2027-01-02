@@ -238,6 +238,61 @@ Lyren has a part of this in its own types. The second condition of a [refinement
 
 `just soundness` uses them to test Lyren itself. [soundness](reference/src/bin/soundness.rs) draws statements about terms and about what `negate` and `fold` make of them, about clauses, chains of differences, refutations by the solver, temporal formulas over one behaviour and answers of the model checker, and an evaluator of its own in Rust says which ones hold. The checker has to refuse all others. Each wrong statement has a twin that differs only in the fault and that the checker has to accept, unless it is too large, since a refusal for another reason would show nothing. So far no wrong statement got through.
 
+## Use a package
+
+Each directory below `pkgs` is a package that another project can use. Name it in the `.config.lyr` at the root of that project, with the whole name of a commit here:
+
+```lyren
+let env.s0.mem.(bytes)
+let env.std.build.(git, member, native, profile, workspace)
+
+let xlibs : bytes -> bytes -> git :=
+  | name path -> git (
+    name       := name,
+    repository := "https://github.com/lyren-lang/xlibs",
+    path       := path,
+    commit     := "0565ee666f90560934e6b8de855ea2a284509bc261f514e71bb16ab2305fc1cc",
+  )
+
+let {pub} root := workspace (
+  members  := [member (name := "app", path := "app")],
+  packages := [xlibs "heck" "pkgs/heck", xlibs "letters" "pkgs/letters"],
+  profiles := [profile (name := "dev", backend := native)],
+)
+```
+
+A target in `app/.config.lyr` lists the library:
+
+```lyren
+let env.std.build.(binary, external, package)
+
+let heck      := external (package := "heck", name := "heck")
+
+let {pub} app := package (targets := [binary (name := "main", deps := [heck])],)
+```
+
+Its source then has `let env.deps.heck`, as the README of each package shows.
+
+```sh
+lyr pkg fetch        # the only step that asks the network
+lyr pkg lock         # write the commit and the sources to lyr.lock
+lyr build //app:main
+```
+
+`git ls-remote https://github.com/lyren-lang/xlibs main` prints the newest commit. This needs a `lyr` that has `lyr pkg fetch`, and [its guide](https://github.com/lyren-lang/lyren/blob/main/lyren/build/packages.md#packages-from-git) has the rules.
+
+Some packages use another one from here. List that one, too, under its own name and with the same commit:
+
+| Package | Needs |
+| --- | --- |
+| `adler32` | `adler2` |
+| `crc16` | `crc` |
+| `email_address`, `heck` | `letters` |
+| `idealis_semantics` | `rprob` |
+| `jumphash` | `siphash` |
+| `ralloy`, `smt` | `sat` |
+| `wite` | `wac` |
+
 ## Add a port
 
 1. Write `pkgs/<name>/<name>.lyr`, its `.config.lyr` and its `README.md`, and copy the licence files of the crate. List the package in `.config.lyr` and `compare/.config.lyr`.
