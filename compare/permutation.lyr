@@ -4,13 +4,19 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
-  text.(bytes, str),
+  text.(bytes, str, string),
 )
-let env.std.(cmp.(equal, greater, less, ordering), host.(exit), vec)
+let env.std.(
+  cmp.(equal, greater, less, ordering),
+  encoding.hex,
+  host.(exit),
+  text.builder, vec,
+  text.builder.(builder),
+)
 let env.deps.(
   oracle.dice, oracle.harness, permutation,
   oracle.dice.(dice),
@@ -174,7 +180,47 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
     harness.add "permutation.apply"   i "${ways}${data}" out;
     harness.add "permutation.compose" i "${ways}${data}" out;
     let few := dice.octets (dice.below 7 d) 2 d;
-    harness.add "permutation.compose" (i + 10000) "${ways}${few}" out
+    harness.add "permutation.compose" (i + 10000) "${ways}${few}"    out;
+    harness.add "permutation.words"   (i + 20000) "00${some_runs d}" out
+  )
+
+// Words that rise, fall, stay the same or are a matter of chance for a while.
+let some_runs : mut {r} dice -> string / alloc, fail oom, state r, diverge :=
+  | d -> (
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    runs_of (dice.below 5 d + 1) out d;
+    builder.text out
+  )
+
+let runs_of :
+  u32 -> mut {s} builder -> mut {r} dice ->
+    () / alloc, fail oom, state r, state s, diverge :=
+  | 0 _ _ -> ()
+  | left out d -> (
+    let size := dice.below 120 d;
+    match dice.below 4 d with
+      | 0 -> steps size (dice.below 300 d) 1 out
+      | 1 -> steps size (dice.below 300 d) 0xffffffff out
+      | 2 -> steps size (dice.below 300 d) 0 out
+      | _ -> builder.add (string.view (dice.octets (size * 4) 256 d)) out;
+    runs_of (left - 1) out d
+  )
+
+let steps :
+  u32 -> u32 -> u32 -> mut {s} builder -> () / alloc, fail oom, state s, diverge :=
+  | 0 _ _ _ -> ()
+  | left word step out -> (
+    digits 8 word out;
+    steps (left - 1) (word + step) step out
+  )
+
+let digits : u32 -> u32 -> mut {s} builder -> () / alloc, fail oom, state s, diverge :=
+  | 0 _ _ -> ()
+  | left word out -> (
+    let digit := u8 (word >> 28);
+    builder.add (hex.digit hex.lower digit) out;
+    digits (left - 1) (word << 4) out
   )
 
 let benches : mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=
