@@ -1,5 +1,6 @@
 // Answers of the ports that are still slower than the goal.
 let env.core.(
+  arith.(mod),
   array.(vec),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
@@ -40,6 +41,12 @@ let main :=
       expect (sizes 10 257) "bad size"
     with it "permutation"
       expect (ordered ()) "1 2 0 true"
+    // Each item has one place, even when the comparison contradicts itself.
+    with it "permutation without an order"
+      expect (kept 1000 always)  "1000"
+      expect (kept 1000 at_odds) "1000"
+      expect (kept 15   at_odds) "15"
+      expect (kept 0    always)  "0"
 
 let length : str -> string / alloc, fail oom, state, diverge :=
   | text -> (
@@ -90,3 +97,21 @@ let by_octet : ref u8 -> ref u8 -> ordering :=
   | a b when a < b -> less
   | a b when b < a -> greater
   | _ _            -> equal
+
+// How many items there are after they are sorted, if each has a place of its own.
+let kept :
+  u32 -> (ref u32 -> ref u32 -> ordering) -> string / alloc, fail oom, state, diverge :=
+  | count order -> (
+    let items := permutation.one count;
+    let p     := permutation.sorted order (vec.view items.places);
+    match permutation.oneline p.places with
+      | some q -> "${permutation.len q}"
+      | none   -> "not a permutation"
+  )
+
+let always : ref u32 -> ref u32 -> ordering :=
+  | _ _ -> less
+
+let at_odds : ref u32 -> ref u32 -> ordering :=
+  | a b when mod (a * 7 + b * 13) 11 < 5 -> less
+  | _ _ -> greater

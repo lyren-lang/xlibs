@@ -4,12 +4,13 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
+  mem.(alloc, mem, mut, ref),
   num.(u32),
   option.(none, option, some),
   result.(err, ok),
+  simd.(simd),
 )
-let env.std.(cmp.(greater, ordering), vec)
+let env.std.(cmp.(less, ordering), vec)
 
 // Item i goes to places[i] when it scatters, and comes from places[i] when it does not.
 let {pub} permutation := (
@@ -24,22 +25,18 @@ let {pub} len : ref permutation -> u32 :=
 let {pub} one : u32 -> permutation / alloc, fail oom, state, diverge :=
   | count -> (
     let places := mut (vec.empty ());
-    count_up 0 count places;
+    zeros count places;
+    number 0 count (mut places[0..vec.len places]);
     permutation (scatters := false, places := places)
   )
 
-let count_up :
-  u32 -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
-  | i count out when i < count -> (
-    push i out;
-    count_up (i + 1) count out
+// Each place before the end becomes its own number.
+let number : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i end rows when i < end ∧ i < slice.len rows -> (
+    rows[i] := i;
+    number (i + 1) end rows
   )
   | _ _ _ -> ()
-
-let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
-  | n out -> match vec.push n out with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
 
 // Item i goes to places[i]. There is none if a place is missing, twice there or too great.
 let {pub} oneline : vec u32 -> option permutation / alloc, fail oom, state, diverge :=
@@ -55,11 +52,9 @@ let is_valid : slice u32 -> bool / alloc, fail oom, state, diverge :=
   )
 
 let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
-  | left out when 0 < left -> (
-    push 0 out;
-    zeros (left - 1) out
-  )
-  | _ _ -> ()
+  | count out -> match vec.repeat 0 count out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let each_once : u32 -> slice u32 -> mut {r} (vec u32) -> bool / state r, diverge :=
   | i places seen when i < slice.len places -> (
@@ -90,129 +85,415 @@ let {pub} inverse : permutation -> permutation :=
     | true  -> permutation (scatters := false, places := p.places)
     | false -> permutation (scatters := true,  places := p.places)
 
-// The order that sorts the items. Those that are the same stay in their order.
+// The order that sorts the items. Those that are the same stay in their order. There have to
+// be less than 2^31, since apply marks places by their highest bit.
 let {pub} sorted :
   (ref a -> ref a -> ordering) -> slice a ->
     permutation / alloc, fail oom, state, diverge :=
-  | order items -> (
-    let from := mut (vec.empty ());
-    let into := mut (vec.empty ());
+  | order items when slice.len items < 0x80000000 -> (
     let size := slice.len items;
-    count_up 0 size from;
-    zeros size into;
-    runs order items 0 (mut from[0..vec.len from]);
-    match merged order items 8 (mut from[0..vec.len from]) (
-      mut into[0..vec.len into]
-    ) with
-      | true  -> permutation (scatters := false, places := into)
-      | false -> permutation (scatters := false, places := from)
+    let rows := mut (vec.empty ());
+    zeros (size * 2) rows;
+    number 0 size (mut rows[0..vec.len rows]);
+    by_runs order items 0 size size (mut rows[0..vec.len rows]);
+    vec.truncate size rows;
+    permutation (scatters := false, places := rows)
+  )
+  | _ _ -> fail (oom ())
+
+// Sorts the places from at on, where each is still its own number. The rows from room on
+// are free for as many. A long run at the front stays as it is and is merged with the rest.
+let by_runs :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    () / state r, diverge :=
+  | order items at size room rows -> (
+    let end := at + size;
+    let (turn, mid) := run_at order items at end;
+    let run := mid - at;
+    match run < size ∧ (run < 8 ∨ run < size >> 2) with
+      | true  -> quick order items at size room 32 rows
+      | false -> (
+        match turn with
+          | 0 -> ()
+          | _ -> falling at mid (mid - 1) rows;
+        match run < size with
+          | false -> ()
+          | true  -> (
+            by_runs order items mid (size - run) room rows;
+            moved at mid room rows;
+            zipped order items room (room + run) mid end at rows
+          )
+      )
   )
 
-// Runs of 8 are sorted by insertion.
-let runs :
-  (ref a -> ref a -> ordering) -> slice a -> u32 -> mut {r} (slice u32) ->
-    () / state r, diverge :=
-  | order items at places when at < slice.len places -> (
-    let end := least (at + 8) (slice.len places);
-    inserted order items at (at + 1) end places;
-    runs order items end places
+// 1 if each item of the run that starts there is less than the one before it, and the end
+// of the run.
+let run_at :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> (u32, u32) / diverge :=
+  | order items at end -> (
+    let turn := falls order items (at + 1);
+    (turn, run_end order items turn (at + 1 + turn) end)
+  )
+
+let run_end :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | order items turn i end when i < end -> match falls order items i ^ turn with
+    | 0 -> run_end order items turn (i + 1) end
+    | _ -> i
+  | _ _ _ _ end -> end
+
+// 1 if the item there is less than the one before it.
+let falls : (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 :=
+  | order items i when 0 < i ∧ i < slice.len items -> bit (order items[i] items[i - 1])
+  | _ _ _ -> 0
+
+// The numbers from place down go to the rows from i up to the end.
+let falling : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i end place rows when i < end ∧ i < slice.len rows -> (
+    rows[i] := place;
+    falling (i + 1) end (place - 1) rows
   )
   | _ _ _ _ -> ()
 
-let least : u32 -> u32 -> u32 :=
-  | a b when a < b -> a
-  | _ b            -> b
-
-let inserted :
-  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
-    () / state r, diverge :=
-  | order items from i end places when i < end ∧ i < slice.len places -> (
-    let place := places[i];
-    let at    := shifted order items from i place places;
-    match at < slice.len places with
+// Those that are less than a guess at the middle one go to the front, all others behind
+// them, and then the same for both. The few at the end and those that the guesses do not
+// split well are left to merges.
+let quick :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> () / state r, diverge :=
+  | order items at size room depth rows when size ≤ 16 ∨ depth ≤ 0 ->
+    part order items at size at room rows
+  | order items at size room depth rows -> (
+    let pivot := guess order items at size rows;
+    match pivot < slice.len items with
+      | false -> ()
       | true  -> (
-        places[at] := place;
+        let end  := at + size;
+        let left := split order items items[pivot] at end room rows;
+        moved room (room + (end - left)) left rows;
+        match at < left with
+          | true  -> (
+            quick order items at   (left - at)   room (depth - 1) rows;
+            quick order items left (end  - left) room (depth - 1) rows
+          )
+          | false -> (
+            let left := split_same order items items[pivot] at end at room rows;
+            moved room (room + (end - left)) left rows;
+            quick order items left (end - left) room (depth - 1) rows
+          )
       )
-      | false -> ();
-    inserted order items from (i + 1) end places
   )
-  | _ _ _ _ _ _ -> ()
 
+// The middle one of three, or of three that are each the middle one of three.
+let guess :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r :=
+  | order items at size rows when size < 64 ->
+    middle order items at (at + (size >> 1)) (at + size - 1) rows
+  | order items at size rows -> (
+    let step := size >> 3;
+    let low  := middle order items at (at + step) (at + step * 2) rows;
+    let mid  := middle order items (at + step * 3) (at + step * 4) (at + step * 5) rows;
+    let high := middle order items (at + step * 6) (at + step * 7) (at + size - 1) rows;
+    middle_of order items low mid high
+  )
+
+let middle :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r :=
+  | order items i j k rows
+    when i < slice.len rows ∧ j < slice.len rows ∧ k < slice.len rows ->
+      middle_of order items rows[i] rows[j] rows[k]
+  | _ _ _ _ _ _ -> 0
+
+let middle_of : (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 :=
+  | order items a b c
+    when a < slice.len items ∧ b < slice.len items ∧ c < slice.len items -> (
+      let x := bit (order items[a] items[b]);
+      let y := bit (order items[a] items[c]);
+      let z := bit (order items[b] items[c]);
+      pick (x ^ y) a (pick (z ^ x) c b)
+    )
+  | _ _ a _ _ -> a
+
+// Those that are less than the pivot go to the front, all others to the room. The answer
+// is where the front ends.
+let split :
+  (ref a -> ref a -> ordering) -> slice a -> ref a -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> u32 / state r, diverge :=
+  | order items pivot at end room rows -> (
+    let last := end - ((end - at) & 3);
+    let left := split_more order items pivot at last at room rows;
+    split_rest order items pivot last end left room rows
+  )
+
+let split_more :
+  (ref a -> ref a -> ordering) -> slice a -> ref a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> u32 / state r, diverge :=
+  | order items pivot i end left room rows when i < end -> (
+    let left := sent order items pivot i left room rows;
+    let left := sent order items pivot (i + 1) left room rows;
+    let left := sent order items pivot (i + 2) left room rows;
+    let left := sent order items pivot (i + 3) left room rows;
+    split_more order items pivot (i + 4) end left room rows
+  )
+  | _ _ _ _ _ left _ _ -> left
+
+let split_rest :
+  (ref a -> ref a -> ordering) -> slice a -> ref a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> u32 / state r, diverge :=
+  | order items pivot i end left room rows when i < end -> (
+    let left := sent order items pivot i left room rows;
+    split_rest order items pivot (i + 1) end left room rows
+  )
+  | _ _ _ _ _ left _ _ -> left
+
+// Writes the place to both sides. Only the side that it belongs to goes on, so there is
+// no branch to guess.
+let sent :
+  (ref a -> ref a -> ordering) -> slice a -> ref a -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> u32 / state r :=
+  | order items pivot i left room rows when i < slice.len rows -> (
+    let place := rows[i];
+    let right := room + (i - left);
+    match place < slice.len items ∧ left < slice.len rows ∧ right < slice.len rows with
+      | false -> left
+      | true  -> (
+        let c := bit (order items[place] pivot);
+        rows[left] := place;
+        rows[right] := place;
+        left + c
+      )
+  )
+  | _ _ _ _ left _ _ -> left
+
+// The same where nothing is less than the pivot. Those that are equal to it go to the
+// front.
+let split_same :
+  (ref a -> ref a -> ordering) -> slice a -> ref a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> u32 / state r, diverge :=
+  | order items pivot i end left room rows
+    when i < end ∧ i < slice.len rows ∧ left < slice.len rows -> (
+      let place := rows[i];
+      let right := room + (i - left);
+      match place < slice.len items ∧ right < slice.len rows with
+        | false -> left
+        | true  -> (
+          let c := bit (order pivot items[place]);
+          rows[left] := place;
+          rows[right] := place;
+          split_same order items pivot (i + 1) end (left + 1 - c) room rows
+        )
+    )
+  | _ _ _ _ _ left _ _ -> left
+
+// Sorts places by merges, from one part of the rows into another. The part aside is free.
+// One of these two is also where the places come from.
+let part :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> () / state r, diverge :=
+  | order items from size into aside rows when size < 8 -> (
+    let done := four order items from size into rows;
+    inserted order items from into done size rows
+  )
+  | order items from size into aside rows -> (
+    let half := size >> 1;
+    part order items from half aside into rows;
+    part order items (from + half) (size - half) (aside + half) (into + half) rows;
+    both_ends order items aside (aside + half) (aside + size) into rows
+  )
+
+// Sorts the first four, if there are as many, with five comparisons and no branch. The
+// answer is how many places are done.
+let four :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r :=
+  | order items from size into rows
+    when 4 ≤ size
+      ∧ 4 ≤ slice.len rows
+      ∧ from ≤ slice.len rows - 4
+      ∧ into ≤ slice.len rows - 4 -> (
+        let p := rows[from];
+        let q := rows[from + 1];
+        let r := rows[from + 2];
+        let s := rows[from + 3];
+
+        // a is before b, and c is before d.
+        let first  := is_less order q p items;
+        let second := is_less order s r items;
+        let a      := pick first  q p;
+        let b      := pick first  p q;
+        let c      := pick second s r;
+        let d      := pick second r s;
+
+        // The lower of a and c is the first, the upper of b and d the last.
+        let third  := is_less order c a items;
+        let fourth := is_less order d b items;
+        let left   := pick third  a (pick fourth c b);
+        let right  := pick fourth d (pick third  b c);
+        let fifth  := is_less order right left items;
+        rows[into] := pick third c a;
+        rows[into + 1] := pick fifth right left;
+        rows[into + 2] := pick fifth left right;
+        rows[into + 3] := pick fourth b d;
+        4
+      )
+  | _ _ _ _ _ _ -> 0
+
+// Takes each of the places from i on into those before it.
+let inserted :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> () / state r, diverge :=
+  | order items from into i size rows when i < size -> (
+    let place := row_at (from + i) rows;
+    let to    := shifted order items into (into + i) place rows;
+    put to place rows;
+    inserted order items from into (i + 1) size rows
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Moves all that are greater than the place one row up. The answer is the row that is
+// free then.
 let shifted :
   (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
     u32 / state r, diverge :=
-  | order items from i place places when from < i ∧ i < slice.len places -> (
-    let before := places[i - 1];
-    match is_behind order before place items with
-      | true  -> (
-        places[i] := before;
-        shifted order items from (i - 1) place places
+  | order items from i place rows when from < i ∧ i < slice.len rows -> (
+    let before := rows[i - 1];
+    match is_less order place before items with
+      | 0 -> i
+      | _ -> (
+        rows[i] := before;
+        shifted order items from (i - 1) place rows
       )
-      | false -> i
   )
   | _ _ _ i _ _ -> i
 
-let is_behind : (ref a -> ref a -> ordering) -> u32 -> u32 -> slice a -> bool :=
-  | order i j items when i < slice.len items ∧ j < slice.len items -> (
-    match order items[i] items[j] with
-      | greater -> true
-      | _       -> false
-  )
-  | _ _ _ _ -> false
+let bit : ordering -> u32 :=
+  | less -> 1
+  | _    -> 0
 
-// Turns runs into runs of twice the size, back and forth. True when they end up in into.
-let merged :
-  (ref a -> ref a -> ordering) -> slice a -> u32 -> mut {r} (slice u32) ->
-    mut {r} (slice u32) -> bool / state r, diverge :=
-  | order items width from into when width < slice.len from -> (
-    pairs order items 0 width from into;
-    match merged order items (width * 2) into from with
-      | true  -> false
-      | false -> true
-  )
-  | _ _ _ _ _ -> false
+let pick : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ other -> other
+  | _ one _   -> one
 
-let pairs :
-  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> mut {r} (slice u32) ->
+// 1 if item i comes before item j.
+let is_less : (ref a -> ref a -> ordering) -> u32 -> u32 -> slice a -> u32 :=
+  | order i j items when i < slice.len items ∧ j < slice.len items ->
+    bit (order items[i] items[j])
+  | _ _ _ _ -> 0
+
+// Merges the rows from start to mid with those from mid to the end, which are as many or
+// one more. It goes from both ends at once and never asks whether one of the two is used
+// up, since that cannot be before the ends meet. Only a comparison that contradicts itself
+// can make them miss each other, and then the merge is done again by zipped.
+let both_ends :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 ->
     mut {r} (slice u32) -> () / state r, diverge :=
-  | order items at width from into when at < slice.len from -> (
-    let mid := least (at  + width) (slice.len from);
-    let end := least (mid + width) (slice.len from);
-    zipped order items at mid mid end at from into;
-    pairs order items end width from into
+  | order items start mid end at rows -> (
+    let size := end - start;
+    let half := size >> 1;
+    let (i, p) := crossed order items start mid (mid - 1) (end - 1) at (
+      at + size - 1
+    ) rows;
+    let rest := p + 1 - i;
+    let odd  := size & 1;
+    match rest ≤ odd with
+      | true  -> (
+        let j     := start + half + mid - i;
+        let place := row_at (pick rest i j) rows;
+        put (at + half) (pick odd place (row_at (at + half) rows)) rows
+      )
+      | false -> zipped order items start mid mid end at rows
   )
-  | _ _ _ _ _ _ -> ()
 
+let row_at : u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | i rows when i < slice.len rows -> rows[i]
+  | _ _ -> 0
+
+let put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i place rows when i < slice.len rows -> (
+    rows[i] := place;
+  )
+  | _ _ _ -> ()
+
+// The answers are the first and the last row of the lower part that are left.
+let crossed :
+  (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    mut {r} (slice u32) -> (u32, u32) / state r, diverge :=
+  | order items i j p q at to rows
+    when at < to
+      ∧ i < slice.len rows
+      ∧ j < slice.len rows
+      ∧ p < slice.len rows
+      ∧ q < slice.len rows
+      ∧ at < slice.len rows
+      ∧ to < slice.len rows -> (
+        let a := rows[i];
+        let b := rows[j];
+        match a < slice.len items ∧ b < slice.len items with
+          | false -> (i, p)
+          | true  -> (
+            let c := bit (order items[b] items[a]);
+            rows[at] := pick c b a;
+            let y := rows[p];
+            let z := rows[q];
+            match y < slice.len items ∧ z < slice.len items with
+              | false -> (i, p)
+              | true  -> (
+                let d := bit (order items[z] items[y]);
+                rows[to] := pick d y z;
+                crossed order items (i + 1 - c) (j + c) (p - d) (
+                  q + d - 1
+                ) (at + 1) (to - 1) rows
+              )
+          )
+      )
+  | _ _ i _ p _ _ _ _ -> (i, p)
+
+// Merges the rows from i to mid with those from j to the end.
 let zipped :
   (ref a -> ref a -> ordering) -> slice a -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    mut {r} (slice u32) -> mut {r} (slice u32) -> () / state r, diverge :=
-  | order items i mid j end at from into
+    mut {r} (slice u32) -> () / state r, diverge :=
+  | order items i mid j end at rows
     when i < mid
       ∧ j < end
-      ∧ i < slice.len from
-      ∧ j < slice.len from
-      ∧ at < slice.len into -> (
-        let x := from[i];
-        let y := from[j];
-        let (n, i, j) := match is_behind order x y items with
-          | true  -> (y, i, j + 1)
-          | false -> (x, i + 1, j);
-        into[at] := n;
-        zipped order items i mid j end (at + 1) from into
+      ∧ i < slice.len rows
+      ∧ j < slice.len rows
+      ∧ at < slice.len rows -> (
+        let x := rows[i];
+        let y := rows[j];
+        let c := is_less order y x items;
+        rows[at] := pick c y x;
+        zipped order items (i + 1 - c) mid (j + c) end (at + 1) rows
       )
-  | _ _ i mid j end at from into -> (
-    moved i mid at from into;
-    moved j end (at + (mid - i)) from into
+  | _ _ i mid j end at rows -> (
+    moved i mid at rows;
+    moved j end (at + (mid - i)) rows
   )
 
-let moved :
-  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {r} (slice u32) ->
-    () / state r, diverge :=
-  | i end at from into when i < end ∧ i < slice.len from ∧ at < slice.len into -> (
-    into[at] := from[i];
-    moved (i + 1) end (at + 1) from into
+// Copies the rows from i to the end.
+let moved : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i end at rows when 4 ≤ end ∧ i ≤ end - 4 -> fours i (end - 4) at rows
+  | i end at rows when i < end -> (
+    put at (row_at i rows) rows;
+    moved (i + 1) end (at + 1) rows
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ -> ()
+
+// The last four rows may have been copied before.
+let fours : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i last at rows when i < last -> (
+    four_at i at rows;
+    fours (i + 4) last (at + 4) rows
+  )
+  | i last at rows -> four_at last (at - (i - last)) rows
+
+let four_at : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i at rows
+    when 4 ≤ slice.len rows ∧ i ≤ slice.len rows - 4 ∧ at ≤ slice.len rows - 4 -> (
+      simd.store (simd.load rows[i..i + 4]) (mut rows[at..at + 4]);
+    )
+  | _ _ _ -> ()
 
 // Where item i goes. It takes as long as the list for one that does not scatter.
 let {pub} apply_index : u32 -> ref permutation -> option u32 / diverge :=
@@ -264,18 +545,20 @@ let joined :
 let gathered : slice u32 -> slice u32 -> vec u32 / alloc, fail oom, state, diverge :=
   | places items -> (
     let out := mut (vec.empty ());
-    gather 0 places items out;
+    zeros (slice.len places) out;
+    gather 0 places items (mut out[0..vec.len out]);
     out
   )
 
 let gather :
-  u32 -> slice u32 -> slice u32 -> mut {r} (vec u32) ->
-    () / alloc, fail oom, state r, diverge :=
-  | i places items out when i < slice.len places -> (
+  u32 -> slice u32 -> slice u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i places items out when i < slice.len places ∧ i < slice.len out -> (
     let place := places[i];
     match place < slice.len items with
-      | true  -> push items[place] out
-      | false -> push 0 out;
+      | true  -> (
+        out[i] := items[place];
+      )
+      | false -> ();
     gather (i + 1) places items out
   )
   | _ _ _ _ -> ()
@@ -366,29 +649,27 @@ let are_inverse : u32 -> slice u32 -> slice u32 -> bool / diverge :=
 // Puts the items in this order. False and no change if there are more or less of them. The
 // highest bit of a place marks what is done, and all marks are gone at the end.
 let {pub} apply : mut permutation -> mut (vec a) -> bool / state, diverge :=
-  | p items -> match len p ^ vec.len items with
-    | 0 -> (
-      match p.scatters with
-        | true  -> scatter_all 0 p.places items
-        | false -> gather_all 0 p.places items;
-      unmarked 0 p.places;
-      true
-    )
-    | _ -> false
+  | p items -> in_order p.scatters p.places items
 
 let {pub} apply_inverse : mut permutation -> mut (vec a) -> bool / state, diverge :=
-  | p items -> match len p ^ vec.len items with
+  | p items -> in_order (¬p.scatters) p.places items
+
+let in_order : bool -> mut (vec u32) -> mut (vec a) -> bool / state, diverge :=
+  | scatters places items -> match vec.len places ^ vec.len items with
     | 0 -> (
-      match p.scatters with
-        | true  -> gather_all 0 p.places items
-        | false -> scatter_all 0 p.places items;
-      unmarked 0 p.places;
+      let rows := mut places[0..vec.len places];
+      let all  := mut items[0..vec.len  items];
+      match scatters with
+        | true  -> scatter_all 0 rows all
+        | false -> gather_all 0 rows all;
+      unmarked 0 rows;
       true
     )
     | _ -> false
 
-let gather_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
-  | i places items when i < vec.len places -> (
+let gather_all :
+  u32 -> mut {r} (slice u32) -> mut {s} (slice a) -> () / state r, state s, diverge :=
+  | i places items when i < slice.len places -> (
     let next := places[i];
     match next < 0x80000000 with
       | true  -> gather_ring i i next places items
@@ -398,24 +679,22 @@ let gather_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
   | _ _ _ -> ()
 
 let gather_ring :
-  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
-  | start at next places items when at < vec.len places -> (
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {s} (slice a) ->
+    () / state r, state s, diverge :=
+  | start at next places items when at < slice.len places -> (
     places[at] := next | 0x80000000;
     match next ^ start with
       | 0 -> ()
       | _ -> (
-        vec.swap at next items;
-        gather_ring start next (place_at next places) places items
+        trade at next items;
+        gather_ring start next (row_at next places) places items
       )
   )
   | _ _ _ _ _ -> ()
 
-let place_at : u32 -> mut (vec u32) -> u32 / state :=
-  | i places when i < vec.len places -> places[i]
-  | i _ -> i
-
-let scatter_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
-  | i places items when i < vec.len places -> (
+let scatter_all :
+  u32 -> mut {r} (slice u32) -> mut {s} (slice a) -> () / state r, state s, diverge :=
+  | i places items when i < slice.len places -> (
     let next := places[i];
     match next < 0x80000000 with
       | true  -> scatter_ring i i next places items
@@ -425,20 +704,37 @@ let scatter_all : u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
   | _ _ _ -> ()
 
 let scatter_ring :
-  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec a) -> () / state, diverge :=
-  | start at next places items when at < vec.len places -> (
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {s} (slice a) ->
+    () / state r, state s, diverge :=
+  | start at next places items when at < slice.len places -> (
     places[at] := next | 0x80000000;
     match next ^ start with
       | 0 -> ()
       | _ -> (
-        vec.swap start next items;
-        scatter_ring start next (place_at next places) places items
+        trade start next items;
+        scatter_ring start next (row_at next places) places items
       )
   )
   | _ _ _ _ _ -> ()
 
-let unmarked : u32 -> mut (vec u32) -> () / state, diverge :=
-  | i places when i < vec.len places -> (
+// Which of the two places is the lower one is a matter of chance, so it must not be a
+// branch.
+let trade : u32 -> u32 -> mut {r} (slice a) -> () / state r :=
+  | i j items -> (
+    let turn := under j i;
+    let low  := pick turn j i;
+    let high := pick turn i j;
+    match low < high ∧ high < slice.len items with
+      | true  -> mem.swap items[low] items[high]
+      | false -> ()
+  )
+
+let under : u32 -> u32 -> u32 :=
+  | i j when i < j -> 1
+  | _ _            -> 0
+
+let unmarked : u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i places when i < slice.len places -> (
     places[i] := places[i] & 0x7fffffff;
     unmarked (i + 1) places
   )

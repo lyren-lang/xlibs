@@ -13,8 +13,8 @@ let env.tla_commit.(
   aborted, committed, except, is, is_law, is_working, prepared, status,
 )
 let env.tla_two_phase.(
-  aborts_too, commits_too, deciding, gets_ready, gives_up, hearing, hears, preparing, state,
-  stopping, stops, telling, tells, two_step, with
+  aborts_too, commits_too, deciding, gets_ready, gives_up, hearing, hears, including,
+  preparing, state, stopping, stops, telling, tells, two_step,
 )
 
 let env.tla_two_phase_invariant.(one_of_two)
@@ -670,29 +670,37 @@ let put_b :
           ) refl refl r
       )
 
-let add_a : ∀ (u v : bool) ->
-  pick {t := bool} true v = with {rm := bool} same_bool (pick {t := bool} u v) false := opaque
+let add_a :
+  ∀ (u v : bool) ->
+    pick {t := bool} true v
+      = including {rm := bool} same_bool (pick {t := bool} u v) false :=
+  opaque
     | (u v : bool) ->
       extensional {a := bool} {b := bool} (pick {t := bool} true v) (
-        with {rm := bool} same_bool (pick {t := bool} u v) false
+        including {rm := bool} same_bool (pick {t := bool} u v) false
       ) (
         | (r : bool) ->
           elim (
             | (r : bool) ->
-              pick {t := bool} true v r = with {rm := bool} same_bool (pick {t := bool} u v) false r
+              pick {t := bool} true v r
+                = including {rm := bool} same_bool (pick {t := bool} u v) false r
           ) refl refl r
       )
 
-let add_b : ∀ (u v : bool) ->
-  pick {t := bool} u true = with {rm := bool} same_bool (pick {t := bool} u v) true := opaque
+let add_b :
+  ∀ (u v : bool) ->
+    pick {t := bool} u true
+      = including {rm := bool} same_bool (pick {t := bool} u v) true :=
+  opaque
     | (u v : bool) ->
       extensional {a := bool} {b := bool} (pick {t := bool} u true) (
-        with {rm := bool} same_bool (pick {t := bool} u v) true
+        including {rm := bool} same_bool (pick {t := bool} u v) true
       ) (
         | (r : bool) ->
           elim (
             | (r : bool) ->
-              pick {t := bool} u true r = with {rm := bool} same_bool (pick {t := bool} u v) true r
+              pick {t := bool} u true r
+                = including {rm := bool} same_bool (pick {t := bool} u v) true r
           ) refl refl r
       )
 
@@ -852,8 +860,39 @@ let by_stop :
           ) (read_stop x),
         )
 
-let read_prepare_a : ∀ (x : cell) -> read (prepare_a x) = preparing {rm := bool} same_bool (read x) false := opaque
-  | (x : cell) -> elim (| (z : bool -> status) (q : pick {t := status} prepared x.b = z) -> read (prepare_a x) = (managers := z, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := with {rm := bool} same_bool (pick {t := bool} x.sent_a x.sent_b) false, commit := x.commit, abort := x.abort)) (elim (| (z : bool -> bool) (q : pick {t := bool} true x.sent_b = z) -> read (prepare_a x) = (managers := pick {t := status} prepared x.b, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := z, commit := x.commit, abort := x.abort)) refl (add_a x.sent_a x.sent_b)) (put_a x.a x.b prepared)
+let read_prepare_a :
+  ∀ (x : cell) ->
+    read (prepare_a x) = preparing {rm := bool} same_bool (read x) false := opaque
+      | (x : cell) ->
+        elim (
+          | (z : bool -> status) (q : pick {t := status} prepared x.b = z) ->
+            read (
+              prepare_a x
+            ) = (
+              managers := z,
+              done     := x.done,
+              heard    := pick {t := bool} x.heard_a x.heard_b,
+              sent     := including {rm := bool} same_bool (
+                pick {t := bool} x.sent_a x.sent_b
+              ) false,
+              commit := x.commit,
+              abort  := x.abort,
+            )
+        ) (
+          elim (
+            | (z : bool -> bool) (q : pick {t := bool} true x.sent_b = z) ->
+              read (
+                prepare_a x
+              ) = (
+                managers := pick {t := status} prepared x.b,
+                done     := x.done,
+                heard    := pick {t := bool} x.heard_a x.heard_b,
+                sent     := z,
+                commit   := x.commit,
+                abort    := x.abort,
+              )
+          ) refl (add_a x.sent_a x.sent_b)
+        ) (put_a x.a x.b prepared)
 
 let by_prepare_a :
   ∀ (x y : cell) ->
@@ -874,8 +913,39 @@ let by_prepare_a :
         ) (read_prepare_a x),
       )
 
-let read_prepare_b : ∀ (x : cell) -> read (prepare_b x) = preparing {rm := bool} same_bool (read x) true := opaque
-  | (x : cell) -> elim (| (z : bool -> status) (q : pick {t := status} x.a prepared = z) -> read (prepare_b x) = (managers := z, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := with {rm := bool} same_bool (pick {t := bool} x.sent_a x.sent_b) true, commit := x.commit, abort := x.abort)) (elim (| (z : bool -> bool) (q : pick {t := bool} x.sent_a true = z) -> read (prepare_b x) = (managers := pick {t := status} x.a prepared, done := x.done, heard := pick {t := bool} x.heard_a x.heard_b, sent := z, commit := x.commit, abort := x.abort)) refl (add_b x.sent_a x.sent_b)) (put_b x.a x.b prepared)
+let read_prepare_b :
+  ∀ (x : cell) -> read (prepare_b x) = preparing {rm := bool} same_bool (read x) true :=
+  opaque
+    | (x : cell) ->
+      elim (
+        | (z : bool -> status) (q : pick {t := status} x.a prepared = z) ->
+          read (
+            prepare_b x
+          ) = (
+            managers := z,
+            done     := x.done,
+            heard    := pick {t := bool} x.heard_a x.heard_b,
+            sent     := including {rm := bool} same_bool (
+              pick {t := bool} x.sent_a x.sent_b
+            ) true,
+            commit := x.commit,
+            abort  := x.abort,
+          )
+      ) (
+        elim (
+          | (z : bool -> bool) (q : pick {t := bool} x.sent_a true = z) ->
+            read (
+              prepare_b x
+            ) = (
+              managers := pick {t := status} x.a prepared,
+              done     := x.done,
+              heard    := pick {t := bool} x.heard_a x.heard_b,
+              sent     := z,
+              commit   := x.commit,
+              abort    := x.abort,
+            )
+        ) refl (add_b x.sent_a x.sent_b)
+      ) (put_b x.a x.b prepared)
 
 let by_prepare_b :
   ∀ (x y : cell) ->
