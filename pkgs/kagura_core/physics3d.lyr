@@ -1,4 +1,4 @@
-// core/physics3d. Balls and boxes, all centred on the body. A block keeps the axes of the
+// core/physics3d. Balls and boxes. A block keeps the axes of the
 // world and resists every turn, a crate turns. A body's index is its stable id.
 let env.core.(
   array.(slice),
@@ -9,14 +9,15 @@ let env.core.(
   num.(f64, u32, u64),
 )
 let env.package.(
-  math3d.(add3, dot3, quat, scale3, turned_axes, vec3, zero3),
+  math3d.(add3, dot3, quat, rotate_vec3, scale3, sub3, turned_axes, vec3, zero3),
   numbers.(magnitude),
   physics2d.(reciprocal),
 )
 
 // A ball has the same half size along all axes. A box has no radius, and only the shape of
-// a crate tilts. reach is half the size of the bounds. turned is how far a crate has turned
-// since its contacts were found, around the axes of the world.
+// a crate tilts. turned is how far a crate has turned since its contacts were found, around
+// the axes of the world. offset puts the shape beside p, and turns with a crate alone. A
+// bullet is a ball that is swept against all bodies.
 let {pub} body3_fields := (
   p           : vec3,
   v           : vec3,
@@ -24,7 +25,6 @@ let {pub} body3_fields := (
   spin        : vec3,
   radius      : f64,
   half        : vec3,
-  reach       : vec3,
   inv_mass    : f64,
   inv_inertia : f64,
   friction    : f64,
@@ -36,9 +36,20 @@ let {pub} body3_fields := (
   force       : vec3,
   torque      : vec3,
   turned      : vec3,
+  offset      : vec3,
+  bullet      : u32,
 )
 
 let {pub} body3 := layout c body3_fields
+
+// The bounds of a body when a step began, and where it was before it last moved.
+let {pub} extent3_fields := (
+  low   : vec3,
+  high  : vec3,
+  start : vec3,
+)
+
+let {pub} extent3 := layout c extent3_fields
 
 // The broadphase only sets a and b. Two crates can touch at up to four points. The impulses jn and jt start the next step.
 let {pub} constraint3_fields := (
@@ -67,8 +78,8 @@ let {pub} constraint3_fields := (
 
 let {pub} constraint3 := layout c constraint3_fields
 
-let {pub} world3_strides : () -> (u64, u64) :=
-  | () -> (mem.size_of body3, mem.size_of constraint3)
+let {pub} world3_strides : () -> (u64, u64, u64) :=
+  | () -> (mem.size_of body3, mem.size_of constraint3, mem.size_of extent3)
 
 let upright : quat := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0)
 
@@ -81,7 +92,6 @@ let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body
       spin        := spin,
       radius      := r,
       half        := half,
-      reach       := half,
       inv_mass    := inv_mass,
       inv_inertia := inv_inertia,
       friction    := friction,
@@ -93,6 +103,8 @@ let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body
       force       := zero3,
       torque      := zero3,
       turned      := zero3,
+      offset      := zero3,
+      bullet      := 0,
     )
 
 let cube : f64 -> vec3 :=
@@ -113,22 +125,6 @@ let {pub} block : vec3 -> vec3 -> vec3 -> f64 -> f64 -> body3 :=
 let {pub} static_block : vec3 -> vec3 -> body3 :=
   | p half -> make_body p zero3 0.0 half 0.0 0.0 0.3 zero3
 
-let {package} reach_of : quat -> vec3 -> vec3 :=
-  | q half -> (
-    let e := turned_axes q;
-    vec3 (
-      x := magnitude e.x.x * half.x
-        + magnitude e.y.x * half.y
-        + magnitude e.z.x * half.z,
-      y := magnitude e.x.y * half.x
-        + magnitude e.y.y * half.y
-        + magnitude e.z.y * half.z,
-      z := magnitude e.x.z * half.x
-        + magnitude e.y.z * half.y
-        + magnitude e.z.z * half.z,
-    )
-  )
-
 let tilted : body3 -> quat -> f64 -> body3 :=
   | b q inv_inertia ->
     body3 (
@@ -138,7 +134,6 @@ let tilted : body3 -> quat -> f64 -> body3 :=
       spin        := b.spin,
       radius      := 0.0,
       half        := b.half,
-      reach       := reach_of q b.half,
       inv_mass    := b.inv_mass,
       inv_inertia := inv_inertia,
       friction    := b.friction,
@@ -150,6 +145,8 @@ let tilted : body3 -> quat -> f64 -> body3 :=
       force       := zero3,
       torque      := zero3,
       turned      := zero3,
+      offset      := zero3,
+      bullet      := 0,
     )
 
 // A single inertia for all axes, as in MoonBit.
@@ -166,6 +163,39 @@ let {pub} static_crate : vec3 -> vec3 -> quat -> body3 :=
 let {package} resistance : body3 -> body3 -> vec3 -> vec3 -> f64 :=
   | a b la lb ->
     a.inv_mass + b.inv_mass + dot3 la la * a.inv_inertia + dot3 lb lb * b.inv_inertia
+
+// From the centre of mass to the centre of the shape.
+let {package} arm_of : body3 -> vec3 :=
+  | b when b.tilts > 0 -> rotate_vec3 b.rotation b.offset
+  | b -> b.offset
+
+let {package} centre_of : body3 -> vec3 :=
+  | b -> add3 b.p (arm_of b)
+
+let reach_of : quat -> vec3 -> vec3 :=
+  | q half -> (
+    let e := turned_axes q;
+    vec3 (
+      x := magnitude e.x.x * half.x
+        + magnitude e.y.x * half.y
+        + magnitude e.z.x * half.z,
+      y := magnitude e.x.y * half.x
+        + magnitude e.y.y * half.y
+        + magnitude e.z.y * half.z,
+      z := magnitude e.x.z * half.x
+        + magnitude e.y.z * half.y
+        + magnitude e.z.z * half.z,
+    )
+  )
+
+let {package} extent_of : body3 -> extent3 :=
+  | b -> (
+    let centre := centre_of b;
+    let reach  := match b.tilts with
+      | 0 -> b.half
+      | _ -> reach_of b.rotation b.half;
+    extent3 (low := sub3 centre reach, high := add3 centre reach, start := b.p)
+  )
 
 let {package} active : body3 -> bool :=
   | b -> b.inv_mass > 0.0 ∧ decide_bool (b.sleeping = 0)
@@ -228,4 +258,15 @@ let {pub} set_restitution3 :
   mut (slice body3) -> u32 -> f64 -> () / state, fail bounds :=
   | bs i e -> (
     bs[i].restitution := e;
+  )
+
+// The mass stays at p, and so does the axis of every turn.
+let {pub} set_offset3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i offset -> (
+    bs[i].offset := offset;
+  )
+
+let {pub} set_bullet3 : mut (slice body3) -> u32 -> u32 -> () / state, fail bounds :=
+  | bs i flag -> (
+    bs[i].bullet := flag;
   )

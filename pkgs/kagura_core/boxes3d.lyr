@@ -11,7 +11,7 @@ let env.core.(
 let env.package.(
   math3d.(add3, axes3, cross3, dot3, normalize3, quat, scale3, sub3, vec3, zero3),
   numbers.(clamp, greater, lesser, magnitude, root),
-  physics3d.(body3),
+  physics3d.(body3, centre_of),
 )
 
 // A normal points from the first body to the second.
@@ -75,7 +75,7 @@ let box_of : body3 -> box3 :=
     let q     := match b.tilts with
       | 0 -> still
       | _ -> b.rotation;
-    box3 (p := b.p, half := b.half, axes := axes_of q)
+    box3 (p := centre_of b, half := b.half, axes := axes_of q)
   )
 
 let seen : axes3 -> vec3 -> vec3 :=

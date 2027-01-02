@@ -15,7 +15,7 @@ let env.package.(
   math3d.(add3, scale3, sub3, vec3),
   numbers.(number),
   physics2d.(cell_bias, floor_cell),
-  physics3d.(body3, constraint3),
+  physics3d.(body3, constraint3, extent3, extent_of),
 )
 
 // The bits of first tell along which axes the cell is the first of its body.
@@ -125,28 +125,29 @@ let cover :
   )
 
 let fill :
-  slice body3 -> mut (slice u32) -> mut (slice cell_node3) -> f64 -> u32 -> u32 ->
-    u32 / state, diverge, fail bounds :=
-  | bs table nodes per_unit i n when i < slice.len bs -> (
-    let b : body3 := bs[i];
-    let lo    := cell_of (sub3 b.p b.reach) per_unit;
-    let hi    := cell_of (add3 b.p b.reach) per_unit;
+  slice body3 -> mut (slice extent3) -> mut (slice u32) -> mut (slice cell_node3) ->
+    f64 -> u32 -> u32 -> u32 / state, diverge, fail bounds :=
+  | bs es table nodes per_unit i n when i < slice.len bs -> (
+    let e  := extent_of bs[i];
+    let lo := cell_of e.low  per_unit;
+    let hi := cell_of e.high per_unit;
+    es[i] := e;
     let sides := add3 (sub3 hi lo) (vec3 (x := 1.0, y := 1.0, z := 1.0));
     match sides.x * sides.y * sides.z ≤ number (slice.len nodes - n) with
       | true  -> (
         let m := cover table nodes i lo hi lo n;
-        fill bs table nodes per_unit (i + 1) m
+        fill bs es table nodes per_unit (i + 1) m
       )
       | false -> nowhere
   )
-  | _ _ _ _ _ n -> n
+  | _ _ _ _ _ _ n -> n
 
-let overlap : body3 -> body3 -> bool :=
+let overlap : extent3 -> extent3 -> bool :=
   | a b -> (
-    let a0 := sub3 a.p a.reach;
-    let a1 := add3 a.p a.reach;
-    let b0 := sub3 b.p b.reach;
-    let b1 := add3 b.p b.reach;
+    let a0 := a.low;
+    let a1 := a.high;
+    let b0 := b.low;
+    let b1 := b.high;
     let x  := a0.x ≤ b1.x ∧ a1.x ≥ b0.x;
     let y  := a0.y ≤ b1.y ∧ a1.y ≥ b0.y;
     x ∧ y ∧ a0.z ≤ b1.z ∧ a1.z ≥ b0.z
@@ -154,15 +155,15 @@ let overlap : body3 -> body3 -> bool :=
 
 // Two bodies can share many cells. Only the first of them along every axis counts.
 let cell_pairs :
-  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 -> u32 ->
+  slice extent3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 -> u32 ->
     u32 -> u32 / state, diverge, fail bounds :=
   | _ _ _ _ _ 0 count -> count
   | _ _ _ _ _ _ count when count = nowhere -> count
-  | bs cs nodes i first link count -> (
+  | es cs nodes i first link count -> (
     let other : cell_node3 := nodes[link - 1];
     let near := match (first | other.first) < 7 with
       | true  -> false
-      | false -> overlap bs[i] bs[other.id];
+      | false -> overlap es[i] es[other.id];
     let n := match () with
       | _ when ¬near                -> count
       | _ when count ≥ slice.len cs -> nowhere
@@ -171,47 +172,47 @@ let cell_pairs :
         cs[count].b := other.id;
         count + 1
       );
-    cell_pairs bs cs nodes i first other.next n
+    cell_pairs es cs nodes i first other.next n
   )
 
 let cell_rows :
-  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
+  slice extent3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
     u32 / state, diverge, fail bounds :=
   | _ _ _ 0 count -> count
   | _ _ _ _ count when count = nowhere -> count
-  | bs cs nodes link count -> (
+  | es cs nodes link count -> (
     let node : cell_node3 := nodes[link - 1];
     let next := node.next + 0;
-    let n    := cell_pairs bs cs nodes node.id node.first next count;
-    cell_rows bs cs nodes next n
+    let n    := cell_pairs es cs nodes node.id node.first next count;
+    cell_rows es cs nodes next n
   )
 
 let pairs :
-  slice body3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
+  slice extent3 -> mut (slice constraint3) -> slice cell_node3 -> u32 -> u32 ->
     u32 / state, diverge, fail bounds :=
-  | bs cs nodes i count when i < slice.len nodes -> (
+  | es cs nodes i count when i < slice.len nodes -> (
     let n := match nodes[i].tail + 0 with
       | 0 -> count
-      | _ -> cell_rows bs cs nodes (i + 1) count;
-    pairs bs cs nodes (i + 1) n
+      | _ -> cell_rows es cs nodes (i + 1) count;
+    pairs es cs nodes (i + 1) n
   )
   | _ _ _ _ count -> count
 
 // Write the pairs of bodies whose bounds overlap into a and b of the constraints. The
 // answer is nowhere if they or the cells do not fit, and the bodies are untouched.
 let {package} find_pairs :
-  slice body3 -> mut (slice constraint3) -> mut (slice u32) -> mut (slice cell_node3) ->
-    f64 -> u32 / state, diverge, fail bounds :=
-  | bs cs table nodes cell -> (
+  slice body3 -> mut (slice extent3) -> mut (slice constraint3) -> mut (slice u32) ->
+    mut (slice cell_node3) -> f64 -> u32 / state, diverge, fail bounds :=
+  | bs es cs table nodes cell -> (
     let size := slice.len table;
     match () with
       | _ when size ≤ slice.len nodes ∨ size < slice.len bs ∨ (size & (size - 1)) > 0 ->
         nowhere
       | _ -> (
         clear_words table 0;
-        let n := fill bs table nodes (1.0 / cell) 0 0;
+        let n := fill bs es table nodes (1.0 / cell) 0 0;
         match () with
           | _ when n = nowhere -> nowhere
-          | _                  -> pairs bs cs nodes[0..n] 0 0
+          | _                  -> pairs es[0..slice.len bs] cs nodes[0..n] 0 0
       )
   )

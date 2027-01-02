@@ -72,6 +72,9 @@ let {pub} quat_multiply : quat -> quat -> quat :=
       w := a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
     )
 
+let {package} opposite : quat -> quat :=
+  | q -> quat (x := -0.0 - q.x, y := -0.0 - q.y, z := -0.0 - q.z, w := q.w)
+
 let {pub} rotate_vec3 : quat -> vec3 -> vec3 :=
   | q v -> (
     let axis := vec3 (x := q.x, y := q.y, z := q.z);
