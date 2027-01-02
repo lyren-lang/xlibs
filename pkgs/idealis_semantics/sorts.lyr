@@ -359,7 +359,7 @@ let compared : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
 
 // A side is how many fields lead to its number, and the place of each among those of its data.
 // Or it is nothing and the number.
-let side : u32 -> u64 -> mut world -> u64 / state, diverge :=
+let {pub} side : u32 -> u64 -> mut world -> u64 / (diverge, state) :=
   | place atom w -> match kid_at place w with
     | 0xffffffff -> (
       let x := u64 (kid_at (place + 1) w);
@@ -383,7 +383,8 @@ let natural : u32 -> u64 -> mut world -> bool :=
     | 0 -> ¬(is_integer atom ∧ is_negative (number atom))
     | _ -> true
 
-let is_right : u64 -> mut world -> bool / state, diverge :=
+// Whether a value and its parts hold all that their sorts ask for.
+let {pub} is_right : u64 -> mut world -> bool / (diverge, state) :=
   | atom w -> match is_made atom with
     | false -> true
     | true  -> (

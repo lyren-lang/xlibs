@@ -2167,6 +2167,39 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), semantics_report),
             )
         }
+        "idealis_semantics.data" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            timed(
+                runs,
+                || semantics_model(black_box(source), asked).map(|model| semantics_bounds(&model)),
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
+        "idealis_semantics.examples" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (name, rest) = rest.split_once('\n').ok_or("no property")?;
+            let (text, source) = semantics_halves(rest).ok_or("no example")?;
+            timed(
+                runs,
+                || {
+                    let model = semantics_model(black_box(source), asked)?;
+                    Some(semantics_example(&model, name, text).unwrap_or("no answer\n".into()))
+                },
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
+        "idealis_semantics.needs" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (name, source) = rest.split_once('\n').ok_or("no property")?;
+            timed(
+                runs,
+                || {
+                    let model = semantics_model(black_box(source), asked)?;
+                    Some(semantics_needs(&model, name).unwrap_or("no answer\n".into()))
+                },
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
         "idealis_semantics.branches" => {
             let (asked, source) = input.split_once('\n').ok_or("no budget")?;
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
@@ -2613,6 +2646,82 @@ fn semantics_report(report: idealis_semantics::reference::Report) -> String {
         text += &format!("action {action}: {enabled:?}\n");
     }
     text
+}
+
+/// A model in the configuration whose name stands behind a number.
+fn semantics_model(source: &str, asked: &str) -> Option<idealis_syntax::Model> {
+    let model = idealis_syntax::parse(source).ok()?;
+    match asked.split_once(' ') {
+        Some((_, config)) if !config.is_empty() => model.configured(config),
+        _ => Some(model),
+    }
+}
+
+fn semantics_bounds(model: &idealis_syntax::Model) -> String {
+    let cases = idealis_semantics::reference::data_boundaries(model);
+    cases.iter().map(|case| format!("{}: {}\n", semantics_data(&case.input), case.valid)).collect()
+}
+
+/// The names of an example are those of `Debug` for all that is no atom and no integer.
+fn semantics_example(model: &idealis_syntax::Model, target: &str, text: &str) -> Option<String> {
+    use idealis_semantics::reference::{Data, ExampleInput, ExampleStep, ExampleValues, evaluate_example};
+    let name = |value: &Data| match value {
+        Data::Atom(name) => name.clone(),
+        Data::Int(number) => number.to_string(),
+        other => format!("{other:?}"),
+    };
+    let given = |values: SemanticsValues| -> Option<ExampleValues> {
+        let mut all = ExampleValues::new();
+        for (relation, tuples) in values {
+            let tuples = tuples.iter().map(|tuple| tuple.iter().map(name).collect()).collect();
+            if all.insert(relation, tuples).is_some() {
+                return None;
+            }
+        }
+        Some(all)
+    };
+    let mut text = SemanticsText(text);
+    let before = given(text.values().ok()?)?;
+    let mut step = None;
+    if !text.0.trim().is_empty() {
+        let action = text.name().ok()?;
+        text.expect("(").ok()?;
+        let args = text.arguments(")").ok()?;
+        text.take(":");
+        let args = args.iter().map(|(param, value)| (param.clone(), name(value))).collect();
+        step = Some((action, args, given(text.values().ok()?)?));
+    }
+    if !text.0.trim().is_empty() {
+        return None;
+    }
+    let on = step.as_ref().map(|(action, args, after)| ExampleStep { action, args, after });
+    let truth = evaluate_example(model, target, &ExampleInput { before: &before, step: on }).ok()?;
+    let mut answer = String::new();
+    let checks = model.checks.iter().map(|check| &check.name);
+    for name in checks.chain(model.transitions.iter().map(|check| &check.name)) {
+        if let Some(holds) = truth.truths.get(name) {
+            answer += &format!("{name}: {holds}\n");
+        } else if truth.unevaluated.contains(name) {
+            answer += &format!("{name}: not known\n");
+        }
+    }
+    for (start, said) in [("", "not read"), ("after ", "not read behind the step")] {
+        for relation in &model.relations {
+            if truth.unread.contains(&format!("{start}{}", relation.name)) {
+                answer += &format!("{said}: {}\n", relation.name);
+            }
+        }
+    }
+    Some(answer)
+}
+
+fn semantics_needs(model: &idealis_syntax::Model, name: &str) -> Option<String> {
+    let (before, after) = idealis_semantics::reference::property_reads(model, name)?;
+    let listed = |names: &std::collections::BTreeSet<String>| -> String {
+        let all = model.relations.iter().filter(|relation| names.contains(&relation.name));
+        all.map(|relation| format!(" {}", relation.name)).collect()
+    };
+    Some(format!("before:{}\nafter:{}\n", listed(&before), listed(&after)))
 }
 
 /// The nearest path to each arm of the conditionals in updates, behind a report.

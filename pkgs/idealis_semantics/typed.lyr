@@ -20,7 +20,7 @@ let env.package.(
   worlds.(
     at_carries, at_int, at_phase, at_primes, at_slots, derived_at, derived_set, note,
     nothing, now, relation_at, sort_at, stack_len, stack_push, world, result_len,
-    result_at,
+    result_at, prime_push,
   ),
   atoms.(integer, is_integer, zero),
   sorts.(
@@ -175,10 +175,13 @@ let relation : u32 -> mut model -> mut world -> u32 / work :=
       | _          -> (from, over);
     let given := relation_at (r + 5) w;
     match (relation_at (r + 1) w, now at_phase w, now at_primes w) with
-      | (0, _, _)                -> node 2 r 0 0 from to w
-      | (_, 0, _)                -> node 2 r 0 0 from to w
-      | (_, 1, _)                -> node 3 r 0 0 from to w
-      | (_, _, 3) when given < 1 -> node 2 r 0 0 from to w
+      | (0, _, _) -> node 2 r 0 0 from to w
+      | (_, 0, _) -> node 2 r 0 0 from to w
+      | (_, 1, _) -> node 3 r 0 0 from to w
+      | (_, _, 3) when given < 1 -> (
+        let id := node 2 r 0 0 from to w;
+        primed id r from to w
+      )
       | _ -> (
         match given with
           | 0 -> (
@@ -186,8 +189,25 @@ let relation : u32 -> mut model -> mut world -> u32 / work :=
             fault "${name}' is used, but no included behavior assigns it" m
           )
           | _ -> ();
-        given - 1
+        let old := given - 1;
+        let id  := node (op old w) (nodes.first old w) (
+          nodes.second old w
+        ) (nodes.third old w) (from_sort old w) (to_sort old w) w;
+        primed id r from to w
       )
+  )
+
+// Notes that a node is what a step gives a relation.
+let primed : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / alloc, fail oom, state :=
+  | id r from to w -> (
+    prime_push id   w;
+    prime_push 3    w;
+    prime_push r    w;
+    prime_push 0    w;
+    prime_push 0    w;
+    prime_push from w;
+    prime_push to   w;
+    id
   )
 
 // A derive does not see the names that are bound where it is used. Its nodes are made once for

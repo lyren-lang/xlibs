@@ -31,6 +31,10 @@ let env.package.arms
 
 let env.package.coverage
 
+let env.package.edges
+
+let env.package.examples
+
 let env.package.reached
 
 let env.package.ends
@@ -260,6 +264,36 @@ let {pub} trapped_here :
   str -> u64 -> mut model -> mut world -> mut search ->
     result bool string / (alloc, diverge, fail oom, state) :=
   | name most m w s -> ends.trapped name most m w s
+
+// Examples
+
+// Judges a state or a step that is written by hand, whether the model gets there or not. The text
+// has a line for each relation as in a path, as in "s: {A0, A1}". For a step there is a line like
+// "move(x: A0):" behind them, and then the lines of the state that it leads to.
+//
+// The answer has a line for each property of the kind of the one that is asked for, which is an
+// invariant or a transition: true, false, or not known if the property reads a relation that is
+// not given. The lines behind them are what is given and not read by the one that is asked for.
+let {pub} example :
+  str -> str -> mut model -> mut world ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | name text m w -> examples.judged name text m w
+
+// The relations that an example of an invariant or a transition has to give: those of a state or
+// of the one in front of a step, and those of the one behind it.
+let {pub} reads :
+  str -> mut model -> mut world -> option string / (alloc, diverge, fail oom, state) :=
+  | name m w -> examples.read_by name m w
+
+// Values for each bound that a data has in its where: at the bound, one below it and one above it.
+// Each has a line, with whether the data has the value.
+let {pub} data_edges :
+  mut model -> mut world -> string / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    let out := mut (vec.empty ());
+    edges.told 0 m w out;
+    runs.text_of out
+  )
 
 // First states
 

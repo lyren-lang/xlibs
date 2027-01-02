@@ -108,7 +108,7 @@ let values : u32 -> mut model -> mut world -> () / work :=
     )
     | _                 -> ()
 
-let is_relation : u32 -> mut model -> bool :=
+let {pub} is_relation : u32 -> mut model -> bool :=
   | word m -> match info_at (word * 4) m with
     | 3 -> true
     | _ -> false
@@ -199,7 +199,7 @@ let step : mut model -> mut world -> mut search -> () / work :=
       )
   )
 
-let action_named : u32 -> u32 -> mut world -> u32 / state, diverge :=
+let {pub} action_named : u32 -> u32 -> mut world -> u32 / (diverge, state) :=
   | word action w -> match action < action_len w with
     | false -> nothing
     | true  -> match action_at action w ^ word with
@@ -207,7 +207,9 @@ let action_named : u32 -> u32 -> mut world -> u32 / state, diverge :=
       | _ -> action_named word (action + 16) w
 
 // The arguments with their names, in the order of the behavior.
-let arguments : u32 -> u32 -> mut model -> mut world -> mut search -> () / work :=
+let {pub} arguments :
+  u32 -> u32 -> mut model -> mut world -> mut search ->
+    () / (alloc, diverge, fail oom, state) :=
   | i action m w s -> match i < action_at (action + 2) w ∧ ¬(failed m) with
     | false -> ()
     | true  -> (
