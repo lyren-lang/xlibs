@@ -1,0 +1,151 @@
+// Which arms of their conditionals the updates take, and the nearest step that takes each.
+//
+// The conditionals are those of forks.lyr. One that has several places counts once, and each of
+// these can show that an arm is taken. Only steps count that stay in the scope and keep what the
+// model declares.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(action_len, fork_at, fork_len, fork_set, nothing, world),
+  evaluate.(is_true),
+  found.(search, to_arms),
+  trails.(added),
+)
+let env.deps.rprob.cells.(at, push, set, work)
+
+// Finds out which conditionals the updates have, if that was asked for before the model got its
+// meaning.
+let {pub} ask_arms :
+  mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | w s -> match fork_len w with
+    | 0 -> ()
+    | _ -> (
+      s.target := to_arms;
+      each_forked 0 0 w s
+    )
+
+// Goes over the conditionals of one action after the other.
+let each_forked : u32 -> u32 -> mut world -> mut search -> () / work :=
+  | action i w s -> match action < action_len w >> 4 with
+    | false -> ()
+    | true  -> (
+      let end   := end_of action i w;
+      let first := vec.len s.arms;
+      push i   s.forked;
+      push end s.forked;
+      each_arm i end action first w s;
+      each_known i end first w s;
+      each_forked (action + 1) end w s
+    )
+
+let end_of : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | action i w -> match i < fork_len w with
+    | false -> i
+    | true  -> match fork_at i w ^ action with
+      | 0 -> end_of action (next_fork i w) w
+      | _ -> i
+
+let next_fork : u32 -> mut world -> u32 :=
+  | i w -> i + 5 + fork_at (i + 4) w * 2
+
+// Puts each conditional of the text where it belongs, as the first ones have the lowest nodes.
+let each_arm : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | i end action first w s when i < end -> (
+    let condition := fork_at (i + 1) w;
+    let place     := place_for condition first s;
+    match place < vec.len s.arms ∧ decide_bool (at (place + 1) s.arms = condition) with
+      | true  -> ()
+      | false -> (
+        room 12 s;
+        moved_on (vec.len s.arms) (place + 12) s;
+        set place action s.arms;
+        set (place + 1) condition s.arms;
+        set (place + 2) nothing   s.arms;
+        set (place + 7) nothing   s.arms
+      );
+    each_arm (next_fork i w) end action first w s
+  )
+  | _ _ _ _ _ _ -> ()
+
+let place_for : u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | condition i s when i < vec.len s.arms -> (
+    match at (i + 1) s.arms < condition with
+      | true  -> place_for condition (i + 12) s
+      | false -> i
+  )
+  | _ i _ -> i
+
+let room : u32 -> mut search -> () / work :=
+  | 0 _ -> ()
+  | n s -> (
+    push 0 s.arms;
+    room (n - 1) s
+  )
+
+let moved_on : u32 -> u32 -> mut search -> () / state, diverge :=
+  | end from s when from < end -> (
+    set (end - 1) (at (end - 13) s.arms) s.arms;
+    moved_on (end - 1) from s
+  )
+  | _ _ _ -> ()
+
+let each_known : u32 -> u32 -> u32 -> mut world -> mut search -> () / state, diverge :=
+  | i end first w s when i < end -> (
+    fork_set (i + 3) (place_for (fork_at (i + 1) w) first s) w;
+    each_known (next_fork i w) end first w s
+  )
+  | _ _ _ _ _ -> ()
+
+// Notes which arms a step takes that leads to a depth from a state. It reads nothing that the
+// step did not read.
+let {pub} arms_taken :
+  u32 -> u32 -> u32 -> mut world -> mut search ->
+    () / (alloc, diverge, fail oom, state) :=
+  | action i depth w s -> (
+    let from := at (action >> 3) s.forked;
+    let end  := at ((action >> 3) + 1) s.forked;
+    each_taken from end action i depth w s
+  )
+
+let each_taken :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | k end action i depth w s when k < end -> (
+    let fork  := fork_at (k + 3) w;
+    let count := fork_at (k + 4) w;
+    let known := depth < at (fork + 2) s.arms ∨ depth < at (fork + 7) s.arms;
+    match known ∧ is_reached (k + 5) (k + 5 + count * 2) w with
+      | false -> ()
+      | true  -> (
+        let arm := match is_true (fork_at (k + 2) w) w with
+          | true  -> fork + 2
+          | false -> fork + 7;
+        match depth < at arm s.arms with
+          | false -> ()
+          | true  -> (
+            set arm depth s.arms;
+            set (arm + 1) (vec.len s.config) s.arms;
+            set (arm + 2) (vec.len s.path)   s.arms;
+            set (arm + 3) (vec.len s.calls)  s.arms;
+            added action i w s;
+            set (arm + 4) (vec.len s.calls) s.arms
+          )
+      );
+    each_taken (next_fork k w) end action i depth w s
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let is_reached : u32 -> u32 -> mut world -> bool / work :=
+  | i end w when i < end -> (
+    let holds := is_true (fork_at i w) w;
+    match (fork_at (i + 1) w, holds) with
+      | (0, true)  -> false
+      | (1, false) -> false
+      | _          -> is_reached (i + 2) end w
+  )
+  | _ _ _ -> true

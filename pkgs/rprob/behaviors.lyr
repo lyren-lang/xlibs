@@ -10,8 +10,8 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    action_four, at_apart, changes, failed, kid_at, makes, model, note, now, stack_at,
-    stack_cut, stack_len, stack_push, stack_set,
+    action_four, at_apart, at_place, branch_push, changes, failed, kid_at, makes, model,
+    note, now, stack_at, stack_cut, stack_len, stack_push, stack_set,
   ),
   cells.(push_four, work),
   grammar.(
@@ -518,7 +518,9 @@ let assigned : u32 -> u32 -> u32 -> changes :=
 let chosen : mut model -> () / work :=
   | m -> (
     let here      := stack_len m;
+    let place     := now at_place m - 1;
     let condition := block m;
+    branch_push condition place m;
     expect 56 m;
     not_expected m;
     expect 86 m;
@@ -546,8 +548,10 @@ let chosen : mut model -> () / work :=
 // The arms of a match, in the same way.
 let matched : u32 -> u32 -> mut model -> () / work :=
   | one words m -> (
-    let here := stack_len m;
+    let here  := stack_len m;
+    let place := now at_place m;
     let (condition, name, part, words) := arm_head one words m;
+    branch_push condition place m;
     expect 86 m;
     updates here m;
     each_with here name part m;

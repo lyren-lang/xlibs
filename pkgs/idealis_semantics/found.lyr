@@ -49,6 +49,13 @@ let {pub} search := (
   // otherwise 1. See coverage.lyr.
   chances : vec u32,
   reached : vec u32,
+  // For each action where its conditionals start among those of worlds.lyr and where they end.
+  // Then for each conditional of the text that an update of it has 12 numbers: the action, the
+  // node of its condition, and for each of its two arms how many steps lead to one that takes it,
+  // or nothing, and where the nearest path starts in config, in path and in calls, and where it
+  // ends there.
+  forked : vec u32,
+  arms   : vec u32,
   // For each always reachable six numbers: its place among the properties, where its choices of
   // parameters start in the next lists, how many these are, 1 if they are too many to be judged,
   // and the depth and the number of the nearest one that fails. Then how many more states and
@@ -117,6 +124,8 @@ let {pub} to_scope        := 0xfffffffe
 
 let {pub} to_declarations := 0xfffffffd
 
+let {pub} to_arms         := 0xfffffffc
+
 let {pub} empty : u64 -> u64 -> search / alloc :=
   | most left ->
     search (
@@ -136,6 +145,8 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       enabled         := vec.empty (),
       chances         := vec.empty (),
       reached         := vec.empty (),
+      forked          := vec.empty (),
+      arms            := vec.empty (),
       asked           := vec.empty (),
       pairs           := vec.empty (),
       goals           := vec.empty (),

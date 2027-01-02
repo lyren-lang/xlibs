@@ -1,0 +1,235 @@
+// The conditionals of an update, for the coverage of their arms: each if and each arm of a match
+// but the last one, where it says what a relation gets.
+//
+// An operand of a value is followed, as the crate does it, but no condition, no body of a binder
+// and nothing that a derive is given. What a let has counts in each place where its name is
+// read, but not in the arms of a match. Of the key of a row only such names are followed.
+//
+// Nothing of this is done if nobody asked for it.
+let env.core.(
+  arith.(div),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(
+    action_len, fork_push, nothing, spare_at, spare_cut, spare_len, spare_push,
+    stack_at, stack_cut, stack_len, stack_push, stack_set, world,
+  ),
+  typed.(bind, expression, found, judged),
+)
+let env.deps.rprob.(
+  tables.(
+    at_arms, branch_at, branch_len, failed, info_at, kid_at, local_at, local_cut,
+    local_len, model, now,
+  ),
+  cells.(work),
+  trees.(first, kind, second, third),
+  words.(fault),
+)
+
+// What is followed: 1 for the conditionals that stand there, and 2 for names.
+let all        := 3
+
+let only_names := 2
+
+// Where the conditionals of a let are, from a place to another one.
+let {pub} of_let :
+  u32 -> mut model -> mut world -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | id m w -> match now at_arms m with
+    | 0 -> (0, 0)
+    | _ -> (
+      let from := spare_len w;
+      follow id all (stack_len w) m w;
+      (from, spare_len w)
+    )
+
+// Notes those of what a relation gets.
+let {pub} of_update :
+  u32 -> mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | id m w -> match now at_arms m with
+    | 0 -> ()
+    | _ -> (
+      let from := spare_len w;
+      follow id all (stack_len w) m w;
+      kept from (spare_len w) w;
+      spare_cut from w
+    )
+
+let kept : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    let count := spare_at (i + 2) w;
+    fork_push (action_len w >> 4) w;
+    fork_push (spare_at i w) w;
+    fork_push (spare_at (i + 1) w) w;
+    fork_push nothing w;
+    fork_push count   w;
+    each_kept (i + 3) (i + 3 + count * 2) w;
+    kept (i + 3 + count * 2) end w
+  )
+  | _ _ _ -> ()
+
+let each_kept : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    fork_push (spare_at i w) w;
+    each_kept (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// Follows a value. The conditions around it are on the stack from a place on.
+let follow : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | id how from m w -> (
+    let a := first id m;
+    let b := second id m;
+    let c := third id m;
+    match (failed m ∨ how < 1, kind id m) with
+      | (true, _) -> ()
+      | (_, 1)    -> name a how from m w
+      | (_, 4)    -> both b c how from m w
+      | (_, 5)    -> match a with
+        | 7  -> ()
+        | 8  -> ()
+        | 9  -> ()
+        | 10 -> follow b (how & only_names) from m w
+        | _  -> follow b how from m w
+      | (_, 6)    -> conditional a b c how from m w
+      | (_, 10)   -> list a b how from m w
+      | (_, 11)   -> rows b c how from m w
+      | (_, 13)   -> (
+        let (start, end) := match (kind b m, third b m) with
+          | (18, 1) -> (0, 0)
+          | _       -> of_let b m w;
+        let one  := expression b m w;
+        let here := local_len m;
+        bind a 2 one start end m;
+        follow c how from m w;
+        local_cut here m
+      )
+      | (_, 14)   -> match info_at (a * 4) m with
+        | 4 -> ()
+        | _ -> list b c how from m w
+      | (_, 16)   -> both a b how from m w
+      | (_, 17)   -> list b c how from m w
+      | (_, 18)   -> follow a how from m w
+      | (_, 19)   -> list b c how from m w
+      | (_, 35)   -> both b c how from m w
+      | _         -> ()
+  )
+
+let both : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | a b how from m w -> (
+    follow a how from m w;
+    follow b how from m w
+  )
+
+let list : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ _ _ -> ()
+  | place n how from m w -> (
+    follow (kid_at place m) how from m w;
+    list (place + 1) (n - 1) how from m w
+  )
+
+let rows : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | place n how from m w -> match 1 < n with
+    | false -> ()
+    | true  -> (
+      follow (kid_at place m) (how & only_names) from m w;
+      follow (kid_at (place + 1) m) how from m w;
+      rows (place + 2) (n - 2) how from m w
+    )
+
+let conditional :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | condition yes no how from m w ->
+    match (is_branch condition 0 (branch_len m >> 1) m, is_arm condition m) with
+      // A condition as a value.
+      | (false, _) -> ()
+      | (_, true)  -> match how & 1 with
+        | 0 -> ()
+        | _ -> taken condition yes no 1 from m w
+      | _          -> taken condition yes no how from m w
+
+let taken : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | condition yes no how from m w -> (
+    let test := judged condition m w;
+    match how & 1 with
+      | 0 -> ()
+      | _ -> (
+        let count := (stack_len w - from) >> 1;
+        spare_push condition w;
+        spare_push test      w;
+        spare_push count     w;
+        around from (stack_len w) w
+      );
+    let here := stack_len w;
+    stack_push test w;
+    stack_push 1    w;
+    follow yes how from m w;
+    stack_set (here + 1) 0 w;
+    follow no how from m w;
+    stack_cut here w;
+    match 4000000 < spare_len w with
+      | true  -> fault "too large" m
+      | false -> ()
+  )
+
+let around : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    spare_push (stack_at i w) w;
+    around (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// Whether a condition is one of an if or of an arm.
+let is_branch : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | condition low high m -> match low < high with
+    | false -> false
+    | true  -> (
+      let middle := div (low + high) 2;
+      let own    := branch_at (middle * 2) m;
+      match (own ^ condition, own < condition) with
+        | (0, _)     -> true
+        | (_, true)  -> is_branch condition (middle + 1) high m
+        | (_, false) -> is_branch condition low middle m
+    )
+
+// Whether it says which members or cases an arm of a match is for.
+let is_arm : u32 -> mut model -> bool / state, diverge :=
+  | condition m -> match kind condition m with
+    | 32 -> true
+    | 21 -> is_arm (first condition m) m
+    | _  -> false
+
+// The conditionals of a let that is read here.
+let name : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | word how from m w -> match (how & only_names, found (local_len m) word m) with
+    | (0, _)          -> ()
+    | (_, 0xffffffff) -> ()
+    | (_, place) -> match local_at (place + 1) m with
+      | 2 -> again (local_at (place + 3) m) (local_at (place + 4) m) from m w
+      | _ -> ()
+
+let again : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i end from m w when i < end -> (
+    let own   := spare_at (i + 2) w;
+    let count := own + ((stack_len w - from) >> 1);
+    spare_push (spare_at i w) w;
+    spare_push (spare_at (i + 1) w) w;
+    spare_push count w;
+    around from (stack_len w) w;
+    copied (i + 3) (i + 3 + own * 2) w;
+    match 4000000 < spare_len w with
+      | true  -> fault "too large" m
+      | false -> again (i + 3 + own * 2) end from m w
+  )
+  | _ _ _ _ _ -> ()
+
+let copied : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    spare_push (spare_at i w) w;
+    copied (i + 1) end w
+  )
+  | _ _ _ -> ()

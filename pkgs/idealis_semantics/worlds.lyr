@@ -73,6 +73,12 @@ let {pub} world := (
   // What behaviors return that can be read now: the word of the behavior, or 0 if its result can
   // be read by its own name alone, the word of that name and the node.
   results : vec u32,
+  // For each place in an update that a conditional has: its action, the node of its condition as
+  // it was read, that in code, which branch of coverage.lyr it is, and how many conditions around
+  // it there are. Then these, each with 1 if it has to hold and 0 if not. And the same for the
+  // lets that can be read now, without the first and the fourth number. See forks.lyr.
+  forks : vec u32,
+  spare : vec u32,
   // The word of each atom that is neither an integer nor made of parts, and the words of all
   // cases in the order of their letters.
   names : vec u32,
@@ -170,6 +176,8 @@ let {pub} empty : () -> world / alloc, fail oom :=
         stack     := vec.empty (),
         marks     := vec.empty (),
         results   := vec.empty (),
+        forks     := vec.empty (),
+        spare     := vec.empty (),
         names     := vec.empty (),
         cases     := vec.empty (),
         now       := vec.empty (),
@@ -477,6 +485,30 @@ let {pub} result_len : looks :=
 
 let {pub} result_cut : u32 -> sets :=
   | n w -> vec.truncate n w.results
+
+let {pub} fork_at : u32 -> looks :=
+  | i w -> at i w.forks
+
+let {pub} fork_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.forks
+
+let {pub} fork_push : u32 -> grows :=
+  | x w -> push x w.forks
+
+let {pub} fork_len : looks :=
+  | w -> vec.len w.forks
+
+let {pub} spare_at : u32 -> looks :=
+  | i w -> at i w.spare
+
+let {pub} spare_push : u32 -> grows :=
+  | x w -> push x w.spare
+
+let {pub} spare_len : looks :=
+  | w -> vec.len w.spare
+
+let {pub} spare_cut : u32 -> sets :=
+  | n w -> vec.truncate n w.spare
 
 let {pub} mark_at : u32 -> looks :=
   | i w -> at i w.marks

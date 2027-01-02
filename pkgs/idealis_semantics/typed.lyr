@@ -47,7 +47,7 @@ let env.deps.(
 // Names
 
 // Where a name is bound, or nothing.
-let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
+let {pub} found : u32 -> u32 -> mut model -> u32 / (diverge, state) :=
   | i word m -> match tables.now at_base m < i with
     | false -> nothing
     | true  -> (

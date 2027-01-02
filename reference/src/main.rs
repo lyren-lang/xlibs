@@ -2167,6 +2167,16 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), semantics_report),
             )
         }
+        "idealis_semantics.branches" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || semantics_branches(black_box(source), config, most),
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
         "idealis_semantics.calls" => {
             let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
             let (limits, source) = rest.split_once('\n').ok_or("no limit")?;
@@ -2605,6 +2615,31 @@ fn semantics_report(report: idealis_semantics::reference::Report) -> String {
     text
 }
 
+/// The nearest path to each arm of the conditionals in updates, behind a report.
+fn semantics_branches(source: &str, config: &str, most: usize) -> Option<String> {
+    use idealis_semantics::reference as semantics;
+    let located = idealis_syntax::parse_located(source).ok()?;
+    let model = if config.is_empty() { located.model } else { located.model.configured(config)? };
+    let budget = semantics::SearchBudget::for_states(most);
+    let (report, paths) = semantics::update_coverage(&model, &located.update_branches, budget).ok()?;
+    let mut text = semantics_report(report);
+    for (action, paths) in model.actions.iter().zip(paths) {
+        let branches = located.update_branches.get(&action.name).into_iter().flatten();
+        for (branch, arms) in branches.zip(paths) {
+            let before: String = source.chars().take(branch.offset).collect();
+            let line = before.matches('\n').count() + 1;
+            let column = before.chars().rev().take_while(|&letter| letter != '\n').count() + 1;
+            for (name, witness) in ["then", "else"].into_iter().zip(arms) {
+                text += &format!("{} {line}:{column} {name}: ", action.name);
+                text += &witness.map_or("none\n".into(), |witness| {
+                    format!("{}\n{}", witness.commands.len(), semantics_way(&model, witness))
+                });
+            }
+        }
+    }
+    Some(text)
+}
+
 /// Which calls of a behavior are possible, or of all behaviors with a report.
 fn semantics_calls(model: &idealis_syntax::Model, name: &str, most: usize, limit: usize) -> Option<String> {
     use idealis_semantics::reference as semantics;
@@ -2687,7 +2722,6 @@ fn semantics_path(
     model: &idealis_syntax::Model,
     found: idealis_semantics::reference::WitnessResult,
 ) -> String {
-    use idealis_semantics::reference::{Next, Runtime};
     let mut text = format!(
         "Answer: {:?}\nComplete: {}\nScope: {:?}\nDeclarations: {:?}\n",
         found.outcome, found.complete, found.scope, found.declarations
@@ -2698,7 +2732,15 @@ fn semantics_path(
     if !found.args.is_empty() {
         text += &format!("For: {}\n", semantics_arguments(&found.args));
     }
-    let Some(witness) = found.witness else { return text };
+    if let Some(witness) = found.witness {
+        text += &semantics_way(model, witness);
+    }
+    text
+}
+
+fn semantics_way(model: &idealis_syntax::Model, witness: idealis_semantics::reference::Witness) -> String {
+    use idealis_semantics::reference::{Next, Runtime};
+    let mut text = String::new();
     let runtime = Runtime::new(model);
     let find = |data: &[(String, Vec<Vec<idealis_semantics::reference::Data>>)], name: &str| {
         data.iter().find(|(own, _)| own == name).map(|(_, value)| value.clone())

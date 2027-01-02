@@ -27,7 +27,11 @@ let env.package.findings
 
 let env.package.asking
 
+let env.package.arms
+
 let env.package.coverage
+
+let env.package.reached
 
 let env.package.ends
 
@@ -135,7 +139,11 @@ let {pub} report :
 
 // Coverage
 
-// Searches as analyze_within does, and notes which choices of its parameters a behavior can take
+// Asks which arms of their conditionals the updates take, before what was read gets its meaning.
+let {pub} ask_arms : mut model -> () / state :=
+  | m -> tables.note tables.at_arms 1 m
+
+// Searches as analyze_within does. It notes the nearest step that takes each of these arms, and which choices of its parameters a behavior can take
 // place with, or each of them for "". No more choices are listed than the second number says.
 // none if there is no such behavior.
 let {pub} cover :
@@ -149,6 +157,7 @@ let {pub} cover :
     match coverage.ask_calls word limit w s with
       | false -> none
       | true  -> (
+        arms.ask_arms w s;
         s.from_equations := 1;
         explore w s;
         some s
@@ -162,6 +171,18 @@ let {pub} calls :
   | m w s -> (
     let out := mut (vec.empty ());
     coverage.told m w s out;
+    runs.text_of out
+  )
+
+// Two lines for each if and each arm of a match but the last one in an update, with the line and
+// the letter where it stands in the source: how many steps lead to one where its condition holds,
+// or where it does not, and behind that the path. It is "none" if no step was found.
+let {pub} arms_taken :
+  str -> mut model -> mut world -> mut search ->
+    string / (alloc, diverge, fail oom, state) :=
+  | source m w s -> (
+    let out := mut (vec.empty ());
+    reached.told source m w s out;
     runs.text_of out
   )
 

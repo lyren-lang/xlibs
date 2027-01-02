@@ -21,6 +21,7 @@ let env.package.(
   values.(admits_new, in_scope, kept),
   estimates.(too_long),
   bindings.(given, how_many, members, too_wide),
+  arms.(arms_taken),
   coverage.(all_marked, marked),
   found.(
     failed, loaded, find_vars, forgotten, noted, search, to_declarations, to_scope,
@@ -530,6 +531,9 @@ let broken : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
 
 let followed : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
   | action i depth w s -> (
+    match vec.len s.arms with
+      | 0 -> ()
+      | _ -> arms_taken action i (depth + 1) w s;
     let place := action_at (action + 10) w;
     each_law place (place + action_at (action + 11) w * 2) action i (depth + 1) w s;
     put_next 0 w s;

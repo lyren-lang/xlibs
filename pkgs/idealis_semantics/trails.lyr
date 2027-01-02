@@ -33,6 +33,17 @@ let {pub} way :
     each_next 0 w s
   )
 
+// The same behind the paths that are there.
+let {pub} added :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | action i w s -> (
+    all_values 0 w s;
+    walked i w s;
+    called action (vec.len s.given) s;
+    given (action_at (action + 1) w) (action_at (action + 2) w) w s.given;
+    each_next 0 w s
+  )
+
 let called : u32 -> u32 -> mut search -> () / work :=
   | action place s -> (
     push action s.calls;

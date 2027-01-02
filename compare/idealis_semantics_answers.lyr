@@ -26,6 +26,7 @@ let {pub} run : str -> str -> string / (alloc, fail oom, state, diverge) :=
     let (asked, rest) := line input;
     match letter (str.bytes op) with
       | 97  -> analyzed asked rest
+      | 98  -> covered asked rest
       | 99  -> called asked rest
       | 106 -> judged asked rest
       | 108 -> limited asked rest
@@ -52,6 +53,25 @@ let analyzed : str -> str -> string / work :=
         let s := mut (idealis_semantics.analyze w (number most));
         idealis_semantics.report m w s
       )
+  )
+
+// A search for the arms that updates take.
+let covered : str -> str -> string / work :=
+  | asked source -> (
+    let (most, config) := word asked;
+    let m := mut (idealis_semantics.parse source config);
+    idealis_semantics.ask_arms m;
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some _ -> "refused\n"
+      | none   -> match idealis_semantics.cover "" 0 m w (number most) with
+        | none   -> "refused\n"
+        | some s -> (
+          let s      := mut s;
+          let report := idealis_semantics.report m w s;
+          let arms   := idealis_semantics.arms_taken source m w s;
+          "${report}${arms}"
+        )
   )
 
 // Which choices of its parameters a behavior can take place with. How many are listed and the
@@ -179,16 +199,21 @@ let trapped : str -> str -> string / work :=
       | some _ -> "refused\n"
       | none   -> (
         let s := mut (idealis_semantics.replay steps m w);
-        match (idealis_semantics.trouble m, decide_bool (name = "-")) with
-          | (some _, _)   -> "refused\n"
-          | (none, true)  -> deadlocked (number most) m w s
-          | (none, false) ->
-            match idealis_semantics.trapped_here name (number most) m w s with
-              | ok true  -> "trapped\n"
-              | ok false -> "not trapped\n"
-              | err why  -> "undecided: ${why}\n"
+        match idealis_semantics.trouble m with
+          | some _ -> "refused\n"
+          | none   -> match decide_bool (name = "-") with
+            | true  -> deadlocked (number most) m w s
+            | false -> lacking name (number most) m w s
       )
   )
+
+let lacking :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    mut idealis_semantics.search -> string / work :=
+  | name most m w s -> match idealis_semantics.trapped_here name most m w s with
+    | ok true  -> "trapped\n"
+    | ok false -> "not trapped\n"
+    | err why  -> "undecided: ${why}\n"
 
 let deadlocked :
   u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
