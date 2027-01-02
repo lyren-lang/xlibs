@@ -18,7 +18,8 @@ let env.package.(
   arms.(all_covered),
   numbers.(below, wider),
   ranges.(fixed_number),
-  records.(is_wide, part_sort, sort_of, use_of, value_rows, value_sorts),
+  records.(is_wide, part_sort, sort_of, use_of),
+  atoms.(value_rows, value_sorts),
   shapes.(leaves_of, mark),
   words.(declare, fault, name_of),
 )

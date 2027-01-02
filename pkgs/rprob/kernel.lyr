@@ -19,7 +19,7 @@ let env.package.(
   evaluate.(holds, next_one),
   gates.(in_word, place_of_field, support),
   patterns.(is_in_word, patterns),
-  slots.(put_field, put_value),
+  digits.(put_field, put_value),
 )
 
 let env.package.evaluate

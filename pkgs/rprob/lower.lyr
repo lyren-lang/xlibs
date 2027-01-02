@@ -36,6 +36,7 @@ let env.package.(
     new_rows, number_to, reached_from, row_to
   ),
   made.(with_part),
+  kept.(kept, opened, shut),
   names.(atom_value, bind, found, hoped, may_name, relation, word_at),
   parts.(next_value, none, noted, returned_by),
   pieces.(
@@ -104,8 +105,8 @@ let derived : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
 
 // A derive with parameters. They are bound to what is given for them, and its body sees
 // nothing else.
-let called : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | word start count m -> (
+let called : u32 -> u32 -> u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | word start count in_parts m -> (
     let id   := info_at (word * 4 + 1) m;
     let open := info_at (word * 4 + 2) m;
     match (info_at (word * 4) m, kind id m, second id m ^ count, open) with
@@ -116,7 +117,7 @@ let called : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
         named_as 0 count (first id m) here m;
         note at_base here m;
         info_set (word * 4 + 2) 1 m;
-        let (what, sort, a, b) := lower (third id m) m;
+        let (what, sort, a, b) := valued (third id m) in_parts m;
         info_set (word * 4 + 2) 0 m;
         note at_base base m;
         local_cut here m;
@@ -130,22 +131,22 @@ let called : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
   )
 
 // What stands in front of parentheses: a data around one value, a case, or a derive.
-let applied : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | word start count m -> (
+let applied : u32 -> u32 -> u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | word start count in_parts m -> (
     let sort := info_at (word * 4 + 1) m;
     match info_at (word * 4) m with
       | 1 -> (
         match is_data sort m with
-          | true  -> built sort start count 0 m
+          | true  -> built sort start count 0 in_parts m
           | false -> not_given word m
       )
       | 6 -> match is_always word with
         | true  -> operation word start count m
         | false -> made_case word sort start count m
-      | 4 -> called word start count m
+      | 4 -> called word start count in_parts m
       | _ -> match word - 115 < 8 with
         | true  -> operation word start count m
-        | false -> called word start count m
+        | false -> called word start count in_parts m
   )
 
 let made_case : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
@@ -242,12 +243,16 @@ let not_given : u32 -> mut model -> (u32, u32, u32, u32) / work :=
 
 // A value of a data. The words of the fields start at a place, or the value is given as the
 // only one without a word.
-let built : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | sort start count words m -> (
+let built :
+  u32 -> u32 -> u32 -> u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | sort start count words in_parts m -> (
     let as_written := match words with
       | 0 -> part_word sort 0 m ^ 110
       | _ -> 0;
-    match (sort_at (sort + 6) m ^ count, as_written, is_wide sort m) with
+    let by_parts := match in_parts with
+      | true  -> true
+      | false -> is_wide sort m;
+    match (sort_at (sort + 6) m ^ count, as_written, by_parts) with
       | (0, 0, true) -> (
         let list := new_list count m;
         parts_built 0 sort start count words list m;
@@ -319,7 +324,12 @@ let given : u32 -> u32 -> u32 -> mut model -> () / work :=
 
 let {pub} lower :
   u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
-  | id m -> match (failed m, kind id m) with
+  | id m -> shut (valued id false m) m
+
+// A value with its parts or with its atom, as it comes. A fold carries the parts along,
+// see kept.lyr.
+let valued : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | id in_parts m -> match (failed m, kind id m) with
     | (true, _) -> (0, any, 0, 0)
     | (_, 1)    -> named (first id m) m
     | (_, 2)    -> (1, now at_numbers m, literal (signed (first id m)) m, 0)
@@ -329,10 +339,10 @@ let {pub} lower :
     | (_, 6)    -> (
       let condition := judge (first id m) m;
       let from      := doubt_len m;
-      let yes       := lower (second id m) m;
+      let yes       := kept (valued (second id m) in_parts m) in_parts m;
       behind from condition m;
       let from := doubt_len m;
-      let no   := lower (third id m) m;
+      let no   := kept (valued (third id m) in_parts m) in_parts m;
       behind from (negate condition m) m;
       chosen condition yes no m
     )
@@ -345,11 +355,11 @@ let {pub} lower :
     | (_, 13)   -> (
       let here := local_len m;
       let_in id m;
-      let body := lower (third id m) m;
+      let body := valued (third id m) in_parts m;
       local_cut here m;
       body
     )
-    | (_, 14)   -> applied (first id m) (second id m) (third id m) m
+    | (_, 14)   -> applied (first id m) (second id m) (third id m) in_parts m
     | (_, 16)   -> range (first id m) (second id m) m
     | (_, 17)   -> (
       let word  := first id m;
@@ -357,7 +367,7 @@ let {pub} lower :
       let start := second id m;
       let count := third id m;
       match (info_at (word * 4) m, is_data sort m) with
-        | (1, true) -> built sort start count (start + count) m
+        | (1, true) -> built sort start count (start + count) in_parts m
         | _         -> not_given word m
     )
     | (_, 19)   -> sequence (first id m) (second id m) (third id m) m
@@ -429,14 +439,17 @@ let dotted : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
   | a b m -> match (kind a m, returned_by (first a m) m) with
     | (1, place) when place < none -> noted place m
     | _ -> (
-      let x := lower a m;
+      let x := valued a false m;
       let (_, sort, _, _) := x;
       let sort  := sort & 0xffff;
       let field := match (kind b m, is_data sort m) with
         | (1, true) -> field_index 0 sort (first b m) m
         | _         -> 0xffffffff;
       match field with
-        | 0xffffffff -> join x (lower b m) m
+        | 0xffffffff -> (
+          let x := shut x m;
+          join x (lower b m) m
+        )
         | _          -> part_of sort field x m
     )
 
@@ -813,7 +826,7 @@ let folded : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
     let word  := first binder m;
     let over  := second binder m;
     let owner := info_at (first over m * 4) m;
-    let all   := lower (second rest m) m;
+    let all   := opened (valued (second rest m) true m) m;
     match (kind over m, owner, sort_at (info_at (first over m * 4 + 1) m + 1) m) with
       | (16, _, _) -> over_atoms word over rest all m
       | (1, 1, 3)  -> over_atoms word over rest all m
@@ -866,7 +879,7 @@ let carried :
     bind word x m;
     bind (first rest m) all m;
     let from := doubt_len m;
-    let next := lower (third rest m) m;
+    let next := opened (valued (third rest m) true m) m;
     behind from there m;
     local_cut here m;
     chosen there next all m

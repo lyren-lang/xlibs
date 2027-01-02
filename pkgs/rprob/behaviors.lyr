@@ -20,7 +20,8 @@ let env.package.(
     unexpected, value, with_payload
   ),
   trees.(kind, listed, moved, name_node, node, only_rows, second, third),
-  words.(declare, fault, letter, name_of, order_of, spell, spell_number, word_of),
+  words.(declare, fault, letter, name_of),
+  scanner.(order_of, spell, spell_number, word_of),
 )
 
 // Actions

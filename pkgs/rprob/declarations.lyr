@@ -21,7 +21,8 @@ let env.package.(
     number, peek, peek_next, signed, skip, take, unexpected, value
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
-  words.(create, declare, fault, name_of, scan),
+  words.(declare, fault, name_of),
+  scanner.(create, scan),
 )
 
 let {pub} read : str -> model / (alloc, diverge, fail oom, state) :=
