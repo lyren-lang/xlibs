@@ -1,0 +1,39 @@
+// Small numeric helpers that the other modules share.
+// In [2^52, 2^53) each increment of the mantissa is exactly one.
+let env.core.(
+  arith.(bits),
+  num.(f64, u32, u64),
+  simd.(simd),
+)
+
+let {pub} number : u32 -> f64 :=
+  | n -> bits.f64 (0x4330000000000000 + u64 n) - 0x1p52
+
+let {package} root : f64 -> f64 :=
+  | x -> simd.lane 0 (simd.sqrt (simd.splat 2 x))
+
+let {package} positive : f64 -> f64 :=
+  | x when x > 0.0 -> x
+  | _              -> 0.0
+
+let {package} lesser : f64 -> f64 -> f64 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let {package} greater : f64 -> f64 -> f64 :=
+  | a b when a > b -> a
+  | _ b            -> b
+
+let {pub} clamp : f64 -> f64 -> f64 -> f64 :=
+  | x lo hi -> lesser (greater x lo) hi
+
+// Convert a nonnegative frame count. Anything beyond an i32 limit is dropped.
+let {pub} whole : f64 -> u32 :=
+  | x when x ≤ 0.0          -> 0
+  | x when x ≥ 2147483648.0 -> 2147483648
+  | x -> (
+    let nearest := u32 (bits.u64 (x + 0x1p52) & 0xffffffff);
+    match () with
+      | _ when number nearest > x -> nearest - 1
+      | _                         -> nearest
+  )

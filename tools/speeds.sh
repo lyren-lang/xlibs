@@ -32,6 +32,7 @@ done
   echo '| Package | Port of | Covers | Speed |'
   echo '| --- | --- | --- | ---: |'
   for file in pkgs/*/README.md; do
+    grep -q '^<!-- speed -->$' "$file" || continue  # no crate to compare with
     name=$(basename "$(dirname "$file")")
     # The second line of each README has the crate and what the port covers.
     about=$(sed -n '3s/^Port of \(.*\): \(.*\)$/\1 | \2/p' "$file")

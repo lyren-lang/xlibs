@@ -161,6 +161,8 @@ These cases are below the goal of 0.8, the slowest first. [PERFORMANCE.md](PERFO
 | [fast_glob.glob_match/braces/1](pkgs/fast_glob) | 0.77 |
 <!-- /slow -->
 
+[kagura_core](pkgs/kagura_core) is no port of a crate. It has random numbers, pathfinding, geometry and 2D physics for games, from the MoonBit engine [kagura](https://github.com/mizchi/kagura), which compares the answers. `just check` and `just bench` leave it out.
+
 [oracle](pkgs/oracle/oracle.lyr) is the library that compares. It follows roracle of [idealis](https://github.com/mizchi/idealis).
 
 ## Use
@@ -244,4 +246,4 @@ The goal is a speed of at least 0.8 in every case. [PERFORMANCE.md](PERFORMANCE.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `ralloy`, `roman`, `rprob`, `sat`, `seahash`, `smt`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize` and `json_strip_comments` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
+MIT, see [LICENSE](LICENSE). Each port follows the licence of its crate, in its own directory: `base45`, `base62`, `bech32`, `color_quant`, `crc16`, `fast_glob`, `fast_hilbert`, `fletcher`, `http_range_header`, `integer_encoding`, `isbn2`, `iso8601`, `luhn`, `metrohash`, `murmurhash32`, `natord`, `oorandom`, `pretty_hex`, `punycode`, `ralloy`, `roman`, `rprob`, `sat`, `seahash`, `smt`, `strsim`, `termtree`, `ulid`, `unescaper`, `unit_prefix`, `unsigned_varint`, `urlencoding`, `version_compare`, `wildmatch` and `y4m` are MIT, `adler2` is 0BSD, MIT or Apache-2.0 at your choice, `adler32` is Zlib, `csv_core` is Unlicense or MIT at your choice, `quoted_printable` is 0BSD, `bytesize`, `json_strip_comments` and `kagura_core` are Apache-2.0, `proquint`, `sha1_smol` and `snap` are BSD-3-Clause, `tiny_keccak` is CC0-1.0, `xxhash` is BSL-1.0, `jumphash` is ISC, and the others are MIT or Apache-2.0 at your choice.
