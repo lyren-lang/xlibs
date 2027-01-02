@@ -3,9 +3,9 @@
 let env.core.(
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, state),
+  effect.(diverge, fail, state),
   failure.(oom),
-  mem.(mut),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -57,7 +57,7 @@ let {pub} search := (
 
 let {pub} none_yet := 0xffffffff
 
-let {pub} explore : mut model -> u64 -> search / work :=
+let {pub} explore : mut model -> u64 -> search / (alloc, diverge, fail oom, state) :=
   | m most -> (
     let s := mut (
       search (
@@ -628,7 +628,7 @@ let moved_word : u32 -> u32 -> mut model -> mut search -> u32 / work :=
   | move count m s -> noted_word (moved_to move m s) count s
 
 // The state after a move where it is only one word.
-let moved_to : u32 -> mut model -> mut search -> u64 / state :=
+let moved_to : u32 -> mut model -> mut search -> u64 :=
   | move m s -> (
     let state := wide (now at_config m) s.words & wide (move + 1) m.moves;
     (state | wide (move + 2) m.moves)

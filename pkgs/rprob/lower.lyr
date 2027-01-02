@@ -4,8 +4,9 @@ let env.core.(
   arith.(mod),
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -17,10 +18,11 @@ let env.package.(
     stack_push
   ),
   cells.(set, wide, bit, lowest, work),
-  trees.(first, kind, second, third),
+  trees.(first, kind, listed, made_of, node, second, third),
+  records.(case_mask, field_index, is_data, part_sort, part_word, use_of, wraps),
   gates.(
-    all_from, and, any_from, behind, behind_all, constant, doubted, either, empty,
-    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support
+    all_from, and, any_from, behind, behind_all, both, constant, doubted, either, empty,
+    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, sole, support
   ),
   numbers.(
     arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
@@ -30,6 +32,7 @@ let env.package.(
     inside_value, is_integer, join, keys, many, new_rows, product, reached_from, row_to,
     size, together, without_keys
   ),
+  made.(case_of, is_case, part_of, payload, with_part),
   words.(fault, name_of),
 )
 
@@ -45,7 +48,8 @@ let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
     )
 
 // Only a behavior or a check may have the name as well.
-let {pub} bind : u32 -> (u32, u32, u32, u32) -> changes :=
+let {pub} bind :
+  u32 -> (u32, u32, u32, u32) -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | word (what, sort, a, b) m ->
     match (mod (info_at (word * 4) m) 5, found (local_len m) word m) with
       | (0, 0xffffffff) -> (
@@ -61,10 +65,18 @@ let {pub} bind : u32 -> (u32, u32, u32, u32) -> changes :=
       )
 
 // An atom of a sort. An integer is a number.
-let {pub} atom_value : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} atom_value :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, fail oom, state) :=
   | sort atom m -> match is_integer sort m with
     | true  -> (1, sort, literal (integer_of atom m) m, 0)
     | false -> (3, sort, constant (bit atom) m, 0)
+
+// A data whose values depend on the integers of the scope, and a variant, are no set either.
+let may_name : u32 -> changes :=
+  | sort m -> match (sort_at (sort + 1) m, use_of sort m) with
+    | (3, _) -> fault "integers are values, not a set to use in an expression" m
+    | (_, 1) -> ()
+    | _      -> fault "these values are not a set to use in an expression" m
 
 let named : u32 -> mut model -> (u32, u32, u32, u32) / work :=
   | word m -> (
@@ -73,9 +85,7 @@ let named : u32 -> mut model -> (u32, u32, u32, u32) / work :=
     let b     := info_at (word * 4 + 2) m;
     match (place, info_at (word * 4) m) with
       | (0xffffffff, 1) -> (
-        match is_integer a m with
-          | true  -> fault "integers are values, not a set to use in an expression" m
-          | false -> ();
+        may_name a m;
         (2, a, constant (mask_of a m) m, 0)
       )
       | (0xffffffff, 2) -> (3, b, constant (bit a) m, 0)
@@ -137,6 +147,124 @@ let called : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
         (0, any, 0, 0)
       )
   )
+
+// What stands in front of parentheses: a data around one value, a case, or a derive.
+let applied : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word start count m -> (
+    let sort := info_at (word * 4 + 1) m;
+    match info_at (word * 4) m with
+      | 1 -> (
+        match is_data sort m with
+          | true  -> built sort start count 0 m
+          | false -> not_given word m
+      )
+      | 6 -> (
+        let case := info_at (word * 4 + 2) m;
+        match (part_sort sort case m, count) with
+          | (0, 0)    -> (3, sort, constant (case_mask sort case m) m, 0)
+          | (0, _)    -> not_given word m
+          | (over, 1) -> (
+            let one := lower (hoped over (kid_at start m) m) m;
+            let (set, out) := with_part sort case one m;
+            (3, sort, set, out)
+          )
+          | _         -> not_given word m
+      )
+      | _ -> called word start count m
+  )
+
+let not_given : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | word m -> (
+    let name := name_of word m;
+    fault "${name} is given what it does not have" m;
+    (0, any, 0, 0)
+  )
+
+// A value of a data. The words of the fields start at a place, or the value is given as the
+// only one without a word.
+let built : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | sort start count words m -> (
+    let as_written := match words with
+      | 0 -> part_word sort 0 m ^ 110
+      | _ -> 0;
+    match (sort_at (sort + 6) m ^ count, as_written) with
+      | (0, 0) -> (
+        let (set, out) := fields_built 0 sort start count words 0 0 m;
+        (3, sort, sole set m, out)
+      )
+      | _      -> not_given (sort_at sort m) m
+  )
+
+// What the values that have each of the fields have together.
+let fields_built :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | i sort start count words set out m when i < count -> (
+    let place := match words with
+      | 0 -> 0
+      | _ -> word_at 0 words count (part_word sort i m) m;
+    let id := match place < count with
+      | true  -> kid_at (start + place) m
+      | false -> (
+        let name := name_of (part_word sort i m) m;
+        fault "the field ${name} is missing" m;
+        0
+      );
+    let one := lower (hoped (part_sort sort i m) id m) m;
+    let (more, beyond) := with_part sort i one m;
+    let set := match i with
+      | 0 -> more
+      | _ -> both set more m;
+    fields_built (i + 1) sort start count words set (or out beyond m) m
+  )
+  | _ _ _ _ _ set out _ -> (set, out)
+
+let word_at : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i start count word m when i < count -> (
+    match kid_at (start + i) m ^ word with
+      | 0 -> i
+      | _ -> word_at (i + 1) start count word m
+  )
+  | _ _ _ _ _ -> 0xffffffff
+
+// A node that stands where a sort is expected. Numbers are values of a data around one.
+let {pub} hoped : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | 0xffff id _ -> id
+  | sort id m   -> match wraps sort m with
+    | false -> id
+    | true  -> around (sort_at sort m) id m
+
+let around : u32 -> u32 -> mut model -> u32 / work :=
+  | word id m -> match kind id m with
+    | 2  -> (
+      let from := stack_len m;
+      stack_push 110 m;
+      stack_push id  m;
+      made_of word from m
+    )
+    | 6  -> (
+      let yes := around word (second id m) m;
+      let no  := around word (third  id m) m;
+      node 6 (first id m) yes no m
+    )
+    | 10 -> (
+      let from := stack_len m;
+      each_around 0 word (first id m) (second id m) m;
+      listed 10 0 from m
+    )
+    | _  -> id
+
+let each_around : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i word start count m when i < count -> (
+    let one := around word (kid_at (start + i) m) m;
+    stack_push one m;
+    each_around (i + 1) word start count m
+  )
+  | _ _ _ _ _ -> ()
+
+// What is given to a relation.
+let {pub} lower_for :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | relation id m -> lower (hoped (relation_at (relation + 5) m) id m) m
 
 // Binds no name yet, since the values that follow may not see it.
 let given : u32 -> u32 -> u32 -> mut model -> () / work :=
@@ -206,12 +334,13 @@ let may_read : u32 -> changes :=
     | _ -> fault "a fact reads a var" m
 
 // What a field holds, in the words of the state from the given one on.
-let {pub} field_value : u32 -> bool -> u32 -> makes :=
+let {pub} field_value :
+  u32 -> bool -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | id fixed words m -> match fixed with
     | true  -> constant (wide (id >> 2) m.firsts) m
     | false -> field (place id words m) (span id m) 0 m
 
-let {pub} place : u32 -> u32 -> mut model -> u64 / state :=
+let {pub} place : u32 -> u32 -> mut model -> u64 :=
   | id words m -> (
     let word := field_at id m + words;
     place_of_field word (field_at (id + 1) m) (field_at (id + 2) m)
@@ -227,7 +356,8 @@ let field_rows : u32 -> u32 -> u32 -> bool -> u32 -> u32 -> mut model -> () / wo
 
 // Expressions
 
-let {pub} lower : u32 -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} lower :
+  u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | id m -> match (failed m, kind id m) with
     | (true, _) -> (0, any, 0, 0)
     | (_, 1)    -> named (first id m) m
@@ -258,8 +388,23 @@ let {pub} lower : u32 -> mut model -> (u32, u32, u32, u32) / work :=
       local_cut here m;
       body
     )
-    | (_, 14)   -> called (first id m) (second id m) (third id m) m
+    | (_, 14)   -> applied (first id m) (second id m) (third id m) m
     | (_, 16)   -> range (first id m) (second id m) m
+    | (_, 17)   -> (
+      let word  := first id m;
+      let sort  := info_at (word * 4 + 1) m;
+      let start := second id m;
+      let count := third id m;
+      match (info_at (word * 4) m, is_data sort m) with
+        | (1, true) -> built sort start count (start + count) m
+        | _         -> not_given word m
+    )
+    | (_, 18)   -> (
+      let x := lower (first id m) m;
+      match case_of (second id m) x m with
+        | 0xffffffff -> (0, any, 0, 0)
+        | case       -> payload case x m
+    )
     | _ -> (
       fault "a condition stands where a value is needed" m;
       (0, any, 0, 0)
@@ -341,9 +486,25 @@ let items :
   | _ _ _ all _ -> all
 
 let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | 6 a b m  -> (
+    let x := lower a m;
+    let (_, sort, _, _) := x;
+    let sort  := sort & 0xffff;
+    let field := match (kind b m, is_data sort m) with
+      | (1, true) -> field_index 0 sort (first b m) m
+      | _         -> 0xffffffff;
+    match field with
+      | 0xffffffff -> join x (lower b m) m
+      | _          -> part_of sort field x m
+  )
   | op a b m -> (
     let x := lower a m;
-    let y := lower b m;
+    let (_, sort, _, _) := x;
+    // The two sides of an arrow have sorts of their own.
+    let hope := match op with
+      | 5 -> any
+      | _ -> sort & 0xffff;
+    let y := lower (hoped hope b m) m;
     let (_, sort, _, _) := x;
     let (_, more, _, _) := y;
     let counted := is_integer sort m ∧ is_integer more m;
@@ -355,7 +516,6 @@ let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       | 3              -> together 3 0 x y m
       | 4              -> together 4 0 x y m
       | 5              -> product x y m
-      | 6              -> join x y m
       | 7              -> (1, integers m, calculated 69 x y m, 0)
       | 8              -> (1, integers m, shared_out 70 x y m, 0)
       | 9              -> (1, integers m, shared_out 71 x y m, 0)
@@ -480,6 +640,9 @@ let domain : u32 -> mut model -> (u32, u32) / work :=
     match (kind over m, info_at (word * 4) m, local) with
       | (1, 1, 0xffffffff) -> (
         let sort := info_at (word * 4 + 1) m;
+        match is_integer sort m with
+          | true  -> ()
+          | false -> may_name sort m;
         sort_atoms 0 (sort_at (sort + 3) m) (sort_at (sort + 2) m) m;
         (sort, 0)
       )
@@ -489,7 +652,7 @@ let domain : u32 -> mut model -> (u32, u32) / work :=
         match out with
           | 0 -> ()
           | _ -> fault "unsupported: a name for integers that may leave the scope" m;
-        set_atoms (support set m) m;
+        set_atoms (support set m & mask_of sort m) m;
         (sort, set)
       )
   )
@@ -675,7 +838,7 @@ let rows_made :
 
 // Conditions
 
-let {pub} judge : u32 -> mut model -> u32 / work :=
+let {pub} judge : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | id m -> (
     let rows  := row_len m;
     let holds := judged id m;
@@ -722,6 +885,12 @@ let judged : u32 -> mut model -> u32 / work :=
         | _       -> compared (first id m) (second id m) b m
     )
     | (_, 29)   -> ordered (first id m) (second id m) (third id m) m
+    | (_, 30)   -> (
+      let x := lower (first id m) m;
+      match case_of (second id m) x m with
+        | 0xffffffff -> 0
+        | case       -> is_case case x m
+    )
     | (_, 13)   -> (
       let here := local_len m;
       let one  := lower (second id m) m;
@@ -743,7 +912,8 @@ let parts : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
   )
   | _ _ _ _ _ -> ()
 
-let {pub} next_part : u32 -> u32 -> mut model -> () / work :=
+let {pub} next_part :
+  u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | from id m -> (
     let doubts := doubt_len m;
     let one    := judge id m;
@@ -754,8 +924,8 @@ let {pub} next_part : u32 -> u32 -> mut model -> () / work :=
 let compared : u32 -> u32 -> u32 -> mut model -> u32 / work :=
   | op a b m -> (
     let x := lower a m;
-    let y := lower b m;
     let (_, sort, _, _) := x;
+    let y := lower (hoped (sort & 0xffff) b m) m;
     let (_, more, _, _) := y;
     match (op & 4, is_bool sort m, is_bool more m) with
       | (4, true, true) -> fault "= between values of Bool needs parentheses" m
@@ -784,7 +954,7 @@ let between_numbers : (u32, u32, u32, u32) -> u32 -> mut model -> u32 / work :=
     is_between low high (as_number x m) m
   )
 
-let is_bool : u32 -> mut model -> bool / state :=
+let is_bool : u32 -> mut model -> bool :=
   | sort m -> match (sort, sort_at sort m) with
     | (0xffff, _) -> false
     | (_, 76)     -> true

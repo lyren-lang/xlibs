@@ -144,6 +144,14 @@ let plain_atom : u32 -> mut dice -> string / work :=
   | 0 _ -> "choose(a: A)"
   | 1 _ -> "choose(b: B)"
   | 4 d -> "${dice.below 4 d}"
+  | 6 d -> "D { f: ${one members[0..2] d}, g: ${one members[0..2] d} }"
+  | 7 d -> "N(${dice.below 4 d})"
+  | 8 d -> (
+    match dice.below 3 d with
+      | 0 -> "X()"
+      | 1 -> "Y(${one members[0..2] d})"
+      | _ -> "Z(N(${dice.below 4 d}))"
+  )
   | _ d -> one members[0..2] d
 
 let bind : u32 -> mut sketch -> u32 / work :=
@@ -496,6 +504,189 @@ let source : mut dice -> string / work :=
 // How many states may be looked at.
 let budgets := ["1", "7", "60", "1000", "20000", "20000"]
 
+// Models whose values are made of others
+//
+// Besides the sorts above there are 6 for a data D with the fields f: E and g: P, 7 for a data N
+// around an integer, and 8 for a variant V with the cases X, Y(E) and Z(N). r0 has a D, r1 a V,
+// r2 an N for each E and r3 a set of D.
+
+let value : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort 0     d s -> atom sort d s
+  | sort depth d s -> (
+    let deep := depth - 1;
+    match (dice.below 5 d, sort) with
+      | (0, _) -> (
+        let test := told deep d s;
+        "(if { ${test} } then ${value sort deep d s} else ${value sort deep d s})"
+      )
+      | (1, _) -> atom sort d s
+      | (_, 2) -> "(${value 6 deep d s}).f"
+      | (_, 3) -> "(${value 6 deep d s}).g"
+      | (2, 4) -> "(${value 4 deep d s} + ${value 4 deep d s})"
+      | (_, 4) -> "(${value 7 deep d s}).value"
+      | (_, 6) -> "D { g: ${value 3 deep d s}, f: ${value 2 deep d s} }"
+      | (2, 7) -> "N(${value 4 deep d s})"
+      | (_, 7) -> "(${value 2 deep d s}).${named 2 d s}"
+      | (2, 8) -> "Y(${value 2 deep d s})"
+      | (_, 8) -> "Z(${value 7 deep d s})"
+      | _      -> atom sort d s
+  )
+
+// A condition on such values.
+let told : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    match (dice.below 8 d, depth) with
+      | (0, _) -> "${value 4 depth d s} ${one orders[0..6] d} ${value 4 depth d s}"
+      | (1, _) -> held deep d s
+      | (2, _) -> held deep d s
+      | (3, _) -> "${value 6 deep d s} in ${named 3 d s}"
+      | (4, 1) -> "not (${told deep d s})"
+      | (5, 1) -> "(${told deep d s} ${one joints[0..4] d} ${told deep d s})"
+      | (6, 1) -> (
+        let way  := dice.below 4 d;
+        let sort := match way with
+          | 1 -> 7
+          | 2 -> 8
+          | _ -> 6;
+        let over := match way with
+          | 0 -> named 3 d s
+          | _ -> "${word (sort - 6) made[0..3]}";
+        let x    := bind sort s;
+        let body := told deep d s;
+        vec.truncate x s.bound;
+        "(${one quantifiers[0..2] d} x${x}: ${over} | ${body})"
+      )
+      | _ -> (
+        let sort := word_at (dice.below 5 d);
+        "${value sort deep d s} ${one equals[0..2] d} ${value sort deep d s}"
+      )
+  )
+
+let made := ["D", "N", "V"]
+
+let word_at : u32 -> u32 :=
+  | 0 -> 2
+  | 1 -> 3
+  | i -> i + 4
+
+// Which case a value has, and maybe what is in it.
+let held : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let whole := value 8 depth d s;
+    match dice.below 5 d with
+      | 0 -> "is(${whole}, X)"
+      | 1 -> "is(${whole}, Y)"
+      | 2 -> "is(${whole}, Z)"
+      | 3 -> "(is(${whole}, Y) and payload(${whole}, Y) = ${value 2 depth d s})"
+      | _ -> "(is(${whole}, Z) implies payload(${whole}, Z) != ${value 7 depth d s})"
+  )
+
+// What r3 is to be.
+let several : mut dice -> mut sketch -> string / work :=
+  | d s -> match dice.below 4 d with
+    | 0 -> "none"
+    | 1 -> value 6 1 d s
+    | 2 -> "(${named 3 d s} + ${value 6 1 d s})"
+    | _ -> "(${named 3 d s} - ${value 6 1 d s})"
+
+let assigned : mut dice -> mut sketch -> mut builder -> () / work :=
+  | d s out -> (
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r0 = ${value 6 1 d s}\n" out;
+    match dice.below 3 d with
+      | 0 -> ()
+      | 1 -> add "      if { ${told 0 d s} } then { r1 = ${value 8 1 d s} }\n" out
+      | _ -> add "      r1 = ${value 8 1 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r2[${value 2 0 d s}] = ${value 7 1 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r3 = ${several d s}\n" out
+  )
+
+let moves : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let sort := word_at (dice.below 5 d);
+    let name := match sort with
+      | 2 -> "E"
+      | 3 -> "P"
+      | _ -> word (sort - 6) made[0..3];
+    let x := bind sort s;
+    add "  behavior b${i}(x${x}: ${name}) {\n    guard { ${told 1 d s} }\n" out;
+    add "    update {\n" out;
+    assigned d s out;
+    add "    }\n  }\n" out;
+    vec.truncate x s.bound;
+    moves (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let claims : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    match dice.below 3 d with
+      | 0 -> add "  reachable c${i} { ${told 1 d s} }\n" out
+      | 1 -> (
+        s.place := 1;
+        add "  transition c${i} { ${told 1 d s} }\n" out;
+        s.place := 0;
+        ()
+      )
+      | _ -> add "  invariant c${i} { ${told 1 d s} }\n" out;
+    claims (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let composed : mut dice -> string / work :=
+  | d -> (
+    let s := mut (
+      sketch (
+        from  := vec.empty (),
+        to    := vec.empty (),
+        how   := vec.empty (),
+        rels  := 0,
+        bound := vec.empty (),
+        place := 0,
+      )
+    );
+    let out  := mut (empty ());
+    let most := word (dice.below 6 d) budgets[0..6];
+    let rule := match dice.below 3 d with
+      | 0 -> ""
+      | 1 -> " where { value <= 2 }"
+      | _ -> " where { 0 < value <= 3 }";
+    relation 5 6 1 s;
+    relation 5 8 1 s;
+    relation 2 7 1 s;
+    relation 5 6 0 s;
+    add "${most}\nmodel M {\n" out;
+    add "  entity A\n  enum E = E1 | E2\n  type P = A + E\n" out;
+    add "  data D = { f: E, g: P }\n  data N = Int${rule}\n" out;
+    add "  variant V = X | Y(E) | Z(N)\n" out;
+    add "  var r0: one D\n  var r1: one V\n  var r2: E -> one N\n  var r3: set D\n" out;
+    let first := plain_atom 6 d;
+    let other := plain_atom 8 d;
+    add
+      "  init {\n    r0 = ${first}, r1 = ${other}, r2 = E -> N(${dice.below 4 d})\n"
+      out;
+    add "    r3 = ${plain_atom 6 d}\n  }\n" out;
+    moves 0 (1 + dice.below 2 d) d s out;
+    claims 0 (1 + dice.below 3 d) d s out;
+    add "  scope A = 2, Int = 0..3, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+let relation : u32 -> u32 -> u32 -> mut sketch -> () / work :=
+  | from to how s -> (
+    keep from s.from;
+    keep to   s.to;
+    keep how  s.how
+  )
+
 // Models with a fault
 
 let parts := [
@@ -553,11 +744,13 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
     let first  := source d;
     let second := source d;
     let third  := source d;
+    let whole  := composed d;
     let bad    := damaged d;
     harness.add "rprob.analyze/random" (i * 3) first out;
     harness.add "rprob.analyze/random" (i * 3 + 1) second out;
     harness.add "rprob.analyze/random" (i * 3 + 2) third  out;
-    harness.add "rprob.analyze/odd" i bad out
+    harness.add "rprob.analyze/values" i whole out;
+    harness.add "rprob.analyze/odd"    i bad   out
   )
 
 // Parcels on their way, as people write such models: numbers, a few behaviors and checks.
@@ -761,6 +954,50 @@ let trains : str := """
   }
   """
 
+// Values made of others: the line of each order, and what happened to it.
+let shop : str := """
+  1000000
+  model Shop {
+    entity Order
+    enum Item = Tea | Cup
+    data Count = Nat where { 1 <= value <= 2 }
+    data Line = { item: Item, count: Count }
+    variant State = Open | Paid(Line) | Sent(Line) | Back(Item)
+    var state: Order -> one State
+    var stock: Item -> one Nat
+    init { state = Order -> Open(), all i: Item | i.stock = 3 }
+    behavior pay(o: Order, line: Line) {
+      guard { is(o.state, Open), line.count.value <= line.item.stock }
+      update {
+        state[o] = Paid(line)
+        stock[line.item] = line.item.stock - line.count.value
+      }
+    }
+    behavior send(o: Order) {
+      guard { is(o.state, Paid) }
+      update { state[o] = Sent(payload(o.state, Paid)) }
+    }
+    behavior give_back(o: Order) {
+      guard { is(o.state, Sent) }
+      update { state[o] = Back(payload(o.state, Sent).item) }
+    }
+    behavior again(o: Order) {
+      guard { is(o.state, Back) }
+      update { state[o] = Open() }
+    }
+    invariant Stock { all i: Item | i.stock <= 3 }
+    invariant Counted {
+      all o: Order | is(o.state, Paid) implies payload(o.state, Paid).count.value < 3
+    }
+    reachable Empty { all i: Item | i.stock = 0 }
+    reachable AllSent { all o: Order | is(o.state, Sent) }
+    transition Kept {
+      all o: Order | is(o.before(state), Sent) implies not is(o.after(state), Paid)
+    }
+    scope Order = 3, Int = 0..3, steps = 20
+  }
+  """
+
 // Nothing but names. What a model costs at least.
 let names : str := """
   1000
@@ -777,6 +1014,7 @@ let benches : mut dice -> mut (vec case) -> () / work :=
     harness.add "rprob.analyze/roads"   10   "${roads}"   out;
     harness.add "rprob.analyze/shelves" 10   "${shelves}" out;
     harness.add "rprob.analyze/trains"  10   "${trains}"  out;
+    harness.add "rprob.analyze/shop"    5    "${shop}"    out;
     harness.add "rprob.analyze/small"   500  "${small}"   out;
     harness.add "rprob.analyze/names"   2000 "${names}"   out
   )

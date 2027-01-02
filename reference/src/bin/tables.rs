@@ -295,7 +295,8 @@ fn write_twofish() {
 }
 
 /// The words of `rprob` with a meaning. Their numbers are their places here: 1 to 27 on the
-/// first two lines, which are never names, and up to 49 those that start a declaration.
+/// first two lines, which are never names, and up to 49 those that start a declaration. The last
+/// stands for a # with a space behind it, which cannot begin a name.
 const WORDS: &str = r#"
   model record true false enum type sig rel var fact init invariant reachable scope
   set lone one some no all not and or implies iff in none
@@ -305,6 +306,7 @@ const WORDS: &str = r#"
   reachableFrom withoutKeys union difference before after unchanged bool steps Int Nat
   Bool holds violated unreachable
   => -> != <= >= ++ { } [ ] ( ) : , . + - * / % & # = < > ' | " .. choose
+  value where is payload #_
 "#;
 
 /// What `rprob` notes of each word, as `sought` in pkgs/rprob/words.lyr would do it, so that a

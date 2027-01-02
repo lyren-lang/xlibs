@@ -12,8 +12,9 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
   text.(str),
 )
@@ -39,7 +40,7 @@ let {pub} any := 0xffff
 
 // Sorts
 
-let {pub} is_integer : u32 -> mut model -> bool / state :=
+let {pub} is_integer : u32 -> mut model -> bool :=
   | sort m -> match (sort, sort_at (sort + 1) m) with
     | (0xffff, _) -> false
     | (_, 3)      -> true
@@ -53,7 +54,7 @@ let {pub} is_part : u32 -> u32 -> mut model -> bool / state, diverge :=
     | (_, more) -> is_part (more - 1) whole m
 
 // The sort that two sorts have together.
-let {pub} agreed : u32 -> u32 -> makes :=
+let {pub} agreed : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | 0xffff b _ -> b
   | a 0xffff _ -> a
   | a b m -> match (a ^ b, is_integer a m, is_integer b m) with
@@ -85,7 +86,9 @@ let sorts : u32 -> u32 -> u32 :=
 
 // A number has with it when it is missing. That is no error where a set may stand.
 
-let {pub} as_set : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} as_set :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | (1, sort, id, 0) m -> (
     let (set, out) := set_of id m;
     (3, sort, set, out)
@@ -105,7 +108,8 @@ let {pub} as_set : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / w
 
 // A relation, which none can be too.
 let {pub} as_relation :
-  (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, fail oom, state) :=
   | (0,    _,    _, _) m -> (5, sorts any any, new_rows m, 0)
   | (what, sort, a, b) m -> match 3 < what with
     | true  -> (what, sort, a, b)
@@ -114,7 +118,8 @@ let {pub} as_relation :
       (5, sorts any any, new_rows m, 0)
     )
 
-let {pub} as_number : (u32, u32, u32, u32) -> makes :=
+let {pub} as_number :
+  (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | (1, _, id, missing) m    -> (
     missed missing m;
     id
@@ -138,7 +143,7 @@ let {pub} is_relation : (u32, u32, u32, u32) -> bool :=
 
 // Rows
 
-let {pub} new_rows : makes :=
+let {pub} new_rows : mut model -> u32 / (alloc, fail oom, state) :=
   | m -> (
     let start := row_len m;
     zeros (now at_atoms m * 2) m.rows;
@@ -187,7 +192,7 @@ let outside_once : u32 -> u32 -> changes :=
 
 let {pub} together :
   u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | op condition x y m -> match is_relation x ∨ is_relation y with
     | true  -> (
       let (what, sort, a, _) := as_relation x m;
@@ -237,7 +242,7 @@ let each_row :
 // a if the condition holds and otherwise b.
 let {pub} chosen :
   u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | _ (0, _, _, _) (0, _, _, _) _ -> (0, any, 0, 0)
   | condition x y m -> (
     let (what, sort, _, out) := x;
@@ -267,7 +272,7 @@ let number_chosen :
 
 let {pub} product :
   (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x y m -> (
     let (_, keys, a, out) := as_set x m;
     let (what, over, b, beyond) := as_set y m;
@@ -293,7 +298,7 @@ let product_rows : u64 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
 
 let {pub} join :
   (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x y m -> match (is_relation x, is_relation y) with
     | (false, true) -> (
       let (what, sort, a, out) := as_set x m;
@@ -343,7 +348,8 @@ let composed : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
     )
 
 // All rows of the atoms of a set.
-let {pub} rows_of : u32 -> u32 -> mut model -> (u32, u32) / work :=
+let {pub} rows_of :
+  u32 -> u32 -> mut model -> (u32, u32) / (alloc, diverge, fail oom, state) :=
   | set start m -> match is_constant set m with
     | true  -> constant_rows (support set m) start 2 0 m
     | false -> (
@@ -385,7 +391,9 @@ let open_rows : u64 -> u32 -> u32 -> u64 -> u32 -> mut model -> (u64, u32) / wor
 
 // Keys
 
-let {pub} keys : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} keys :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x m -> (
     let (_, sort, a, _) := as_relation x m;
     let from := stack_len m;
@@ -432,7 +440,7 @@ let keys_from : u32 -> u64 -> mut model -> u64 / state, diverge :=
 
 let {pub} without_keys :
   (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x y m -> (
     let (what, sort, a, _) := as_relation x m;
     let (_, more, set, out) := as_set y m;
@@ -462,7 +470,7 @@ let left_rows : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
 
 let {pub} reached_from :
   (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
-    (u32, u32, u32, u32) / work :=
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x y m -> (
     let (_, sort, set, _) := as_set x m;
     let (_, more, a, _) := as_relation y m;
@@ -470,7 +478,9 @@ let {pub} reached_from :
     (2, sort, reached set a m, 0)
   )
 
-let {pub} closure : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+let {pub} closure :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x m -> (
     let (_, sort, a, _) := as_relation x m;
     let _    := agreed (keys_sort sort) (rows_sort sort) m;
@@ -539,7 +549,9 @@ let is_number : (u32, u32, u32, u32) -> bool :=
   | _            -> false
 
 // Whether two values are the same.
-let {pub} equal_values : (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> makes :=
+let {pub} equal_values :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
   | x y m -> match (is_relation x ∨ is_relation y, is_number x ∨ is_number y) with
     | (true, _) -> (
       let (_, sort, a, _) := as_relation x m;
@@ -595,7 +607,9 @@ let compared : u32 -> bool -> u32 -> u32 -> mut model -> () / work :=
     )
 
 // Whether the first value is inside of the second one.
-let {pub} inside_value : (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> makes :=
+let {pub} inside_value :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
   | x y m -> match is_relation x ∨ is_relation y with
     | true  -> (
       let (_, sort, a, _) := as_relation x m;
@@ -618,7 +632,8 @@ let {pub} inside_value : (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> makes :
     )
 
 // How many atoms or pairs there are.
-let {pub} size : (u32, u32, u32, u32) -> makes :=
+let {pub} size :
+  (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | x m -> match x with
     | (1, _, _, missing) -> (
       let none := literal 0 m;
@@ -642,7 +657,8 @@ let counted_rows : u32 -> u32 -> u32 -> mut model -> u32 / work :=
     )
 
 // Whether a value has one atom or pair (1), at most one (2), any (3) or none (4).
-let {pub} many : u32 -> (u32, u32, u32, u32) -> makes :=
+let {pub} many :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | 3 x m   -> any_of x m
   | 4 x m   -> negate (any_of x m) m
   | how x m -> match (is_relation x, x) with

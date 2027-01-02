@@ -1,0 +1,439 @@
+// Gives atoms to the values of each data and variant, and the rows that lead from the value of
+// a field or from a payload to the values that have it.
+//
+// The parts of such a sort are two words each: a field and its sort, or a case and the sort of
+// its payload, or 0. They stay there, but the sorts as their numbers. The last number of the
+// sort is the node with what its where says, until it has its atoms. Then it is a place in
+// kids: where all of its atoms start and how many they are, those that break its where among
+// them. Behind that are two numbers for each part. For a field they are how many values with
+// the same one follow each other, and its rows. For a case they are its first atom and its
+// rows, or 0.
+//
+// The atoms that a sort itself has are those that hold its where.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_atoms, changes, failed, info_at, kid_at, kid_len, kid_push, makes, mask_of,
+    model, note, now, reads, row_len, row_set, sort_at, sort_len, sort_set, tells
+  ),
+  cells.(set, zeros, bit, up, work),
+  trees.(first, kind, second),
+  gates.(constant),
+  numbers.(below, integer_of, wider),
+  words.(fault, name_of),
+)
+
+let {pub} sort_of : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | word m -> match (info_at (word * 4) m, word) with
+    | (1, _)  -> info_at (word * 4 + 1) m
+    | (_, 74) -> (
+      fault "the scope has no integers" m;
+      0
+    )
+    | (_, 75) -> (
+      fault "the scope has no integers" m;
+      0
+    )
+    | _ -> (
+      let name := name_of word m;
+      fault "unsupported: ${name} as a sort" m;
+      0
+    )
+
+// What a sort has
+
+let {pub} is_data : u32 -> mut model -> bool :=
+  | 0xffff _ -> false
+  | sort m   -> match sort_at (sort + 1) m with
+    | 4 -> true
+    | _ -> false
+
+let {pub} part_word : u32 -> u32 -> mut model -> u32 :=
+  | sort i m -> kid_at (sort_at (sort + 5) m + i * 2) m
+
+// The sort of a part, or 0 for a case without a payload. No sort has the number 0.
+let {pub} part_sort : u32 -> u32 -> mut model -> u32 :=
+  | sort i m -> kid_at (sort_at (sort + 5) m + i * 2 + 1) m
+
+// The first of the two numbers of a part, and its rows.
+let {pub} part_start : u32 -> u32 -> mut model -> u32 :=
+  | sort i m -> kid_at (sort_at (sort + 7) m + 2 + i * 2) m
+
+let {pub} part_rows : u32 -> u32 -> mut model -> u32 :=
+  | sort i m -> kid_at (sort_at (sort + 7) m + 3 + i * 2) m
+
+// Which field of a data a word is, or 0xffffffff.
+let {pub} field_index : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i sort word m -> match i < sort_at (sort + 6) m with
+    | false -> 0xffffffff
+    | true  -> (
+      match part_word sort i m ^ word with
+        | 0 -> i
+        | _ -> field_index (i + 1) sort word m
+    )
+
+// Where all atoms of a sort start in kids and how many they are.
+let {pub} all_atoms : u32 -> mut model -> (u32, u32) :=
+  | sort m -> match 3 < sort_at (sort + 1) m with
+    | false -> (sort_at (sort + 2) m, sort_at (sort + 3) m)
+    | true  -> (
+      let place := sort_at (sort + 7) m;
+      (kid_at place m, kid_at (place + 1) m)
+    )
+
+// The same atoms as bits.
+let {pub} whole_mask : u32 -> mut model -> u64 :=
+  | sort m -> match 3 < sort_at (sort + 1) m with
+    | false -> mask_of sort m
+    | true  -> (
+      let (start, count) := all_atoms sort m;
+      up (some_ones count) (kid_at start m)
+    )
+
+// The values of a case.
+let {pub} case_mask : u32 -> u32 -> mut model -> u64 :=
+  | sort i m -> (
+    let count := values_of (part_sort sort i m) m;
+    up (some_ones count) (part_start sort i m)
+  )
+
+// Whether a data has the one field value of integers. Then a number that is written where such
+// a value is expected stands for it.
+let {pub} wraps : u32 -> mut model -> bool :=
+  | sort m -> match is_data sort m with
+    | false -> false
+    | true  -> (
+      match (sort_at (sort + 6) m, part_word sort 0 m) with
+        | (1, 110) -> (
+          match sort_at (part_sort sort 0 m + 1) m with
+            | 3 -> true
+            | _ -> false
+        )
+        | _        -> false
+    )
+
+// What a sort can be used for: 1 if its values are a fixed set, 2 if they depend on the
+// integers of the scope, and 0 if it has no keys either.
+let {pub} use_of : u32 -> mut model -> u32 / state, diverge :=
+  | sort m -> match sort_at (sort + 1) m with
+    | 3 -> 2
+    | 4 -> use_of_fields 0 sort 1 m
+    | 5 -> 0
+    | _ -> 1
+
+let use_of_fields : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i sort most m -> match i < sort_at (sort + 6) m with
+    | false -> most
+    | true  -> (
+      match (use_of (part_sort sort i m) m, most) with
+        | (0, _) -> 0
+        | (1, x) -> use_of_fields (i + 1) sort x m
+        | _      -> use_of_fields (i + 1) sort 2 m
+    )
+
+let some_ones : u32 -> u64 :=
+  | count when count < 64 -> bit count - 1
+  | _                     -> 0xffffffffffffffff
+
+// How many values a field or a payload has, or a case without one.
+let values_of : u32 -> mut model -> u32 :=
+  | 0 _    -> 1
+  | sort m -> (
+    let (_, count) := all_atoms sort m;
+    count
+  )
+
+// Atoms
+
+let {pub} value_sorts : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | sort m -> match (sort < sort_len m, failed m) with
+    | (true, false) -> (
+      value_sort sort 0 m;
+      value_sorts (sort + 8) m
+    )
+    | _             -> ()
+
+let value_sort : u32 -> u32 -> mut model -> () / work :=
+  | sort deep m -> (
+    let kind := sort_at (sort + 1) m;
+    match (kind >> 1, sort_at (sort + 2) m) with
+      | (2, 0) -> (
+        match 20 < deep with
+          | true  -> fault "a value has itself as a part" m
+          | false -> needed 0 sort deep m;
+        match failed m with
+          | true  -> ()
+          | false -> laid sort m
+      )
+      | _      -> ()
+  )
+
+// Sees to it that the sorts of the parts have their atoms, and notes their numbers.
+let needed : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i sort deep m -> match (i < sort_at (sort + 6) m, failed m) with
+    | (true, false) -> (
+      let place := sort_at (sort + 5) m + i * 2 + 1;
+      match kid_at place m with
+        | 0    -> ()
+        | word -> (
+          let part := sort_of word m;
+          value_sort part (deep + 1) m;
+          set place part m.kids
+        );
+      needed (i + 1) sort deep m
+    )
+    | _             -> ()
+
+let laid : u32 -> changes :=
+  | sort m -> (
+    let says  := sort_at (sort + 7) m;
+    let parts := sort_at (sort + 6) m;
+    let first := now at_atoms m;
+    let place := kid_len m;
+    zeros (parts * 2 + 2) m.kids;
+    sort_set (sort + 7) place m;
+    let count := match sort_at (sort + 1) m with
+      | 4 -> fields_from parts sort 1 m
+      | _ -> cases_from 0 sort 0 first m;
+    match 64 < first + count with
+      | true  -> fault "unsupported: more than 64 atoms" m
+      | false -> (
+        let start := kid_len m;
+        set place start m.kids;
+        set (place + 1) count m.kids;
+        each_atom 0 count first m;
+        note at_atoms (first + count) m;
+        let (start, count) := match (says, are_whole 0 sort m) with
+          | (0, true) -> (start, count)
+          | _ -> (
+            let here := kid_len m;
+            held 0 count first sort says m;
+            (here, kid_len m - here)
+          );
+        sort_set (sort + 2) start m;
+        sort_set (sort + 3) count m
+      )
+  )
+
+let each_atom : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count first m when i < count -> (
+    kid_push (first + i) m;
+    each_atom (i + 1) count first m
+  )
+  | _ _ _ _ -> ()
+
+// Notes for each field how many values with the same one follow each other. The last one
+// changes most often. Gives how many values there are, or a number above 64.
+let fields_from : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | 0 _ count _    -> count
+  | i sort count m -> (
+    set (sort_at (sort + 7) m + i * 2) count m.kids;
+    let count := count * values_of (part_sort sort (i - 1) m) m;
+    match 64 < count with
+      | true  -> 1000
+      | false -> fields_from (i - 1) sort count m
+  )
+
+let cases_from : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i sort count first m -> match i < sort_at (sort + 6) m with
+    | false -> count
+    | true  -> (
+      set (sort_at (sort + 7) m + 2 + i * 2) (first + count) m.kids;
+      let count := count + values_of (part_sort sort i m) m;
+      cases_from (i + 1) sort count first m
+    )
+
+// Whether no part has values that break its where.
+let are_whole : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i sort m -> match i < sort_at (sort + 6) m with
+    | false -> true
+    | true  -> (
+      let part := part_sort sort i m;
+      match (part, values_of part m ^ sort_at (part + 3) m) with
+        | (0, _) -> are_whole (i + 1) sort m
+        | (_, 0) -> are_whole (i + 1) sort m
+        | _      -> false
+    )
+
+// Values that hold their where
+
+let held : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count first sort says m when i < count -> (
+    let atom := first + i;
+    let good := match sort_at (sort + 1) m with
+      | 4 -> fields_hold 0 sort atom m
+      | _ -> case_holds 0 sort atom m;
+    match good with
+      | true  -> (
+        match clauses_hold 0 says sort atom m with
+          | true  -> kid_push atom m
+          | false -> ()
+      )
+      | false -> ();
+    held (i + 1) count first sort says m
+  )
+  | _ _ _ _ _ _ -> ()
+
+let fields_hold : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i sort atom m -> match i < sort_at (sort + 6) m with
+    | false -> true
+    | true  -> (
+      match is_held (part_sort sort i m) (field_atom sort i atom m) m with
+        | true  -> fields_hold (i + 1) sort atom m
+        | false -> false
+    )
+
+let case_holds : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i sort atom m -> match i < sort_at (sort + 6) m with
+    | false -> false
+    | true  -> (
+      let part  := part_sort sort i m;
+      let place := atom - part_start sort i m;
+      match (place < values_of part m, part) with
+        | (false, _) -> case_holds (i + 1) sort atom m
+        | (_, 0)     -> true
+        | _ -> (
+          let (start, _) := all_atoms part m;
+          is_held part (kid_at (start + place) m) m
+        )
+    )
+
+// Whether an atom is among those that its sort itself has.
+let is_held : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | sort atom m -> (
+    let (_, count) := all_atoms sort m;
+    match count ^ sort_at (sort + 3) m with
+      | 0 -> true
+      | _ -> is_listed 0 (sort_at (sort + 2) m) (sort_at (sort + 3) m) atom m
+  )
+
+let is_listed : u32 -> u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i start count atom m when i < count -> (
+    match kid_at (start + i) m ^ atom with
+      | 0 -> true
+      | _ -> is_listed (i + 1) start count atom m
+  )
+  | _ _ _ _ _ -> false
+
+// What a value has in a field.
+let field_atom : u32 -> u32 -> u32 -> mut model -> u32 :=
+  | sort i atom m -> (
+    let (own, _) := all_atoms sort m;
+    let (start, count) := all_atoms (part_sort sort i m) m;
+    let place := atom - kid_at own m;
+    match part_start sort i m with
+      | 0    -> 0
+      | each -> match count with
+        | 0     -> 0
+        | count -> kid_at (start + mod (div place each) count) m
+  )
+
+// What the where says, as a list of comparisons: a word and its two sides.
+let clauses_hold : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
+  | _ 0 _ _ _ -> true
+  | i says sort atom m -> match i < second says m with
+    | false -> true
+    | true  -> (
+      let place := first says m + i;
+      let a     := side (kid_at (place + 1) m) sort atom m;
+      let b     := side (kid_at (place + 2) m) sort atom m;
+      let good  := match kid_at place m with
+        | 103 -> below a b
+        | 104 -> below b a
+        | 83  -> is_not (below b a)
+        | 84  -> is_not (below a b)
+        | 102 -> decide_bool (a = b)
+        | _   -> is_not (decide_bool (a = b));
+      match good with
+        | true  -> clauses_hold (i + 3) says sort atom m
+        | false -> false
+    )
+
+let is_not : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// A number, or the field of a field.
+let side : u32 -> u32 -> u32 -> mut model -> u64 / work :=
+  | id sort atom m -> match kind id m with
+    | 2 -> wider (first id m)
+    | _ -> path 0 id sort atom m
+
+let path : u32 -> u32 -> u32 -> u32 -> mut model -> u64 / work :=
+  | i id sort atom m -> match (i < second id m, sort_at (sort + 1) m) with
+    | (false, 3) -> integer_of atom m
+    | (true, 4)  -> (
+      let word := kid_at (first id m + i) m;
+      match field_index 0 sort word m with
+        | 0xffffffff -> (
+          let name := name_of word m;
+          fault "${name} is no field for this where" m;
+          0
+        )
+        | field -> (
+          let next := field_atom sort field atom m;
+          path (i + 1) id (part_sort sort field m) next m
+        )
+    )
+    | _ -> (
+      fault "a where compares integers only" m;
+      0
+    )
+
+// Rows
+
+// Makes them once all atoms are there. They stay in front of all others.
+let {pub} value_rows : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | sort m -> match sort < sort_len m with
+    | false -> ()
+    | true  -> (
+      match sort_at (sort + 1) m with
+        | 4 -> part_by_part 0 sort m
+        | 5 -> part_by_part 0 sort m
+        | _ -> ();
+      value_rows (sort + 8) m
+    )
+
+let part_by_part : u32 -> u32 -> mut model -> () / work :=
+  | i sort m -> match i < sort_at (sort + 6) m with
+    | false -> ()
+    | true  -> (
+      let start := row_len m;
+      match part_sort sort i m with
+        | 0    -> ()
+        | part -> (
+          zeros (now at_atoms m * 2) m.rows;
+          set (sort_at (sort + 7) m + 3 + i * 2) start m.kids;
+          let (from, count) := all_atoms part m;
+          each_row 0 from count start sort i m
+        );
+      part_by_part (i + 1) sort m
+    )
+
+let each_row : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | j from count start sort i m when j < count -> (
+    let (own, all) := all_atoms sort m;
+    let number := part_start sort i m;
+    let values := match sort_at (sort + 1) m with
+      | 4 -> (
+        let one := up (some_ones number) (number * j);
+        up (repeated one (number * count) all) (kid_at own m)
+      )
+      | _ -> bit (number + j);
+    row_set (start + kid_at (from + j) m * 2) (constant values m) m;
+    each_row (j + 1) from count start sort i m
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Some bits again and again, until there are enough.
+let repeated : u64 -> u32 -> u32 -> u64 / diverge :=
+  | bits each all when each < all -> repeated (bits | up bits each) (each * 2) all
+  | bits _ all -> bits & some_ones all

@@ -133,6 +133,70 @@ let lines : str := """
   }
   """
 
+// Letters that wait in boxes. A box holds nothing or a letter, which has two parts.
+let letters : str := """
+  model Letters {
+    enum Box = In | Out
+    enum Id = First | Second
+    data Letter = { id: Id, urgent: Bool }
+    variant State = Free | Holds(Letter)
+    var box: Box -> one State
+    var last: lone Id
+    var sent: one Nat
+    init { box = Box -> Free(), no last, sent = 0 }
+    behavior write(a: Letter) {
+      guard { is(In.box, Free), a.id != last }
+      update { box[In] = Holds(a) }
+    }
+    behavior pass() {
+      guard { is(In.box, Holds), is(Out.box, Free) }
+      update {
+        box[In] = Free()
+        box[Out] = In.box
+      }
+    }
+    behavior send(b: Box) {
+      guard { is(b.box, Holds), b = Out or (payload(b.box, Holds).urgent = true) }
+      update { box[b] = Free(), last = payload(b.box, Holds).id, sent = sent + 1 }
+    }
+    invariant Calm { all b: Box | is(b.box, Free) or b = In }
+    invariant Once { all a: Letter | In.box = Holds(a) implies Out.box != Holds(a) }
+    reachable Urgent { In.box = Holds(Letter { id: Second, urgent: true }), last = First }
+    transition Kept { is(In.before(box), Free) or some last }
+    scope Int = 0..3, steps = 20
+  }
+  """
+
+// The value behind 0 is 2, and the one behind that breaks the where.
+let even : str := """
+  model Even {
+    data Even = Int where { 0 <= value <= 2, value != 1 }
+    var n: one Even
+    init { n = Even(0) }
+    behavior up() { update { n = Even(n.value + 2) } }
+    invariant Small { n.value < 2 }
+    scope Int = 0..4, steps = 5
+  }
+  """
+
+let nested : str := """
+  model Nested {
+    entity User
+    enum Role = Reader | Writer
+    data Seat = { user: User, role: Role }
+    data Count = Nat where { value <= 2 }
+    variant Door = Shut | Open(Seat) | Queue(Count)
+    var door: one Door
+    init { door = Shut() }
+    behavior open(s: Seat) { guard { is(door, Shut) } update { door = Open(s) } }
+    behavior wait(n: Count) { guard { not is(door, Queue) } update { door = Queue(n) } }
+    reachable Written { some u: User | door = Open(Seat { role: Writer, user: u }) }
+    invariant Short { is(door, Queue) implies payload(door, Queue).value < 2 }
+    invariant Readers { is(door, Open) implies payload(door, Open).role = Reader }
+    scope User = 2, Int = 0..3, steps = 4
+  }
+  """
+
 let main :=
   | () -> with suite
     with it "checks with the fewest steps that lead to them"
@@ -170,9 +234,26 @@ let main :=
       expect (
         found rows 100
       ) "Scope: Holds\nDeclarations: Holds\nNothing: Holds\naction take: Some(true)\n"
+    with it "values with parts and values of several kinds"
+      expect (
+        found letters 100000
+      ) "Scope: Violated { depth: 8 }\nDeclarations: Unknown\nCalm: Violated { depth: 2 }\nOnce: Violated { depth: 3 }\nUrgent: Reachable { depth: 3 }\nKept: Violated { depth: 2 }\naction write: Some(true)\naction pass: Some(true)\naction send: Some(true)\n"
+      expect (
+        found nested 1000
+      ) "Scope: Holds\nDeclarations: Holds\nWritten: Reachable { depth: 1 }\nShort: Violated { depth: 1 }\nReaders: Violated { depth: 1 }\naction open: Some(true)\naction wait: Some(true)\n"
+    with it "a value that breaks the where of its data"
+      expect (
+        found even 1000
+      ) "Scope: Holds\nDeclarations: Violated { depth: 2 }\nSmall: Violated { depth: 1 }\naction up: Some(true)\n"
     with it "what is wrong with a model"
       expect (found "model M { var x: one Color }" 1) "unsupported: Color as a sort"
-      expect (found "model M { data D = one }"     1) "unsupported: data"
+      expect (found "model M { always x }" 1) "unsupported: always"
+      expect (
+        found "data D = Int where { 1 < 2 } model M { }" 1
+      ) "expected a field, got } at token 9"
+      expect (
+        found "data D = Int where { value < 2 scope }" 1
+      ) "expected ,, got scope at token 9"
 
 let found : str -> u64 -> string / alloc, fail oom, state, diverge :=
   | source most -> (
