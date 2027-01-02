@@ -13,10 +13,11 @@ let env.std.testing.(expect, it, suite)
 let env.deps.(
   kagura_core.angle, kagura_core.joints, kagura_core.pathfind, kagura_core.physics2d,
   kagura_core.random, kagura_core.solver, kagura_core.timestep, kagura_core.walls,
-  kagura_core.physics3d, kagura_core.solver3d,
+  kagura_core.physics3d, kagura_core.joints3d, kagura_core.solver3d,
   kagura_core.grid.(nowhere),
   kagura_core.grid3d.(cell_node3),
   kagura_core.joints.(joint),
+  kagura_core.joints3d.(joint3),
   kagura_core.math3d.(quat, vec3, zero3),
   kagura_core.physics3d.(body3, constraint3),
   kagura_core.physics2d.(body,  constraint),
@@ -174,28 +175,27 @@ let no_cell : () -> cell_node3 :=
 
 let roll_on :
   mut (slice body3) -> mut (slice constraint3) -> mut (slice constraint3) ->
-    mut (slice u32) -> mut (slice cell_node3) -> u32 -> u32 ->
+    mut (slice u32) -> mut (slice cell_node3) -> mut (slice joint3) -> u32 -> u32 ->
     u32 / state, diverge, fail bounds :=
-  | _ _ _ _ _ n 0 -> n
-  | bodies now before table cells n frames -> (
+  | _ _ _ _ _ _ n 0 -> n
+  | bodies now before table cells js n frames -> (
     let counts  := solver.iterations (count := 4, velocity := 1, relax := 0);
     let gravity := at3 0.0 (-9.8) 0.0;
     let old     := mut before[0..n];
-    let m       := solver3d.step_3d bodies now (mut old) table cells 4.0 gravity (
+    let m       := solver3d.step_3d bodies now (mut old) table cells js 4.0 gravity (
       1.0 / 60.0
     ) 30.0 1.0 counts false;
-    roll_on bodies before now table cells m (frames - 1)
+    roll_on bodies before now table cells js m (frames - 1)
   )
 
-let run_on_floor : body3 -> u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
-  | b frames -> (
-    let bodies := mut [
-      physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0),
-      b,
-    ];
-    let one   := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
-    let two   := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
-    let cells := mut [
+let run_pair :
+  body3 -> body3 -> joint3 -> u32 -> u32 ->
+    (u64, u64, u64) / state, diverge, fail bounds :=
+  | a b link links frames -> (
+    let bodies := mut [a, b];
+    let one    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
+    let two    := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
+    let cells  := mut [
       no_cell (),
       no_cell (),
       no_cell (),
@@ -213,6 +213,7 @@ let run_on_floor : body3 -> u32 -> (u64, u64, u64) / state, diverge, fail bounds
       no_cell (),
       no_cell (),
     ];
+    let js    := mut [link];
     let table := mut [
       u32 0,
       0,
@@ -249,9 +250,26 @@ let run_on_floor : body3 -> u32 -> (u64, u64, u64) / state, diverge, fail bounds
     ];
     let _ := roll_on (mut bodies[0..2]) (mut one[0..4]) (mut two[0..4]) (
       mut table[0..32]
-    ) (mut cells[0..16]) 0 frames;
+    ) (mut cells[0..16]) (mut js[0..links]) 0 frames;
     let p := bodies[1].p;
     (bits.u64 p.x, bits.u64 p.y, bits.u64 bodies[1].rotation.w)
+  )
+
+let loose : () -> joint3 :=
+  | () -> joints3d.ball_joint3 0 1 zero3 zero3 0.0 0.0
+
+let run_on_floor : body3 -> u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | b frames -> (
+    let floor := physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0);
+    run_pair floor b (loose ()) 0 frames
+  )
+
+// A ball hangs from a post beside its centre, by a rod or by a pin.
+let hang : joint3 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | link -> (
+    let post := physics3d.static_ball (at3 0.0 5.0 0.0) 0.1;
+    let ball := physics3d.ball (at3 2.0 5.0 0.5) zero3 0.2 1.0 0.4 zero3;
+    run_pair post ball link 1 60
   )
 
 // A ball is thrown over a floor and starts to roll.
@@ -329,3 +347,13 @@ let main :=
       let (x, y, w) := topple 60
       expect
         "${x} ${y} ${w}" "4607362060772838066 4599393647758678383 4606789742889942777"
+
+    with it "3D joints"
+      let rod := joints3d.distance_joint3 0 1 zero3 (at3 0.0 0.1 0.0) 2.0 4.0 0.5
+      let (x, y, w) := hang rod
+      expect
+        "${x} ${y} ${w}" "13826863691059531800 4613505176595870202 4607073852567259575"
+      let pin := joints3d.ball_joint3 0 1 zero3 (at3 (-2.0) 0.1 (-0.5)) 0.0 0.0
+      let (x, y, w) := hang pin
+      expect
+        "${x} ${y} ${w}" "13829353380231267902 4614250280224504862 4603155614137670091"

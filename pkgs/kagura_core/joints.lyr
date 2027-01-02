@@ -78,7 +78,7 @@ let {pub} joint_stride : () -> u64 :=
   | () -> mem.size_of joint
 
 // A rigid joint closes its error like one of 60 hertz with a damping of 2.
-let joint_spring : f64 -> f64 -> f64 -> softness :=
+let {package} joint_spring : f64 -> f64 -> f64 -> softness :=
   | dt hz _ when ieee.equal hz 0.0 -> (
     let omega := 2.0 * 3.141592653589793 * 60.0;
     softness (gamma := 0.0, beta := omega / (2.0 * 2.0 + dt * omega))

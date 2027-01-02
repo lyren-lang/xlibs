@@ -20,13 +20,14 @@ let env.package.(
   contact3d.(contact3),
   grid.(nowhere),
   grid3d.(cell_node3, clear_words, find_pairs),
+  joints3d.(joint3, prepare_joints3, solve_joints3, turn_pins3),
   math3d.(
     add3, cross3, dot3, normalize3, quat, quat_multiply, quat_normalize, scale3, sub3,
     vec3, zero3,
   ),
   numbers.(clamp, lesser, magnitude, number, root),
   physics2d.(reciprocal, slop, softness, spring),
-  physics3d.(active, body3, constraint3, reach_of, wake3),
+  physics3d.(active, body3, constraint3, reach_of, resistance, wake3),
   sleep3d.(connect3, settle3, timers3),
   solver.(iterations),
 )
@@ -200,10 +201,6 @@ let sliding : vec3 -> vec3 -> vec3 :=
       | _ -> normalize3 (cross3 n (vec3 (x := 0.0, y := 1.0, z := 0.0)))
   )
 
-let resistance : body3 -> body3 -> vec3 -> vec3 -> f64 :=
-  | a b la lb ->
-    a.inv_mass + b.inv_mass + dot3 la la * a.inv_inertia + dot3 lb lb * b.inv_inertia
-
 let bit : bool -> u32 -> u32 :=
   | true n  -> n
   | false _ -> 0
@@ -329,12 +326,13 @@ let solve :
   | _ _ _ _ _ -> ()
 
 let passes :
-  mut (slice body3) -> mut (slice constraint3) -> softness -> bool -> u32 ->
-    () / state, diverge, fail bounds :=
-  | _ _ _ _ 0 -> ()
-  | bs cs soft biased n -> (
+  mut (slice body3) -> mut (slice constraint3) -> mut (slice joint3) -> softness ->
+    bool -> u32 -> () / state, diverge, fail bounds :=
+  | _ _ _ _ _ 0 -> ()
+  | bs cs js soft biased n -> (
     solve bs cs soft biased 0;
-    passes bs cs soft biased (n - 1)
+    solve_joints3 bs js biased 0;
+    passes bs cs js soft biased (n - 1)
   )
 
 let accelerate :
@@ -395,15 +393,16 @@ let move : mut (slice body3) -> f64 -> u32 -> () / state, diverge, fail bounds :
   | _ _ _ -> ()
 
 let substeps :
-  mut (slice body3) -> mut (slice constraint3) -> softness -> vec3 -> f64 ->
-    iterations -> u32 -> () / state, diverge, fail bounds :=
-  | _ _ _ _ _ _ 0 -> ()
-  | bs cs soft gravity dt counts n -> (
+  mut (slice body3) -> mut (slice constraint3) -> mut (slice joint3) -> softness ->
+    vec3 -> f64 -> iterations -> u32 -> () / state, diverge, fail bounds :=
+  | _ _ _ _ _ _ _ 0 -> ()
+  | bs cs js soft gravity dt counts n -> (
     accelerate bs gravity dt 0;
-    passes bs cs soft true counts.velocity;
+    passes bs cs js soft true counts.velocity;
     move bs dt 0;
-    passes bs cs soft false counts.relax;
-    substeps bs cs soft gravity dt counts (n - 1)
+    turn_pins3 bs[0..slice.len bs] js 0;
+    passes bs cs js soft false counts.relax;
+    substeps bs cs js soft gravity dt counts (n - 1)
   )
 
 let wake_all : mut (slice body3) -> u32 -> () / state, diverge, fail bounds :=
@@ -436,13 +435,13 @@ let preserve :
 // then, so the host can try again with more space.
 let {pub} step_3d :
   mut (slice body3) -> mut (slice constraint3) -> mut (slice constraint3) ->
-    mut (slice u32) -> mut (slice cell_node3) -> f64 -> vec3 -> f64 -> f64 -> f64 ->
-    iterations -> bool -> u32 / state, diverge, fail bounds :=
-  | bs cs old _ _ _ _ dt _ _ _ _ when ieee.equal dt 0.0 -> (
+    mut (slice u32) -> mut (slice cell_node3) -> mut (slice joint3) -> f64 -> vec3 ->
+    f64 -> f64 -> f64 -> iterations -> bool -> u32 / state, diverge, fail bounds :=
+  | bs cs old _ _ _ _ _ dt _ _ _ _ when ieee.equal dt 0.0 -> (
     drop_forces bs 0;
     preserve cs old[0..slice.len old] 0
   )
-  | bs cs old table nodes cell gravity dt hz damping counts changed -> (
+  | bs cs old table nodes js cell gravity dt hz damping counts changed -> (
     let n     := find_pairs bs[0..slice.len bs] cs table nodes cell;
     let extra := match () with
       | _ when n = nowhere -> 0
@@ -506,20 +505,21 @@ let {pub} step_3d :
         ) old[0..slice.len old] table[0..size] (mut ps[0..20]) (
           mut spare[0..20]
         ) extra 0;
-        advance bs (mut cs[0..count]) gravity dt hz damping counts;
+        advance bs (mut cs[0..count]) js gravity dt hz damping counts;
         count
       )
   )
 
 let advance :
-  mut (slice body3) -> mut (slice constraint3) -> vec3 -> f64 -> f64 -> f64 ->
-    iterations -> () / state, diverge, fail bounds :=
-  | bs cs gravity dt hz damping counts -> (
+  mut (slice body3) -> mut (slice constraint3) -> mut (slice joint3) -> vec3 -> f64 ->
+    f64 -> f64 -> iterations -> () / state, diverge, fail bounds :=
+  | bs cs js gravity dt hz damping counts -> (
     let step  := dt / number counts.count;
     let soft  := spring step hz damping;
     let still := velocities (va := zero3, vb := zero3, wa := zero3, wb := zero3);
     prepare bs cs soft still 0;
-    substeps bs cs soft gravity step counts counts.count;
+    prepare_joints3 bs[0..slice.len bs] js step 0;
+    substeps bs cs js soft gravity step counts counts.count;
     drop_forces bs 0;
     timers3 bs dt 0;
     connect3 bs cs[0..slice.len cs] 0;

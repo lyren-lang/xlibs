@@ -54,12 +54,14 @@ let ccd3d   := lib (name := "ccd3d",   deps := [math3d, numbers, physics2d, phys
 
 let sleep3d := lib (name := "sleep3d", deps := [math3d, physics3d])
 
-let solver3d := lib (name := "solver3d", deps := [angle, boxes3d, ccd3d, contact3d, grid, grid3d, math3d, numbers, physics2d, physics3d, sleep3d, solver])
+let joints3d := lib (name := "joints3d", deps := [joints, math3d, numbers, physics2d, physics3d])
+
+let solver3d := lib (name := "solver3d", deps := [angle, boxes3d, ccd3d, contact3d, grid, grid3d, joints3d, math3d, numbers, physics2d, physics3d, sleep3d, solver])
 
 let ecs := lib (name := "ecs", deps := [vector])
 
 let {pub} kagura_core := package (
   targets := [
-    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, walls, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, physics3d, boxes3d, contact3d, grid3d, ccd3d, sleep3d, solver3d, ecs,
+    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, walls, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, physics3d, boxes3d, contact3d, grid3d, ccd3d, sleep3d, joints3d, solver3d, ecs,
   ],
 )

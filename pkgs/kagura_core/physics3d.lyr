@@ -162,6 +162,11 @@ let {pub} crate : vec3 -> vec3 -> vec3 -> f64 -> f64 -> quat -> vec3 -> body3 :=
 let {pub} static_crate : vec3 -> vec3 -> quat -> body3 :=
   | p half q -> tilted (static_block p half) q 0.0
 
+// What keeps two bodies from giving way to a push, with the levers la and lb.
+let {package} resistance : body3 -> body3 -> vec3 -> vec3 -> f64 :=
+  | a b la lb ->
+    a.inv_mass + b.inv_mass + dot3 la la * a.inv_inertia + dot3 lb lb * b.inv_inertia
+
 let {package} active : body3 -> bool :=
   | b -> b.inv_mass > 0.0 ∧ decide_bool (b.sleeping = 0)
 
