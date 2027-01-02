@@ -90,7 +90,12 @@ let {pub} model := (
   // For each action its word, where its parameters start in kids and how many there are, its
   // guard, and the same as for the parameters for the lets of the guard, the lets of the
   // update and the assignments. Each of them is a word and a node: of a set for a parameter
-  // and otherwise of the value.
+  // and otherwise of the value. Then a place in kids or 0, and what is not 0 if the action is
+  // no step of its own: 1 if others include it, and 2 if only the model says so.
+  //
+  // In kids there are nine numbers for an action that includes others or returns something:
+  // the word of its behavior, what it includes, what its alternative includes and what that
+  // assigns, each as a place and a number, the name of what it returns, and the node of that.
   actions : vec u32,
   // For each property its word, its kind, its formula and the condition made from that. The
   // kinds are 0 for an invariant, 1 for a reachable and 2 for a deadlock.
@@ -184,6 +189,20 @@ let {pub} at_scoped := 22
 // The last match that was read, as a node. See arms.lyr.
 let {pub} at_matches := 23
 
+// The last behavior that is said to be no step, as a node.
+let {pub} at_apart := 24
+
+// The last part of a step, and the last value that it gives a relation, as places in locals.
+// Then the part whose text is read, and the one that reads what this one returns. See
+// parts.lyr.
+let {pub} at_parts  := 25
+
+let {pub} at_nexts  := 26
+
+let {pub} at_inside := 27
+
+let {pub} at_reader := 28
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -229,7 +248,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 24 m.now;
+    zeros 29 m.now;
     m
   )
 
@@ -326,6 +345,12 @@ let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> grows :=
 let {pub} action_at : u32 -> looks :=
   | i m -> at i m.actions
 
+let {pub} action_set : u32 -> u32 -> sets :=
+  | i x m -> set i x m.actions
+
+let {pub} action_len : looks :=
+  | m -> vec.len m.actions
+
 let {pub} action_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.actions
 
@@ -379,6 +404,9 @@ let {pub} law_at : u32 -> looks :=
 
 let {pub} local_at : u32 -> looks :=
   | i m -> at i m.locals
+
+let {pub} local_set : u32 -> u32 -> sets :=
+  | i x m -> set i x m.locals
 
 let {pub} local_len : looks :=
   | m -> vec.len m.locals

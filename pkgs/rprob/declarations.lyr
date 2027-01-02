@@ -10,18 +10,18 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    action_four, failed, at_integers, at_ints, at_lowest, at_scoped, changes, info_at,
-    info_set, kid_at, makes, model, note, now, relation_four, sort_four, sort_len,
-    sort_set, stack_at, stack_cut, stack_len, stack_push, stack_set
+    failed, at_integers, at_ints, at_lowest, at_scoped, changes, info_at, info_set,
+    kid_at, makes, model, note, now, relation_four, sort_four, sort_len, sort_set,
+    stack_at, stack_cut, stack_len, stack_push, stack_set
   ),
   cells.(push_four, push, work),
+  behaviors.(behavior, not_steps, old_action),
   grammar.(
-    not_expected, block, block_parts, arm_head, block_rest, drop, end_match, expect,
-    expression, formula, is_name, match_head, starts_match, with_payload, named, number,
-    peek, peek_next, signed, skip, take, unexpected, value
+    block, block_parts, block_rest, drop, expect, is_name, lets, named, number, peek,
+    peek_next, signed, skip, take, unexpected, value
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
-  words.(create, fault, name_of, order_of, scan),
+  words.(create, declare, fault, name_of, scan),
 )
 
 let {pub} read : str -> model / (alloc, diverge, fail oom, state) :=
@@ -121,6 +121,10 @@ let declaration : u32 -> changes :=
     )
     | 41 -> config m
     | 47 -> unchecked m
+    | 21 -> (
+      expect 130 m;
+      not_steps m
+    )
     | 35 -> (
       expect 102 m;
       description m
@@ -139,20 +143,6 @@ let unchecked : changes :=
       | (false, false) -> unexpected "a property" m
       | _              -> ()
   )
-
-// Notes what a word stands for. A word can stand for one thing only.
-let {pub} declare :
-  u32 -> u32 -> u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
-  | word kind a b m -> match (info_at (word * 4) m, (73 < word) ∧ (word < 77)) with
-    | (0, false) -> (
-      info_set (word * 4) kind m;
-      info_set (word * 4 + 1) a m;
-      info_set (word * 4 + 2) b m
-    )
-    | _ -> (
-      let name := name_of word m;
-      fault "${name} is declared twice" m
-    )
 
 // Whether the word that is next starts a declaration or ends the model.
 let ends : mut model -> bool :=
@@ -597,20 +587,6 @@ let passed : mut model -> bool / work :=
       )
   )
 
-// Leaves a word and its value on the stack for each let.
-let lets : mut model -> () / work :=
-  | m -> match take 54 m with
-    | false -> ()
-    | true  -> (
-      let word := named m;
-      expect 102 m;
-      let one := value false m;
-      stack_push word m;
-      stack_push one  m;
-      drop 93 m;
-      lets m
-    )
-
 // The body inside of the lets that the stack has from a place on.
 let within : u32 -> u32 -> mut model -> u32 / work :=
   | from body m -> match from < stack_len m with
@@ -697,320 +673,3 @@ let size : mut model -> () / work :=
         | _         -> fault "a second size in a scope" m;
       info_set (word * 4 + 3) (count + 1) m
     )
-
-// Actions
-
-// Leaves a word and the node of a set on the stack for each parameter.
-let params : mut model -> () / work :=
-  | m -> match take 91 m with
-    | true  -> ()
-    | false -> (
-      let word := named m;
-      expect 92 m;
-      let over := expression 0 m;
-      stack_push word m;
-      stack_push over m;
-      match take 93 m with
-        | true  -> params m
-        | false -> expect 91 m
-    )
-
-let header : mut model -> (u32, u32, u32) / work :=
-  | m -> (
-    let word := named m;
-    declare word 5 (vec.len m.actions) 1 m;
-    expect 90 m;
-    let from := stack_len m;
-    params m;
-    let count := (stack_len m - from) >> 1;
-    let start := moved from m;
-    expect 86 m;
-    (word, start, count)
-  )
-
-let pairs : u32 -> mut model -> (u32, u32) / work :=
-  | from m -> (
-    let count := (stack_len m - from) >> 1;
-    let start := moved from m;
-    (start, count)
-  )
-
-let behavior : changes :=
-  | m -> (
-    let (word, start, count) := header m;
-    let from := stack_len m;
-    let (early, earlies, guard) := match take 50 m with
-      | false -> (0, 0, node 20 0 0 0 m)
-      | true  -> (
-        expect 86 m;
-        lets m;
-        let (early, earlies) := pairs from m;
-        (early, earlies, block_rest m)
-      );
-    let (late, lates) := match take 51 m with
-      | false -> (0, 0)
-      | true  -> (
-        expect 86 m;
-        lets m;
-        let (late, lates) := pairs from m;
-        updates from m;
-        (late, lates)
-      );
-    let (assign, assigns) := pairs from m;
-    expect 87 m;
-    action_four word   start   count guard m;
-    action_four early  earlies late  lates m;
-    action_four assign assigns 0     0     m
-  )
-
-// The older way to write one: conditions, and assignments with a ' behind the name.
-let old_action : changes :=
-  | m -> (
-    let (word, start, count) := header m;
-    let from  := stack_len m;
-    let guard := old_parts from (node 20 0 0 0 m) m;
-    let (assign, assigns) := pairs from m;
-    action_four word   start   count guard m;
-    action_four 0      0       0     0     m;
-    action_four assign assigns 0     0     m
-  )
-
-let old_parts : u32 -> u32 -> mut model -> u32 / work :=
-  | from guard m -> match (peek m, peek_next m) with
-    | (87, _)  -> (
-      skip m;
-      guard
-    )
-    | (0, _)   -> (
-      unexpected "}" m;
-      guard
-    )
-    | (_, 105) -> (
-      let word := named m;
-      skip m;
-      expect 102 m;
-      let one := expression 0 m;
-      assigned from word one m;
-      old_parts from guard m
-    )
-    | _ -> (
-      let condition := formula m;
-      let here      := stack_len m;
-      stack_push guard     m;
-      stack_push condition m;
-      old_parts from (listed 20 0 here m) m
-    )
-
-// Updates
-
-// Leaves a word and its new value on the stack for each assignment. from is where those of
-// the same braces start.
-let updates : u32 -> mut model -> () / work :=
-  | from m -> match (peek m, peek_next m, starts_match m) with
-    | (87, _, _)   -> skip m
-    | (0, _, _)    -> unexpected "}" m
-    | (55, 86, _)  -> (
-      skip m;
-      let here := stack_len m;
-      chosen m;
-      spread from here m;
-      drop 93 m;
-      updates from m
-    )
-    | (_, _, true) -> (
-      let one  := match_head m;
-      let here := stack_len m;
-      matched one 0 m;
-      spread from here m;
-      drop 93 m;
-      updates from m
-    )
-    | _ -> (
-      let word := named m;
-      let one  := match take 88 m with
-        | false -> (
-          expect 102 m;
-          value false m
-        )
-        | true  -> (
-          let key := expression 0 m;
-          expect 89  m;
-          expect 102 m;
-          let row := value false m;
-          rows_with from word key row m
-        );
-      assigned from word one m;
-      drop 93 m;
-      updates from m
-    )
-
-// The rows that the same braces already give to the relation, and one more.
-let rows_with : u32 -> u32 -> u32 -> u32 -> makes :=
-  | from word key row m -> (
-    let here    := stack_len m;
-    let earlier := place_of from word m;
-    let old     := stack_at (earlier + 1) m;
-    match (earlier, kind old m) with
-      | (0xffffffff, _) -> ()
-      | (_, 11) -> (
-        copied 0 (second old m) (third old m) m;
-        stack_set earlier 0 m
-      )
-      | _       -> ();
-    stack_push key m;
-    stack_push row m;
-    listed 11 word here m
-  )
-
-let copied : u32 -> u32 -> u32 -> mut model -> () / work :=
-  | i start count m when i < count -> (
-    stack_push (kid_at (start + i) m) m;
-    copied (i + 1) start count m
-  )
-  | _ _ _ _ -> ()
-
-let place_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
-  | i word m when i < vec.len m.stack -> (
-    match stack_at i m ^ word with
-      | 0 -> i
-      | _ -> place_of (i + 2) word m
-  )
-  | _ _ _ -> 0xffffffff
-
-// An assignment with the word 0 has been replaced by this one and gives it its place.
-let assigned : u32 -> u32 -> u32 -> changes :=
-  | from word one m -> match (place_of from word m, place_of from 0 m) with
-    | (0xffffffff, 0xffffffff) -> (
-      stack_push word m;
-      stack_push one  m
-    )
-    | (0xffffffff, place) -> (
-      stack_set place word m;
-      stack_set (place + 1) one m
-    )
-    | _ -> (
-      let name := name_of word m;
-      fault "unsupported: several assignments to ${name}" m
-    )
-
-// Behind if. Leaves the assignments that both branches together are.
-let chosen : mut model -> () / work :=
-  | m -> (
-    let here      := stack_len m;
-    let condition := block m;
-    expect 56 m;
-    not_expected m;
-    expect 86 m;
-    updates here m;
-    let middle := stack_len m;
-    match take 57 m with
-      | false -> ()
-      | true  -> (
-        not_expected m;
-        match take 55 m with
-          | true  -> chosen m
-          | false -> (
-            expect 86 m;
-            updates middle m
-          )
-      );
-    let end := stack_len m;
-    match end - here with
-      | 0 -> fault "if without an assignment" m
-      | _ -> ();
-    merged condition here middle end 0 m;
-    lowered here end m
-  )
-
-// The arms of a match, in the same way.
-let matched : u32 -> u32 -> mut model -> () / work :=
-  | one words m -> (
-    let here := stack_len m;
-    let (condition, name, part, words) := arm_head one words m;
-    expect 86 m;
-    updates here m;
-    each_with here name part m;
-    drop 93 m;
-    let middle := stack_len m;
-    match take 87 m ∨ failed m with
-      | true  -> end_match words m
-      | false -> (
-        matched one words m;
-        let end := stack_len m;
-        merged condition here middle end 0 m;
-        lowered here end m
-      )
-  )
-
-let each_with : u32 -> u32 -> u32 -> mut model -> () / work :=
-  | i name part m when i < vec.len m.stack -> (
-    let one := with_payload name part (stack_at (i + 1) m) m;
-    stack_set (i + 1) one m;
-    each_with (i + 2) name part m
-  )
-  | _ _ _ _ -> ()
-
-// Goes over the relations of both branches by their names. Those that one does not assign
-// keep their value there.
-let merged : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
-  | condition here middle end last m -> (
-    let word := next_word here end last 0 m;
-    match word with
-      | 0 -> ()
-      | _ -> (
-        let yes := branch word (place_of here   word m) here   middle m;
-        let no  := branch word (place_of middle word m) middle end    m;
-        let one := node 6 condition yes no m;
-        stack_push word m;
-        stack_push one  m;
-        merged condition here middle end word m
-      )
-  )
-
-let branch : u32 -> u32 -> u32 -> u32 -> makes :=
-  | word place start end m -> match start ≤ place ∧ place < end with
-    | true  -> stack_at (place + 1) m
-    | false -> name_node word m
-
-// The first word behind the last one in the order of the letters.
-let next_word : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
-  | i end last best m -> match i < end with
-    | false -> best
-    | true  -> (
-      let word := stack_at i m;
-      let late := match last with
-        | 0 -> 2
-        | _ -> order_of 0 word last m;
-      let early := match best with
-        | 0 -> 0
-        | _ -> order_of 0 word best m;
-      match (late, early) with
-        | (2, 0) -> next_word (i + 2) end last word m
-        | _      -> next_word (i + 2) end last best m
-    )
-
-// Moves what the stack has from end on to here.
-let lowered : u32 -> u32 -> mut model -> () / work :=
-  | here end m -> match end < stack_len m with
-    | false -> stack_cut here m
-    | true  -> (
-      stack_set here (stack_at end m) m;
-      lowered (here + 1) (end + 1) m
-    )
-
-// Gives the assignments from here on to the braces around.
-let spread : u32 -> u32 -> changes :=
-  | from here m -> (
-    let count := stack_len m - here;
-    let start := moved here m;
-    spread_each from 0 start count m
-  )
-
-let spread_each : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
-  | from i start count m when i < count -> (
-    let word := kid_at (start + i) m;
-    let one  := kid_at (start + i + 1) m;
-    assigned from word one m;
-    spread_each from (i + 2) start count m
-  )
-  | _ _ _ _ _ -> ()

@@ -713,6 +713,7 @@ let {pub} seen : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
         )
     )
     | 10 -> all_seen 0 id asked found m
+    | 11 -> all_seen 0 id asked found m
     | 17 -> all_seen 0 id asked found m
     | 19 -> all_seen 0 id asked found m
     | 20 -> all_seen 0 id asked found m

@@ -567,7 +567,7 @@ let shape : mut model -> () / work :=
   )
 
 // What a comma stands between, up to the word that ends it.
-let items : u32 -> mut model -> () / work :=
+let {pub} items : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | end m -> match take end m with
     | true  -> ()
     | false -> (
@@ -977,3 +977,19 @@ let ordered : u32 -> bool -> u32 -> mut model -> u32 / work :=
         listed 20 0 from m
       )
   )
+
+// Names for values
+
+// Leaves a word and its value on the stack for each let.
+let {pub} lets : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> match take 54 m with
+    | false -> ()
+    | true  -> (
+      let word := named m;
+      expect 102 m;
+      let one := value false m;
+      stack_push word m;
+      stack_push one  m;
+      drop 93 m;
+      lets m
+    )

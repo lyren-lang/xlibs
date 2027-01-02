@@ -13,8 +13,8 @@ let env.core.(
 let env.package.known
 let env.package.(
   tables.(
-    at_place, changes, empty, failed, makes, model, name_at, named_len, note, reads,
-    tells, token_push
+    at_place, changes, empty, failed, info_at, info_set, makes, model, name_at,
+    named_len, note, reads, tells, token_push
   ),
   cells.(at, mixed, push_four, set, work, zeros),
 )
@@ -84,7 +84,7 @@ let spelled : u32 -> u32 -> mut (vec u8) -> mut (vec u8) -> () / work :=
   )
   | _ _ _ _ -> ()
 
-let letter : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+let {pub} letter : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | x out -> match vec.push x out with
     | ok _  -> ()
     | err _ -> fail (oom ())
@@ -236,6 +236,47 @@ let following : u32 -> u32 -> reads :=
   | i word m -> match i < name_at (word * 4 + 1) m with
     | true  -> u32 (letter_at (name_at (word * 4) m + i) m.letters)
     | false -> 0
+
+// Notes what a word stands for. A word can stand for one thing only.
+let {pub} declare :
+  u32 -> u32 -> u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | word kind a b m -> match (info_at (word * 4) m, (73 < word) ∧ (word < 77)) with
+    | (0, false) -> (
+      info_set (word * 4) kind m;
+      info_set (word * 4 + 1) a m;
+      info_set (word * 4 + 2) b m
+    )
+    | _ -> (
+      let name := name_of word m;
+      fault "${name} is declared twice" m
+    )
+
+// The word that some letters are.
+let {pub} word_of :
+  mut (vec u8) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | text m -> (
+    let hash := mixed 0 (hashed 0 0 text);
+    sought hash hash (vec.view text) m
+  )
+
+let hashed : u32 -> u32 -> mut (vec u8) -> u32 / state, diverge :=
+  | i hash text when i < vec.len text ->
+    hashed (i + 1) (stirred hash (u32 text[i])) text
+  | _ hash _ -> hash
+
+// Puts the letters of a word behind others.
+let {pub} spell :
+  u32 -> mut model -> mut (vec u8) -> () / (alloc, diverge, fail oom, state) :=
+  | word m out -> (
+    let start := name_at (word * 4) m;
+    spelled start (start + name_at (word * 4 + 1) m) m.letters out
+  )
+
+let {pub} spell_number : u32 -> mut (vec u8) -> () / (alloc, fail oom, state) :=
+  | n out -> (
+    let digits := "${n}";
+    copied (str.bytes (string.view digits)) out
+  )
 
 // Tokens
 

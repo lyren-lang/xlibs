@@ -1,0 +1,564 @@
+// A step of a behavior that includes others, or that returns something: what it does is what all
+// of them do, each with its own names. See parts.lyr.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  tables.(
+    action_at, at_base, at_inside, at_parts, at_nexts, at_reader, at_step, changes,
+    doubt_len, failed, info_at, kid_at, law_at, local_at, local_cut, local_len,
+    local_push, local_set, makes, model, note, now, relation_at, stack_at, stack_cut,
+    stack_len, stack_push
+  ),
+  cells.(work),
+  trees.(first, inner, kind, list_of, node, only_rows, second, third),
+  gates.(and, behind),
+  firsts.(seen),
+  lower.(judge, lower, lower_for, may_join, no_rows, rows_in),
+  names.(bind, hoped, relation),
+  parts.(
+    assigned_in, assigns, before, child, new_next, new_part, next_of, none, note_value,
+    noted, own
+  ),
+  wides.(replaced),
+  words.(fault, name_of),
+)
+
+// Names
+
+let {pub} bound :
+  u32 -> u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | i start count m when i < count -> (
+    let place := start + i * 2;
+    let x     := lower (kid_at (place + 1) m) m;
+    bind (kid_at place m) x m;
+    bound (i + 1) start count m
+  )
+  | _ _ _ _ -> ()
+
+// The names of a part are copied behind all others, and only they can be seen. Gives what was
+// there before.
+let entered : u32 -> mut model -> (u32, u32, u32) / work :=
+  | part m -> (
+    let top    := local_len m;
+    let base   := now at_base   m;
+    let inside := now at_inside m;
+    names_again (local_at (part + 2) m) (local_at (part + 3) m) m;
+    note at_base   top  m;
+    note at_inside part m;
+    (top, base, inside)
+  )
+
+let names_again : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    local_push (local_at i m) m;
+    names_again (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+let left : (u32, u32, u32) -> mut model -> () / state :=
+  | (top, base, inside) m -> (
+    local_cut top m;
+    note at_base   base   m;
+    note at_inside inside m
+  )
+
+// When it takes place
+
+// The first part of a step, whose names are all that can be seen now.
+let {pub} root : u32 -> mut model -> u32 / (alloc, fail oom, state) :=
+  | action m -> (
+    note at_parts 0 m;
+    note at_nexts 0 m;
+    new_part action (now at_base m) none m
+  )
+
+// Whether a part lets the step take place, if a condition holds that stands in front. Makes the
+// parts that it includes.
+let {pub} guard_of :
+  u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | part holds m -> (
+    let action := local_at (part + 1) m;
+    let more   := action_at (action + 10) m;
+    let holds  := including part more 1 holds m;
+    let was    := entered part m;
+    let doubts := doubt_len m;
+    let guard  := judge (action_at (action + 3) m) m;
+    behind doubts holds m;
+    let holds := and holds guard m;
+    let holds := match local_at (part + 4) m with
+      | 0xffffffff -> holds
+      | _          -> in_sets 0 (action_at (action + 2) m) action holds m;
+    left was m;
+    including part more 3 holds m
+  )
+
+let including : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | part more at holds m -> match more with
+    | 0 -> holds
+    | _ -> each_include (kid_at (more + at) m) (kid_at (more + at + 1) m) part holds m
+
+let each_include : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | _ 0 _ holds _ -> holds
+  | start count part holds m -> (
+    let action := includable (kid_at start m) part m;
+    let needed := action_at (action + 2) m;
+    match needed ^ kid_at (start + 2) m with
+      | 0 -> ()
+      | _ -> (
+        let name := name_of (kid_at start m) m;
+        fault "${name} needs ${needed} arguments" m
+      );
+    match failed m with
+      | true  -> 0
+      | false -> (
+        let inner := included start action part holds m;
+        let holds := guard_of inner holds m;
+        each_include (start + 3) (count - 3) part holds m
+      )
+  )
+
+// The action of a behavior, which may not include itself.
+let includable : u32 -> u32 -> makes :=
+  | word part m -> (
+    let action := info_at (word * 4 + 1) m;
+    match within part action m with
+      | false -> ()
+      | true  -> (
+        let name := name_of word m;
+        fault "${name} includes itself" m
+      );
+    action
+  )
+
+let within : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | 0xffffffff _ _ -> false
+  | part action m  -> match local_at (part + 1) m ^ action with
+    | 0 -> true
+    | _ -> within (local_at (part + 4) m) action m
+
+let included : u32 -> u32 -> u32 -> u32 -> makes :=
+  | start action part holds m -> (
+    let doubts := doubt_len m;
+    let from   := stack_len m;
+    let was    := entered part m;
+    each_argument 0 (kid_at (start + 2) m) (kid_at (start + 1) m) action m;
+    left was m;
+    let top  := local_len m;
+    let base := now at_base m;
+    note at_base top m;
+    each_parameter 0 (action_at (action + 2) m) action from m;
+    stack_cut from m;
+    bound 0 (action_at (action + 4) m) (action_at (action + 5) m) m;
+    behind doubts holds m;
+    note at_base base m;
+    new_part action top part m
+  )
+
+let each_argument : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count start action m when i < count -> (
+    let over := kid_at (action_at (action + 1) m + i * 2 + 1) m;
+    let word := first over m;
+    let hope := match (kind over m, info_at (word * 4) m) with
+      | (1, 1) -> info_at (word * 4 + 1) m
+      | _      -> 0xffff;
+    let (what, sort, a, b) := lower (hoped hope (kid_at (start + i) m) m) m;
+    stack_push what m;
+    stack_push sort m;
+    stack_push a    m;
+    stack_push b    m;
+    each_argument (i + 1) count start action m
+  )
+  | _ _ _ _ _ -> ()
+
+let each_parameter : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count action from m when i < count -> (
+    let place := from + i * 4;
+    let what  := stack_at place m;
+    let sort  := stack_at (place + 1) m;
+    let one   := (what, sort, stack_at (place + 2) m, stack_at (place + 3) m);
+    bind (kid_at (action_at (action + 1) m + i * 2) m) one m;
+    each_parameter (i + 1) count action from m
+  )
+  | _ _ _ _ _ -> ()
+
+// What an included behavior is given has to be in the sets of its parameters.
+let in_sets : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i count action holds m when i < count -> (
+    let place := action_at (action + 1) m + i * 2;
+    let over  := kid_at (place + 1) m;
+    match (kind over m, info_at (first over m * 4) m < 2) with
+      | (1, true) -> in_sets (i + 1) count action holds m
+      | _ -> (
+        let doubts := doubt_len m;
+        let one    := node 1 (kid_at place m) 0 0 m;
+        let test   := node 28 2 one over m;
+        let inside := judge test m;
+        behind doubts holds m;
+        in_sets (i + 1) count action (and holds inside m) m
+      )
+  )
+  | _ _ _ holds _ -> holds
+
+// Looking ahead
+
+// Goes over what a part assigns or returns, for the part that reads it. First (0) makes the new
+// values that it reads, then (1) what it reads of what included behaviors return.
+let prepared : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _ _ _ -> ()
+  | stage id part reader m -> match kind id m with
+    | 4  -> dotted stage id part reader m
+    | 5  -> (
+      match (first id m, kind (second id m) m, stage) with
+        | (8, 1, 0) -> primed (first (second id m) m) part reader m
+        | _         -> prepared stage (second id m) part reader m
+    )
+    | 10 -> each_prepared 0 stage id part reader m
+    | 11 -> each_prepared 0 stage id part reader m
+    | 13 -> (
+      match seen (third id m) (first id m) 0 m with
+        | 0 -> ()
+        | _ -> prepared stage (second id m) part reader m;
+      prepared stage (third id m) part reader m
+    )
+    | 14 -> each_prepared 0 stage id part reader m
+    | 17 -> each_prepared 0 stage id part reader m
+    | 19 -> each_prepared 0 stage id part reader m
+    | 20 -> each_prepared 0 stage id part reader m
+    | _  -> (
+      let (a, b, c) := inner id m;
+      prepared stage a part reader m;
+      prepared stage b part reader m;
+      prepared stage c part reader m
+    )
+
+let each_prepared : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i stage id part reader m -> (
+    let (start, count) := list_of id m;
+    match i < count with
+      | false -> ()
+      | true  -> (
+        prepared stage (kid_at (start + i) m) part reader m;
+        each_prepared (i + 1) stage id part reader m
+      )
+  )
+
+let dotted : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | stage id part reader m -> (
+    let a    := second id m;
+    let b    := third id m;
+    let word := first a m;
+    match (first id m, kind a m, info_at (word * 4) m) with
+      | (6, 1, 5) -> returned stage word b part reader m
+      | _ -> (
+        prepared stage a part reader m;
+        prepared stage b part reader m
+      )
+  )
+
+let returned : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | stage word b part reader m -> (
+    let action := info_at (word * 4 + 1) m;
+    let (place, count) := child part action m;
+    let more := action_at (action + 10) m;
+    let back := match (more, kind b m, kid_at (more + 7) m ^ first b m) with
+      | (0, _, _) -> 0
+      | (_, 1, 0) -> kid_at (more + 8) m
+      | _         -> 0;
+    match (count, back) with
+      | (1, 0) -> (
+        let name := name_of word m;
+        fault "${name} does not return this" m
+      )
+      | (1, _) -> (
+        prepared stage back place reader m;
+        match stage with
+          | 0 -> ()
+          | _ -> returns back place reader m
+      )
+      | _ -> (
+        let name := name_of word m;
+        fault "what ${name} returns is read where it is included ${count} times" m
+      )
+  )
+
+// Notes what a part returns.
+let returns : u32 -> u32 -> u32 -> changes :=
+  | back part reader m -> (
+    let was := entered part m;
+    note at_reader reader m;
+    let one := lower back m;
+    left was m;
+    note_value part one m
+  )
+
+// A name with a ' behind it stands for what is there after the step. In an update that is only
+// known of what included behaviors assign.
+let primed : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | word part reader m -> (
+    let place := next_of (info_at (word * 4 + 1) m) m;
+    match (info_at (word * 4) m, assigned_in word reader m) with
+      | (3, true)  -> (
+        match (place, local_at (place + 2) m) with
+          | (0xffffffff, _) -> new_value word m
+          | (_, 2)          -> ()
+          | _ -> (
+            let name := name_of word m;
+            fault "${name} reads its own value after the step" m
+          )
+      )
+      | (3, false) -> (
+        match decide_bool (part = reader) ∨ assigns word reader m with
+          | false -> ()
+          | true  -> (
+            let name := name_of word m;
+            fault "no included behavior assigns ${name}, which is read after the step" m
+          )
+      )
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is not a var" m
+      )
+  )
+
+// What it does
+
+// Makes the new values of all relations that the parts assign.
+let {pub} new_values : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    note at_step 2 m;
+    values_from (now at_parts m) m;
+    note at_step 0 m
+  )
+
+let values_from : u32 -> mut model -> () / work :=
+  | 0 _    -> ()
+  | next m -> (
+    let part := next - 1;
+    let (start, count) := own false part m;
+    let (from, more) := own true part m;
+    each_value start count m;
+    each_value from  more  m;
+    values_from (before part m) m
+  )
+
+let each_value : u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _ -> ()
+  | start count m -> (
+    let word := kid_at start m;
+    match (next_of (info_at (word * 4 + 1) m) m, failed m) with
+      | (0xffffffff, false) -> new_value word m
+      | _                   -> ();
+    each_value (start + 2) (count - 1) m
+  )
+
+let new_value : u32 -> mut model -> () / work :=
+  | word m -> (
+    let relation := info_at (word * 4 + 1) m;
+    let place    := new_next relation m;
+    let from     := stack_len m;
+    givers (now at_parts m) word m;
+    let end := stack_len m;
+    all_found from end m;
+    let one := match end - from with
+      | 2 -> given (stack_at from m) (stack_at (from + 1) m) relation m
+      | _ -> joined from end word relation m;
+    stack_cut from m;
+    note_value place one m;
+    local_set (place + 2) 2 m
+  )
+
+// Leaves each part that assigns a relation on the stack, with the node.
+let givers : u32 -> u32 -> mut model -> () / work :=
+  | 0 _ _ -> ()
+  | next word m -> (
+    let part := next - 1;
+    giver word part (own false part m) m;
+    giver word part (own true  part m) m;
+    givers (before part m) word m
+  )
+
+let giver : u32 -> u32 -> (u32, u32) -> mut model -> () / work :=
+  | _ _ (_, 0) _ -> ()
+  | word part (start, count) m -> (
+    match kid_at start m ^ word with
+      | 0 -> (
+        stack_push part m;
+        stack_push (kid_at (start + 1) m) m
+      )
+      | _ -> giver word part (start + 2, count - 1) m
+  )
+
+let all_found : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    let part := stack_at i m;
+    prepared 0 (stack_at (i + 1) m) part part m;
+    all_found (i + 2) end m
+  )
+  | _ _ _ -> ()
+
+let given : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | part id relation m -> (
+    prepared 1 id part part m;
+    let was := entered part m;
+    note at_reader part m;
+    let one := lower_for relation id m;
+    left was m;
+    one
+  )
+
+// Several parts may only give rows to the same relation.
+let joined : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | from end word id m -> (
+    may_join word m;
+    let (given, covered) := each_joined from end word (no_rows word m) m;
+    replaced (relation id m) given covered m
+  )
+
+let each_joined :
+  u32 -> u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) -> mut model ->
+    ((u32, u32, u32, u32), (u32, u32, u32, u32)) / work :=
+  | i end word rows m when i < end -> (
+    let part := stack_at i m;
+    let id   := stack_at (i + 1) m;
+    match only_rows word id m with
+      | true  -> ()
+      | false -> (
+        let name := name_of word m;
+        fault "${name} is assigned twice" m
+      );
+    prepared 1 id part part m;
+    let was := entered part m;
+    note at_reader part m;
+    let rows := rows_in id 1 rows m;
+    left was m;
+    each_joined (i + 2) end word rows m
+  )
+  | _ _ _ rows _ -> rows
+
+// The relations with new values, each as a word and 0 on the stack.
+let {pub} all_values : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | 0 _    -> ()
+  | next m -> (
+    stack_push (relation_at (local_at next m) m) m;
+    stack_push 0 m;
+    all_values (before (next - 1) m) m
+  )
+
+// Transitions
+
+// Leaves the transitions on the stack that are about the behavior of a step or about one that
+// it includes, with their conditions.
+let {pub} part_laws : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | i m -> match i < vec.len m.laws with
+    | false -> ()
+    | true  -> (
+      match law_at (i + 1) m with
+        | 0  -> ()
+        | on -> laws_of (now at_parts m) i on m;
+      part_laws (i + 4) m
+    )
+
+let laws_of : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | 0 _ _ _ -> ()
+  | next law on m -> (
+    let part   := next - 1;
+    let action := local_at (part + 1) m;
+    let word   := match action_at (action + 10) m with
+      | 0    -> action_at action m
+      | more -> kid_at more m;
+    match word ^ on with
+      | 0 -> (
+        let holds := law_of (law_at (law + 2) m) part (outermost part m) m;
+        stack_push law   m;
+        stack_push holds m
+      )
+      | _ -> ();
+    laws_of (before part m) law on m
+  )
+
+let outermost : u32 -> mut model -> u32 / state, diverge :=
+  | part m -> match local_at (part + 4) m with
+    | 0xffffffff -> part
+    | around     -> outermost around m
+
+// It sees the parameters of the step, and what the behavior returns.
+let law_of : u32 -> u32 -> u32 -> makes :=
+  | id part root m -> (
+    let action := local_at (part + 1) m;
+    let more   := action_at (action + 10) m;
+    let result := kid_at (more + 7) m;
+    let back   := match (more, result) with
+      | (0, _) -> 0
+      | (_, 0) -> 0
+      | _ -> (
+        match seen id result 0 m with
+          | 0 -> 0
+          | _ -> kid_at (more + 8) m
+      );
+    same_names 0 (action_at (action + 2) m) action id back part root m;
+    note at_step 1 m;
+    prepared 1 back part part m;
+    match back with
+      | 0 -> ()
+      | _ -> returns back part part m;
+    let top   := local_len m;
+    let base  := now at_base m;
+    let start := local_at (root + 2) m;
+    let first := local_at (root + 1) m;
+    names_again start (start + action_at (first + 2) m * 5) m;
+    note at_base top m;
+    match back with
+      | 0 -> ()
+      | _ -> bind result (noted part m) m;
+    let holds := judge id m;
+    left (top, base, now at_inside m) m;
+    note at_step 0 m;
+    holds
+  )
+
+// A transition on an included behavior reads its parameters in the steps that include it. They
+// have to be the same there.
+let same_names :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count action id back part root m when i < count -> (
+    let word := kid_at (action_at (action + 1) m + i * 2) m;
+    match seen id word 0 m + seen back word 0 m with
+      | 0 -> ()
+      | _ -> (
+        let here  := local_at (part + 2) m + i * 5;
+        let start := local_at (root + 2) m;
+        let end   := start + action_at (local_at (root + 1) m + 2) m * 5;
+        match same_value start end here m with
+          | true  -> ()
+          | false -> (
+            let name := name_of word m;
+            fault
+              "a transition reads ${name}, which a step does not pass under this name" m
+          )
+      );
+    same_names (i + 1) count action id back part root m
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let same_value : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i end here m when i < end -> (
+    let same := (
+      local_at i m ^ local_at here m
+    ) | (
+      local_at (i + 1) m ^ local_at (here + 1) m
+    ) | (
+      local_at (i + 2) m ^ local_at (here + 2) m
+    ) | (
+      local_at (i + 3) m ^ local_at (here + 3) m
+    ) | (local_at (i + 4) m ^ local_at (here + 4) m);
+    match same with
+      | 0 -> true
+      | _ -> same_value (i + 5) end here m
+  )
+  | _ _ _ _ -> false

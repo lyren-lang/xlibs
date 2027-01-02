@@ -1,0 +1,182 @@
+// Which behaviors are steps. Those that others include are not, nor are those that the model
+// says so of. They go behind the steps.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  tables.(
+    action_at, action_len, action_set, at_apart, changes, info_at, info_set, kid_at,
+    model, now, relation_at, stack_at, stack_cut, stack_len, stack_push
+  ),
+  cells.(work),
+  trees.(first, second),
+  words.(fault, name_of),
+)
+
+let {pub} sort_out : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    each_part 0 m;
+    each_apart (now at_apart m) m;
+    match is_any 0 m with
+      | false -> ()
+      | true  -> (
+        let from := stack_len m;
+        copied 0 true  m;
+        copied 0 false m;
+        put_back (action_len m) from m;
+        stack_cut from m
+      )
+  )
+
+// Looks at what each action assigns and includes.
+let each_part : u32 -> mut model -> () / work :=
+  | i m -> match i < action_len m with
+    | false -> ()
+    | true  -> (
+      targets (action_at (i + 8) m) (action_at (i + 9) m) m;
+      match action_at (i + 10) m with
+        | 0    -> ()
+        | more -> (
+          included (kid_at (more + 1) m) (kid_at (more + 2) m) m;
+          included (kid_at (more + 3) m) (kid_at (more + 4) m) m;
+          targets (kid_at (more + 5) m) (kid_at (more + 6) m) m
+        );
+      each_part (i + 12) m
+    )
+
+// Only vars can be assigned, even if the guard never holds.
+let targets : u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _ -> ()
+  | start count m -> (
+    let word     := kid_at start m;
+    let relation := info_at (word * 4 + 1) m;
+    match (info_at (word * 4) m, relation_at (relation + 1) m) with
+      | (3, 1) -> ()
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is not a var" m
+      );
+    targets (start + 2) (count - 1) m
+  )
+
+let included : u32 -> u32 -> mut model -> () / work :=
+  | _ 0 _ -> ()
+  | start count m -> (
+    let word := kid_at start m;
+    match (is_behavior word m, alternatives word m) with
+      | (true, false) -> set_apart (info_at (word * 4 + 1) m) 1 m
+      | (true, _)     -> (
+        let name := name_of word m;
+        fault "${name} is included and has alternatives" m
+      )
+      | _             -> ();
+    included (start + 3) (count - 3) m
+  )
+
+let is_behavior : u32 -> mut model -> bool / work :=
+  | word m -> match (info_at (word * 4) m, info_at (word * 4 + 2) m) with
+    | (5, 1) -> true
+    | _ -> (
+      let name := name_of word m;
+      fault "${name} is not a behavior" m;
+      false
+    )
+
+let alternatives : u32 -> mut model -> bool :=
+  | word m -> (
+    let action := info_at (word * 4 + 1) m;
+    match action_at action m ^ word with
+      | 0 -> false
+      | _ -> true
+  )
+
+// The first reason stays.
+let set_apart : u32 -> u32 -> mut model -> () / state :=
+  | action why m -> match action_at (action + 11) m with
+    | 1 -> ()
+    | _ -> action_set (action + 11) why m
+
+let each_apart : u32 -> mut model -> () / work :=
+  | 0 _  -> ()
+  | id m -> (
+    let word := first id m;
+    match is_named word (second id m) m with
+      | false -> ()
+      | true  -> (
+        let name := name_of word m;
+        fault "${name} is said twice to be no step" m
+      );
+    match is_behavior word m with
+      | true  -> all_apart word (info_at (word * 4 + 1) m) m
+      | false -> ();
+    each_apart (second id m) m
+  )
+
+let is_named : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ 0 _     -> false
+  | word id m -> match first id m ^ word with
+    | 0 -> true
+    | _ -> is_named word (second id m) m
+
+// The alternatives of a behavior stand one behind the other.
+let all_apart : u32 -> u32 -> mut model -> () / work :=
+  | word action m -> match of_behavior action m ^ word with
+    | 0 -> (
+      set_apart action 2 m;
+      all_apart word (action + 12) m
+    )
+    | _ -> ()
+
+let of_behavior : u32 -> mut model -> u32 :=
+  | action m -> match action_at (action + 10) m with
+    | 0    -> action_at action m
+    | more -> kid_at more m
+
+let is_any : u32 -> mut model -> bool / state, diverge :=
+  | i m -> match (i < action_len m, action_at (i + 11) m) with
+    | (false, _) -> false
+    | (_, 0)     -> is_any (i + 12) m
+    | _          -> true
+
+// The steps, or all others, go to the stack.
+let copied : u32 -> bool -> mut model -> () / work :=
+  | i steps m -> match i < action_len m with
+    | false -> ()
+    | true  -> (
+      match (action_at (i + 11) m, steps) with
+        | (0, true)  -> twelve i (i + 12) m
+        | (0, false) -> ()
+        | (_, true)  -> ()
+        | _          -> twelve i (i + 12) m;
+      copied (i + 12) steps m
+    )
+
+let twelve : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    stack_push (action_at i m) m;
+    twelve (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// From the last one on, so that the name of a behavior with alternatives is that of the first.
+let put_back : u32 -> u32 -> mut model -> () / work :=
+  | 0 _ _    -> ()
+  | i from m -> (
+    let action := i - 12;
+    filled action i from m;
+    info_set (action_at   action m * 4 + 1) action m;
+    info_set (of_behavior action m * 4 + 1) action m;
+    put_back action from m
+  )
+
+let filled : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i end from m when i < end -> (
+    action_set i (stack_at (from + i) m) m;
+    filled (i + 1) end from m
+  )
+  | _ _ _ _ -> ()

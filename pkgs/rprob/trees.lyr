@@ -45,13 +45,16 @@
 //   33  named       a word that an arm of a match has, and the node of the one before it
 //   34  match       the last of its words, and the match that was read before it
 //
+//   35  both        the word of a relation and two nodes, each of which only changes rows of it
+//   36  no step     the word of a behavior, and the node of the one before it
+//
 //   31  fold        a binder, and a let: the name for what is carried along, its first value and
 //                   the next one
 //
 // A list is its first place in kids and how many nodes it has.
 let env.core.(
   array.(vec),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
@@ -156,6 +159,7 @@ let {pub} inner : u32 -> mut model -> (u32, u32, u32) :=
       | 29 -> (b, c, 0)
       | 30 -> (a, 0, 0)
       | 32 -> (a, 0, 0)
+      | 35 -> (b, c, 0)
       | k  -> (
         match k < 4 with
           | true  -> (0, 0, 0)
@@ -186,6 +190,7 @@ let every_other : u32 -> u32 -> u32 -> mut model -> () / work :=
 // Where the nodes of a list, or what is given to a derive, start in kids and how many they are.
 let {pub} list_of : u32 -> mut model -> (u32, u32) :=
   | id m -> match node_at id m with
+    | 11 -> (second id m, third  id m)
     | 14 -> (second id m, third  id m)
     | 17 -> (second id m, third  id m)
     | 19 -> (second id m, third  id m)
@@ -199,3 +204,21 @@ let {pub} called_body : u32 -> mut model -> u32 :=
       | 4 -> info_at (word * 4 + 1) m
       | _ -> 0
   )
+
+// Whether a new value of a relation changes some of its rows and nothing else.
+let {pub} only_rows : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word id m -> match kind id m with
+    | 1  -> (
+      match first id m ^ word with
+        | 0 -> true
+        | _ -> false
+    )
+    | 6  -> (
+      match only_rows word (second id m) m with
+        | true  -> only_rows word (third id m) m
+        | false -> false
+    )
+    | 11 -> true
+    | 13 -> only_rows word (third id m) m
+    | 35 -> true
+    | _  -> false

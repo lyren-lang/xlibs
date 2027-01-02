@@ -23,7 +23,7 @@ let env.package.(
   kernel.(explore),
   gates.(start),
   cells.(at, work),
-  tables.(action_at, check_at, law_at),
+  tables.(action_at, action_len, check_at, law_at),
   words.(name_of),
 )
 let env.package.declarations
@@ -137,9 +137,9 @@ let {pub} actions : mut model -> u32 / state, diverge :=
   | m -> actions_from 0 m
 
 let actions_from : u32 -> mut model -> u32 / state, diverge :=
-  | i m -> match i * 12 < vec.len m.actions with
-    | true  -> actions_from (i + 1) m
-    | false -> i
+  | i m -> match (i * 12 < action_len m, action_at (i * 12 + 11) m) with
+    | (true, 0) -> actions_from (i + 1) m
+    | _         -> i
 
 // Whether an action can take place, if that is known.
 let {pub} enabled : u32 -> mut search -> option bool :=

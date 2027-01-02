@@ -35,6 +35,7 @@ let env.package.(
   ),
   made.(with_part),
   names.(atom_value, bind, found, hoped, may_name, relation, word_at),
+  parts.(next_value, none, noted, returned_by),
   amounts.(
     calculated, extreme, further, has_order, integers, is_earlier, known_integer,
     is_between, leaves, lowest_in_order, shared_out, signed
@@ -355,6 +356,7 @@ let {pub} lower :
     | (_, 9)    -> mapped (first id m) (second id m) m
     | (_, 10)   -> items 0 (first id m) (second id m) (0, any, 0, 0) m
     | (_, 11)   -> with_rows id m
+    | (_, 35)   -> with_rows id m
     | (_, 13)   -> (
       let here := local_len m;
       let one  := lower (second id m) m;
@@ -438,18 +440,24 @@ let items :
   )
   | _ _ _ all _ -> all
 
+// What an included behavior returns, a field of a data, or what a relation gives.
+let dotted : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
+  | a b m -> match (kind a m, returned_by (first a m) m) with
+    | (1, place) when place < none -> noted place m
+    | _ -> (
+      let x := lower a m;
+      let (_, sort, _, _) := x;
+      let sort  := sort & 0xffff;
+      let field := match (kind b m, is_data sort m) with
+        | (1, true) -> field_index 0 sort (first b m) m
+        | _         -> 0xffffffff;
+      match field with
+        | 0xffffffff -> join x (lower b m) m
+        | _          -> part_of sort field x m
+    )
+
 let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | 6 a b m  -> (
-    let x := lower a m;
-    let (_, sort, _, _) := x;
-    let sort  := sort & 0xffff;
-    let field := match (kind b m, is_data sort m) with
-      | (1, true) -> field_index 0 sort (first b m) m
-      | _         -> 0xffffffff;
-    match field with
-      | 0xffffffff -> join x (lower b m) m
-      | _          -> part_of sort field x m
-  )
+  | 6 a b m  -> dotted a b m
   | op a b m -> (
     let x := lower a m;
     let (_, sort, _, _) := x;
@@ -565,12 +573,18 @@ let outermost :
 
 // Inside of before (1) and after (2).
 let at_phase : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | phase id m -> match (now at_step m, now at_after m) with
-    | (1, 0) -> (
+  | phase id m -> match (now at_step m, now at_after m, kind id m, phase) with
+    | (1, 0, _, _) -> (
       note at_after phase m;
       let (what, sort, a, b) := lower id m;
       note at_after 0 m;
       (what, sort, a, b)
+    )
+    | (2, _, 1, 2) -> (
+      let word := first id m;
+      match next_value word m with
+        | 0xffffffff -> named word m
+        | place      -> noted place m
     )
     | _ -> (
       fault "before and after belong into a transition" m;
@@ -580,24 +594,79 @@ let at_phase : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
 // A relation in which some keys have new rows.
 let with_rows : u32 -> mut model -> (u32, u32, u32, u32) / work :=
   | id m -> (
-    let base := named (first id m) m;
-    let (_, sort, _, _) := match base with
-      | (8, _, _, _) -> base
-      | _            -> as_relation base m;
-    rows_given 0 (second id m) (third id m) base (0, any, 0, 0) (2, sort >> 16, 2, 0) m
+    let word := first id m;
+    match kind id m with
+      | 35 -> may_join word m
+      | _  -> ();
+    let (given, covered) := rows_in id 1 (no_rows word m) m;
+    replaced (named word m) given covered m
   )
 
+// Rows that several assignments give to a relation can only be joined if two values for one key
+// are wrong.
+let {pub} may_join : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | word m -> (
+    let relation := info_at (word * 4 + 1) m;
+    match (relation_at (relation + 2) m, relation_at (relation + 3) m) with
+      | (1, 1) -> ()
+      | (1, 2) -> ()
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is assigned twice" m
+      )
+  )
+
+// No rows of a relation, and that they are of no keys.
+let {pub} no_rows : u32 -> mut model -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) :=
+  | word m -> (
+    let relation := info_at (word * 4 + 1) m;
+    ((0, any, 0, 0), (2, relation_at (relation + 4) m, 2, 0))
+  )
+
+// Adds the rows that a new value of a relation changes if a condition holds, and their keys.
+let {pub} rows_in :
+  u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) -> mut model ->
+    ((u32, u32, u32, u32), (u32, u32, u32, u32)) / (alloc, diverge, fail oom, state) :=
+  | id condition rows m -> match kind id m with
+    | 6  -> (
+      let holds := judge (first id m) m;
+      let from  := doubt_len m;
+      let rows  := rows_in (second id m) (and condition holds m) rows m;
+      behind from holds m;
+      let from  := doubt_len m;
+      let fails := negate holds m;
+      let rows  := rows_in (third id m) (and condition fails m) rows m;
+      behind from fails m;
+      rows
+    )
+    | 11 -> rows_given 0 (second id m) (third id m) condition rows m
+    | 13 -> (
+      let here := local_len m;
+      let one  := lower (second id m) m;
+      bind (first id m) one m;
+      let rows := rows_in (third id m) condition rows m;
+      local_cut here m;
+      rows
+    )
+    | 35 -> (
+      let rows := rows_in (second id m) condition rows m;
+      rows_in (third id m) condition rows m
+    )
+    | _  -> rows
+
 let rows_given :
-  u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) ->
-    (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
-  | i start count base given covered m when i < count -> (
+  u32 -> u32 -> u32 -> u32 -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) ->
+    mut model -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) / work :=
+  | i start count condition (given, covered) m when i < count -> (
     let key     := lower (kid_at (start + i) m) m;
     let one     := lower (kid_at (start + i + 1) m) m;
-    let given   := together 1 0 given (product key one m) m;
+    let key     := guarded condition key m;
+    let row     := product key one m;
+    let given   := together 1 0 given   row m;
     let covered := together 1 0 covered key m;
-    rows_given (i + 2) start count base given covered m
+    rows_given (i + 2) start count condition (given, covered) m
   )
-  | _ _ _ base given covered m -> replaced base given covered m
+  | _ _ _ _ rows _ -> rows
 
 // What a name goes over
 

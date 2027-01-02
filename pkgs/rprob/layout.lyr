@@ -16,10 +16,9 @@ let env.package.(
   ),
   cells.(wide_push, bit, lowest, top, work),
   arms.(all_covered),
-  declarations.(declare),
   records.(is_wide, part_sort, sort_of, use_of, value_rows, value_sorts),
   shapes.(leaves_of, mark),
-  words.(fault, name_of),
+  words.(declare, fault, name_of),
 )
 
 let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
