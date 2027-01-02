@@ -37,15 +37,16 @@ let env.package.(
   worlds.(
     action_push, at_phase, at_primes, kid_at, kid_len, kid_push, note, nothing,
     relation_at, relation_set, result_at, result_cut, result_len, result_push,
-    result_set, stack_at, stack_cut, stack_len, stack_push, stack_set, world,
+    result_set, stack_at, stack_cut, stack_len, stack_push, stack_set, world, spare_cut,
   ),
   nodes.(both, condition, first, from_sort, moved, node, op, second, to_sort),
   typed.(
     added, bind, domain, expected, expression, judged, new_slot, rows_of, sort_named,
-    on_step, has_numbers_for, joined,
+    on_step, has_numbers_for, inside,
   ),
   walks.(has),
 )
+let env.package.forks
 let env.deps.(
   rprob.tables.(at_base, info_at, local_at, local_cut, local_len, local_push, model),
   rprob.tables,
@@ -113,7 +114,8 @@ let step : u32 -> mut model -> mut world -> () / work :=
     action_push written w;
     action_push writes  w;
     tables.stack_cut from m;
-    local_cut base m
+    local_cut base m;
+    spare_cut 0 w
   )
 
 let behavior_of : u32 -> mut model -> u32 :=
@@ -348,8 +350,10 @@ let entered : u32 -> mut model -> () / work :=
 let bindings : u32 -> u32 -> mut model -> mut world -> () / work :=
   | _ 0 _ _ -> ()
   | place count m w -> (
-    let id := expression (tables.kid_at (place + 1) m) m w;
-    bind (tables.kid_at place m) 2 id 0 0 m;
+    let value := tables.kid_at (place + 1) m;
+    let (from, to) := forks.of_let value m w;
+    let id := expression value m w;
+    bind (tables.kid_at place m) 2 id from to m;
     bindings (place + 2) (count - 1) m w
   )
 
@@ -489,6 +493,7 @@ let updates : u32 -> u32 -> mut model -> mut world -> () / work :=
       | 0xffffffff -> expected id from to m w
       | _          -> with_rows relation keys rows w;
     fits value from to word m w;
+    forks.of_update id m w;
     stack_push relation w;
     stack_push value    w;
     stack_push keys     w;
@@ -500,15 +505,13 @@ let updates : u32 -> u32 -> mut model -> mut world -> () / work :=
 // its sorts have nothing to do with.
 let fits : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
   | value from to word m w -> match (from_sort value w, to_sort value w, to) with
-    | (0xffffffff, _, _) -> ()
-    | (one, 0xffffffff, 0xffffffff) -> (
-      let _ := joined from one m w;
-    )
-    | (_, 0xffffffff, _) -> wrong word m
-    | (_, _, 0xffffffff) -> wrong word m
-    | (one, other, _)    -> (
-      let _ := joined from one   m w;
-      let _ := joined to   other m w;
+    | (0xffffffff, _, _)            -> ()
+    | (one, 0xffffffff, 0xffffffff) -> inside one from m w
+    | (_,   0xffffffff, _)          -> wrong word m
+    | (_, _, 0xffffffff)            -> wrong word m
+    | (one, other, _) -> (
+      inside one   from m w;
+      inside other to   m w
     )
 
 let wrong : u32 -> mut model -> () / work :=

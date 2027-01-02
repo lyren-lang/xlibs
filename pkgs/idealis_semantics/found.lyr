@@ -32,14 +32,30 @@ let {pub} search := (
   depths : vec u32,
   ways   : vec u32,
   args   : vec u64,
-  // The members of the sets that parameters are from.
+  // The members of the sets that parameters are from. Then, for arguments.lyr, for each parameter
+  // which of its values comes next, how many it has or where its members end, and where these
+  // start.
   members : vec u64,
+  levels  : vec u32,
   // How deep each property and each transition is violated or reached, or nothing. Then the same
   // for the first fault of each, with its kind and what it is about.
   depth_of : vec u32,
   faults   : vec u32,
   // Whether each action could take place.
   enabled : vec u32,
+  // For each action, if it was asked which choices of its parameters it can take place with, the
+  // place of the first one in the next list and one more, or 0. It is nothing if there are too
+  // many. Each choice is 0 if it never was one, 2 if the action can take place with it, and
+  // otherwise 1. See coverage.lyr.
+  chances : vec u32,
+  reached : vec u32,
+  // For each action where its conditionals start among those of worlds.lyr and where they end.
+  // Then for each conditional of the text that an update of it has 12 numbers: the action, the
+  // node of its condition, and for each of its two arms how many steps lead to one that takes it,
+  // or nothing, and where the nearest path starts in config, in path and in calls, and where it
+  // ends there.
+  forked : vec u32,
+  arms   : vec u32,
   // For each always reachable six numbers: its place among the properties, where its choices of
   // parameters start in the next lists, how many these are, 1 if they are too many to be judged,
   // and the depth and the number of the nearest one that fails. Then how many more states and
@@ -65,6 +81,8 @@ let {pub} search := (
   most     : u64,
   explored : u64,
   left     : u64,
+  // How many steps lead to a state at most, or nothing for any number.
+  longest : u32,
   // Why the search stopped: 0 if it did not, 1 for too many states, 2 for too many arguments, 3
   // for a fault, 4 for a parameter with too many values, 5 for a formula that tests too much and
   // 6 for a relation with too many values. Then two numbers that say where, and a count.
@@ -86,6 +104,15 @@ let {pub} search := (
   has_exit : bool,
   inside   : bool,
   valid    : bool,
+  // For two states that look the same: the names and the nodes of the values that are looked at, of
+  // which the first ones are observed, and each of these values for the first state of each group,
+  // with the number of the state behind them. Then a table of the groups, see keyed.lyr, and where
+  // the calls of the second path start.
+  watched  : vec u32,
+  observed : u32,
+  groups   : vec u32,
+  grouped  : vec u32,
+  middle   : u32,
   // What a path is looked for to: a property, by its number, with the transitions behind all
   // others, or one of the numbers below. Then whether there is one, and the path: the values of
   // the relations that do not change, the states, for each step its action and where its
@@ -106,6 +133,8 @@ let {pub} to_scope        := 0xfffffffe
 
 let {pub} to_declarations := 0xfffffffd
 
+let {pub} to_arms         := 0xfffffffc
+
 let {pub} empty : u64 -> u64 -> search / alloc :=
   | most left ->
     search (
@@ -119,9 +148,14 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       ways            := vec.empty (),
       args            := vec.empty (),
       members         := vec.empty (),
+      levels          := vec.empty (),
       depth_of        := vec.empty (),
       faults          := vec.empty (),
       enabled         := vec.empty (),
+      chances         := vec.empty (),
+      reached         := vec.empty (),
+      forked          := vec.empty (),
+      arms            := vec.empty (),
       asked           := vec.empty (),
       pairs           := vec.empty (),
       goals           := vec.empty (),
@@ -135,6 +169,7 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       most            := most,
       explored        := 0,
       left            := left,
+      longest         := nothing,
       stop            := 0,
       where           := 0,
       what            := 0,
@@ -147,6 +182,11 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       has_exit        := false,
       inside          := true,
       valid           := true,
+      watched         := vec.empty (),
+      observed        := 0,
+      groups          := vec.empty (),
+      grouped         := vec.empty (),
+      middle          := 0,
       target          := nothing,
       has_path        := false,
       config          := vec.empty (),
@@ -210,6 +250,8 @@ let {pub} forgotten : mut search -> () / (alloc, fail oom, state) :=
     vec.truncate 0 s.lasts;
     vec.truncate 0 s.steps;
     vec.truncate 0 s.exits;
+    vec.truncate 0 s.groups;
+    vec.truncate 0 s.grouped;
     vec.truncate 0 s.seen;
     zeros size s.seen
   )

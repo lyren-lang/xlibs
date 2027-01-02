@@ -22,6 +22,16 @@ let {pub} recorded :
     walked i w s
   )
 
+// Notes the paths to two states.
+let {pub} both_recorded :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | i j w s -> (
+    begun w s;
+    walked i w s;
+    s.middle := vec.len s.calls;
+    walked j w s
+  )
+
 // Notes the path to a state and the step that is taken from there.
 let {pub} way :
   u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
@@ -33,13 +43,24 @@ let {pub} way :
     each_next 0 w s
   )
 
-let called : u32 -> u32 -> mut search -> () / work :=
+// The same behind the paths that are there.
+let {pub} added :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | action i w s -> (
+    all_values 0 w s;
+    walked i w s;
+    called action (vec.len s.given) s;
+    given (action_at (action + 1) w) (action_at (action + 2) w) w s.given;
+    each_next 0 w s
+  )
+
+let {pub} called : u32 -> u32 -> mut search -> () / (alloc, fail oom, state) :=
   | action place s -> (
     push action s.calls;
     push place  s.calls
   )
 
-let begun : mut world -> mut search -> () / work :=
+let {pub} begun : mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
   | w s -> (
     s.has_path := true;
     vec.truncate 0 s.config;
@@ -85,14 +106,15 @@ let walked : u32 -> mut world -> mut search -> () / work :=
 let firsts : mut search -> u32 :=
   | s -> vec.len s.depths - (vec.len s.ways >> 2)
 
-let atoms : u32 -> u32 -> mut search -> () / work :=
+let {pub} atoms : u32 -> u32 -> mut search -> () / (alloc, diverge, fail oom, state) :=
   | i end s when i < end -> (
     wide_push (wide i s.args) s.given;
     atoms (i + 1) end s
   )
   | _ _ _ -> ()
 
-let state_of : u32 -> u32 -> mut search -> () / work :=
+let {pub} state_of :
+  u32 -> u32 -> mut search -> () / (alloc, diverge, fail oom, state) :=
   | _ 0 _ -> ()
   | i n s -> (
     push (at i s.states) s.path;

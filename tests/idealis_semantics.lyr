@@ -6,6 +6,7 @@ let env.core.(
   mem.(alloc, mut),
   num.(u32, u64),
   option.(none, some),
+  result.(err, ok, result),
   text.(str, string),
 )
 let env.std.testing.(expect, it, suite)
@@ -89,6 +90,44 @@ let notes : str := """
     }
     reachable Both { board = Shows(Note { by: Bob, urgent: true }), len(line) = 1 }
     scope Int = 0..2, steps = 4
+  }
+  """
+
+// A letter waits in a box until it is fetched. Twice is counted, and then a bill can be burnt.
+let mail : str := """
+  model Mail {
+    enum Letter = Bill | Card
+    data Stamp = Int where { 0 <= value, value < 3 }
+    var box: lone Letter
+    var full: one Bool
+    var read: one Nat
+    derive open = box - Bill
+    derive seen = read + #box
+    init { no box, full = false, read = 0 }
+    behavior bring(l: Letter) {
+      guard { no box }
+      update { box = l, full = true }
+    }
+    behavior fetch() {
+      guard { some box }
+      update {
+        box = none
+        full = false
+        if { read < 2 } then { read = read + 1 } else { read = 2 }
+      }
+    }
+    behavior burn(l: Letter) {
+      guard { box = l, l = Bill, read = 2 }
+      update { box = none }
+    }
+    invariant Told { (full = true) implies some box }
+    invariant Short { read < 2 }
+    reachable Waiting { some box }
+    reachable Any { read >= 0 }
+    transition Kept on fetch { before(read) <= after(read) }
+    always reachable Unread { read = 0, some box }
+    deadlock Stuck
+    scope Int = 0..3
   }
   """
 
@@ -206,6 +245,168 @@ let asked_deadlock : str -> string / alloc, fail oom, state, diverge :=
     let name := idealis_semantics.ask_deadlock unless m;
     way (string.view name) "" false m
   )
+
+// The model of the mail with its meaning.
+let post :
+  () ->
+    (idealis_semantics.model, idealis_semantics.world)
+      / alloc, fail oom, state, diverge :=
+  | () -> (
+    let m := mut (idealis_semantics.parse mail "");
+    let w := mut (idealis_semantics.build m);
+    (m, w)
+  )
+
+let within : u64 -> u32 -> string / alloc, fail oom, state, diverge :=
+  | arguments steps -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    let s := mut (idealis_semantics.analyze_within w 1000 arguments steps);
+    idealis_semantics.report m w s
+  )
+
+let calls : str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | name limit -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    match idealis_semantics.cover name limit m w 1000 with
+      | none   -> "no such behavior"
+      | some s -> (
+        let s := mut s;
+        idealis_semantics.calls m w s
+      )
+  )
+
+let arms : str -> string / alloc, fail oom, state, diverge :=
+  | source -> (
+    let m := mut (idealis_semantics.parse source "");
+    idealis_semantics.ask_arms m;
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.cover "" 0 m w 1000 with
+      | none   -> "no such behavior"
+      | some s -> (
+        let s := mut s;
+        idealis_semantics.arms_taken source m w s
+      )
+  )
+
+let either : result string string -> string :=
+  | ok text -> text
+  | err why -> why
+
+// The values of derives in the last state of a run.
+let values : str -> string / alloc, fail oom, state, diverge :=
+  | names -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    let s := mut (idealis_semantics.replay card m w);
+    either (idealis_semantics.derived_values names m w s)
+  )
+
+// A card was brought, and nobody has fetched it.
+let card : str := "Given: Start: box: {} full: {false} read: {0} bring(l: Card):"
+
+let fetched :
+  str := "Given: Start: box: {} full: {false} read: {0} bring(l: Card): fetch():"
+
+let trapped : str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | run most -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    let s := mut (idealis_semantics.replay run m w);
+    match idealis_semantics.trapped_here "Unread" most m w s with
+      | ok true  -> "trapped"
+      | ok false -> "not trapped"
+      | err why  -> why
+  )
+
+// Whether the lamp can do something when its door is open or shut, and it is lit.
+let stuck : str -> string / alloc, fail oom, state, diverge :=
+  | run -> (
+    let m := mut (idealis_semantics.parse gate "");
+    let w := mut (idealis_semantics.build m);
+    let s := mut (idealis_semantics.replay run m w);
+    match idealis_semantics.deadlock_here 100 m w s with
+      | ok (some name) -> name
+      | ok none        -> "no deadlock"
+      | err why        -> why
+  )
+
+// A gate that can be shut once.
+let gate : str := """
+  model Gate {
+    var shut: one Bool
+    init { shut = false }
+    behavior close() { guard { shut = false } update { shut = true } }
+    deadlock Never unless { shut = true }
+    deadlock Ends
+  }
+  """
+
+let judged_example : str -> str -> string / alloc, fail oom, state, diverge :=
+  | name text -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    either (idealis_semantics.example name text m w)
+  )
+
+let needs : str -> string / alloc, fail oom, state, diverge :=
+  | name -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    match idealis_semantics.reads name m w with
+      | some text -> text
+      | none      -> "no such property"
+  )
+
+let edges : str -> string / alloc, fail oom, state, diverge :=
+  | source -> (
+    let m := mut (idealis_semantics.parse source "");
+    let w := mut (idealis_semantics.build m);
+    idealis_semantics.data_edges m w
+  )
+
+let states : str -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | point same apart -> (
+    let (m, w) := post ();
+    let m := mut m;
+    let w := mut w;
+    either (idealis_semantics.pair point same apart m w 1000)
+  )
+
+// Two runs of the mail. Seen is when a letter comes for which the condition holds.
+let histories :
+  str -> str -> str -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | point same apart silent condition -> (
+    let m := mut (idealis_semantics.parse mail "");
+    idealis_semantics.ask_event "bring" "came" condition m;
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some why -> why
+      | none -> either (idealis_semantics.run_pair point same apart silent m w 10000)
+  )
+
+// What is wrong with an update where two enums are in one sum and a third one is not.
+let refused : str -> string / alloc, fail oom, state, diverge :=
+  | change -> found (string.view """
+    model Sorts {
+      enum Cat = Tom | Kit
+      enum Dog = Rex
+      enum Tree = Oak
+      type Pet = Cat + Dog
+      var under: Cat -> lone Tree
+      var near: Pet -> lone Tree
+      var cats: set Cat
+      init { no under, no near, no cats }
+      behavior change() { update { ${change} } }
+    }
+    """) ""
 
 let main :=
   | () -> with suite
@@ -358,3 +559,78 @@ let main :=
       expect (
         judged "Full" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
       ) "no temporal property named Full"
+    with it "a search with a limit for its steps says nothing of what is behind them"
+      expect (
+        within 1000 2
+      ) "Scope: Holds\nDeclarations: Holds\nTold: Holds\nShort: Holds\nWaiting: Reachable { depth: 1 }\nAny: Reachable { depth: 0 }\nUnread: Unknown\nStuck: Unknown\nKept: Holds\naction bring: Some(true)\naction fetch: Some(true)\naction burn: Some(false)\n"
+    with it "a search stops when it has tried as many choices as asked for"
+      expect (
+        within 3 9
+      ) "Stop: more steps than asked for\nScope: Unknown\nDeclarations: Unknown\nTold: Unknown\nShort: Unknown\nWaiting: Unknown\nAny: Reachable { depth: 0 }\nUnread: Unknown\nStuck: Unknown\nKept: Unknown\naction bring: Some(true)\naction fetch: None\naction burn: None\n"
+    with it "which choices of its parameters a behavior can take place with"
+      expect (calls "burn" 10) "burn(l: Bill): Some(true)\nburn(l: Card): Some(false)\n"
+      expect (
+        calls "" 10
+      ) "bring(l: Bill): Some(true)\nbring(l: Card): Some(true)\nfetch(): Some(true)\nburn(l: Bill): Some(true)\nburn(l: Card): Some(false)\n"
+      expect (calls "burn" 1)  "burn: more choices than asked for\n"
+      expect (calls "tear" 10) "no such behavior"
+    with it "the nearest step that takes each arm of an update"
+      expect (
+        arms mail
+      ) "fetch 19:7 then: 2\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nfetch():\n  box: {}\n  full: {false}\n  read: {1}\nfetch 19:7 else: 6\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nfetch():\n  box: {}\n  full: {false}\n  read: {1}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {1}\nfetch():\n  box: {}\n  full: {false}\n  read: {2}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {2}\nfetch():\n  box: {}\n  full: {false}\n  read: {2}\n"
+    with it "the values of derives in a state"
+      expect (values "open seen") "  open: {Card}\n  seen: {1}\n"
+      expect (values "box") "unknown derivation box"
+    with it "whether a state is a deadlock, or has lost what can always be reached"
+      expect (stuck "Given: Start: shut: {false}") "no deadlock"
+      expect (stuck "Given: Start: shut: {false} close():") "Ends"
+      expect (trapped card    100) "not trapped"
+      expect (trapped fetched 100) "trapped"
+      expect (trapped fetched 3)   "always reachable verification work budget exhausted"
+    with it "examples of states that nobody has to get to"
+      expect (
+        judged_example "Told" "box: {} full: {true}"
+      ) "Told: false\nShort: not known\n"
+      expect (
+        judged_example "Short" "box: {Card} full: {true} read: {1}"
+      ) "Told: true\nShort: true\nnot read: box\nnot read: full\n"
+    with it "examples of steps, and what an example has to give"
+      expect (
+        judged_example "Kept" "read: {1} fetch(): read: {0} box: {}"
+      ) "Kept: false\nnot read behind the step: box\n"
+      expect (needs "Kept")    "before: read\nafter: read\n"
+      expect (needs "Told")    "before: box full\nafter:\n"
+      expect (needs "Waiting") "no such property"
+    with it "values at the bounds of a data"
+      expect (
+        edges mail
+      ) "Stamp{value: -1}: false\nStamp{value: 0}: true\nStamp{value: 1}: true\nStamp{value: 2}: true\nStamp{value: 3}: false\nStamp{value: 4}: false\n"
+    with it "two states that look the same and are not"
+      expect (
+        states "Waiting" "full read" "box"
+      ) "Answer: Reachable { depth: 2 }\nComplete: true\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Card):\n  box: {Card}\n  full: {true}\n  read: {0}\n"
+      expect (states "Waiting" "box" "full") "Answer: Unreachable\nComplete: true\n"
+    with it "two runs that look the same and lead to states that are not"
+      expect (
+        histories "Waiting" "full" "box" "" ""
+      ) "Answer: Reachable { depth: 2 }\nComplete: true\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nEvent 1: came\n  full: {true}\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Card):\n  box: {Card}\n  full: {true}\n  read: {0}\nEvent 1: came\n  full: {true}\n"
+    with it "one of two runs takes more steps, which nobody sees"
+      expect (
+        histories "Any" "full" "read" "fetch burn" ""
+      ) "Answer: Reachable { depth: 3 }\nComplete: true\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nfetch():\n  box: {}\n  full: {false}\n  read: {1}\nEvent 1: came\n  full: {true}\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nEvent 1: came\n  full: {true}\n"
+    with it "an event with a condition"
+      expect (
+        histories "Waiting" "full" "box" "fetch burn" "l = Bill"
+      ) "Answer: Reachable { depth: 4 }\nComplete: true\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nEvent 1: came\n  full: {true}\nGiven:\nStart:\n  box: {}\n  full: {false}\n  read: {0}\nbring(l: Bill):\n  box: {Bill}\n  full: {true}\n  read: {0}\nfetch():\n  box: {}\n  full: {false}\n  read: {1}\nbring(l: Card):\n  box: {Card}\n  full: {true}\n  read: {1}\nEvent 1: came\n  full: {true}\n"
+    with it "values go only where their sort may stand"
+      expect (refused "cats = Oak.near")   "values of different sorts stand together"
+      expect (refused "under[Oak] = Oak")  "values of different sorts stand together"
+      expect (refused "cats = Pet")        "values of different sorts stand together"
+      expect (refused "cats = cats + Rex") "values of different sorts stand together"
+      expect (refused "cats = near.Oak")   "values of different sorts stand together"
+      expect (
+        refused "cats = near.Oak & Cat"
+      ) "Scope: Holds\nDeclarations: Holds\naction change: Some(true)\n"
+      expect (
+        refused "near[Rex] = Oak"
+      ) "Scope: Holds\nDeclarations: Holds\naction change: Some(true)\n"

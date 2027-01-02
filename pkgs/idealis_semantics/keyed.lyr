@@ -1,0 +1,70 @@
+// Rows of numbers that are found again by the first numbers in them, which are their key.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.deps.rprob.cells.(at, mixed, set, work, zeros)
+
+// The place of the first row with the key of the last one, which is that of the last row itself
+// if nothing has this key yet. The other vec is for this function alone: a table of the places of
+// all rows that were the first ones, each one more.
+let {pub} first_like :
+  u32 -> u32 -> mut (vec u32) -> mut (vec u32) ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | keys width rows table -> (
+    let last := vec.len rows - width;
+    match vec.len table * width < vec.len rows * 2 with
+      | true  -> more_room keys width last rows table
+      | false -> ();
+    let place := look (hashed last (last + keys) keys rows) last keys rows table;
+    match at place table with
+      | 0 -> (
+        set place (last + 1) table;
+        last
+      )
+      | x -> x - 1
+  )
+
+let hashed : u32 -> u32 -> u32 -> mut (vec u32) -> u32 / state, diverge :=
+  | i end hash rows when i < end -> hashed (i + 1) end (mixed hash (at i rows)) rows
+  | _ _ hash _ -> hash
+
+let look :
+  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> u32 / state, diverge :=
+  | place row keys rows table -> (
+    let place := place & (vec.len table - 1);
+    match at place table with
+      | 0 -> place
+      | x -> match is_same (x - 1) row keys rows with
+        | true  -> place
+        | false -> look (place + 1) row keys rows table
+  )
+
+let is_same : u32 -> u32 -> u32 -> mut (vec u32) -> bool / state, diverge :=
+  | _ _ 0 _    -> true
+  | i j n rows -> match at i rows ^ at j rows with
+    | 0 -> is_same (i + 1) (j + 1) (n - 1) rows
+    | _ -> false
+
+let more_room : u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / work :=
+  | keys width last rows table -> (
+    let size := match vec.len table with
+      | 0 -> 64
+      | n -> n * 4;
+    vec.truncate 0 table;
+    zeros size table;
+    again 0 keys width last rows table
+  )
+
+let again :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / state, diverge :=
+  | row keys width last rows table when row < last -> (
+    let place := look (hashed row (row + keys) keys rows) row keys rows table;
+    set place (row + 1) table;
+    again (row + width) keys width last rows table
+  )
+  | _ _ _ _ _ _ -> ()

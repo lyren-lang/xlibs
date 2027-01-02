@@ -1,0 +1,99 @@
+// What is known of pairs of runs that look the same from outside, see histories.lyr.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u8),
+  bool.(bool, true, false),
+)
+let env.package.worlds.(nothing)
+let env.deps.rprob.cells.(at, push, zeros, set)
+
+let {pub} history := (
+  // The names and the nodes of the values that are looked at, of which the first ones are
+  // observed.
+  fields   : vec u32,
+  observed : u32,
+  // For each action two numbers: the word of its event and one more, 0 for an action that has no
+  // event, or nothing for one that is not seen. Then the node of the condition of the event and
+  // one more, or 0.
+  rules : vec u32,
+  // For each state the numbers of these values, each one more, or 0 while it is not known. Then
+  // four numbers: 1 if the observation point does not hold there and 2 if it does, where its
+  // steps start and one more, where they end, and how many choices of parameters they took.
+  values : vec u32,
+  facts  : vec u32,
+  // For each step the state that it leads to, its action, where its arguments are, and its event
+  // as in rules.
+  moves : vec u32,
+  // For each pair of states that two runs lead to its two states, how many steps both runs have
+  // together, and the pair before it, the step of the first run from there and that of the second
+  // one, each one more or 0. Then a table of the pairs, see keyed.lyr.
+  pairs : vec u32,
+  known : vec u32,
+  // The pairs that are to be looked at, as lists: for each number of steps the first place in the
+  // other vec and one more, and there the place of a pair and the next place. Then those of one
+  // list in their order.
+  heads   : vec u32,
+  waiting : vec u32,
+  order   : vec u32,
+  // For each step of a run with an event its number, the event, and the state that it leads to.
+  events : vec u32,
+  // How many steps the best two runs have, or nothing, and their text.
+  best : u32,
+  text : vec u8,
+)
+
+let {pub} empty : () -> history / alloc :=
+  | () ->
+    history (
+      fields   := vec.empty (),
+      observed := 0,
+      rules    := vec.empty (),
+      values   := vec.empty (),
+      facts    := vec.empty (),
+      moves    := vec.empty (),
+      pairs    := vec.empty (),
+      known    := vec.empty (),
+      heads    := vec.empty (),
+      waiting  := vec.empty (),
+      order    := vec.empty (),
+      events   := vec.empty (),
+      best     := nothing,
+      text     := vec.empty (),
+    )
+
+// Forgets what is known of the states of a configuration.
+let {pub} cleared : mut history -> () / state :=
+  | h -> (
+    vec.truncate 0 h.values;
+    vec.truncate 0 h.facts;
+    vec.truncate 0 h.moves;
+    vec.truncate 0 h.pairs;
+    vec.truncate 0 h.known;
+    vec.truncate 0 h.heads;
+    vec.truncate 0 h.waiting
+  )
+
+// Makes room for what is to be known of some states.
+let {pub} grown : u32 -> mut history -> () / (alloc, diverge, fail oom, state) :=
+  | count h -> match vec.len h.facts < count * 4 with
+    | false -> ()
+    | true  -> (
+      zeros 4 h.facts;
+      zeros (vec.len h.fields >> 1) h.values;
+      grown count h
+    )
+
+// Puts a pair into the list for its number of steps.
+let {pub} awaited : u32 -> u32 -> mut history -> () / (alloc, fail oom, state) :=
+  | pair steps h -> (
+    match steps < vec.len h.heads with
+      | true  -> ()
+      | false -> zeros (steps + 1 - vec.len h.heads) h.heads;
+    let next := at steps h.heads;
+    push pair h.waiting;
+    push next h.waiting;
+    set steps (vec.len h.waiting - 1) h.heads
+  )

@@ -1,0 +1,101 @@
+// The order in which pairs of states are looked at if they are equally far away: that of the
+// values of the relations in the first states, and then in the second ones.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(pool_at, span_at, world),
+  atoms.(order),
+  found.(search),
+  history.(history),
+)
+let env.deps.rprob.cells.(at, push, set, work)
+
+// Sorts the pairs from a place on. Both halves are sorted and then merged.
+let {pub} sorted :
+  u32 -> u32 -> mut world -> mut search -> mut history ->
+    () / (alloc, diverge, fail oom, state) :=
+  | start end w s h -> match end - start < 2 with
+    | true  -> ()
+    | false -> (
+      let middle := (start + end) >> 1;
+      sorted start  middle w s h;
+      sorted middle end    w s h;
+      let from := vec.len h.order;
+      merged start middle middle end w s h;
+      moved from start h;
+      vec.truncate from h.order
+    )
+
+let merged :
+  u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> mut history -> () / work :=
+  | i end j last w s h -> (
+    let first := match (i < end, j < last) with
+      | (false, false) -> 0
+      | (false, true)  -> 2
+      | (true, false)  -> 1
+      | _ -> match comes_first (at i h.order) (at j h.order) w s h with
+        | true  -> 1
+        | false -> 2;
+    match first with
+      | 0 -> ()
+      | 1 -> (
+        push (at i h.order) h.order;
+        merged (i + 1) end j last w s h
+      )
+      | _ -> (
+        push (at j h.order) h.order;
+        merged i end (j + 1) last w s h
+      )
+  )
+
+let moved : u32 -> u32 -> mut history -> () / state, diverge :=
+  | from to h when from < vec.len h.order -> (
+    set to (at from h.order) h.order;
+    moved (from + 1) (to + 1) h
+  )
+  | _ _ _ -> ()
+
+let comes_first :
+  u32 -> u32 -> mut world -> mut search -> mut history -> bool / state, diverge :=
+  | p q w s h -> match by_state (at p h.pairs) (at q h.pairs) w s with
+    | 0 -> match by_state (at (p + 1) h.pairs) (at (q + 1) h.pairs) w s with
+      | 2 -> false
+      | _ -> true
+    | 1 -> true
+    | _ -> false
+
+// 0 if two states are the same, 1 if the first one comes first, and otherwise 2.
+let by_state : u32 -> u32 -> mut world -> mut search -> u32 / state, diverge :=
+  | i j w s -> match i ^ j with
+    | 0 -> 0
+    | _ -> (
+      let n := vec.len s.vars;
+      each_var (i * n) (j * n) n w s
+    )
+
+let each_var : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / state, diverge :=
+  | _ _ 0 _ _ -> 0
+  | i j n w s -> (
+    let a := at i s.states;
+    let b := at j s.states;
+    match a ^ b with
+      | 0 -> each_var (i + 1) (j + 1) (n - 1) w s
+      | _ ->
+        by_atoms (span_at (a * 2) w) (span_at (a * 2 + 1) w) (span_at (b * 2) w) (
+          span_at (b * 2 + 1) w
+        ) w
+  )
+
+let by_atoms : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i end j last w -> match (i < end, j < last) with
+    | (false, _) -> 1
+    | (_, false) -> 2
+    | _ -> match order (pool_at i w) (pool_at j w) w with
+      | 0 -> by_atoms (i + 1) end (j + 1) last w
+      | x -> x

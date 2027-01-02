@@ -163,7 +163,7 @@ let {pub} told :
       | _ -> stop m w s out;
     nearest m w s out;
     match s.has_path with
-      | true  -> path m w s out
+      | true  -> path 0 0 0 (vec.len s.calls) m w s out
       | false -> ();
     match str.from_utf8 (vec.view out) with
       | ok text -> "${text}"
@@ -201,24 +201,27 @@ let nearest : mut model -> mut world -> mut search -> mut (vec u8) -> () / work 
           )
       )
 
-let path : mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
-  | m w s out -> (
+// A path, by where it starts in config, in path and in calls, and where it ends there.
+let {pub} path :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | config from calls end m w s out -> (
     put "Given:\n" out;
-    each_given 0 m w s out;
+    each_given 0 config m w s out;
     put "Start:\n" out;
-    values_of 0 0 m w s out;
-    each_call 0 m w s out
+    values_of 0 from m w s out;
+    each_call calls end (from + vec.len s.vars) m w s out
   )
 
 let each_given :
-  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
-  | r m w s out -> match r < relation_len w with
+  u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | r config m w s out -> match r < relation_len w with
     | false -> ()
     | true  -> (
       match relation_at (r + 1) w with
-        | 0 -> line r (at (r >> 3) s.config) m w out
+        | 0 -> line r (at (config + (r >> 3)) s.config) m w out
         | _ -> ();
-      each_given (r + 8) m w s out
+      each_given (r + 8) config m w s out
     )
 
 // A relation with a value.
@@ -242,8 +245,9 @@ let values_of :
   | _ _ _ _ _ _ -> ()
 
 let each_call :
-  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
-  | i m w s out when i < vec.len s.calls -> (
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / work :=
+  | i end from m w s out when i < end -> (
     let action := at i s.calls;
     let place  := action_at (action + 1) w;
     let n      := action_at (action + 2) w;
@@ -252,10 +256,10 @@ let each_call :
     put "${name}(" out;
     each_argument 0 place n m w out;
     put "):\n" out;
-    values_of 0 (((i >> 1) + 1) * vec.len s.vars) m w s out;
-    each_call (i + 2) m w s out
+    values_of 0 from m w s out;
+    each_call (i + 2) end (from + vec.len s.vars) m w s out
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ -> ()
 
 // Gives the parameters of a step their values again.
 let taken_back : u32 -> u32 -> u32 -> mut world -> mut search -> () / state, diverge :=

@@ -10,9 +10,11 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.package.(
-  tables.(empty, failed, makes, model, name_at, named_len, reads, token_push),
+  tables.(
+    empty, failed, makes, model, name_at, named_len, reads, token_len, token_push,
+  ),
   words.(fault, letter_at, spelled),
-  cells.(at, mixed, push_four, set, work, zeros),
+  cells.(at, mixed, push, push_four, set, work, zeros),
 )
 let env.package.known
 
@@ -198,23 +200,52 @@ let tokens_from : u32 -> bytes -> mut model -> () / work :=
     match is_space c with
       | true  -> tokens_from (i + 1) src m
       | false -> (
-        let end := match (c, next_to i 1 src) with
-          | (47, 47)  -> line_end i src
-          | (34, _)   -> (
-            token_push 107 m;
-            quoted i src m
-          )
-          | (35, 124) -> (
-            token_push 107 m;
-            line_end i src
-          )
-          | (_, d)    -> token i c d src m;
+        let end := one_token i c (next_to i 1 src) src m;
         match failed m with
           | true  -> ()
           | false -> tokens_from end src m
       )
   )
   | _ _ _ -> ()
+
+// Notes a token, or nothing for a comment, and gives the place behind it.
+let one_token : u32 -> u8 -> u8 -> bytes -> makes :=
+  | i c d src m -> match (c, d) with
+    | (47, 47)  -> line_end i src
+    | (34, _)   -> (
+      token_push 107 m;
+      quoted i src m
+    )
+    | (35, 124) -> (
+      token_push 107 m;
+      line_end i src
+    )
+    | _         -> token i c d src m
+
+// Where each token of a text starts.
+let {pub} places : str -> vec u32 / (alloc, diverge, fail oom, state) :=
+  | input -> (
+    let out := mut (vec.empty ());
+    let m   := mut (create ());
+    places_from 0 (str.bytes input) m out;
+    out
+  )
+
+let places_from : u32 -> bytes -> mut model -> mut (vec u32) -> () / work :=
+  | i src m out when i < slice.len src -> (
+    let c := src[i];
+    match is_space c ∨ failed m with
+      | true  -> places_from (i + 1) src m out
+      | false -> (
+        let count := token_len m;
+        let end   := one_token i c (next_to i 1 src) src m;
+        match count < token_len m with
+          | true  -> push i out
+          | false -> ();
+        places_from end src m out
+      )
+  )
+  | _ _ _ _ -> ()
 
 let is_space : u8 -> bool :=
   | c -> decide_bool (c = 32) ∨ (8 < c ∧ c < 14)

@@ -208,20 +208,56 @@ let by_case : u32 -> u32 -> u64 -> mut world -> u64 / work :=
       )
   )
 
-// The number that a value has in its sort.
-let {pub} index_of :
-  u32 -> u64 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
-  | sort atom w -> match is_listed sort w with
-    | true  -> (
+// The number that a value has in its sort. Those of a data with a where are listed, and only
+// the list says it.
+let {pub} index_of : u32 -> u64 -> mut world -> u64 / (diverge, state) :=
+  | sort atom w -> match (kind_of sort w, sort_at (sort + 7) w & 4) with
+    | (3, _) -> match is_listed sort w with
+      | true  -> atom - pool_at (sort_at (sort + 1) w) w
+      | false -> 0
+    | (4, 0) -> by_fields 0 (part_count sort w) sort atom 0 w
+    | (5, _) -> behind_cases 0 sort atom 0 w
+    | (6, _) -> (
+      let over := part_sort sort 0 w;
+      let long := parts_count atom w;
+      shorter 0 long (size over w) 0 + by_parts 0 long over atom 0 w
+    )
+    | _ -> (
       let start := sort_at (sort + 1) w;
       u64 (place_of start (start + sort_at (sort + 2) w) atom w - start)
     )
-    | false -> tried 0 sort atom w
 
-let tried : u64 -> u32 -> u64 -> mut world -> u64 / work :=
-  | i sort atom w -> match computed sort i w ^ atom with
-    | 0 -> i
-    | _ -> tried (i + 1) sort atom w
+let by_fields : u32 -> u32 -> u32 -> u64 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort atom n w when i < count -> (
+    let over := part_sort sort i w;
+    let own  := index_of over (part atom i w) w;
+    by_fields (i + 1) count sort atom (n * size over w + own) w
+  )
+  | _ _ _ _ n _ -> n
+
+let by_parts : u32 -> u32 -> u32 -> u64 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count over atom n w when i < count -> (
+    let own := index_of over (part atom i w) w;
+    by_parts (i + 1) count over atom (n * size over w + own) w
+  )
+  | _ _ _ _ n _ -> n
+
+// How many sequences are shorter.
+let shorter : u32 -> u32 -> u64 -> u64 -> u64 / diverge :=
+  | i long size n when i < long -> shorter (i + 1) long size (n + powered size i)
+  | _ _ _ n -> n
+
+let behind_cases : u32 -> u32 -> u64 -> u64 -> mut world -> u64 / state, diverge :=
+  | case sort atom n w -> match case < part_count sort w with
+    | false -> n
+    | true  -> (
+      let over := part_sort sort case w;
+      match (part_maker sort case w ^ maker atom w, over) with
+        | (0, 0xffffffff) -> n
+        | (0, _)          -> n + index_of over (part atom 0 w) w
+        | (_, 0xffffffff) -> behind_cases (case + 1) sort atom (n + 1) w
+        | _               -> behind_cases (case + 1) sort atom (n + size over w) w
+    )
 
 // Where an atom stands in a part of the pool, or the end of it.
 let {pub} place_of : u32 -> u32 -> u64 -> mut world -> u32 / (state, diverge) :=
@@ -323,7 +359,7 @@ let compared : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
 
 // A side is how many fields lead to its number, and the place of each among those of its data.
 // Or it is nothing and the number.
-let side : u32 -> u64 -> mut world -> u64 / state, diverge :=
+let {pub} side : u32 -> u64 -> mut world -> u64 / (diverge, state) :=
   | place atom w -> match kid_at place w with
     | 0xffffffff -> (
       let x := u64 (kid_at (place + 1) w);
@@ -347,7 +383,8 @@ let natural : u32 -> u64 -> mut world -> bool :=
     | 0 -> ¬(is_integer atom ∧ is_negative (number atom))
     | _ -> true
 
-let is_right : u64 -> mut world -> bool / state, diverge :=
+// Whether a value and its parts hold all that their sorts ask for.
+let {pub} is_right : u64 -> mut world -> bool / (diverge, state) :=
   | atom w -> match is_made atom with
     | false -> true
     | true  -> (

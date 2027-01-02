@@ -14,6 +14,8 @@ let env.core.(
 )
 let env.std.(host.(exit), text, text.builder, vec, text.builder.(builder))
 let env.package.ideal_models
+
+let env.package.idealis_semantics_draws
 let env.package.ideal_models.(composed, damaged, one, queued, ranked, source)
 let env.deps.(oracle.dice, oracle.harness, oracle.dice.(dice), oracle.(case, reading))
 
@@ -50,12 +52,6 @@ let asking : str -> str -> string / work :=
   | question input -> match text.cut_ascii 10 input with
     | some (first, rest) -> "${first}\n${question}\n${rest}"
     | none               -> "${input}"
-
-// A few first states are enough to see how they are made.
-let starting : str -> string / work :=
-  | input -> match text.cut_ascii 10 input with
-    | some (_, rest) -> "40\n${rest}"
-    | none           -> "${input}"
 
 // Runs
 //
@@ -117,6 +113,12 @@ let desk : str := """
     until Calm with { weak (up | down) } { light = true } { count <= 1 } { some place }
     unless Quiet(p: Person) { p in place.Shelf } { count = 0 } { light = false }
     eventually Counted with { weak up strong down } { count = 2 }
+    derive used = Person.place
+    derive many = #place + count
+    derive kept = last.by
+    always reachable Clear { no place, count = 0 }
+    always reachable Free(p: Person) { no p.place } unless { light = false }
+    always reachable New(p: Person) { old = Notes[], last.by = p }
     scope Person = 2, Int = 0..2, steps = 10
   }
   """
@@ -133,7 +135,12 @@ let properties := [
 ]
 
 // How many conditions and steps a judgement may try.
-let works  := ["100000", "100000", "100000", "9", "40"]
+let works := ["100000", "100000", "100000", "9", "40"]
+
+// Questions about the last state of a run. The crate looks at many states for the last one.
+let wishes := ["-", "-", "Clear", "Free", "Free", "New", "Lit"]
+
+let values := ["used", "many", "kept", "used many kept", "many used", "last"]
 
 let places := ["Table", "Shelf", "Box"]
 
@@ -356,9 +363,7 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
     let question := one questions[0..15] d;
     let asked    := asking (string.view question) (string.view model);
     harness.add "idealis_semantics.witness/values" i asked out;
-    let model := source d;
-    let model := starting (string.view model);
-    harness.add "idealis_semantics.starts/random" i model out;
+    idealis_semantics_draws.beginnings i (source d) out;
     let (run, _) := ran 8 d;
     let wrong := damaged_run (string.view run) d;
     harness.add "idealis_semantics.replay/desk" i "1\n${run}\n${desk}"   out;
@@ -366,7 +371,22 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
     let (run, question) := ran 12 d;
     let most := one works[0..5] d;
     harness.add
-      "idealis_semantics.judge/desk" i "${most}\n${question}\n${run}\n${desk}" out
+      "idealis_semantics.judge/desk" i "${most}\n${question}\n${run}\n${desk}" out;
+    endings i d out;
+    idealis_semantics_draws.draw i d out
+  )
+
+// Questions about the last state of a run of the desk.
+let endings : u32 -> mut dice -> mut (vec case) -> () / work :=
+  | i d out -> (
+    let (run, _) := ran 8 d;
+    let names := one values[0..6] d;
+    harness.add "idealis_semantics.values/desk" i "1\n${names}\n${run}\n${desk}" out;
+    let (run, _) := ran 6 d;
+    let name := one wishes[0..7] d;
+    let most := 1 + dice.below 900 d;
+    harness.add
+      "idealis_semantics.trapped/desk" i "${most}\n${name}\n${run}\n${desk}" out
   )
 
 let benches : mut dice -> mut (vec case) -> () / work :=
@@ -391,5 +411,8 @@ let benches : mut dice -> mut (vec case) -> () / work :=
     let (run, question) := ran 12 own;
     harness.add "idealis_semantics.replay/desk" 200 "1\n${run}\n${desk}" out;
     harness.add
-      "idealis_semantics.judge/desk" 200 "100000\n${question}\n${run}\n${desk}" out
+      "idealis_semantics.judge/desk" 200 "100000\n${question}\n${run}\n${desk}" out;
+    harness.add "idealis_semantics.values/desk" 200 "1\nused many\n${run}\n${desk}" out;
+    harness.add "idealis_semantics.trapped/desk" 200 "1000\nClear\n${run}\n${desk}" out;
+    idealis_semantics_draws.benches out
   )

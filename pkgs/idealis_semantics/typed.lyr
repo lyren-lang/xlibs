@@ -20,7 +20,7 @@ let env.package.(
   worlds.(
     at_carries, at_int, at_phase, at_primes, at_slots, derived_at, derived_set, note,
     nothing, now, relation_at, sort_at, stack_len, stack_push, world, result_len,
-    result_at,
+    result_at, prime_push,
   ),
   atoms.(integer, is_integer, zero),
   sorts.(
@@ -47,7 +47,7 @@ let env.deps.(
 // Names
 
 // Where a name is bound, or nothing.
-let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
+let {pub} found : u32 -> u32 -> mut model -> u32 / (diverge, state) :=
   | i word m -> match tables.now at_base m < i with
     | false -> nothing
     | true  -> (
@@ -175,10 +175,13 @@ let relation : u32 -> mut model -> mut world -> u32 / work :=
       | _          -> (from, over);
     let given := relation_at (r + 5) w;
     match (relation_at (r + 1) w, now at_phase w, now at_primes w) with
-      | (0, _, _)                -> node 2 r 0 0 from to w
-      | (_, 0, _)                -> node 2 r 0 0 from to w
-      | (_, 1, _)                -> node 3 r 0 0 from to w
-      | (_, _, 3) when given < 1 -> node 2 r 0 0 from to w
+      | (0, _, _) -> node 2 r 0 0 from to w
+      | (_, 0, _) -> node 2 r 0 0 from to w
+      | (_, 1, _) -> node 3 r 0 0 from to w
+      | (_, _, 3) when given < 1 -> (
+        let id := node 2 r 0 0 from to w;
+        primed id r from to w
+      )
       | _ -> (
         match given with
           | 0 -> (
@@ -186,8 +189,25 @@ let relation : u32 -> mut model -> mut world -> u32 / work :=
             fault "${name}' is used, but no included behavior assigns it" m
           )
           | _ -> ();
-        given - 1
+        let old := given - 1;
+        let id  := node (op old w) (nodes.first old w) (
+          nodes.second old w
+        ) (nodes.third old w) (from_sort old w) (to_sort old w) w;
+        primed id r from to w
       )
+  )
+
+// Notes that a node is what a step gives a relation.
+let primed : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / alloc, fail oom, state :=
+  | id r from to w -> (
+    prime_push id   w;
+    prime_push 3    w;
+    prime_push r    w;
+    prime_push 0    w;
+    prime_push 0    w;
+    prime_push from w;
+    prime_push to   w;
+    id
   )
 
 // A derive does not see the names that are bound where it is used. Its nodes are made once for
@@ -407,6 +427,29 @@ let {pub} joined :
           | _                       -> joined (x - 1) b m w
       )
 
+// Says that a value of one sort cannot be in a set of another one, unless that is the same or a
+// sum with it. Integers can be in any set of integers, as its bounds are looked at later.
+let {pub} inside :
+  u32 -> u32 -> mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | one over m w -> match has_numbers one w ∧ has_numbers over w with
+    | true  -> ()
+    | false -> match joined over one m w ^ over with
+      | 0 -> ()
+      | _ -> (
+        let _ := different m;
+      )
+
+// The sort of two that can meet in a join: one of both, as the other is the same or a part of it.
+let met : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | a b m w -> (
+    let all := joined a b m w;
+    match (all ^ a, all ^ b, has_numbers all w) with
+      | (_, _, true) -> all
+      | (0, _, _)    -> all
+      | (_, 0, _)    -> all
+      | _            -> different m
+  )
+
 let different : mut model -> u32 / work :=
   | m -> (
     fault "values of different sorts stand together" m;
@@ -439,6 +482,16 @@ let types_together : u32 -> u32 -> mut model -> mut world -> (u32, u32) / work :
         (from, to)
       )
   )
+
+// Of two sorts and the one that holds both: the one that the other holds, if it does.
+let part_of : u32 -> u32 -> u32 -> mut world -> u32 :=
+  | all a b w -> match (has_numbers all w, all ^ a, all ^ b, a, b) with
+    | (true, _, _, _, _)       -> all
+    | (_, _, _, 0xffffffff, _) -> all
+    | (_, _, _, _, 0xffffffff) -> all
+    | (_, 0, _, _, _)          -> b
+    | (_, _, 0, _, _)          -> a
+    | _                        -> all
 
 let items : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
   | _ 0 all _ _ _ _ -> all
@@ -484,10 +537,21 @@ let binary : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / 
       | (9, true) -> arithmetic 4 x y w
       | (1, _)    -> same_type 5 0 x y m w
       | (2, _)    -> same_type 6 0 x y m w
-      | (3, _)    -> same_type 7 0 x y m w
+      | (3, _)    -> (
+        // What is in both is of the sort that is a part of the other one.
+        let (from, to) := types_together x y m w;
+        let from := part_of from (from_sort x w) (from_sort y w) w;
+        let to   := part_of to   (to_sort   x w) (to_sort   y w) w;
+        node 7 x y 0 from to w
+      )
       | (4, _)    -> same_type 8 0 x y m w
-      | (10, _)   -> node 11 x y 0 (from_sort x w) (to_sort x w) w
+      | (10, _)   -> (
+        let _ := joined (from_sort x w) (from_sort y w) m w;
+        node 11 x y 0 (from_sort x w) (to_sort x w) w
+      )
       | (11, _)   -> (
+        let all := met (from_sort y w) (to_sort y w) m w;
+        inside (from_sort x w) all m w;
         let sort := joined (from_sort x w) (to_sort y w) m w;
         node 12 x y 0 sort nothing w
       )
@@ -550,14 +614,28 @@ let join : u32 -> u32 -> mut model -> mut world -> u32 / work :=
         fault "a dot needs a relation or a field" m;
         none w
       )
-      | (0xffffffff, _, _, _)    -> node 10 x y 0 other nothing w
-      | (_, 0xffffffff, from, _) -> node 10 x y 0 from  nothing w
-      | (_, _, from, _)          -> node 10 x y 0 from  other   w
+      | (0xffffffff, _, from, over)    -> (
+        let _ := met from over m w;
+        node 10 x y 0 other nothing w
+      )
+      | (_, 0xffffffff, from, over)    -> (
+        let _ := met one over m w;
+        node 10 x y 0 from nothing w
+      )
+      | (_, _, from, over) -> (
+        let _ := met one over m w;
+        node 10 x y 0 from other w
+      )
   )
 
 let unary : u32 -> u32 -> mut model -> mut world -> u32 / work :=
   | how a m w -> match how with
-    | 7  -> in_phase 0 a m w
+    | 7  -> match now at_primes w with
+      | 1 -> in_phase 0 a m w
+      | _ -> (
+        fault "before belongs into a transition" m;
+        none w
+      )
     | 8  -> (
       match now at_primes w with
         | 0 -> (
@@ -582,7 +660,10 @@ let unary : u32 -> u32 -> mut model -> mut world -> u32 / work :=
       match how with
         | 1 -> node 34 x 0 0 (now at_int w) nothing w
         | 3 -> node 13 x 0 0 from nothing w
-        | 4 -> node 14 x 0 0 from (to_sort x w) w
+        | 4 -> (
+          let _ := met from (to_sort x w) m w;
+          node 14 x 0 0 from (to_sort x w) w
+        )
         | 5 -> node 16 x 0 0 from nothing w
         | 6 -> node 17 x 0 0 from nothing w
         | _ -> (
@@ -807,10 +888,12 @@ let each_row :
     | false -> all
     | true  -> (
       let key := expected (kid_at place m) from nothing m w;
+      inside (from_sort key w) from m w;
       let one := match what with
         | 0 -> key
         | _ -> (
           let row := expected (kid_at (place + 1) m) over nothing m w;
+          inside (from_sort row w) over m w;
           node 9 key row 0 from over w
         );
       each_row what from over (place + 2) (n - 2) (added all one m w) m w

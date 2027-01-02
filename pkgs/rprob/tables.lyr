@@ -36,6 +36,9 @@ let {pub} model := (
   tokens : vec u32,
   // Four numbers for each node. See trees.lyr.
   nodes : vec u32,
+  // The conditions of each if and of each arm of a match, in the order of the text, with the
+  // token where that starts.
+  branches : vec u32,
   // For each sort its word, its kind, where its atoms start in kids and how many it has, one
   // more than the sum it belongs to, and where the words of its members or parts start in
   // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum, 3
@@ -245,6 +248,9 @@ let {pub} at_many  := 32
 // Where in each the nodes start that are left until a step or a property needs them.
 let {pub} at_rest := 33
 
+// 1 if it is asked which arms the updates take.
+let {pub} at_arms := 34
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -255,6 +261,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         info      := vec.empty (),
         tokens    := vec.empty (),
         nodes     := vec.empty (),
+        branches  := vec.empty (),
         sorts     := vec.empty (),
         masks     := vec.empty (),
         kids      := vec.empty (),
@@ -294,7 +301,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 34 m.now;
+    zeros 35 m.now;
     m
   )
 
@@ -336,8 +343,24 @@ let {pub} token_at : u32 -> looks :=
 let {pub} token_push : u32 -> grows :=
   | x m -> push x m.tokens
 
+let {pub} token_len : looks :=
+  | m -> vec.len m.tokens
+
 let {pub} node_at : u32 -> looks :=
   | i m -> at i m.nodes
+
+let {pub} branch_at : u32 -> looks :=
+  | i m -> at i m.branches
+
+let {pub} branch_len : looks :=
+  | m -> vec.len m.branches
+
+// Notes the condition of a branch that starts at a token.
+let {pub} branch_push : u32 -> u32 -> grows :=
+  | condition place m -> (
+    push condition m.branches;
+    push place     m.branches
+  )
 
 let {pub} sort_at : u32 -> looks :=
   | i m -> at i m.sorts

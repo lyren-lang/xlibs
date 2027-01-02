@@ -1,0 +1,404 @@
+// Judges a state or a step that somebody wrote, by the properties alone. Whether the model ever
+// gets there, or has the step, does not matter.
+//
+// The text has a line for each relation as in a path. For a step a line with the behavior and its
+// arguments comes next, and then the lines of the state behind it. A relation that a property
+// reads has to be there, and then the property has an answer.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, ask_len, at_fault, kid_at, law_at, next_set, note,
+    nothing, now, relation_at, relation_len, stack_at, stack_cut, stack_len, stack_push,
+    value_set, world, prime_len, prime_at, prime_set, code_at, code_set, type_at,
+    type_set,
+  ),
+  asking.(word_named),
+  ends.(faulty),
+  evaluate.(is_true),
+  found.(empty),
+  machine.(action_named, arguments, is_relation),
+  nodes.(first, op),
+  reading.(value),
+  runs.(text_of),
+  spelled.(put),
+  verdicts.(count, kind_of, word_of),
+  walks.(inner, is_new, started),
+)
+let env.deps.(
+  rprob.tables,
+  rprob.tables.(at_place, failed, info_at, model),
+  rprob.cells.(at, push, set, work, zeros),
+  rprob.grammar.(drop, expect, named, peek, peek_next, unexpected),
+  rprob.scanner.(scan),
+  rprob.words.(fault, name_of, trouble),
+)
+
+// The property and all others of its kind, each with what it says of the example. In the last
+// lines there is what the property does not read.
+let {pub} judged :
+  str -> str -> mut model -> mut world ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | name text m w -> (
+    let target := number_of (word_named name m) 0 w;
+    let start  := vec.len m.tokens;
+    let given  := mut (vec.empty ());
+    zeros (relation_len w >> 3) given;
+    tables.note at_place start m;
+    scan text m;
+    nowhere 0 w;
+    values 1 m w given;
+    let action := match peek m with
+      | 0 -> nothing
+      | _ -> step m w given;
+    match peek m with
+      | 0 -> ()
+      | _ -> unexpected "the end" m;
+    let wrong := match trouble m with
+      | none  -> unfit name target action w
+      | wrong -> wrong;
+    vec.truncate start m.tokens;
+    m.wrong := false;
+    match wrong with
+      | some why -> err why
+      | none     -> (
+        swapped 0 w;
+        let answer := answers target action m w given;
+        swapped 0 w;
+        answer
+      )
+  )
+
+// What a behavior returns can have new values, as x' is one. They are what the step gives, and
+// for an example the values that are there behind the step. Swaps the one for the other.
+let swapped : u32 -> mut world -> () / state, diverge :=
+  | i w -> match i < prime_len w with
+    | false -> ()
+    | true  -> (
+      let id := prime_at i w;
+      each_swapped 0 (i + 1) id w;
+      swapped (i + 7) w
+    )
+
+let each_swapped : u32 -> u32 -> u32 -> mut world -> () / state, diverge :=
+  | 6 _ _ _  -> ()
+  | j i id w -> (
+    let new := prime_at (i + j) w;
+    match j < 4 with
+      | true  -> (
+        prime_set (i + j) (code_at (id + j) w) w;
+        code_set (id + j) new w
+      )
+      | false -> (
+        let place := (id >> 1) + j - 4;
+        prime_set (i + j) (type_at place w) w;
+        type_set place new w
+      );
+    each_swapped (j + 1) i id w
+  )
+
+// Which property has a word, or nothing. They have the numbers of verdicts.lyr.
+let number_of : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | word i w -> match i < count w with
+    | false -> nothing
+    | true  -> match word_of i w ^ word with
+      | 0 -> i
+      | _ -> number_of word (i + 1) w
+
+let nowhere : u32 -> mut world -> () / state, diverge :=
+  | r w -> match r * 8 < relation_len w with
+    | false -> ()
+    | true  -> (
+      value_set r 0 w;
+      next_set r 0 w;
+      nowhere (r + 1) w
+    )
+
+// Takes the values of a state. What is given is noted with 1 for the first state and 2 for the
+// one behind the step.
+let values : u32 -> mut model -> mut world -> mut (vec u32) -> () / work :=
+  | phase m w given -> match (peek m, peek_next m) with
+    | (0, _)     -> ()
+    | (word, 92) -> (
+      let name := name_of word m;
+      let r    := info_at (word * 4 + 1) m;
+      match is_relation word m with
+        | false -> fault "${name} is not a relation of the model" m
+        | true  -> match (relation_at (r + 1) w, phase) with
+          | (0, 2) -> fault "${name} does not change" m
+          | _      -> one r phase m w given;
+      values phase m w given
+    )
+    | _          -> ()
+
+let one : u32 -> u32 -> mut model -> mut world -> mut (vec u32) -> () / work :=
+  | r phase m w given -> (
+    let word := named m;
+    expect 92 m;
+    let id := value r true m w;
+    match phase with
+      | 1 -> value_set (r >> 3) id w
+      | _ -> next_set (r >> 3) id w;
+    match at (r >> 3) given & phase with
+      | 0 -> set (r >> 3) (at (r >> 3) given | phase) given
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} has two values" m
+      )
+  )
+
+let step : mut model -> mut world -> mut (vec u32) -> u32 / work :=
+  | m w given -> (
+    let word   := named m;
+    let action := action_named word 0 w;
+    let name   := name_of word m;
+    expect 90 m;
+    match action with
+      | 0xffffffff -> fault "no behavior ${name}" m
+      | _ -> (
+        let s := mut (empty 0 0);
+        arguments 0 action m w s;
+        expect 91 m;
+        drop 92 m;
+        values 2 m w given
+      );
+    action
+  )
+
+// Why a property says nothing of such an example.
+let unfit : str -> u32 -> u32 -> mut world -> option string / work :=
+  | name target action w -> match target with
+    | 0xffffffff -> some "no invariant or transition named ${name}"
+    | _ -> match (kind_of target w, action) with
+      | (0, 0xffffffff) -> none
+      | (0, _)          -> some "${name}: an invariant is judged on a state, not a step"
+      | (4, 0xffffffff) -> some "${name}: a transition is judged on a step"
+      | (4, _) -> match condition_of target action w with
+        | 0xffffffff -> some "${name}: the transition is on other steps"
+        | _          -> none
+      | _      -> some "${name}: only an invariant or a transition has examples"
+
+// The condition of a property, for a step of an action if it is a transition, or nothing.
+let condition_of : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i action w -> (
+    let asks := ask_len w >> 3;
+    match i < asks with
+      | true  -> ask_at (i * 8 + 2) w
+      | false -> (
+        let place := action_at (action + 10) w;
+        on_step (i - asks) place (place + action_at (action + 11) w * 2) w
+      )
+  )
+
+let on_step : u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | law place end w when place < end -> match kid_at place w ^ law with
+    | 0 -> kid_at (place + 1) w
+    | _ -> on_step law (place + 2) end w
+  | _ _ _ _ -> nothing
+
+let answers :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u32) ->
+    result string string / work :=
+  | target action m w given -> (
+    let read := mut (vec.empty ());
+    let out  := mut (vec.empty ());
+    zeros (relation_len w >> 3) read;
+    reads (condition_of target action w) w read;
+    match missing 0 given read w with
+      | (0xffffffff, _) -> match each_answer 0 target action m w given out with
+        | some why -> err why
+        | none     -> (
+          unread 0 1 m w given read out;
+          unread 0 2 m w given read out;
+          ok (text_of out)
+        )
+      | (r, phase) -> (
+        let name := name_of (relation_at (r * 8) w) m;
+        match phase with
+          | 1 -> err "${name} is read but not given"
+          | _ -> err "${name} is read behind the step but not given there"
+      )
+  )
+
+// Notes which relations a condition reads in the first state and behind the step.
+let reads : u32 -> mut world -> mut (vec u32) -> () / work :=
+  | id w read -> (
+    started w;
+    let from := stack_len w;
+    stack_push id w;
+    each_read from w read
+  )
+
+let each_read : u32 -> mut world -> mut (vec u32) -> () / work :=
+  | from w read -> (
+    let top := stack_len w;
+    match from < top with
+      | false -> ()
+      | true  -> (
+        let id := stack_at (top - 1) w;
+        stack_cut (top - 1) w;
+        match is_new id w with
+          | false -> ()
+          | true  -> (
+            let r := first id w >> 3;
+            match op id w with
+              | 2 -> set r (at r read | 1) read
+              | 3 -> set r (at r read | 2) read
+              | _ -> ();
+            inner id w
+          );
+        each_read from w read
+      )
+  )
+
+// The first relation that is read and not given, and in which state.
+let missing :
+  u32 -> mut (vec u32) -> mut (vec u32) -> mut world -> (u32, u32) / state, diverge :=
+  | r given read w when r < vec.len read -> (
+    match at r read & (at r given ^ 3) with
+      | 0 -> missing (r + 1) given read w
+      | 2 -> (r, 2)
+      | _ -> (r, 1)
+  )
+  | _ _ _ _ -> (nothing, 0)
+
+// What is wrong if there is no answer for the property that is asked for.
+let each_answer :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u32) -> mut (vec u8) ->
+    option string / work :=
+  | i target action m w given out -> match i < count w with
+    | false -> none
+    | true  -> (
+      let wrong := match is_asked i target w with
+        | false -> none
+        | true  -> match condition_of i action w with
+          | 0xffffffff -> none
+          | id -> (
+            let name := name_of (word_of i w) m;
+            let read := mut (vec.empty ());
+            zeros (relation_len w >> 3) read;
+            reads id w read;
+            match missing 0 given read w with
+              | (0xffffffff, _) -> (
+                let holds := is_true id w;
+                match (now at_fault w, decide_bool (i = target), holds) with
+                  | (0, _, true)  -> (
+                    put "${name}: true\n" out;
+                    none
+                  )
+                  | (0, _, false) -> (
+                    put "${name}: false\n" out;
+                    none
+                  )
+                  | (_, true, _)  -> some (faulty m w)
+                  | _ -> (
+                    note at_fault 0 w;
+                    put "${name}: not known\n" out;
+                    none
+                  )
+              )
+              | _ -> (
+                put "${name}: not known\n" out;
+                none
+              )
+          );
+      match wrong with
+        | some why -> some why
+        | none     -> each_answer (i + 1) target action m w given out
+    )
+
+// Whether two properties are of the same kind, without those of asking.lyr.
+let is_asked : u32 -> u32 -> mut world -> bool :=
+  | i target w -> match (kind_of i w ^ kind_of target w, i < ask_len w >> 3) with
+    | (0, true)  -> ask_at (i * 8 + 6) w < 1
+    | (0, false) -> true
+    | _          -> false
+
+let unread :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u32) -> mut (vec u32) ->
+    mut (vec u8) -> () / work :=
+  | r phase m w given read out when r < vec.len read -> (
+    match at r given & (at r read ^ 3) & phase with
+      | 0 -> ()
+      | _ -> (
+        let name := name_of (relation_at (r * 8) w) m;
+        match phase with
+          | 1 -> put "not read: ${name}\n" out
+          | _ -> put "not read behind the step: ${name}\n" out
+      );
+    unread (r + 1) phase m w given read out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// The relations that an invariant or a transition reads, in two lines: those of a state or of
+// the one in front of a step, and those of the one behind it.
+let {pub} read_by :
+  str -> mut model -> mut world -> option string / (alloc, diverge, fail oom, state) :=
+  | name m w -> (
+    let i    := number_of (word_named name m) 0 w;
+    let asks := ask_len w >> 3;
+    let kind := match i with
+      | 0xffffffff -> 1
+      | _          -> kind_of i w;
+    let read := mut (vec.empty ());
+    let out  := mut (vec.empty ());
+    zeros (relation_len w >> 3) read;
+    swapped 0 w;
+    let answer := match kind with
+      | 0 -> (
+        reads (ask_at (i * 8 + 2) w) w read;
+        some (listed m w read out)
+      )
+      | 4 -> (
+        match law_at ((i - asks) * 4 + 1) w with
+          | 0 -> reads (tables.law_at ((i - asks) * 4 + 3) m) w read
+          | _ -> ();
+        on_all i 0 w read;
+        some (listed m w read out)
+      )
+      | _ -> none;
+    swapped 0 w;
+    answer
+  )
+
+let on_all : u32 -> u32 -> mut world -> mut (vec u32) -> () / work :=
+  | i action w read -> match action < action_len w with
+    | false -> ()
+    | true  -> (
+      match condition_of i action w with
+        | 0xffffffff -> ()
+        | id         -> reads id w read;
+      on_all i (action + 16) w read
+    )
+
+let listed : mut model -> mut world -> mut (vec u32) -> mut (vec u8) -> string / work :=
+  | m w read out -> (
+    put "before:" out;
+    each_name 0 1 m w read out;
+    put "\nafter:" out;
+    each_name 0 2 m w read out;
+    put "\n" out;
+    text_of out
+  )
+
+let each_name :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u32) -> mut (vec u8) -> () / work :=
+  | r phase m w read out when r < vec.len read -> (
+    match at r read & phase with
+      | 0 -> ()
+      | _ -> (
+        let name := name_of (relation_at (r * 8) w) m;
+        put " ${name}" out
+      );
+    each_name (r + 1) phase m w read out
+  )
+  | _ _ _ _ _ _ -> ()

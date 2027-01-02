@@ -1,0 +1,74 @@
+// The arms that the updates take, as text.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u8),
+  text.(bytes, str),
+)
+let env.package.(
+  worlds.(action_at, nothing, world),
+  found.(search),
+  paths.(path),
+  spelled.(put),
+)
+let env.deps.rprob.(
+  tables.(branch_at, branch_len, model),
+  cells.(at, work),
+  scanner.(places),
+  words.(name_of),
+)
+
+// For each arm where its conditional stands in the text, by the line and the letter, and the
+// nearest path to a step that takes it.
+let {pub} told :
+  str -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | source m w s out -> (
+    let starts := mut (places source);
+    each_fork 0 starts (str.bytes source) m w s out
+  )
+
+let each_fork :
+  u32 -> mut (vec u32) -> bytes -> mut model -> mut world -> mut search ->
+    mut (vec u8) -> () / work :=
+  | fork starts source m w s out when fork < vec.len s.arms -> (
+    let name  := name_of (action_at (at fork s.arms * 16) w) m;
+    let token := token_of 0 (at (fork + 1) s.arms) m;
+    let (line, column) := position 0 (at token starts) 1 1 source;
+    put "${name} ${line}:${column} then" out;
+    arm (fork + 2) m w s out;
+    put "${name} ${line}:${column} else" out;
+    arm (fork + 7) m w s out;
+    each_fork (fork + 12) starts source m w s out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let token_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i condition m -> match i < branch_len m with
+    | false -> nothing
+    | true  -> match branch_at i m ^ condition with
+      | 0 -> branch_at (i + 1) m
+      | _ -> token_of (i + 2) condition m
+
+// Counts lines and letters up to a place. A letter can have several bytes.
+let position : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | i end line column source when i < end ∧ i < slice.len source -> (
+    match (source[i], source[i] >> 6) with
+      | (10, _) -> position (i + 1) end (line + 1) 1 source
+      | (_, 2)  -> position (i + 1) end line column source
+      | _       -> position (i + 1) end line (column + 1) source
+  )
+  | _ _ line column _ -> (line, column)
+
+let arm : u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | i m w s out -> match at i s.arms with
+    | 0xffffffff -> put ": none\n" out
+    | depth -> (
+      put ": ${depth}\n" out;
+      path (at (i + 1) s.arms) (at (i + 2) s.arms) (at (i + 3) s.arms) (
+        at (i + 4) s.arms
+      ) m w s out
+    )

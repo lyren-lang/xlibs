@@ -1,0 +1,89 @@
+// The text of two runs that look the same from outside.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(action_at, nothing, span_at, world),
+  found.(search),
+  history.(history),
+  nodes.(to_sort),
+  paths.(path),
+  spelled.(put, rows),
+  trails.(atoms, begun, called, state_of),
+)
+let env.deps.rprob.(tables.(model), cells.(at, push, work), words.(name_of))
+
+// Notes the text of the runs that lead to a pair of states: both paths, each with its events.
+let {pub} both_told :
+  u32 -> mut model -> mut world -> mut search -> mut history ->
+    () / (alloc, diverge, fail oom, state) :=
+  | pair m w s h -> (
+    vec.truncate 0 h.text;
+    one_told 0 pair m w s h;
+    one_told 1 pair m w s h
+  )
+
+let one_told :
+  u32 -> u32 -> mut model -> mut world -> mut search -> mut history -> () / work :=
+  | side pair m w s h -> (
+    begun w s;
+    vec.truncate 0 h.events;
+    walked side pair w s h;
+    path 0 0 0 (vec.len s.calls) m w s h.text;
+    each_event 0 m w h
+  )
+
+// Notes the steps of one run up to a pair, and the states between them.
+let walked : u32 -> u32 -> mut world -> mut search -> mut history -> () / work :=
+  | side pair w s h -> (
+    let state := at (pair + side) h.pairs * vec.len s.vars;
+    match at (pair + 3) h.pairs with
+      | 0 -> state_of state (vec.len s.vars) s
+      | before -> (
+        walked side (before - 1) w s h;
+        match at (pair + 4 + side) h.pairs with
+          | 0    -> ()
+          | move -> (
+            let action := at move h.moves;
+            let args   := at (move + 1) h.moves;
+            called action (vec.len s.given) s;
+            atoms args (args + action_at (action + 2) w) s;
+            state_of state (vec.len s.vars) s;
+            match at (move + 2) h.moves with
+              | 0          -> ()
+              | 0xffffffff -> ()
+              | event -> (
+                push (vec.len s.calls >> 1) h.events;
+                push (event - 1) h.events;
+                push (at (pair + side) h.pairs) h.events
+              )
+          )
+      )
+  )
+
+let each_event : u32 -> mut model -> mut world -> mut history -> () / work :=
+  | i m w h when i < vec.len h.events -> (
+    let step := at i h.events;
+    let name := name_of (at (i + 1) h.events) m;
+    put "Event ${step}: ${name}\n" h.text;
+    each_value 0 (at (i + 2) h.events) m w h;
+    each_event (i + 3) m w h
+  )
+  | _ _ _ _ -> ()
+
+// The values that are observed in a state.
+let each_value : u32 -> u32 -> mut model -> mut world -> mut history -> () / work :=
+  | k state m w h when k < h.observed -> (
+    let name     := name_of (at (k * 2) h.fields) m;
+    let id       := at (state * (vec.len h.fields >> 1) + k) h.values - 1;
+    let is_pairs := to_sort (at (k * 2 + 1) h.fields) w < nothing;
+    put "  ${name}: " h.text;
+    rows (span_at (id * 2) w) (span_at (id * 2 + 1) w) is_pairs m w h.text;
+    put "\n" h.text;
+    each_value (k + 1) state m w h
+  )
+  | _ _ _ _ _ -> ()

@@ -1,0 +1,398 @@
+// Cases for what idealis_semantics says beside its searches and runs: limits, choices of
+// parameters, arms of updates, examples, edges of data, and pairs of states and runs.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(text, text.builder, text.builder.(builder))
+let env.package.ideal_models
+let env.package.ideal_models.(one, source)
+let env.deps.(oracle.dice, oracle.harness, oracle.dice.(dice), oracle.(case))
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+// Clerks at the two doors of a vault. Who has the key opens it and shuts it again. From outside
+// one does not see everything.
+let vault : str := """
+  model Vault {
+    entity Clerk
+    enum Door = Front | Back
+    data Coin = Int where { 0 <= value <= 2 }
+    data Bag = { full: Coin, left: Nat } where { left <= full.value, full.value > 0 }
+    var inside: Clerk -> lone Door
+    var key: lone Clerk
+    var open: one Bool
+    var coins: one Nat
+    derive staff = inside.Front + inside.Back
+    derive busy = inside.Back
+    derive many = #inside
+    init { no inside, no key, open = false, coins = 0 }
+    behavior come(c: Clerk, d: Door) { guard { no c.inside } update { inside[c] = d } }
+    behavior leave(c: Clerk) { guard { some c.inside, c != key } update { inside = inside - c -> c.inside } }
+    behavior take(c: Clerk) { guard { some c.inside, no key } update { key = c } }
+    behavior give(c: Clerk) { guard { key = c } update { key = none } }
+    behavior turn(c: Clerk) {
+      guard { key = c }
+      update { if { open = true } then { open = false } else { open = true } }
+    }
+    behavior put(c: Clerk) {
+      guard { open = true, c.inside = Front }
+      update { coins = if { coins < 2 } then coins + 1 else coins }
+    }
+    behavior steal(c: Clerk) {
+      guard { open = true, c.inside = Back, coins > 0 }
+      update { coins = coins - 1 }
+    }
+    invariant Locked { (open = true) implies some key }
+    invariant Watched { all c: key | some c.inside }
+    reachable Rich { coins = 2 }
+    reachable Shut { open = false }
+    transition Slow { after(coins) <= before(coins) + 1 and before(coins) <= after(coins) + 1 }
+    transition Kept on turn { before(key) = after(key) }
+    scope Clerk = 2, Int = 0..2, steps = 10
+  }
+  """
+
+let values     := ["inside", "key", "open", "coins", "staff", "busy", "many"]
+
+let behaviors  := ["come", "leave", "take", "give", "turn", "put", "steal"]
+
+let relations  := ["r0", "r1", "r2", "r3"]
+
+let steps      := ["b0", "b1", "b2"]
+
+let points     := ["Rich", "Shut", "Rich", "Shut", "Locked"]
+
+let properties := ["Locked", "Watched", "Slow", "Kept", "Rich"]
+
+let numbers    := ["c0", "c1", "c2"]
+
+let names      := ["door", "key", "coin"]
+
+let conditions := [
+  "",
+  "",
+  " | before(coins) = 0",
+  " | before(open) = after(open)",
+  " | some after(key)",
+  " | c in before(staff)",
+]
+
+let budgets := ["100", "1000", "1000", "3000"]
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+// Some of the words with blanks between them, each with a chance of one in a number.
+let some_of : slice str -> u32 -> mut dice -> string / work :=
+  | words n d -> (
+    let out := mut (empty ());
+    chosen 0 words n true d out;
+    builder.text out
+  )
+
+let chosen : u32 -> slice str -> u32 -> bool -> mut dice -> mut builder -> () / work :=
+  | i words n is_first d out when i < slice.len words -> (
+    let takes := dice.below n d < 1;
+    match (takes, is_first) with
+      | (false, _) -> ()
+      | (_, true)  -> builder.add words[i] out
+      | _          -> add " ${words[i]}" out;
+    chosen (i + 1) words n (is_first ∧ ¬takes) d out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// What is the same for two states or runs, and what is not. Nearly always something is named.
+let sides : slice str -> slice str -> mut dice -> string / work :=
+  | points values d -> (
+    let point := one points d;
+    let same  := some_of values 4 d;
+    let apart := some_of values 3 d;
+    "${point} | ${same} | ${apart}"
+  )
+
+// Which behaviors are not seen, and lines for the events of the others.
+let rules_of : slice str -> bool -> mut dice -> (string, string) / work :=
+  | behaviors has_conditions d -> (
+    let silent := mut (empty ());
+    let events := mut (empty ());
+    each_rule 0 behaviors has_conditions d silent events;
+    (builder.text silent, builder.text events)
+  )
+
+let each_rule :
+  u32 -> slice str -> bool -> mut dice -> mut builder -> mut builder -> () / work :=
+  | i behaviors has_conditions d silent events when i < slice.len behaviors -> (
+    let name := behaviors[i];
+    match dice.below 7 d with
+      | 0 -> add "${name} " silent
+      | 1 -> add "${name} " silent
+      | 2 -> ()
+      | 3 -> ()
+      | _ -> (
+        let event     := one names[0..3] d;
+        let condition := match has_conditions with
+          | true  -> one conditions[0..6] d
+          | false -> "";
+        add "${name} | ${event}${condition}\n" events
+      );
+    each_rule (i + 1) behaviors has_conditions d silent events
+  )
+  | _ _ _ _ _ _ -> ()
+
+// A state of the vault, whether it can be reached or not. Now and then something is missing.
+let state_of : mut dice -> mut builder -> () / work :=
+  | d out -> (
+    match dice.below 9 d with
+      | 0 -> ()
+      | 1 -> add "  inside: {}\n" out
+      | 2 -> add "  inside: {Clerk0 -> Back}\n"  out
+      | 3 -> add "  inside: {Clerk1 -> Front}\n" out
+      | 4 -> add "  inside: {Clerk0 -> Front, Clerk1 -> Front}\n" out
+      | _ -> add "  inside: {Clerk0 -> Front, Clerk1 -> Back}\n"  out;
+    match dice.below 7 d with
+      | 0 -> ()
+      | 1 -> add "  key: {Clerk1}\n" out
+      | 2 -> add "  key: {}\n"       out
+      | 3 -> add "  key: {}\n"       out
+      | _ -> add "  key: {Clerk0}\n" out;
+    match dice.below 7 d with
+      | 0 -> ()
+      | 1 -> add "  open: {false}\n" out
+      | 2 -> add "  open: {false}\n" out
+      | _ -> add "  open: {true}\n"  out;
+    match dice.below 9 d with
+      | 0 -> ()
+      | n -> add "  coins: {${n & 3}}\n" out
+  )
+
+// An example is a state, or a state, a step and the state behind it.
+let written : mut dice -> string / work :=
+  | d -> (
+    let name    := one properties[0..5] d;
+    let is_step := match str.len (string.view name) with
+      // Slow and Kept.
+      | 4 -> 0 < dice.below 9 d
+      | _ -> dice.below 9 d < 1;
+    let out := mut (empty ());
+    state_of d out;
+    match is_step with
+      | false -> ()
+      | true  -> (
+        match dice.below 4 d with
+          | 0 -> add "put(c: Clerk0):\n" out
+          | 1 -> add "come(c: Clerk1, d: Back):\n" out
+          | _ -> add "turn(c: Clerk0):\n" out;
+        state_of d out
+      );
+    let text := builder.text out;
+    "${name}\n${text}\n"
+  )
+
+// A data of integers with some bounds, and another one around it.
+let bounds : mut dice -> string / work :=
+  | d -> (
+    let low   := dice.below 3 d;
+    let high  := low + dice.below 4 d;
+    let inner := match dice.below 3 d with
+      | 0 -> "value <= ${high}"
+      | 1 -> "${low} <= value <= ${high}"
+      | _ -> "${low} < value, value < ${high + 2}";
+    let outer := match dice.below 5 d with
+      | 0 -> "left <= full.value"
+      | 1 -> "left < full.value, 0 <= left"
+      | 2 -> "full.value >= ${high}, left > ${low}"
+      | 3 -> "left = right"
+      | _ -> "full.value > right";
+    """
+      model Edges {
+        data Coin = Int where { ${inner} }
+        data Bag = { full: Coin, left: Nat, right: Int } where { ${outer} }
+        var bag: lone Bag
+        init { no bag }
+        behavior pack(b: Bag) { update { bag = b } }
+        scope Int = -1..3
+      }
+      """
+  )
+
+// The first line of a model goes, which has a limit for states, and others stand in its place.
+let asking : string -> string -> string / work :=
+  | question input -> match text.cut_ascii 10 (string.view input) with
+    | some (_, rest) -> "${question}\n${rest}"
+    | none           -> input
+
+// A few first states are enough to see how they are made. The crate makes all of them before it
+// gives the first one, and had no memory left for a model with 50 million.
+let {pub} beginnings :
+  u32 -> string -> mut (vec case) -> () / (alloc, diverge, fail oom, state) :=
+  | i model out -> match bits (string.view model) 0 < 21 with
+    | true  -> harness.add "idealis_semantics.starts/random" i (asking "40" model) out
+    | false -> ()
+
+// How many bits number the first values of all relations of a random model, if all are free.
+let bits : str -> u32 -> u32 / diverge :=
+  | model sum -> match text.cut_ascii 10 model with
+    | none -> sum
+    | some (line, rest) -> match (text.cut "  var " line, text.cut "  rel " line) with
+      | (none, none) -> bits rest sum
+      | _            -> bits rest (sum + bits_of line)
+
+let bits_of : str -> u32 :=
+  | line -> match text.cut ": " line with
+    | none -> 0
+    | some (_, type) -> match text.cut " -> " type with
+      | some (key, value) -> size key * bits_of_row value
+      | none              -> bits_of_row type
+
+let bits_of_row : str -> u32 :=
+  | row -> match text.cut_ascii 32 row with
+    | some ("set",  sort) -> size sort
+    | some ("some", sort) -> size sort
+    | some (_,      sort) -> div (size sort) 2 + 1
+    | none                -> 0
+
+// No sort has more than this.
+let size : str -> u32 :=
+  | "P"   -> 4
+  | "Int" -> 4
+  | _     -> 2
+
+// Cases about the vault and about random models.
+let {pub} draw :
+  u32 -> mut dice -> mut (vec case) -> () / (alloc, diverge, fail oom, state) :=
+  | i d out -> (
+    let model  := source d;
+    let limits := "${dice.below 200 d} ${dice.below 5 d}";
+    let input  := asking "1000\n${limits}" model;
+    harness.add "idealis_semantics.limits/random" i input out;
+    let model := source d;
+    let name  := match dice.below 3 d with
+      | 0 -> ""
+      | _ -> one steps[0..3] d;
+    let input := asking "300\n${3 + dice.below 200 d} ${name}" model;
+    harness.add "idealis_semantics.calls/random" i input out;
+    let model    := source d;
+    let property := one numbers[0..3] d;
+    let input    := asking "1\n${property}" model;
+    harness.add "idealis_semantics.needs/random" i input out;
+    let example := written d;
+    harness.add "idealis_semantics.examples/vault" i "1\n${example}${vault}" out;
+    let edges := bounds d;
+    harness.add "idealis_semantics.data/edges" i "1\n${edges}" out;
+    let most  := one budgets[0..4] d;
+    let asked := sides points[0..5] values[0..7] d;
+    harness.add "idealis_semantics.observe/vault" i "${most}\n${asked}\n${vault}" out;
+    random_pair i d out;
+    two_runs i d out
+  )
+
+let random_pair : u32 -> mut dice -> mut (vec case) -> () / work :=
+  | i d out -> (
+    let (question, model, _) := seen_model d;
+    let input := asking "1000\n${question}" model;
+    harness.add "idealis_semantics.observe/random" i input out
+  )
+
+// A question about a random model, the model with a reachable for it, and some of its behaviors.
+let seen_model : mut dice -> (string, string, string) / work :=
+  | d -> (
+    let model := source d;
+    let model := with_point (string.view model) d;
+    let (one, more) := known "var " ":" relations[0..4] (string.view model);
+    let same  := one_of one more d;
+    let apart := one_of one more d;
+    let (first, second) := known "behavior " "(" steps[0..2] (string.view model);
+    let names := "${first} ${second}";
+    ("here | ${same} | ${apart}", model, names)
+  )
+
+let with_point : str -> mut dice -> string / work :=
+  | model d -> match text.cut "\n  scope " model with
+    | none -> "${model}"
+    | some (before, after) -> (
+      let condition := match dice.below 3 d with
+        | 0 -> "some A"
+        | 1 -> "lone B"
+        | _ -> "1 = 1";
+      "${before}\n  reachable here { ${condition} }\n  scope ${after}"
+    )
+
+// The first two of the words that a text has with something in front of them and behind them.
+// Each of both can be "".
+let known : str -> str -> slice str -> str -> (str, str) / work :=
+  | before after words text -> (
+    let first  := next_known 0 before after words text;
+    let second := next_known (first + 1) before after words text;
+    (word first words, word second words)
+  )
+
+let next_known : u32 -> str -> str -> slice str -> str -> u32 / work :=
+  | i before after words all when i < slice.len words -> (
+    let wanted := "${before}${words[i]}${after}";
+    match text.cut (string.view wanted) all with
+      | some _ -> i
+      | none   -> next_known (i + 1) before after words all
+  )
+  | i _ _ _ _ -> i
+
+let word : u32 -> slice str -> str :=
+  | i words when i < slice.len words -> words[i]
+  | _ _ -> ""
+
+let one_of : str -> str -> mut dice -> string / work :=
+  | a b d -> match dice.below 4 d with
+    | 0 -> "${a} ${b}"
+    | 1 -> "${b}"
+    | _ -> "${a}"
+
+let two_runs : u32 -> mut dice -> mut (vec case) -> () / work :=
+  | i d out -> (
+    let most  := one budgets[0..4] d;
+    let asked := sides points[0..5] values[0..7] d;
+    let (silent, events) := rules_of behaviors[0..7] true d;
+    let question := "${most}\n${asked} | ${silent}\n${events}\n";
+    harness.add "idealis_semantics.histories/vault" i "${question}${vault}" out;
+    let (question, model, names) := seen_model d;
+    let (first, second) := halves (string.view names);
+    let (silent, events) := match dice.below 4 d with
+      | 0 -> ("${first}", "")
+      | 1 -> ("${second}", "${first} | door\n")
+      | 2 -> ("", "${first} | door | some A\n")
+      | _ -> ("", "");
+    let input := asking "1000\n${question} | ${silent}\n${events}" model;
+    harness.add "idealis_semantics.histories/random" i input out
+  )
+
+let halves : str -> (str, str) :=
+  | names -> match text.cut_ascii 32 names with
+    | some parts -> parts
+    | none       -> (names, "")
+
+let {pub} benches : mut (vec case) -> () / (alloc, diverge, fail oom, state) :=
+  | out -> (
+    let within := asking "1000000\n1000000 3" "${ideal_models.parcels}";
+    harness.add "idealis_semantics.limits/parcels" 2 within out;
+    harness.add "idealis_semantics.calls/vault" 20 "1000\n100 \n${vault}" out;
+    harness.add "idealis_semantics.branches/vault" 20 "1000\n${vault}" out;
+    harness.add "idealis_semantics.data/vault" 200 "1\n${vault}" out;
+    harness.add "idealis_semantics.needs/vault" 200 "1\nLocked\n${vault}" out;
+    let state := "  key: {Clerk0}\n  open: {true}\n";
+    harness.add
+      "idealis_semantics.examples/vault" 200 "1\nLocked\n${state}\n${vault}" out;
+    harness.add
+      "idealis_semantics.observe/vault" 20 "1000\nRich | staff open | key\n${vault}"
+      out;
+    let asked := "Shut | many | coins | turn\ntake | key\ngive | key\n";
+    harness.add "idealis_semantics.histories/vault" 1 "1000000\n${asked}\n${vault}" out
+  )

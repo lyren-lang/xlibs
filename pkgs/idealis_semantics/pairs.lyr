@@ -1,0 +1,129 @@
+// Two states that can be reached and that some values do not tell apart, although others differ.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(ask_at, ask_len, nothing, world),
+  asking.(word_named),
+  fields.(named),
+  findings.(add),
+  found.(empty, search),
+  paths.(path),
+  runs.(text_of),
+  search.(explore),
+  spelled.(fault, put),
+  verdicts.(holds, outcome, reachable, scope, trouble, unknown, unreachable),
+)
+let env.package.verdicts
+let env.deps.rprob.(tables.(model), cells.(at, push, work))
+
+// Searches for two states where the condition of a reachable holds, with the same relations that
+// do not change. The values with the names in the first line are the same in both, and one of
+// those in the second line is not. Gives the two paths that have the least steps together.
+let {pub} sought :
+  str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart m w most -> (
+    let s := mut (empty most 2000000);
+    s.target := point_named (word_named point m) 0 w;
+    s.from_equations := 1;
+    match asked same apart s.target point m w s.watched with
+      | err why     -> err why
+      | ok observed -> (
+        s.observed := observed;
+        explore w s;
+        ok (told m w s)
+      )
+  )
+
+// Puts the values that are looked at behind each other, and gives how many of them are observed.
+let {pub} asked :
+  str -> str -> u32 -> str -> mut model -> mut world -> mut (vec u32) ->
+    result u32 string / (alloc, diverge, fail oom, state) :=
+  | _ _ 0xffffffff point _ _ _ -> err "no reachable observation point named ${point}"
+  | same apart _ _ m w fields  -> match each_name same m w fields with
+    | some why -> err why
+    | none     -> (
+      let observed := vec.len fields >> 1;
+      match each_name apart m w fields with
+        | some why -> err why
+        | none     -> ok observed
+    )
+
+let each_name :
+  str -> mut model -> mut world -> mut (vec u32) -> option string / work :=
+  | names m w fields -> (
+    let own : vec u32 := mut (vec.empty ());
+    match (named names false m w own, vec.len own) with
+      | (some why, _) -> some why
+      | (_, 0)        -> some "no field is asked for"
+      | _ -> (
+        moved 0 own fields;
+        none
+      )
+  )
+
+let moved : u32 -> mut (vec u32) -> mut (vec u32) -> () / work :=
+  | i from to when i < vec.len from -> (
+    push (at i from) to;
+    moved (i + 1) from to
+  )
+  | _ _ _ -> ()
+
+// The number of a reachable, or nothing.
+let {pub} point_named : u32 -> u32 -> mut world -> u32 / (diverge, state) :=
+  | word ask w -> match ask < ask_len w with
+    | false -> nothing
+    | true  -> match (ask_at ask w ^ word, ask_at (ask + 1) w) with
+      | (0, 1) -> ask >> 3
+      | _      -> point_named word (ask + 8) w
+
+// What was found, and the two paths.
+let told : mut model -> mut world -> mut search -> string / work :=
+  | m w s -> (
+    let out : vec u8 := mut (vec.empty ());
+    let fault_of := match (s.stop, trouble s.target s) with
+      | (3, _)       -> some (s.where, s.what)
+      | (_, problem) -> problem;
+    let (is_complete, missed) := match scope s with
+      | holds          -> (true, unreachable)
+      | verdicts.empty -> (true, verdicts.empty)
+      | _              -> (false, unknown);
+    match (fault_of, s.has_path) with
+      | (none, true)  -> (
+        answered (reachable (vec.len s.calls >> 1)) is_complete out;
+        let start := ((s.middle >> 1) + 1) * vec.len s.vars;
+        path 0 0 0 s.middle m w s out;
+        path 0 start s.middle (vec.len s.calls) m w s out
+      )
+      | (none, false) -> answered missed is_complete out
+      | (some (kind, about), _) -> wrong kind about m w out;
+    text_of out
+  )
+
+let {pub} answered : outcome -> bool -> mut (vec u8) -> () / (alloc, fail oom, state) :=
+  | answer is_complete out -> (
+    add "Answer: " answer out;
+    match is_complete with
+      | true  -> put "Complete: true\n"  out
+      | false -> put "Complete: false\n" out
+  )
+
+// Nothing is known after a fault.
+let {pub} wrong :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | kind about m w out -> (
+    answered unknown false out;
+    put "Stop: " out;
+    fault kind about m w out;
+    put "\n" out
+  )

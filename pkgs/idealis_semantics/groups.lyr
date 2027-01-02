@@ -1,0 +1,68 @@
+// States that cannot be told apart by some values, and differ in others.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(at_fault, at_floor, now, pool_cut, world),
+  evaluate.(set_of),
+  found.(search),
+  keyed.(first_like),
+  trails.(both_recorded),
+  values.(kept),
+)
+let env.deps.rprob.cells.(at, push, work)
+
+// Looks at a state where the observation point holds. The first state with the same observed
+// values makes a pair with it if they differ in others, and the pair is noted if no shorter one
+// is known. The states come in the order of their depth. A fault is left where it is noted.
+let {pub} observed :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | i w s -> (
+    each_value 0 w s;
+    push i s.groups;
+    let width := (vec.len s.watched >> 1) + 1;
+    let last  := vec.len s.groups - width;
+    let first := first_like s.observed width s.groups s.grouped;
+    match first ^ last with
+      | 0 -> ()
+      | _ -> (
+        let other := at (first + width - 1) s.groups;
+        let steps := at other s.depths + at i s.depths;
+        let apart := is_apart (first + s.observed) (last + s.observed) (
+          width - 1 - s.observed
+        ) s;
+        vec.truncate last s.groups;
+        match apart ∧ now at_fault w < 1 ∧ (
+          ¬s.has_path ∨ steps < vec.len s.calls >> 1
+        ) with
+          | true  -> both_recorded other i w s
+          | false -> ()
+      )
+  )
+
+let each_value : u32 -> mut world -> mut search -> () / work :=
+  | i w s when i < vec.len s.watched -> (
+    push (number_of (at (i + 1) s.watched) w) s.groups;
+    each_value (i + 2) w s
+  )
+  | _ _ _ -> ()
+
+// The number of the value that an expression has in the present state.
+let {pub} number_of : u32 -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | id w -> (
+    let (start, end) := set_of id w;
+    let number := kept start end w;
+    pool_cut (now at_floor w) w;
+    number
+  )
+
+let is_apart : u32 -> u32 -> u32 -> mut search -> bool / state, diverge :=
+  | _ _ 0 _ -> false
+  | i j n s -> match at i s.groups ^ at j s.groups with
+    | 0 -> is_apart (i + 1) (j + 1) (n - 1) s
+    | _ -> true

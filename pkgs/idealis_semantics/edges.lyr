@@ -1,0 +1,127 @@
+// Values on both sides of each bound that a data has in its where.
+//
+// A comparison of a field with a number or with another field has its edge where both sides are
+// the same. So the field gets the number of the other side, the one before and the one behind it.
+// All other fields are those of a value that the data has.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+)
+let env.package.(
+  worlds.(kid_at, pool_len, pool_push, sort_at, sort_len, world),
+  atoms.(integer, made, maker, part, parts_count),
+  sorts.(is_right, nth, side),
+  spelled.(atom, put),
+)
+let env.deps.rprob.(tables.(model), cells.(wide, wide_push, work))
+
+// Puts a line for each value: the value, and whether the data has it.
+let {pub} told :
+  u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | sort m w out -> match sort < sort_len w with
+    | false -> ()
+    | true  -> (
+      match sort_at (sort + 7) w & 4 with
+        | 0 -> ()
+        | _ -> (
+          let place := sort_at (sort + 6) w;
+          each_bound sort (place + 1) (kid_at place w) m w out
+        );
+      told (sort + 8) m w out
+    )
+
+let each_bound :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | _ _ 0 _ _ _ -> ()
+  | sort place n m w out -> (
+    let a := kid_at (place + 1) w;
+    let b := kid_at (place + 2) w;
+    varied sort a b m w out;
+    varied sort b a m w out;
+    each_bound sort (place + 3) (n - 1) m w out
+  )
+
+// Changes one side to what is near the other one.
+let varied : u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | sort field bound m w out -> match (kid_at field w, sort_at (sort + 2) w) with
+    | (0xffffffff, _) -> ()
+    | (_, 0)          -> ()
+    | (_, count) -> (
+      let near : vec u64 := mut (vec.empty ());
+      from_seed 1 (least count 20) sort field bound w near;
+      each_near 0 m w near out
+    )
+
+let least : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> a
+    | false -> b
+
+// The first value of the data comes last. One where all three hold, or none, shows nothing.
+let from_seed :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut (vec u64) -> () / work :=
+  | i end sort field bound w near -> (
+    let number := match i < end with
+      | true  -> i
+      | false -> 0;
+    let seed  := nth sort (u64 number) w;
+    let pivot := side bound seed w;
+    vec.truncate 0 near;
+    let count := probed (pivot - 1) 3 field seed w near;
+    match (0 < count ∧ count < u64 (vec.len near >> 1), number) with
+      | (true, _)  -> ()
+      | (false, 0) -> vec.truncate 0 near
+      | _          -> from_seed (i + 1) end sort field bound w near
+  )
+
+// Puts a value and 1 if it is right, or 0, for some integers. Gives how many are right.
+let probed : u64 -> u32 -> u32 -> u64 -> mut world -> mut (vec u64) -> u64 / work :=
+  | _ 0 _ _ _ _ -> 0
+  | x n field seed w near -> match x + 0x1fffffffffffff < 0x3fffffffffffff with
+    | false -> probed (x + 1) (n - 1) field seed w near
+    | true  -> (
+      let atom := changed (field + 1) (kid_at field w) x seed w;
+      let own  := match is_right atom w with
+        | true  -> 1
+        | false -> 0;
+      wide_push atom near;
+      wide_push own  near;
+      own + probed (x + 1) (n - 1) field seed w near
+    )
+
+// The same value with another number in a field. Some fields lead to it.
+let changed : u32 -> u32 -> u64 -> u64 -> mut world -> u64 / work :=
+  | _ 0 x _ _ -> integer x
+  | place n x atom w -> (
+    let own  := kid_at place w;
+    let new  := changed (place + 1) (n - 1) x (part atom own w) w;
+    let from := pool_len w;
+    parts 0 (parts_count atom w) own new atom w;
+    made (maker atom w) from w
+  )
+
+let parts : u32 -> u32 -> u32 -> u64 -> u64 -> mut world -> () / work :=
+  | i count own new atom w when i < count -> (
+    let x := match i ^ own with
+      | 0 -> new
+      | _ -> part atom i w;
+    pool_push x w;
+    parts (i + 1) count own new atom w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_near :
+  u32 -> mut model -> mut world -> mut (vec u64) -> mut (vec u8) -> () / work :=
+  | i m w near out when i < vec.len near >> 1 -> (
+    atom (wide (i * 2) near) m w out;
+    match wide (i * 2 + 1) near with
+      | 0 -> put ": false\n" out
+      | _ -> put ": true\n"  out;
+    each_near (i + 1) m w near out
+  )
+  | _ _ _ _ _ -> ()

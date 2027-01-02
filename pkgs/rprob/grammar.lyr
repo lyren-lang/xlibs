@@ -10,8 +10,9 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_deep, at_matches, at_place, changes, failed, makes, model, name_at, note, now,
-    reads, stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at,
+    at_deep, at_matches, at_place, branch_push, changes, failed, makes, model, name_at,
+    note, now, reads, stack_at, stack_cut, stack_len, stack_push, stack_set, tells,
+    token_at,
   ),
   cells.(work),
   trees.(as_bool, binary, first, kind, listed, made_of, name_node, node, second, unary),
@@ -386,8 +387,10 @@ let {pub} not_expected : mut model -> () / (alloc, diverge, fail oom, state) :=
 
 let choice : mut model -> u32 / work :=
   | m -> (
+    let place := now at_place m;
     skip m;
     let condition := block m;
+    branch_push condition place m;
     expect 56 m;
     not_expected m;
     let yes := value false m;
@@ -465,7 +468,9 @@ let {pub} match_head : mut model -> u32 / (alloc, diverge, fail oom, state) :=
 
 let arms : u32 -> u32 -> mut model -> u32 / work :=
   | one words m -> (
+    let place := now at_place m;
     let (condition, name, part, words) := arm_head one words m;
+    branch_push condition place m;
     let made := with_payload name part (value true m) m;
     drop 93 m;
     match take 87 m ∨ failed m with
@@ -495,7 +500,7 @@ let {pub} arm_head :
         not_expected m;
         match name with
           | 129 -> (test, 0, 0, words)
-          | _   -> (test, name, node 18 one word 0 m, words)
+          | _   -> (test, name, node 18 one word 1 m, words)
       )
       | false -> (
         let (test, words) := more_cases one test words m;

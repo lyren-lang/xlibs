@@ -1,0 +1,73 @@
+// What can be asked for in a state by its name: the relations that change, and the derives that
+// have no parameters.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.text
+let env.package.(
+  worlds.(binders_new, relation_at, world),
+  asking.(word_named),
+  typed.(expression),
+)
+let env.deps.rprob.(
+  tables.(info_at, model),
+  cells.(at, push, work),
+  trees.(kind, node),
+  words.(trouble),
+)
+
+// Puts the word of each name and the node of its value behind others. The names stand in one line
+// with blanks between them. Gives what is wrong with them. If only derives are asked for,
+// relations are none of them.
+let {pub} named :
+  str -> bool -> mut model -> mut world -> mut (vec u32) ->
+    option string / (alloc, diverge, fail oom, state) :=
+  | names only_derives m w fields -> match text.cut_ascii 32 names with
+    | some (name, more) -> match one name only_derives m w fields with
+      | some why -> some why
+      | none     -> named more only_derives m w fields
+    | none -> match str.len names with
+      | 0 -> none
+      | _ -> one names only_derives m w fields
+
+let one :
+  str -> bool -> mut model -> mut world -> mut (vec u32) -> option string / work :=
+  | "" _ _ _ _ -> none
+  | name only_derives m w fields -> (
+    let word     := word_named name m;
+    let kind     := info_at (word * 4) m;
+    let place    := info_at (word * 4 + 1) m;
+    let is_known := match (kind, only_derives) with
+      | (3, false) -> decide_bool (relation_at (place + 1) w = 1)
+      | (4, _)     -> has_no_parameters place m
+      | _          -> false;
+    match (is_known, is_there word 0 fields, only_derives) with
+      | (false, _, true)  -> some "unknown derivation ${name}"
+      | (false, _, false) -> some "unknown state field ${name}"
+      | (_, true, _)      -> some "${name} is asked for twice"
+      | _ -> (
+        let id := expression (node 1 word 0 0 m) m w;
+        binders_new w;
+        push word fields;
+        push id   fields;
+        trouble m
+      )
+  )
+
+let has_no_parameters : u32 -> mut model -> bool :=
+  | id m -> match kind id m with
+    | 15 -> false
+    | _  -> true
+
+let is_there : u32 -> u32 -> mut (vec u32) -> bool / state, diverge :=
+  | word i fields when i < vec.len fields -> match at i fields ^ word with
+    | 0 -> true
+    | _ -> is_there word (i + 2) fields
+  | _ _ _ -> false

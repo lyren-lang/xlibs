@@ -1,0 +1,84 @@
+// Goes over the values of parameters from one choice to the next. The last parameter changes most
+// often, and one that is from a set has only the values of that.
+//
+// search.lyr and runs.lyr do the same in functions that call each other, which is faster. This is
+// for all others.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(kid_at, slot_set, world),
+  bindings.(members),
+  found.(search),
+  sorts.(nth, size),
+)
+let env.deps.rprob.cells.(at, push, set, wide, work)
+
+// Gives the parameters, whose place and number are as in an action, their first values. false if
+// there is no choice.
+let {pub} first_values :
+  u32 -> u32 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | place n w s -> (
+    vec.truncate 0 s.levels;
+    vec.truncate 0 s.members;
+    opened 0 place n w s
+  )
+
+// The next ones. false if there are no more.
+let {pub} next_values :
+  u32 -> u32 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | _ 0 _ _     -> false
+  | place n w s -> stepped (n - 1) place n w s
+
+// Gives the parameters from one on their first values. If one of them has none, those in front
+// of it go on.
+let opened : u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | i place n w s when i < n -> (
+    let here := place + i * 4;
+    let from := vec.len s.members;
+    match kid_at (here + 3) w with
+      | 0 -> (
+        push 0 s.levels;
+        push (up_to (size (kid_at (here + 2) w) w)) s.levels
+      )
+      | _ -> (
+        members here w s;
+        push from s.levels;
+        push (vec.len s.members) s.levels
+      );
+    push from s.levels;
+    stepped i place n w s
+  )
+  | _ _ _ _ _ -> true
+
+// Nobody goes over more values than that.
+let up_to : u64 -> u32 :=
+  | count when count < 0xffffffff -> u32 (count & 0xffffffff)
+  | _                             -> 0xffffffff
+
+let stepped : u32 -> u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | i place n w s -> (
+    let here := place + i * 4;
+    let k    := at (i * 3) s.levels;
+    match k < at (i * 3 + 1) s.levels with
+      | true  -> (
+        set (i * 3) (k + 1) s.levels;
+        let atom := match kid_at (here + 3) w with
+          | 0 -> nth (kid_at (here + 2) w) (u64 k) w
+          | _ -> wide k s.members;
+        slot_set (kid_at (here + 1) w) atom w;
+        opened (i + 1) place n w s
+      )
+      | false -> (
+        vec.truncate (at (i * 3 + 2) s.levels) s.members;
+        vec.truncate (i * 3) s.levels;
+        match i with
+          | 0 -> false
+          | _ -> stepped (i - 1) place n w s
+      )
+  )

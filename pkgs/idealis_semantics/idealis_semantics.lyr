@@ -9,9 +9,11 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut),
   num.(u32, u64),
-  option.(option),
+  option.(none, option, some),
+  result.(err, ok, result),
   text.(str, string),
-  bool.(bool, true),
+  array.(vec),
+  bool.(bool, false, true),
 )
 let env.package.(
   layout.(lay),
@@ -24,6 +26,22 @@ let env.package.(
 let env.package.findings
 
 let env.package.asking
+
+let env.package.arms
+
+let env.package.coverage
+
+let env.package.edges
+
+let env.package.examples
+
+let env.package.reached
+
+let env.package.ends
+
+let env.package.pairs
+
+let env.package.histories
 
 let env.package.paths
 
@@ -44,13 +62,29 @@ let env.deps.(
   rprob.words,
 )
 
-// A model as it was read, with its names.
-let {pub} model := tables.model
+// A model as it was read, with its names. Each of these three has one record of about 40 vecs,
+// behind another vec. A function that owns the vecs themselves frees each of them wherever a call
+// can fail, and with two or three such records it is too large for the compiler.
+let {pub} model := (all : vec tables.model,)
 
 // What it means: its sorts, its relations, and its behaviors as steps.
-let {pub} world  := worlds.world
+let {pub} world := (all : vec worlds.world,)
 
-let {pub} search := found.search
+// What was looked at, and what was found.
+let {pub} search := (all : vec found.search,)
+
+let inside : mut {r} (vec a) -> mut {r} a / diverge :=
+  | all when 0 < vec.len all -> all[0]
+  // There always is one.
+  | all -> inside all
+
+let only : a -> vec a / alloc, fail oom :=
+  | x -> (
+    let all : vec a := mut (vec.empty ());
+    match vec.push x all with
+      | ok _  -> all
+      | err _ -> fail (oom ())
+  )
 
 // Whether a run breaks a property of whole runs.
 let {pub} judgement := (
@@ -63,18 +97,19 @@ let {pub} judgement := (
 
 // Reads a model in the configuration of a name, or in none for "".
 let {pub} parse : str -> str -> model / (alloc, diverge, fail oom, state) :=
-  | source name -> declarations.read source name
+  | source name -> model (all := only (declarations.read source name),)
 
 // Gives what was read its meaning. What is wrong with the model is in trouble then.
 let {pub} build : mut model -> world / (alloc, diverge, fail oom, state) :=
   | m -> (
     let w := mut (worlds.empty ());
-    passes 0 m w;
-    w
+    passes 0 (inside m.all) w;
+    world (all := only w,)
   )
 
 // Nothing goes on after a fault.
-let passes : u32 -> mut model -> mut world -> () / alloc, fail oom, state, diverge :=
+let passes :
+  u32 -> mut tables.model -> mut worlds.world -> () / alloc, fail oom, state, diverge :=
   | i m w -> match (failed m, i) with
     | (true, _) -> ()
     | (_, 9)    -> ()
@@ -97,22 +132,85 @@ let passes : u32 -> mut model -> mut world -> () / alloc, fail oom, state, diver
     )
 
 // What is wrong with the model, if anything is.
-let {pub} trouble : mut model -> option string / (alloc, fail oom) :=
-  | m -> words.trouble m
+let {pub} trouble : mut model -> option string / (alloc, diverge, fail oom) :=
+  | m -> words.trouble (inside m.all)
 
 // Explores a model without a fault. Looks at no more configurations, first states and states
 // than the number says, and tries 2,000,000 choices of parameters.
 let {pub} analyze : mut world -> u64 -> search / (alloc, diverge, fail oom, state) :=
   | w most -> (
     let s := mut (found.empty most 2000000);
-    explore w s;
-    s
+    explore (inside w.all) s;
+    search (all := only s,)
+  )
+
+// The same, but it takes first values from equations wherever that is possible, tries no more
+// choices of parameters than the second number says, and looks only at states that no more steps
+// than the third one lead to. What is found then says nothing of what is behind these.
+let {pub} analyze_within :
+  mut world -> u64 -> u64 -> u32 -> search / (alloc, diverge, fail oom, state) :=
+  | w most arguments steps -> (
+    let s := mut (found.empty most arguments);
+    s.from_equations := 1;
+    s.longest := steps;
+    explore (inside w.all) s;
+    search (all := only s,)
   )
 
 // A line for each finding.
 let {pub} report :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
-  | m w s -> findings.report m w s
+  | m w s -> findings.report (inside m.all) (inside w.all) (inside s.all)
+
+// Coverage
+
+// Asks which arms of their conditionals the updates take, before what was read gets its meaning.
+let {pub} ask_arms : mut model -> () / (diverge, state) :=
+  | m -> tables.note tables.at_arms 1 (inside m.all)
+
+// Searches as analyze_within does, with 2,000,000 choices and any number of steps. It notes the
+// nearest step that takes each of these arms, and which choices of its parameters a behavior can
+// take place with, or each behavior for "". No more choices are listed than the first number
+// says. none if there is no such behavior.
+let {pub} cover :
+  str -> u64 -> mut model -> mut world -> u64 ->
+    option search / (alloc, diverge, fail oom, state) :=
+  | name limit m w most -> (
+    let s    := mut (found.empty most 2000000);
+    let word := match str.len name with
+      | 0 -> 0
+      | _ -> asking.word_named name (inside m.all);
+    match coverage.ask_calls word limit (inside w.all) s with
+      | false -> none
+      | true  -> (
+        arms.ask_arms (inside w.all) s;
+        s.from_equations := 1;
+        explore (inside w.all) s;
+        some (search (all := only s,))
+      )
+  )
+
+// A line for each of these choices that was one in some state: whether the behavior can take
+// place with it, or "None" if that is not known.
+let {pub} calls :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out := mut (vec.empty ());
+    coverage.told (inside m.all) (inside w.all) (inside s.all) out;
+    runs.text_of out
+  )
+
+// Two lines for each if and each arm of a match but the last one in an update, with the line and
+// the letter where it stands in the source: how many steps lead to one where its condition holds,
+// or where it does not, and behind that the path. It is "none" if no step was found.
+let {pub} arms_taken :
+  str -> mut model -> mut world -> mut search ->
+    string / (alloc, diverge, fail oom, state) :=
+  | source m w s -> (
+    let out := mut (vec.empty ());
+    reached.told source (inside m.all) (inside w.all) (inside s.all) out;
+    runs.text_of out
+  )
 
 // Paths
 
@@ -121,12 +219,12 @@ let {pub} report :
 // the question.
 let {pub} ask_deadlock :
   str -> mut model -> string / (alloc, diverge, fail oom, state) :=
-  | unless m -> asking.deadlock unless m
+  | unless m -> asking.deadlock unless (inside m.all)
 
 // The same for a step of a behavior with a condition on it, as in a transition.
 let {pub} ask_step :
   str -> str -> mut model -> string / (alloc, diverge, fail oom, state) :=
-  | behavior condition m -> asking.step behavior condition m
+  | behavior condition m -> asking.step behavior condition (inside m.all)
 
 // Searches as analyze does, and notes the path to what a name stands for: a property or a
 // transition, or "Scope" and "Declarations". For an always reachable the values of its parameters
@@ -135,13 +233,50 @@ let {pub} ask_step :
 let {pub} find_path :
   str -> str -> bool -> mut model -> mut world -> u64 ->
     option search / (alloc, diverge, fail oom, state) :=
-  | name values is_quiet m w most -> paths.sought name values is_quiet m w most
+  | name values is_quiet m w most -> (
+    match paths.sought name values is_quiet (inside m.all) (inside w.all) most with
+      | none   -> none
+      | some s -> some (search (all := only s,))
+  )
 
 // What was found of it, and the path: the relations that do not change, the first state, and each
 // step with the state behind it.
 let {pub} path :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
-  | m w s -> paths.told m w s
+  | m w s -> paths.told (inside m.all) (inside w.all) (inside s.all)
+
+// Two paths
+
+// Searches for two states that look the same and are not: the condition of the reachable with the
+// first name holds in both, the values with the names in the second line are the same and one of
+// those in the third is another one. The names stand in a line with blanks between them, and each
+// is that of a relation or of a derive without parameters. Gives what was found and the two paths
+// with the least steps together, or what is wrong with a name.
+let {pub} pair :
+  str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart m w most ->
+    pairs.sought point same apart (inside m.all) (inside w.all) most
+
+// Says for run_pair that a step of a behavior is seen as an event with a name, before what was
+// read gets its meaning. With a condition as in a transition, and not "", only the steps that it
+// holds for are seen.
+let {pub} ask_event :
+  str -> str -> str -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | behavior name condition m -> asking.event behavior name condition (inside m.all)
+
+// Searches for two runs that look the same and lead to states as those of pair. Seen are the
+// observed values of the first state and of those behind each step, and the event of a step.
+// Steps of the behaviors in the fourth line are not seen, and can stand in one run alone. No more
+// first values, pairs of states and choices of parameters are tried than the number says.
+//
+// Gives what was found and the two paths with the least steps together. Behind each path are its
+// events, each with the number of its step and the observed values.
+let {pub} run_pair :
+  str -> str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart silent m w most ->
+    histories.sought point same apart silent (inside m.all) (inside w.all) most
 
 // Runs
 
@@ -150,26 +285,86 @@ let {pub} path :
 // cannot be taken, is in trouble then.
 let {pub} replay :
   str -> mut model -> mut world -> search / (alloc, diverge, fail oom, state) :=
-  | text m w -> machine.replay text m w
+  | text m w -> (
+    let s := machine.replay text (inside m.all) (inside w.all);
+    search (all := only s,)
+  )
 
 // A line for each state of a path with the invariants that do not hold there, and one for each
 // step with the transitions that it breaks. A path can end in a state that is out of the scope
 // or breaks a declaration. Then the last lines say how.
 let {pub} checks :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
-  | m w s -> runs.judged m w s
+  | m w s -> runs.judged (inside m.all) (inside w.all) (inside s.all)
 
 // Each step from the last state of a path, with the state that it leads to and what the behavior
 // returns.
 let {pub} steps :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
-  | m w s -> runs.following m w s
+  | m w s -> runs.following (inside m.all) (inside w.all) (inside s.all)
+
+// Questions about the last state of a path
+
+// The values of some derives without parameters there, whose names stand in one line with blanks
+// between them. Or what is wrong with that.
+let {pub} derived_values :
+  str -> mut model -> mut world -> mut search ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | names m w s -> ends.derived names (inside m.all) (inside w.all) (inside s.all)
+
+// The first deadlock of the model that this state is one for. No more choices of parameters are
+// tried than the number says, and otherwise it says why there is no answer.
+let {pub} deadlock_here :
+  u64 -> mut model -> mut world -> mut search ->
+    result (option string) string / (alloc, diverge, fail oom, state) :=
+  | most m w s -> ends.stuck most (inside m.all) (inside w.all) (inside s.all)
+
+// Whether an always reachable fails for this state: for some values of its parameters no steps
+// lead on to its condition. Nothing is known if a step leads out of the scope or breaks what is
+// declared, and nothing else is found.
+let {pub} trapped_here :
+  str -> u64 -> mut model -> mut world -> mut search ->
+    result bool string / (alloc, diverge, fail oom, state) :=
+  | name most m w s ->
+    ends.trapped name most (inside m.all) (inside w.all) (inside s.all)
+
+// Examples
+
+// Judges a state or a step that is written by hand, whether the model gets there or not. The text
+// has a line for each relation as in a path, as in "s: {A0, A1}". For a step there is a line like
+// "move(x: A0):" behind them, and then the lines of the state that it leads to.
+//
+// The answer has a line for each property of the kind of the one that is asked for, which is an
+// invariant or a transition: true, false, or not known if the property reads a relation that is
+// not given. The lines behind them are what is given and not read by the one that is asked for.
+let {pub} example :
+  str -> str -> mut model -> mut world ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | name text m w -> examples.judged name text (inside m.all) (inside w.all)
+
+// The relations that an example of an invariant or a transition has to give: those of a state or
+// of the one in front of a step, and those of the one behind it.
+let {pub} reads :
+  str -> mut model -> mut world -> option string / (alloc, diverge, fail oom, state) :=
+  | name m w -> examples.read_by name (inside m.all) (inside w.all)
+
+// Values for each bound that a data has in its where: at the bound, one below it and one above it.
+// Each has a line, with whether the data has the value.
+let {pub} data_edges :
+  mut model -> mut world -> string / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    let out := mut (vec.empty ());
+    edges.told 0 (inside m.all) (inside w.all) out;
+    runs.text_of out
+  )
+
+// First states
 
 // All first states, each as the beginning of a path, but no more than the number says. If there are
 // more, or 10,000,000 choices were tried, the last line is "...".
 let {pub} first_states :
   mut model -> mut world -> u64 -> string / (alloc, diverge, fail oom, state) :=
-  | m w most -> runs.beginnings m w most
+  | m w most -> runs.beginnings (inside m.all) (inside w.all) most
 
 // Judges an eventually, a leads_to, an until or an unless on a path whose last state is the same
 // as the one with a number, so that the steps from there on go on for ever. Without such a state,
@@ -178,7 +373,8 @@ let {pub} first_states :
 let {pub} judge :
   str -> u32 -> u64 -> mut model -> mut world -> mut search ->
     judgement / (alloc, diverge, fail oom, state) :=
-  | name loop most m w s -> match lasso.judge name loop most m w s with
-    | (0, _)   -> violated
-    | (1, why) -> not_shown why
-    | (_, why) -> undecided why
+  | name loop most m w s ->
+    match lasso.judge name loop most (inside m.all) (inside w.all) (inside s.all) with
+      | (0, _)   -> violated
+      | (1, why) -> not_shown why
+      | (_, why) -> undecided why

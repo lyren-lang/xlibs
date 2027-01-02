@@ -8,6 +8,7 @@ let env.core.(
   mem.(alloc, mut),
   num.(u32, u64),
   option.(none, some),
+  result.(err, ok),
   text.(bytes, str, string),
 )
 let env.std.text
@@ -16,94 +17,233 @@ let env.deps.(idealis_semantics, idealis_semantics.(not_shown, undecided, violat
 let work : effect := (alloc, fail oom, state, diverge)
 
 // The first line of the input is how many states may be looked at, and then the name of a
-// configuration if there is one. What is behind it is the source of a model. For a path the
-// question is in front of that, in a line of its own. A run is there up to an empty line. To
-// judge it the line in front of it has the name of a property and the number of the state where
-// the loop starts, or "-".
+// configuration if there is one. For most operations a line about the question is next, and for
+// those about a run or an example also that, up to an empty line. Then comes the source of a
+// model. Each operation has its own first letter.
 let {pub} run : str -> str -> string / (alloc, fail oom, state, diverge) :=
   | op input -> (
+    let op := letter (str.bytes op);
     let (asked, rest) := line input;
-    match kind_of op with
-      | 0 -> analyzed asked rest
-      | 1 -> path asked rest
-      | 2 -> starts asked rest
-      | 3 -> replayed asked rest
-      | _ -> judged asked rest
-  )
-
-let kind_of : str -> u32 :=
-  | op -> match str.len op with
-    | 23 -> 4
-    | 24 -> (
-      match decide_bool (op = "idealis_semantics.starts") with
-        | true  -> 2
-        | false -> 3
-    )
-    | _  -> (
-      match decide_bool (op = "idealis_semantics.witness") with
-        | true  -> 1
-        | false -> 0
-    )
-
-let analyzed : str -> str -> string / work :=
-  | asked source -> (
     let (most, config) := word asked;
+    let (about, rest) := match has_question op with
+      | true  -> line rest
+      | false -> ("", rest);
+    let (text, source) := match has_text op with
+      | true  -> halves rest
+      | false -> ("", rest);
     let m := mut (idealis_semantics.parse source config);
-    let w := mut (idealis_semantics.build m);
-    match idealis_semantics.trouble m with
-      | some _ -> "refused\n"
-      | none   -> (
-        let s := mut (idealis_semantics.analyze w (number most));
-        idealis_semantics.report m w s
-      )
+    match op with
+      | 119 -> path about (number most) m
+      | _   -> with_world op about text source (number most) m
   )
 
-let starts : str -> str -> string / work :=
-  | asked source -> (
-    let (most, config) := word asked;
-    let m := mut (idealis_semantics.parse source config);
+let with_world :
+  u32 -> str -> str -> str -> u64 -> mut idealis_semantics.model -> string / work :=
+  | op about text source most m -> (
+    match op with
+      | 98  -> idealis_semantics.ask_arms m
+      | 104 -> events text m
+      | _   -> ();
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
       | some _ -> "refused\n"
-      | none   -> idealis_semantics.first_states m w (number most)
+      | none   -> answer op about text source most m w
   )
 
-let replayed : str -> str -> string / work :=
-  | asked rest -> (
-    let (_, config) := word asked;
-    let (steps, source) := halves rest;
-    let m := mut (idealis_semantics.parse source config);
-    let w := mut (idealis_semantics.build m);
-    match idealis_semantics.trouble m with
-      | some _ -> "refused\n"
-      | none   -> (
-        let s := mut (idealis_semantics.replay steps m w);
-        match idealis_semantics.trouble m with
-          | some _ -> "refused\n"
-          | none   -> (
-            let checks := idealis_semantics.checks m w s;
-            let steps  := idealis_semantics.steps  m w s;
-            "${checks}${steps}"
+let answer :
+  u32 -> str -> str -> str -> u64 -> mut idealis_semantics.model ->
+    mut idealis_semantics.world -> string / work :=
+  | op about text source most m w -> match op with
+    | 97  -> analyzed most m w
+    | 98  -> covered source most m w
+    | 99  -> called about most m w
+    | 100 -> idealis_semantics.data_edges m w
+    | 101 -> example about text m w
+    | 104 -> history about most m w
+    | 108 -> limited about most m w
+    | 110 -> needs about m w
+    | 111 -> observed about most m w
+    | 115 -> idealis_semantics.first_states m w most
+    | _   -> on_run op about text most m w
+
+// What stands behind "idealis_semantics." first.
+let letter : bytes -> u32 :=
+  | op when 18 < slice.len op -> u32 op[18]
+  | _                         -> 0
+
+let has_question : u32 -> bool :=
+  | 97  -> false
+  | 98  -> false
+  | 100 -> false
+  | 114 -> false
+  | 115 -> false
+  | _   -> true
+
+let has_text : u32 -> bool :=
+  | 101 -> true
+  | 104 -> true
+  | 106 -> true
+  | 114 -> true
+  | 116 -> true
+  | 118 -> true
+  | _   -> false
+
+let analyzed :
+  u64 -> mut idealis_semantics.model -> mut idealis_semantics.world -> string / work :=
+  | most m w -> (
+    let s := mut (idealis_semantics.analyze w most);
+    idealis_semantics.report m w s
+  )
+
+// An example for a property. What is wrong with it is not told, as the crate has other words.
+let example :
+  str -> str -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | name text m w -> match idealis_semantics.example name text m w with
+    | ok answer -> answer
+    | err _     -> "no answer\n"
+
+// What an example of a property has to give.
+let needs :
+  str -> mut idealis_semantics.model -> mut idealis_semantics.world -> string / work :=
+  | name m w -> match idealis_semantics.reads name m w with
+    | some text -> text
+    | none      -> "no answer\n"
+
+// Two states that look the same: the name of a reachable, the names of the values that are seen
+// and those of others, with " | " between them.
+let observed :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (point, rest) := part about;
+    let (same, apart) := part rest;
+    match idealis_semantics.pair point same apart m w most with
+      | ok answer -> answer
+      | err _     -> "refused\n"
+  )
+
+// The same for two runs. The names of the behaviors that are not seen stand behind another bar.
+let history :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (point, rest) := part about;
+    let (same, rest) := part rest;
+    let (apart, silent) := part rest;
+    match idealis_semantics.run_pair point same apart silent m w most with
+      | ok answer -> answer
+      | err _     -> "refused\n"
+  )
+
+// Lines with a behavior, its event, and a condition if there is one.
+let events : str -> mut idealis_semantics.model -> () / work :=
+  | "" _   -> ()
+  | text m -> (
+    let (rule, more) := line text;
+    let (behavior, rest) := part rule;
+    let (name, condition) := part rest;
+    idealis_semantics.ask_event behavior name condition m;
+    events more m
+  )
+
+// What is in front of the first bar and what is behind it.
+let part : str -> (str, str) :=
+  | line -> match text.cut " | " line with
+    | some parts -> parts
+    | none       -> (line, "")
+
+// A search for the arms that updates take.
+let covered :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | source most m w -> match idealis_semantics.cover "" 0 m w most with
+    | none   -> "refused\n"
+    | some s -> (
+      let s      := mut s;
+      let report := idealis_semantics.report m w s;
+      let arms   := idealis_semantics.arms_taken source m w s;
+      "${report}${arms}"
+    )
+
+// Which choices of its parameters a behavior can take place with: how many are listed and the
+// name of the behavior, or no name for all behaviors.
+let called :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (limit, name) := word about;
+    match idealis_semantics.cover name (number limit) m w most with
+      | none   -> "refused\n"
+      | some s -> (
+        let s     := mut s;
+        let calls := idealis_semantics.calls m w s;
+        match str.len name with
+          | 0 -> (
+            let report := idealis_semantics.report m w s;
+            "${report}${calls}"
           )
+          | _ -> calls
       )
   )
 
-let judged : str -> str -> string / work :=
-  | asked rest -> (
-    let (most, config) := word asked;
-    let (question, rest) := line rest;
-    let (steps, source) := halves rest;
-    let m := mut (idealis_semantics.parse source config);
-    let w := mut (idealis_semantics.build m);
+// A search with two more numbers: how many choices of parameters it may try, and how many steps
+// it may go.
+let limited :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (arguments, steps) := word about;
+    let steps := u32 (number steps & 0xffffffff);
+    let s     := mut (idealis_semantics.analyze_within w most (number arguments) steps);
+    idealis_semantics.report m w s
+  )
+
+// Questions about a run: whether it can be taken, whether it shows that a property of runs is
+// broken, and what holds in its last state. For a property there is also the number of the state
+// where the loop starts, or "-".
+let on_run :
+  u32 -> str -> str -> u64 -> mut idealis_semantics.model ->
+    mut idealis_semantics.world -> string / work :=
+  | op about steps most m w -> (
+    let s := mut (idealis_semantics.replay steps m w);
     match idealis_semantics.trouble m with
       | some _ -> "refused\n"
-      | none   -> (
-        let s := mut (idealis_semantics.replay steps m w);
-        match idealis_semantics.trouble m with
-          | some _ -> "refused\n"
-          | none   -> judgement question (number most) m w s
-      )
+      | none   -> match op with
+        | 106 -> judgement about most m w s
+        | 114 -> replayed m w s
+        | 116 -> match decide_bool (about = "-") with
+          | true  -> deadlocked most m w s
+          | false -> lacking about most m w s
+        | _   -> match idealis_semantics.derived_values about m w s with
+          | ok values -> values
+          | err why   -> "${why}\n"
   )
+
+let replayed :
+  mut idealis_semantics.model -> mut idealis_semantics.world ->
+    mut idealis_semantics.search -> string / work :=
+  | m w s -> (
+    let checks := idealis_semantics.checks m w s;
+    let steps  := idealis_semantics.steps  m w s;
+    "${checks}${steps}"
+  )
+
+let lacking :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    mut idealis_semantics.search -> string / work :=
+  | name most m w s -> match idealis_semantics.trapped_here name most m w s with
+    | ok true  -> "trapped\n"
+    | ok false -> "not trapped\n"
+    | err why  -> "undecided: ${why}\n"
+
+let deadlocked :
+  u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    mut idealis_semantics.search -> string / work :=
+  | most m w s -> match idealis_semantics.deadlock_here most m w s with
+    | ok (some name) -> "deadlock ${name}\n"
+    | ok none        -> "no deadlock\n"
+    | err why        -> "undecided: ${why}\n"
 
 let judgement :
   str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
@@ -121,29 +261,30 @@ let judgement :
 
 // What is in front of the first empty line and what is behind it.
 let halves : str -> (str, str) :=
-  | input -> match text.cut "\n\n" input with
-    | some parts -> parts
-    | none       -> ("", input)
+  | input -> (
+    let (first, rest) := line input;
+    match (str.len first, text.cut "\n\n" input) with
+      | (0, _)          -> ("", rest)
+      | (_, some parts) -> parts
+      | (_, none)       -> ("", input)
+  )
 
 // A question is question and a name, with the values of its parameters behind it if only these
 // are asked about, deadlock or quiet with or without the name of a reachable, or step, a behavior
 // and a condition.
-let path : str -> str -> string / work :=
-  | asked rest -> (
-    let (most, config) := word asked;
-    let (question, source) := line rest;
+let path : str -> u64 -> mut idealis_semantics.model -> string / work :=
+  | question most m -> (
     let (kind, rest) := word question;
     let (name, more) := word rest;
-    let m := mut (idealis_semantics.parse source config);
     match question_kind kind with
-      | 0 -> path_to name more false (number most) m
+      | 0 -> path_to name more false most m
       | 1 -> (
         let asked := idealis_semantics.ask_step name more m;
-        path_to (string.view asked) "" false (number most) m
+        path_to (string.view asked) "" false most m
       )
       | n -> (
         let asked := idealis_semantics.ask_deadlock name m;
-        path_to (string.view asked) "" (decide_bool (n = 3)) (number most) m
+        path_to (string.view asked) "" (decide_bool (n = 3)) most m
       )
   )
 

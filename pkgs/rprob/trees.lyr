@@ -23,7 +23,7 @@
 //   16  range       two nodes, the lowest integer and the highest one
 //   17  made        the word of a data, and a list of the values of its fields. Behind them
 //                   are the words of the fields
-//   18  payload     a node and the word of a case
+//   18  payload     a node and the word of a case, and 1 if an arm of a match names it
 //   19  sequence    the word of its sort, and a list
 //
 //   20  and         a list
