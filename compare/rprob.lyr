@@ -133,7 +133,7 @@ let run : str -> str -> string / work :=
           let (question, config) := word names;
           rprob.asking source config question
         )
-        | _ -> rprob.configured source names
+        | _                        -> rprob.configured source names
     );
     match rprob.trouble m with
       | none -> (

@@ -27,7 +27,8 @@ let {pub} model := (
   //   2  member      its atom and its sort
   //   3  relation    its number
   //   4  derive      its node
-  //   5  anything else that has a name
+  //   5  a behavior, with its action, or anything else that has a name
+  //   6  case        its sort and which one it is
   //
   // The last number is one more than the size that the scope gives.
   info : vec u32,
@@ -37,8 +38,10 @@ let {pub} model := (
   nodes : vec u32,
   // For each sort its word, its kind, where its atoms start in kids and how many it has, one
   // more than the sum it belongs to, and where the words of its members or parts start in
-  // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum and
-  // 3 for integers.
+  // kids and how many they are. The kinds are 0 for an entity, 1 for an enum, 2 for a sum, 3
+  // for integers, 4 for a data, 5 for a variant, 6 for a sequence, and 7 and 8 for a data and
+  // a variant without atoms. The last number is that of records.lyr for a data or a variant,
+  // 1 for an enum with an order, and 1 for an entity of numbers, which is of kind 3.
   sorts : vec u32,
   // The atoms of each sort as bits.
   masks : vec u64,
@@ -208,7 +211,7 @@ let {pub} at_inside := 27
 
 let {pub} at_reader := 28
 
-// When a key of a row that a step gives leaves the scope.
+// When a key of a row that a step gives leaves the scope. See rows.lyr.
 let {pub} at_strays := 29
 
 // The name of the configuration that is chosen, as a word.

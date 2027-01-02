@@ -32,8 +32,8 @@ let env.package.(
     only
   ),
   values.(
-    agreed, any, as_number, as_relation, as_set, closure, is_integer, known_number,
-    new_rows, number_to, reached_from, row_to
+    is_relation, agreed, any, as_number, as_relation, as_set, closure, is_integer,
+    known_number, new_rows, number_to, reached_from, row_to
   ),
   made.(with_part),
   kept.(by_parts, kept, opened, shut),
@@ -497,7 +497,7 @@ let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       | 1              -> together 1 0 x y m
       | 2              -> together 2 0 x y m
       | 3              -> together 3 0 x y m
-      | 4              -> together 4 0 x y m
+      | 4              -> overlaid x y m
       | 5              -> product x y m
       | 7              -> (1, integers m, calculated 69 x y m, 0)
       | 8              -> (1, integers m, shared_out 70 x y m, 0)
@@ -506,6 +506,16 @@ let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       | 11             -> reached_from x y m
       | 12             -> together 1 0 x y m
       | _              -> together 2 0 x y m
+  )
+
+let overlaid :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / work :=
+  | x y m -> (
+    match is_relation x ∨ is_relation y with
+      | true  -> ()
+      | false -> fault "++ needs relations" m;
+    together 4 0 x y m
   )
 
 let unary : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=

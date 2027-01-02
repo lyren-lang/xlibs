@@ -27,23 +27,24 @@ rprob.report m s
 
 `analyze` does what `analyze` of the crate does and counts states the same way, so both give up at the same one. `report` has a line for each finding. `scope`, `declared`, `check`, `transition` and `enabled` give them as values, with the fewest steps that lead to a violation or to what was to be reached.
 
-It reads entities, enums, sums of them, `Bool`, `Int` and `Nat` with their scopes, `const`, `rel` and `var` with one or two columns and all multiplicities, facts, `init`, behaviors with guards, `let` and updates of whole relations or single keys, `derive`, invariants, `reachable`, `deadlock`, transitions with `before` and `after`, and configurations. A `data` with fields or around one value, with or without a `where`, and a `variant` can have each other as parts and stand in relations and parameters. `D { f: x }`, `D(1)` and `Y(x)` make their values, and `v.f`, `v.value`, `is` and `payload` read them. A `sequence` has a greatest length, and its elements can be any of these or sequences again. `S[x, y]`, `append`, `tail`, `take`, `removeAt` and `removeAll` make one, and `len`, `at`, `elements` and `fold` read it. In expressions it has the operations on sets, products, joins, `++`, closures, `reachableFrom`, `keys`, `values`, `select`, `map`, `sum`, `max`, `min`, `choose`, `if` and arithmetic.
+It reads entities, enums, sums of them, `Bool`, `Int` and `Nat` with their scopes, `const`, `rel` and `var` with one or two columns and all multiplicities, facts, `init`, behaviors with guards, `let` and updates of whole relations or single keys, `derive`, invariants, `reachable`, `deadlock`, `always reachable`, transitions with `before` and `after`, and configurations. The members of an `ordered enum` can be compared, and an entity can have the numbers from one to another. A `data` with fields or around one value, with or without a `where`, and a `variant` can have each other as parts and stand in relations and parameters. `D { f: x }`, `D(1)` and `Y(x)` make their values, and `v.f`, `v.value`, `is` and `payload` read them. A `sequence` has a greatest length, and its elements can be any of these or sequences again. `S[x, y]`, `append`, `tail`, `take`, `removeAt` and `removeAll` make one, and `len`, `at`, `elements` and `fold` read it. In expressions it has the operations on sets, products, joins, `++`, closures, `reachableFrom`, `keys`, `values`, `select`, `map`, `sum`, `max`, `min`, `choose`, `if` `match` and arithmetic.
+
+A behavior can include others, all of them or one of several that are possible, each with its `when`. It can return something, which the one that includes it reads as `name.result`, and a guard can give names with `let`. What an update stores can depend on an `if` or a `match`.
+
+`rprob.configured source "small"` reads a model with its `config small`, and the scope of that if it has one. `rprob.parse` reads it without any.
+
+`rprob.asking source "small" "Home"` reads it to ask `always reachable Home` and nothing else: do steps lead from every state that can be reached to one where Home holds? `""` stands for no configuration. `analyze` and `report` then work as before, and `question` has the answer: `violated` says how deep the nearest state is from which no steps lead there. If Home has parameters, each choice of them counts, and a state where its `unless` holds needs no way. `parse` reads such questions and does not ask them, as `analyze` of the crate does not.
 
 ## What is not here
 
 A model that needs one of these has a `trouble`, and is never read in another way. The crate takes them.
 
-- Entities of numbers
-- Of sequences: the set of all values of a sort that has one in it, a `where` of a `data` with one, a type for the second name of `fold`, a parameter with more than 16,384 such values, and a value with more than 1,024 places
-- `match`, and a part of a value that may leave the scope
-- `always reachable`, and results of behaviors with `->` and `expect`
-- `includes`, ordered enums and `unchecked`
+- Of sequences: the set of all values of a sort that has one in it, a `where` of a `data` with one, a parameter with more than 16,384 such values, and a value with more than 1,024 places
 - A member with the same name in two enums
 - An integer where the port cannot tell that it is exactly one
 - More than 62 atoms, where the integers of the scope and the values of each `data` and `variant` count too. The crate has room for more.
-- Scopes in a `config`
 
-It also does not have the rest of rprob: the temporal questions, witnesses and traces, a limit on the steps, and the program for the command line.
+It also does not have the rest of rprob: the temporal questions other than `always reachable`, witnesses and traces, a limit on the steps, and the program for the command line. What a `config` and an `expect` say about which properties count, or which are to fail, is read but changes nothing, as in `analyze` of the crate.
 
 ## Differences
 
@@ -67,7 +68,7 @@ The crate panics for some models with a set of sequences of `Nat` in which an `I
 
 Messages for errors are not those of the crate.
 
-A comparison tests that both say the same about random models and about damaged ones. Of the models in the repository of Idealis the crate takes 262 and this port 234 of those, and it agrees with the crate on all of them, with limits of 7, 60, 400 and 3,000 states. The other 28 need what is listed above, no more than three of them the same.
+A comparison tests that both say the same about random models and about damaged ones. Of the models in the repository of Idealis the crate takes 262, four of them only with one of their configurations. The port takes them all and gives the same answers, with each of their 70 configurations and for each of their 28 questions with `always reachable`.
 
 ## How it works
 
@@ -78,6 +79,10 @@ What the relations that do not change decide alone is computed once for each cho
 Each value of a `data` or `variant` that can be made from its parts is an atom of its own. A field is a relation from the values to those of the field, known before the search, and so is a payload. Values that break a `where` have atoms too, so that an update can make one and `Declarations` can say when.
 
 A sequence has no atoms, since there are too many of them. It is kept as its places, each with the atoms of an element, and a place that is not taken has none. So are a `data` and a `variant` with a sequence in them, and where an element has places of its own there is a bit that says whether it is there. What an operation makes is worked out for each place before the search. Parts that are only copied, or only compared, and stand as far from each other as their neighbours are taken together. A guard that says what a parameter is, as `at(s, 0) = x` or `x = a or x = b`, leaves only these values to try.
+
+A behavior that includes others becomes one step for each way to take it, and each part sees only its own names. A `data` whose numbers may leave the scope has no atom yet, so it keeps its parts while it has a name or a `fold` carries it along, and gets one only where the whole value is needed.
+
+For `always reachable` the steps of all states are followed once more when the search is done. States that lead to each other are one group, and a group is fine if its condition holds in it or in one that it leads to. Up to 64 choices of the parameters are looked at together, as bits of one word.
 
 The search goes through the states in the order of their depth and keeps them in one vector with a table of their places.
 

@@ -5,7 +5,7 @@ let env.core.(
   effect.(diverge, effect, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -875,6 +875,255 @@ let queued : mut dice -> string / work :=
     builder.text out
   )
 
+// Models of ranks, cases and configurations
+//
+// e is a rank, v a variant with the cases X, Y(E) and Z(Nat), n a number, k one of the numbers
+// that a configuration gives, and s a sequence of ranks.
+
+// The names that can be used, as places in the lists below. Those that are always there come
+// first.
+let scene := (
+  ranks   : vec u32,
+  numbers : vec u32
+)
+
+let ranks   := ["E1", "E2", "E3", "e", "tally.f", "p", "g", "y", "x", "d.f", "q"]
+
+let numbers := ["0", "1", "2", "n", "k", "tally.n", "m", "j", "d.n"]
+
+let configs := ["small", "middle", "large"]
+
+let knows : u32 -> u32 -> mut (vec u32) -> bool / diverge :=
+  | i x all when i < vec.len all -> match at i all ^ x with
+    | 0 -> true
+    | _ -> knows (i + 1) x all
+  | _ _ _ -> false
+
+let keep_up_to : u32 -> u32 -> mut (vec u32) -> () / work :=
+  | i end all when i < end -> (
+    keep i all;
+    keep_up_to (i + 1) end all
+  )
+  | _ _ _ -> ()
+
+let some_rank : mut dice -> mut scene -> string / work :=
+  | d a -> (
+    let i := at (dice.below (vec.len a.ranks) d) a.ranks;
+    "${word i ranks[0..11]}"
+  )
+
+let some_number : mut dice -> mut scene -> string / work :=
+  | d a -> (
+    let i := at (dice.below (vec.len a.numbers) d) a.numbers;
+    "${word i numbers[0..9]}"
+  )
+
+// The cases of v, each with what it has under a name. Gives what stands in the three arms.
+let arms : u32 -> u32 -> mut dice -> mut scene -> string / work :=
+  | way depth d a -> match knows 0 7 a.ranks ∨ knows 0 6 a.numbers with
+    | true  -> branch way depth d a
+    | false -> (
+      let first := branch way depth d a;
+      keep 7 a.ranks;
+      let second := branch way depth d a;
+      vec.truncate (vec.len a.ranks - 1) a.ranks;
+      keep 6 a.numbers;
+      let third := branch way depth d a;
+      vec.truncate (vec.len a.numbers - 1) a.numbers;
+      "(match v { X => ${first}  Y(y) => ${second}  Z(m) => ${third} })"
+    )
+
+let branch : u32 -> u32 -> mut dice -> mut scene -> string / work :=
+  | 0 depth d a -> rank depth d a
+  | 1 depth d a -> amount depth d a
+  | _ depth d a -> "(${holds depth d a})"
+
+let rank : u32 -> mut dice -> mut scene -> string / work :=
+  | 0 d a     -> some_rank d a
+  | depth d a -> (
+    let deep := depth - 1;
+    match dice.below 8 d with
+      | 0 -> "(if { ${holds deep d a} } then ${rank deep d a} else ${rank deep d a})"
+      | 1 -> "max(${rank deep d a} + ${rank deep d a})"
+      | 2 -> "min(${rank deep d a} + ${rank deep d a})"
+      | 3 -> "worth(${one_case deep d a})"
+      | 4 -> arms 0 deep d a
+      | _ -> some_rank d a
+  )
+
+let one_case : u32 -> mut dice -> mut scene -> string / work :=
+  | depth d a -> match dice.below 5 d with
+    | 0 -> "X()"
+    | 1 -> "Y(${rank depth d a})"
+    | 2 -> "Z(${dice.below 3 d})"
+    | _ -> "v"
+
+let amount : u32 -> mut dice -> mut scene -> string / work :=
+  | 0 d a     -> some_number d a
+  | depth d a -> (
+    let deep := depth - 1;
+    match dice.below 8 d with
+      | 0 ->
+        "(if { ${holds deep d a} } then ${amount deep d a} else ${amount deep d a})"
+      | 1 -> "(${amount deep d a} + ${amount deep d a})"
+      | 2 -> "(${amount deep d a} - ${amount deep d a})"
+      | 3 -> "len(s)"
+      | 4 -> arms 1 deep d a
+      | _ -> some_number d a
+  )
+
+let holds : u32 -> mut dice -> mut scene -> string / work :=
+  | depth d a -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    match (dice.below 9 d, depth) with
+      | (0, _) -> "is(v, Y)"
+      | (1, 1) -> "not (${holds deep d a})"
+      | (2, 1) -> "(${holds deep d a} ${one joints[0..4] d} ${holds deep d a})"
+      | (3, 1) -> arms 2 deep d a
+      | (4, 1) -> (
+        keep 8 a.ranks;
+        let body := holds deep d a;
+        vec.truncate (vec.len a.ranks - 1) a.ranks;
+        "(${one quantifiers[0..2] d} x: E | ${body})"
+      )
+      | (5, 1) -> (
+        keep 7 a.numbers;
+        let body := holds deep d a;
+        vec.truncate (vec.len a.numbers - 1) a.numbers;
+        "(${one quantifiers[0..2] d} j: K | ${body})"
+      )
+      | (i, _) when i < 7 -> "${rank deep d a} ${one orders[0..6] d} ${rank deep d a}"
+      | _ -> "${amount deep d a} ${one orders[0..6] d} ${amount deep d a}"
+  )
+
+// What a step stores. The parts of a behavior that includes others assign different variables.
+let stores : u32 -> mut dice -> mut scene -> mut builder -> () / work :=
+  | part d a out -> match (part, dice.below 4 d) with
+    | (_, 0) -> ()
+    | (0, 1) -> add "      if { ${holds 0 d a} } then { e = ${rank 1 d a} }\n" out
+    | (0, 2) -> add "      e = ${rank 1 d a}, v = ${one_case 1 d a}\n" out
+    | (0, _) -> add "      v = ${one_case 1 d a}\n" out
+    | (1, 1) -> add "      n = ${amount 1 d a}\n"   out
+    | (1, 2) -> (
+      let less := amount 0 d a;
+      let more := amount 0 d a;
+      add
+        "      match v { X => { n = ${less} } Y(_) => { n = ${more} } Z(_) => { } }\n"
+        out
+    )
+    | (1, _) -> add "      s = S[${rank 0 d a}]\n" out
+    | (_, 1) -> add "      k = ${amount 0 d a}\n"  out
+    | _      -> add "      k = (k + 1)\n" out
+
+let guard : u32 -> mut dice -> mut scene -> mut builder -> () / work :=
+  | part d a out -> match (dice.below 3 d, part) with
+    | (0, _) -> ()
+    | (1, 0) -> (
+      add "    guard {\n      let g = ${rank 1 d a},\n" out;
+      keep 6 a.ranks;
+      add "      ${holds 1 d a}\n    }\n" out
+    )
+    | _      -> add "    guard { ${holds 1 d a} }\n" out
+
+let steps : mut dice -> mut scene -> mut builder -> () / work :=
+  | d a out -> (
+    let count := vec.len a.ranks;
+    add "  behavior b0(p: E) {\n" out;
+    keep 5 a.ranks;
+    guard 0 d a out;
+    add "    update {\n" out;
+    stores 0 d a out;
+    add "    }\n  }\n  behavior b1() {\n" out;
+    vec.truncate count a.ranks;
+    guard 1 d a out;
+    add "    update {\n" out;
+    stores 1 d a out;
+    add "    }\n  }\n  behavior b2()" out;
+    let way := dice.below 4 d;
+    match way with
+      | 1 -> add " includes b0(${rank 1 d a})" out
+      | 2 -> add " includes b0(${rank 0 d a}), b1()" out
+      | _ -> ();
+    add " -> r: E {\n" out;
+    guard 2 d a out;
+    match way with
+      | 3 -> (
+        add "    when { ${holds 0 d a} } includes b0(${rank 0 d a})\n" out;
+        add "    or when { ${holds 0 d a} } includes b1()\n" out
+      )
+      | _ -> ();
+    add "    update {\n" out;
+    stores 2 d a out;
+    add "    }\n    return ${rank 1 d a}\n  }\n" out
+  )
+
+let wishes : mut dice -> mut scene -> mut builder -> () / work :=
+  | d a out -> (
+    add "  invariant c0 { ${holds 1 d a} }\n" out;
+    add "  reachable c1 { ${holds 1 d a} }\n" out;
+    let sign := one orders[0..6] d;
+    match dice.below 3 d with
+      | 0 -> add "  transition c2 { before(n) ${sign} after(n) }\n" out
+      | 1 -> add "  transition c2 on b2 { before(e) ${sign} after(e) }\n" out
+      | _ -> ();
+    match dice.below 3 d with
+      | 0 -> add "  always reachable c3 { ${holds 1 d a} }\n" out
+      | 1 -> (
+        add "  always reachable c3 { ${holds 1 d a} } unless { ${holds 0 d a} }\n" out
+      )
+      | _ -> (
+        keep 10 a.ranks;
+        add "  always reachable c3(q: E) { ${holds 1 d a} }" out;
+        match dice.below 2 d with
+          | 0 -> add "\n" out
+          | _ -> add " unless { ${holds 0 d a} }\n" out;
+        vec.truncate (vec.len a.ranks - 1) a.ranks
+      )
+  )
+
+// A model without what stands in front of it.
+let ranked : mut dice -> string / work :=
+  | d -> (
+    let a   := mut (scene (ranks := vec.empty (), numbers := vec.empty ()));
+    let out := mut (empty ());
+    add "model M {\n  ordered enum E = E1 | E2 | E3\n"  out;
+    add "  const size: one Nat\n  entity K = 1..size\n" out;
+    add "  data D = { f: E, n: Nat }\n  variant V = X | Y(E) | Z(Nat)\n" out;
+    add "  sequence S = E, max = 2\n" out;
+    add
+      "  var e: one E\n  var v: one V\n  var n: one Nat\n  var k: one K\n  var s: one S\n"
+      out;
+    keep_up_to 0 4 a.ranks;
+    keep_up_to 0 5 a.numbers;
+    let first := rank 0 d a;
+    add "  derive worth(c: V) = match c { X => ${first} Y(y) => y Z(_) => E2 }\n" out;
+    let start := "D { f: ${rank 0 d a}, n: ${dice.below 3 d} }";
+    let over  := one domains[0..3] d;
+    keep 9 a.ranks;
+    keep 8 a.numbers;
+    let more := "D { f: ${rank 1 d a}, n: d.n + ${some_number d a} }";
+    add "  derive tally = fold(i: ${over}, d: D = ${start} | ${more})\n" out;
+    vec.truncate 4 a.ranks;
+    vec.truncate 5 a.numbers;
+    keep 4 a.ranks;
+    keep 5 a.numbers;
+    add "  init {\n    e = ${one members[0..3] d}, v = ${one starts[0..3] d}\n" out;
+    add "    n = ${dice.below 3 d}, k = 1, s = S[E2]\n  }\n" out;
+    steps d a out;
+    wishes d a out;
+    add "  config small { size = 1 }\n" out;
+    add "  config middle { size = 2, scope Int = 0..3, steps = 3 }\n" out;
+    add "  config large { size = 3, checks { c0 } }\n" out;
+    add "  scope Int = 0..4, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+let domains := ["s", "S[E1, E3]", "1..2"]
+
+let starts  := ["X()", "Y(E2)", "Z(1)"]
+
 // Models with a fault
 
 let parts := [
@@ -935,12 +1184,19 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
     let whole  := composed d;
     let long   := queued d;
     let bad    := damaged d;
+    // These have dice of their own, so that the cases above stay the same.
+    let more   := mut (dice.seeded (u64 i + 1000));
+    let ranks  := ranked more;
+    let most   := word (dice.below 6 more) budgets[0..6];
+    let config := one configs[0..3] more;
     harness.add "rprob.analyze/random" (i * 3) first out;
     harness.add "rprob.analyze/random" (i * 3 + 1) second out;
     harness.add "rprob.analyze/random" (i * 3 + 2) third  out;
     harness.add "rprob.analyze/values" i whole out;
     harness.add "rprob.analyze/lists"  i long  out;
-    harness.add "rprob.analyze/odd"    i bad   out
+    harness.add "rprob.analyze/odd"    i bad   out;
+    harness.add "rprob.analyze/ranks" i "${most} ${config}\n${ranks}" out;
+    harness.add "rprob.always_reachable/ranks" i "${most} c3 ${config}\n${ranks}" out
   )
 
 // Parcels on their way, as people write such models: numbers, a few behaviors and checks.
@@ -1240,16 +1496,80 @@ let names : str := """
   }
   """
 
+// Patients and the beds that a configuration gives: behaviors that include others, matches, a fold
+// that carries a data, and questions about what can always be reached.
+let wards : str := """
+  model Wards {
+    const beds: one Nat
+    ordered enum Need = Low | High | Urgent
+    enum Ward = North | South
+    entity Patient
+    entity Bed = 1..beds
+    data Load = { ill: Nat, worst: Need }
+    variant Place = Home | Waits(Need) | Lies(Ward)
+    sequence Round = Ward, max = 2
+    var place: Patient -> one Place
+    var bed: Patient -> lone Bed
+    var used: Ward -> one Nat
+    derive need(p: Patient) = match p.place { Home => Low  Waits(how) => how  Lies(_) => High }
+    derive load = fold(w: Round[North, South], l: Load = Load { ill: 0, worst: Low } | Load { ill: l.ill + w.used, worst: max(l.worst + if { w.used > 0 } then High else Low) })
+    init { place = Patient -> Home(), no bed, used = Ward -> 0 }
+    behavior ill(p: Patient, how: Need) {
+      guard { p.place = Home() }
+      update { place[p] = Waits(how) }
+    }
+    behavior take(w: Ward) {
+      guard { w.used < 2 }
+      update { used[w] = w.used + 1 }
+    }
+    behavior admit(p: Patient, w: Ward, b: Bed) includes take(w) -> was: Need {
+      guard {
+        let wanted = need(p)
+        is(p.place, Waits), b not in Patient.bed
+        all q: Patient | is(q.place, Waits) implies need(q) <= wanted
+      }
+      update { place[p] = Lies(w), bed[p] = b }
+      return wanted
+    }
+    behavior leave(p: Patient) {
+      guard { is(p.place, Lies) }
+      update {
+        match p.place {
+          Lies(w) => { used[w] = w.used - 1 }
+          Home => { }
+          Waits(_) => { }
+        }
+        place[p] = Home(), bed[p] = none
+      }
+    }
+    invariant OneBed { all b: Bed | lone bed.b }
+    invariant Counted { load.ill = #(select(p: Patient | is(p.place, Lies))) }
+    invariant Known { load.worst = High iff some bed }
+    reachable Full { #(Patient.bed) = beds }
+    transition Freed on leave { before(load.ill) > after(load.ill) }
+    always reachable Empty { all p: Patient | p.place = Home() }
+    always reachable Helped(p: Patient) { is(p.place, Lies) }
+    always reachable First(p: Patient, b: Bed) { p.bed = b } unless { b in Patient.bed }
+    config day { beds = 3 }
+    config night { beds = 2 }
+    scope Patient = 3, Int = 0..4, steps = 30
+  }
+  """
+
 let benches : mut dice -> mut (vec case) -> () / work :=
   | _ out -> (
-    harness.add "rprob.analyze/parcels" 20   "${parcels}" out;
-    harness.add "rprob.analyze/grants"  10   "${grants}"  out;
-    harness.add "rprob.analyze/heap"    20   "${heap}"    out;
-    harness.add "rprob.analyze/roads"   10   "${roads}"   out;
-    harness.add "rprob.analyze/shelves" 10   "${shelves}" out;
-    harness.add "rprob.analyze/trains"  10   "${trains}"  out;
-    harness.add "rprob.analyze/shop"    5    "${shop}"    out;
-    harness.add "rprob.analyze/mail"    10   "${mail}"    out;
-    harness.add "rprob.analyze/small"   500  "${small}"   out;
-    harness.add "rprob.analyze/names"   2000 "${names}"   out
+    let day  := "1000000 day\n${wards}";
+    let beds := "1000000 First day\n${wards}";
+    harness.add "rprob.analyze/parcels" 20 "${parcels}" out;
+    harness.add "rprob.analyze/grants"  10 "${grants}"  out;
+    harness.add "rprob.analyze/heap"    20 "${heap}"    out;
+    harness.add "rprob.analyze/roads"   10 "${roads}"   out;
+    harness.add "rprob.analyze/shelves" 10 "${shelves}" out;
+    harness.add "rprob.analyze/trains"  10 "${trains}"  out;
+    harness.add "rprob.analyze/shop"    5  "${shop}"    out;
+    harness.add "rprob.analyze/mail"    10 "${mail}"    out;
+    harness.add "rprob.analyze/wards" 10 day out;
+    harness.add "rprob.always_reachable/wards" 10 beds out;
+    harness.add "rprob.analyze/small" 500  "${small}" out;
+    harness.add "rprob.analyze/names" 2000 "${names}" out
   )
