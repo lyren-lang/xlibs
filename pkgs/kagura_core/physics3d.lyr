@@ -1,0 +1,162 @@
+// core/physics3d. Balls and boxes, all centred on the body. The boxes keep the axes of
+// the world and resist every turn. A body's index is its stable id.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mem, mut),
+  num.(f64, u32, u64),
+)
+let env.package.(math3d.(add3, dot3, quat, scale3, vec3, zero3), physics2d.(reciprocal))
+
+// A ball has the same half size along all axes. A box has no radius.
+let {pub} body3_fields := (
+  p           : vec3,
+  v           : vec3,
+  rotation    : quat,
+  spin        : vec3,
+  radius      : f64,
+  half        : vec3,
+  inv_mass    : f64,
+  inv_inertia : f64,
+  friction    : f64,
+  restitution : f64,
+  idle        : f64,
+  sleeping    : u32,
+  island      : u32,
+  force       : vec3,
+  torque      : vec3,
+)
+
+let {pub} body3 := layout c body3_fields
+
+// The broadphase only sets a and b. The impulses jn and jt start the next step.
+let {pub} constraint3_fields := (
+  a         : u32,
+  b         : u32,
+  next      : u32,
+  levers    : u32,
+  normal    : vec3,
+  tangent   : vec3,
+  ra        : vec3,
+  rb        : vec3,
+  ran       : vec3,
+  rbn       : vec3,
+  rat       : vec3,
+  rbt       : vec3,
+  depth     : f64,
+  mass_n    : f64,
+  mass_hard : f64,
+  mass_t    : f64,
+  bounce    : f64,
+  friction  : f64,
+  jn        : f64,
+  jt        : f64,
+)
+
+let {pub} constraint3 := layout c constraint3_fields
+
+let {pub} world3_strides : () -> (u64, u64) :=
+  | () -> (mem.size_of body3, mem.size_of constraint3)
+
+let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body3 :=
+  | p v r half inv_mass inv_inertia friction spin ->
+    body3 (
+      p           := p,
+      v           := v,
+      rotation    := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0),
+      spin        := spin,
+      radius      := r,
+      half        := half,
+      inv_mass    := inv_mass,
+      inv_inertia := inv_inertia,
+      friction    := friction,
+      restitution := 0.5,
+      idle        := 0.0,
+      sleeping    := 0,
+      island      := 0,
+      force       := zero3,
+      torque      := zero3,
+    )
+
+let cube : f64 -> vec3 :=
+  | r -> vec3 (x := r, y := r, z := r)
+
+let {pub} ball : vec3 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body3 :=
+  | p v r mass friction spin ->
+    make_body p v r (cube r) (1.0 / mass) (
+      reciprocal (0.4 * mass * r * r)
+    ) friction spin
+
+let {pub} static_ball : vec3 -> f64 -> body3 :=
+  | p r -> make_body p zero3 r (cube r) 0.0 0.0 0.3 zero3
+
+let {pub} block : vec3 -> vec3 -> vec3 -> f64 -> f64 -> body3 :=
+  | p v half mass friction -> make_body p v 0.0 half (1.0 / mass) 0.0 friction zero3
+
+let {pub} static_block : vec3 -> vec3 -> body3 :=
+  | p half -> make_body p zero3 0.0 half 0.0 0.0 0.3 zero3
+
+let {package} active : body3 -> bool :=
+  | b -> b.inv_mass > 0.0 ∧ decide_bool (b.sleeping = 0)
+
+let {pub} put_body3 : mut (slice body3) -> u32 -> body3 -> () / state, fail bounds :=
+  | bs i b -> (
+    bs[i] := b;
+  )
+
+let {pub} read_body3 :
+  slice body3 -> u32 -> (u32, vec3, vec3, quat, vec3) / fail bounds :=
+  | bs i -> (
+    let b : body3 := bs[i];
+    (b.sleeping, b.p, b.v, b.rotation, b.spin)
+  )
+
+let {package} wake3 : mut (slice body3) -> u32 -> () / state, fail bounds :=
+  | bs i -> (
+    bs[i].sleeping := 0;
+    bs[i].idle := 0.0;
+  )
+
+let wake_if : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i push when dot3 push push > 0.0 -> wake3 bs i
+  | _ _ _ -> ()
+
+// Force and torque last one step, even if dt is zero. An impulse changes velocity now.
+let {pub} apply_force3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i f -> (
+    wake_if bs i f;
+    bs[i].force := add3 bs[i].force f;
+  )
+
+let {pub} apply_torque3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i t -> (
+    wake_if bs i t;
+    bs[i].torque := add3 bs[i].torque t;
+  )
+
+let {pub} apply_impulse3 :
+  mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i j -> (
+    wake_if bs i j;
+    bs[i].v := add3 bs[i].v (scale3 j bs[i].inv_mass);
+  )
+
+let {pub} set_velocity3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i v -> (
+    wake3 bs i;
+    bs[i].v := v;
+  )
+
+let {pub} set_spin3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bounds :=
+  | bs i spin -> (
+    wake3 bs i;
+    bs[i].spin := spin;
+  )
+
+let {pub} set_restitution3 :
+  mut (slice body3) -> u32 -> f64 -> () / state, fail bounds :=
+  | bs i e -> (
+    bs[i].restitution := e;
+  )

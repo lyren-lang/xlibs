@@ -1,0 +1,68 @@
+// Bodies in contact fall asleep together, half a second after the last of them stopped.
+// The speed of a body includes that of its outermost point as it turns.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f64, u32),
+)
+let env.package.(math3d.(length3, zero3), physics3d.(body3, constraint3, wake3))
+
+let awake : body3 -> bool :=
+  | b -> b.inv_mass > 0.0 ∧ b.idle < 0.5
+
+let speed : body3 -> f64 :=
+  | b when b.radius > 0.0 -> length3 b.v + b.radius * length3 b.spin
+  | b -> length3 b.v + length3 b.half * length3 b.spin
+
+let {package} timers3 :
+  mut (slice body3) -> f64 -> u32 -> () / state, diverge, fail bounds :=
+  | bs dt i when i < slice.len bs -> (
+    let b : body3 := bs[i];
+    bs[i].island := i;
+    bs[i].idle := match () with
+      | _ when speed b < 0.5 -> b.idle + dt
+      | _                    -> 0.0;
+    timers3 bs dt (i + 1)
+  )
+  | _ _ _ -> ()
+
+let island : slice body3 -> u32 -> u32 / diverge, fail bounds :=
+  | bs i -> match bs[i].island + 0 with
+    | parent when parent = i -> i
+    | parent                 -> island bs parent
+
+// A body that must stay awake becomes the root, so the root decides for all.
+let {package} connect3 :
+  mut (slice body3) -> slice constraint3 -> u32 -> () / state, diverge, fail bounds :=
+  | bs cs i when i < slice.len cs -> (
+    let a := island bs[0..slice.len bs] cs[i].a;
+    let b := island bs[0..slice.len bs] cs[i].b;
+    match awake bs[a] with
+      | true  -> (
+        bs[b].island := a;
+      )
+      | false -> (
+        bs[a].island := b;
+      );
+    connect3 bs cs (i + 1)
+  )
+  | _ _ _ -> ()
+
+let {package} settle3 : mut (slice body3) -> u32 -> () / state, diverge, fail bounds :=
+  | bs i when i < slice.len bs -> (
+    let b : body3 := bs[i];
+    let active := awake bs[island bs[0..slice.len bs] i];
+    match () with
+      | _ when b.inv_mass > 0.0 ∧ ¬active ∧ decide_bool (b.sleeping = 0) -> (
+        bs[i].sleeping := 1;
+        bs[i].v := zero3;
+        bs[i].spin := zero3;
+      )
+      | _ when active ∧ b.sleeping > 0 -> wake3 bs i
+      | _                              -> ();
+    settle3 bs (i + 1)
+  )
+  | _ _ -> ()

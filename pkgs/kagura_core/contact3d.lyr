@@ -1,0 +1,130 @@
+// core/physics3d/contact.mbt. A normal points from the first body to the second.
+let env.core.(
+  arith.(ieee),
+  num.(f64),
+  option.(none, option, some),
+)
+let env.package.(
+  math3d.(add3, dot3, scale3, sub3, vec3),
+  numbers.(clamp, greater, lesser, magnitude, root),
+  physics3d.(body3),
+)
+
+let {package} touch3 := (
+  normal : vec3,
+  point  : vec3,
+  depth  : f64,
+)
+
+// The direction of a vector of this length, or up if it is too short to have one.
+let face3 : vec3 -> f64 -> vec3 :=
+  | _ d when d < 1e-12 -> vec3 (x := 0.0, y := 1.0, z := 0.0)
+  | v d                -> scale3 v (1.0 / d)
+
+let ball_ball : body3 -> body3 -> option touch3 :=
+  | a b -> (
+    let diff   := sub3 b.p a.p;
+    let radius := a.radius + b.radius;
+    match dot3 diff diff with
+      | dd when dd < radius * radius -> (
+        let d     := root dd;
+        let n     := face3 diff d;
+        let depth := radius - d;
+        let p     := add3 a.p (scale3 n (a.radius - depth * 0.5));
+        some (touch3 (normal := n, point := p, depth := depth))
+      )
+      | _                            -> none
+  )
+
+// The centre of the ball is in the box. Leave through the nearest face.
+let way_out : vec3 -> vec3 -> vec3 -> f64 -> touch3 :=
+  | p lo hi radius -> (
+    let low   := sub3 p  lo;
+    let high  := sub3 hi p;
+    let x     := lesser low.x high.x;
+    let y     := lesser low.y high.y;
+    let z     := lesser low.z high.z;
+    let depth := lesser (lesser x y) z;
+    let n     := match () with
+      | _ when ieee.equal depth low.x  -> vec3 (x := -1.0, y := 0.0,  z := 0.0)
+      | _ when ieee.equal depth high.x -> vec3 (x := 1.0,  y := 0.0,  z := 0.0)
+      | _ when ieee.equal depth low.y  -> vec3 (x := 0.0,  y := -1.0, z := 0.0)
+      | _ when ieee.equal depth high.y -> vec3 (x := 0.0,  y := 1.0,  z := 0.0)
+      | _ when ieee.equal depth low.z  -> vec3 (x := 0.0,  y := 0.0,  z := -1.0)
+      | _                              -> vec3 (x := 0.0,  y := 0.0,  z := 1.0);
+    touch3 (normal := n, point := add3 p (scale3 n depth), depth := depth + radius)
+  )
+
+let box_ball : body3 -> body3 -> option touch3 :=
+  | box ball -> (
+    let p  := ball.p;
+    let lo := sub3 box.p box.half;
+    let hi := add3 box.p box.half;
+    let q  := vec3 (
+      x := clamp p.x lo.x hi.x,
+      y := clamp p.y lo.y hi.y,
+      z := clamp p.z lo.z hi.z,
+    );
+    let d := sub3 p q;
+    match dot3 d d with
+      | dd when dd ≥ ball.radius * ball.radius -> none
+      | _ when ieee.equal p.x q.x ∧ ieee.equal p.y q.y ∧ ieee.equal p.z q.z ->
+        some (way_out p lo hi ball.radius)
+      | dd -> (
+        let far := root dd;
+        some (touch3 (normal := face3 d far, point := q, depth := ball.radius - far))
+      )
+  )
+
+let direction : f64 -> f64 :=
+  | x when x < 0.0 -> -1.0
+  | _              -> 1.0
+
+let box_box : body3 -> body3 -> option touch3 :=
+  | a b -> (
+    let d := sub3 b.p a.p;
+    let x := a.half.x + b.half.x - magnitude d.x;
+    let y := a.half.y + b.half.y - magnitude d.y;
+    let z := a.half.z + b.half.z - magnitude d.z;
+    match () with
+      | _ when x ≤ 0.0 ∨ y ≤ 0.0 ∨ z ≤ 0.0 -> none
+      | _ -> (
+        let n := match () with
+          | _ when x ≤ y ∧ x ≤ z -> vec3 (x := direction d.x, y := 0.0, z := 0.0)
+          | _ when y ≤ z         -> vec3 (x := 0.0, y := direction d.y, z := 0.0)
+          | _                    -> vec3 (x := 0.0, y := 0.0, z := direction d.z);
+        some (
+          touch3 (
+            normal := n,
+            point  := scale3 (shared_centre a b) 0.5,
+            depth  := lesser (lesser x y) z,
+          )
+        )
+      )
+  )
+
+// Twice the centre of the overlap. The middle between two bodies of different size
+// can be far from where they touch.
+let shared_centre : body3 -> body3 -> vec3 :=
+  | a b -> (
+    let a0 := sub3 a.p a.half;
+    let b0 := sub3 b.p b.half;
+    let a1 := add3 a.p a.half;
+    let b1 := add3 b.p b.half;
+    vec3 (
+      x := greater a0.x b0.x + lesser a1.x b1.x,
+      y := greater a0.y b0.y + lesser a1.y b1.y,
+      z := greater a0.z b0.z + lesser a1.z b1.z,
+    )
+  )
+
+let flipped : option touch3 -> option touch3 :=
+  | none   -> none
+  | some t ->
+    some (touch3 (normal := scale3 t.normal (-1.0), point := t.point, depth := t.depth))
+
+let {package} contact3 : body3 -> body3 -> option touch3 :=
+  | a b when a.radius > 0.0 ∧ b.radius > 0.0 -> ball_ball a b
+  | a b when b.radius > 0.0 -> box_ball a b
+  | a b when a.radius > 0.0 -> flipped (box_ball b a)
+  | a b -> box_box a b

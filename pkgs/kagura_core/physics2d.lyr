@@ -266,7 +266,7 @@ let {package} contact : body -> body -> option touch / diverge :=
 // rounding, keeping the coordinate limits of the unsigned conversion.
 let {package} cell_bias : f64 := 0x1.8p52
 
-let floor_cell : f64 -> f64 :=
+let {package} floor_cell : f64 -> f64 :=
   | x when x ≥ 2147483648.0  -> 2147483648.0
   | x when x < -2147483648.0 -> -2147483649.0
   | x -> (
