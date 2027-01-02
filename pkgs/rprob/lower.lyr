@@ -947,6 +947,7 @@ let judged : u32 -> mut model -> u32 / work :=
         | 0xffffffff -> 0
         | case       -> is_case case x m
     )
+    | (_, 32)   -> tested (first id m) (second id m) m
     | (_, 13)   -> (
       let here := local_len m;
       let one  := lower (second id m) m;
@@ -959,6 +960,17 @@ let judged : u32 -> mut model -> u32 / work :=
       fault "a value stands where a condition is needed" m;
       0
     )
+
+// Whether a value is a member, or of a case.
+let tested : u32 -> u32 -> mut model -> u32 / work :=
+  | id word m -> (
+    let x := lower id m;
+    match info_at (word * 4) m with
+      | 2 -> equal_values x (named word m) m
+      | _ -> match case_of word x m with
+        | 0xffffffff -> 0
+        | case       -> is_case case x m
+  )
 
 // What a condition reads counts only if those before it hold.
 let parts : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=

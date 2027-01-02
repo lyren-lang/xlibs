@@ -40,6 +40,11 @@
 //   29  less        1 for <= and 0 for <, and two nodes
 //   30  is          a node and the word of a case
 //
+//   32  test        a node and a word: whether the value is this member of an enum or is of
+//                   this case
+//   33  named       a word that an arm of a match has, and the node of the one before it
+//   34  match       the last of its words, and the match that was read before it
+//
 //   31  fold        a binder, and a let: the name for what is carried along, its first value and
 //                   the next one
 //
@@ -150,6 +155,7 @@ let {pub} inner : u32 -> mut model -> (u32, u32, u32) :=
       | 28 -> (b, c, 0)
       | 29 -> (b, c, 0)
       | 30 -> (a, 0, 0)
+      | 32 -> (a, 0, 0)
       | k  -> (
         match k < 4 with
           | true  -> (0, 0, 0)

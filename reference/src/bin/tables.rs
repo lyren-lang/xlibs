@@ -307,7 +307,7 @@ const WORDS: &str = r#"
   Bool holds violated unreachable
   => -> != <= >= ++ { } [ ] ( ) : , . + - * / % & # = < > ' | " .. choose
   value where is payload #_ append tail take removeAt removeAll len at elements fold
-  match includes when return checks
+  match includes when return checks _
 "#;
 
 /// What `rprob` notes of each word, as `sought` in pkgs/rprob/words.lyr would do it, so that a

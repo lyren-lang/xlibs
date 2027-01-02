@@ -10,14 +10,15 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    action_four, at_integers, at_ints, at_lowest, at_scoped, changes, info_at, info_set,
-    kid_at, makes, model, note, now, relation_four, sort_four, sort_len, sort_set,
-    stack_at, stack_cut, stack_len, stack_push, stack_set
+    action_four, failed, at_integers, at_ints, at_lowest, at_scoped, changes, info_at,
+    info_set, kid_at, makes, model, note, now, relation_four, sort_four, sort_len,
+    sort_set, stack_at, stack_cut, stack_len, stack_push, stack_set
   ),
   cells.(push_four, push, work),
   grammar.(
-    not_expected, block, block_parts, block_rest, drop, expect, expression, formula,
-    is_name, named, number, peek, peek_next, signed, skip, take, unexpected, value
+    not_expected, block, block_parts, arm_head, block_rest, drop, end_match, expect,
+    expression, formula, is_name, match_head, starts_match, with_payload, named, number,
+    peek, peek_next, signed, skip, take, unexpected, value
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
   words.(create, fault, name_of, order_of, scan),
@@ -805,13 +806,21 @@ let old_parts : u32 -> u32 -> mut model -> u32 / work :=
 // Leaves a word and its new value on the stack for each assignment. from is where those of
 // the same braces start.
 let updates : u32 -> mut model -> () / work :=
-  | from m -> match (peek m, peek_next m) with
-    | (87, _)  -> skip m
-    | (0, _)   -> unexpected "}" m
-    | (55, 86) -> (
+  | from m -> match (peek m, peek_next m, starts_match m) with
+    | (87, _, _)   -> skip m
+    | (0, _, _)    -> unexpected "}" m
+    | (55, 86, _)  -> (
       skip m;
       let here := stack_len m;
       chosen m;
+      spread from here m;
+      drop 93 m;
+      updates from m
+    )
+    | (_, _, true) -> (
+      let one  := match_head m;
+      let here := stack_len m;
+      matched one 0 m;
       spread from here m;
       drop 93 m;
       updates from m
@@ -912,6 +921,34 @@ let chosen : mut model -> () / work :=
     merged condition here middle end 0 m;
     lowered here end m
   )
+
+// The arms of a match, in the same way.
+let matched : u32 -> u32 -> mut model -> () / work :=
+  | one words m -> (
+    let here := stack_len m;
+    let (condition, name, part, words) := arm_head one words m;
+    expect 86 m;
+    updates here m;
+    each_with here name part m;
+    drop 93 m;
+    let middle := stack_len m;
+    match take 87 m ∨ failed m with
+      | true  -> end_match words m
+      | false -> (
+        matched one words m;
+        let end := stack_len m;
+        merged condition here middle end 0 m;
+        lowered here end m
+      )
+  )
+
+let each_with : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i name part m when i < vec.len m.stack -> (
+    let one := with_payload name part (stack_at (i + 1) m) m;
+    stack_set (i + 1) one m;
+    each_with (i + 2) name part m
+  )
+  | _ _ _ _ -> ()
 
 // Goes over the relations of both branches by their names. Those that one does not assign
 // keep their value there.

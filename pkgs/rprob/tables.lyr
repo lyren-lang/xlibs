@@ -181,6 +181,9 @@ let {pub} at_late := 21
 // 1 behind a scope, since a model has one only.
 let {pub} at_scoped := 22
 
+// The last match that was read, as a node. See arms.lyr.
+let {pub} at_matches := 23
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -226,7 +229,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 23 m.now;
+    zeros 24 m.now;
     m
   )
 

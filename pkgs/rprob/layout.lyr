@@ -15,6 +15,7 @@ let env.package.(
     sort_four, sort_len, sort_set
   ),
   cells.(wide_push, bit, lowest, top, work),
+  arms.(all_covered),
   declarations.(declare),
   records.(is_wide, part_sort, sort_of, use_of, value_rows, value_sorts),
   shapes.(leaves_of, mark),
@@ -43,6 +44,7 @@ let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
     value_sorts 0 m;
     sized 0 m;
     masks 0 m;
+    all_covered m;
     match failed m with
       | true  -> ()
       | false -> (

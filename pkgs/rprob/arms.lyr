@@ -1,0 +1,69 @@
+// Sees to it that the arms of each match name every member of an enum, or every case of a
+// variant, once.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  tables.(at_matches, changes, info_at, model, now, sort_at),
+  cells.(work),
+  trees.(first, second),
+  words.(fault, name_of),
+)
+
+let {pub} all_covered : mut model -> () / (alloc, diverge, fail oom, state) :=
+  | m -> each_match (now at_matches m) m
+
+// A match is a node with the last of its words and the match before it. Each word is a node
+// with the one before it.
+let each_match : u32 -> mut model -> () / work :=
+  | 0 _  -> ()
+  | id m -> (
+    let last := first id   m;
+    let word := first last m;
+    let (_, sort) := owner word m;
+    let all := match sort with
+      | 0 -> 0
+      | _ -> sort_at (sort + 6) m;
+    match covered last sort 0 m ^ all with
+      | 0 -> ()
+      | _ -> (
+        let name := name_of word m;
+        fault "a match does not name all that stand beside ${name} once" m
+      );
+    each_match (second id m) m
+  )
+
+// What a member or a case is, and its sort. Otherwise the sort is 0.
+let owner : u32 -> mut model -> (u32, u32) :=
+  | word m -> (
+    let a := info_at (word * 4 + 1) m;
+    let b := info_at (word * 4 + 2) m;
+    match (info_at (word * 4) m, sort_at (b + 1) m) with
+      | (2, 1) -> (a, b)
+      | (6, _) -> (b, a)
+      | _      -> (0, 0)
+  )
+
+// How many words there are, or a number that is too high if one of them is there twice or of
+// another sort.
+let covered : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | 0 _ count _     -> count
+  | id sort count m -> (
+    let (place, own) := owner (first id m) m;
+    match (own ^ sort, is_named place (second id m) m) with
+      | (0, false) -> covered (second id m) sort (count + 1) m
+      | _          -> 0xffffffff
+  )
+
+let is_named : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ 0 _ -> false
+  | place id m -> (
+    let (other, _) := owner (first id m) m;
+    match other ^ place with
+      | 0 -> true
+      | _ -> is_named place (second id m) m
+  )
