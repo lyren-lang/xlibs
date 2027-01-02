@@ -1,8 +1,8 @@
 // The operation of rprob. Its cases are in rprob_cases.lyr.
 //
 // The checker takes only so much as one program, and rprob needs almost all of it. So this
-// has nothing of oracle and not the fast digits of std, and answers the requests itself.
-// wire.lyr of oracle says how they look.
+// has nothing of oracle and of std only what it cannot do without, and answers the requests
+// itself. wire.lyr of oracle says how they look.
 let env.core.(
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
@@ -14,12 +14,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(
-  host,
-  host.(exit, failure, success),
-  num.u32, num.u64, text, text.builder, vec,
-  text.builder.(builder),
-)
+let env.std.(host, host.(exit, failure, success), text)
 let env.deps.rprob
 
 let work : effect := (alloc, fail oom, state, diverge)
@@ -27,22 +22,27 @@ let work : effect := (alloc, fail oom, state, diverge)
 let main : () -> exit / work, clock, io :=
   | () -> (
     let data : vec u8 := mut (vec.empty ());
-    let out  := mut (empty ());
-    let read := match host.gather_input data with
-      | ok _  -> true
-      | err _ -> false;
+    let out  : vec u8 := mut (vec.empty ());
+    let read := gathered data;
     match (read, str.from_utf8 (vec.view data)) with
       | (true, ok lines) -> (
         each_request lines out;
-        match host.write_output (str.bytes (builder.view out)) with
+        match host.write_output (vec.view out) with
           | ok _  -> success
           | err _ -> failure 1
       )
       | _                -> failure 1
   )
 
+// host.gather_input does the same, but takes a tenth of what the checker has.
+let gathered : mut (vec u8) -> bool / work, io :=
+  | data -> match host.read_input_into 65536 data with
+    | ok 0  -> true
+    | ok _  -> gathered data
+    | err _ -> false
+
 // A request is the operation, how often to run it and the digits of the input.
-let each_request : str -> mut builder -> () / work, clock :=
+let each_request : str -> mut (vec u8) -> () / work, clock :=
   | left out -> match text.cut_ascii 10 left with
     | none -> ()
     | some (line, more) -> (
@@ -50,9 +50,10 @@ let each_request : str -> mut builder -> () / work, clock :=
       let (runs, digits) := cut rest;
       let input : vec u8 := mut (vec.empty ());
       plain 0 (str.bytes digits) input;
-      match (u32.parse runs, str.from_utf8 (vec.view input)) with
-        | (ok runs, ok input) -> answer op input runs out
-        | _                   -> add "0\terror\t\n" out;
+      match str.from_utf8 (vec.view input) with
+        | ok input ->
+          answer op input (u32 (number 0 (str.bytes runs) 0 & 0xffffffff)) out
+        | err _    -> add "0\terror\t\n" out;
       each_request more out
     )
 
@@ -67,6 +68,11 @@ let plain : u32 -> bytes -> mut (vec u8) -> () / work :=
     plain (i + 2) digits out
   )
   | _ _ _ -> ()
+
+let number : u32 -> bytes -> u64 -> u64 / diverge :=
+  | i digits sum when i < slice.len digits ->
+    number (i + 1) digits (sum * 10 + u64 (half digits[i]))
+  | _ _ sum -> sum
 
 let half : u8 -> u32 :=
   | digit when digit < 58 -> u32 digit - 48
@@ -90,7 +96,7 @@ let put : u32 -> mut (vec u8) -> () / work :=
     | err _ -> fail (oom ())
 
 // The first answer is the one to compare. The others take the time.
-let answer : str -> str -> u32 -> mut builder -> () / work, clock :=
+let answer : str -> str -> u32 -> mut (vec u8) -> () / work, clock :=
   | op input runs out -> (
     let first := run op input;
     let size  := str.len (string.view first);
@@ -101,7 +107,7 @@ let answer : str -> str -> u32 -> mut builder -> () / work, clock :=
       | true  -> "value"
       | false -> "error";
     add "${end - start}\t${kind}\t" out;
-    digits 0 (str.bytes (string.view first)) out.octets;
+    digits 0 (str.bytes (string.view first)) out;
     add "\n" out
   )
 
@@ -119,18 +125,17 @@ let run : str -> str -> string / work :=
       | some parts -> parts
       | none       -> (input, "");
     let m := mut (rprob.parse source);
-    match (rprob.trouble m, u64.parse most, op) with
-      | (none, ok most, "rprob.analyze") -> (
-        let s := mut (rprob.analyze m most);
+    match (rprob.trouble m, op) with
+      | (none, "rprob.analyze") -> (
+        let s := mut (rprob.analyze m (number 0 (str.bytes most) 0));
         match rprob.missing s with
           | true  -> "refused\n"
           | false -> rprob.report m s
       )
-      | _                                -> "refused\n"
+      | _                       -> "refused\n"
   )
 
-let empty : () -> builder / alloc :=
-  | () -> builder (octets := vec.empty (),)
-
-let add : string -> mut builder -> () / work :=
-  | text out -> builder.add (string.view text) out
+let add : string -> mut (vec u8) -> () / work :=
+  | text out -> match vec.append (str.bytes (string.view text)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

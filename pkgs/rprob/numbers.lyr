@@ -6,18 +6,17 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(diverge, state),
   mem.(mut),
-  num.(i64, u32, u64),
+  num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
-    at_atoms, at_first, at_integers, at_lowest, changes, code_at, code_len, code_push,
-    makes, model, now
+    at_atoms, at_first, at_integers, at_lowest, code_at, code_len, code_push, makes,
+    model, now
   ),
   cells.(bit, down, lowest, ones, top, up, work),
   gates.(
-    all_from, and, cell, constant, either, empty, field_test, has, high, inside,
-    is_constant, kind_at, low, negate, same, set_if, some, support
+    and, cell, constant, either, inside, is_constant, kind_at, low, negate, same,
+    set_if, support
   ),
   words.(fault),
 )
@@ -251,7 +250,7 @@ let compared_atoms :
   | _ _ _ _ found _ -> found
 
 // Whether the integer of a set is below (0), above (1) or the same as (2) a constant.
-let against : u32 -> u64 -> u64 -> mut model -> u32 / work :=
+let against : u32 -> u64 -> u64 -> makes :=
   | id how other m -> (
     let set   := cell (id + 1) m;
     let atoms := compared_atoms 0 how other (now at_integers m) 0 m;
@@ -266,7 +265,7 @@ let base_of : u32 -> mut model -> (u32, u64) :=
     | (67, true) -> (cell (id + 1) m, code_at (cell (id + 2) m + 1) m)
     | _          -> (id, 0)
 
-let {pub} less : u32 -> u32 -> mut model -> u32 / work :=
+let {pub} less : u32 -> u32 -> makes :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (true, true)  -> truth (below (code_at (a + 1) m) (code_at (b + 1) m))
     | (true, false) -> (
@@ -289,12 +288,12 @@ let truth : bool -> u32 :=
   | true  -> 1
   | false -> 0
 
-let {pub} at_most : u32 -> u32 -> mut model -> u32 / work :=
+let {pub} at_most : u32 -> u32 -> makes :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (false, false) -> node_of 13 (u64 a) (u64 b) m
     | _              -> negate (less b a m) m
 
-let {pub} equal : u32 -> u32 -> mut model -> u32 / work :=
+let {pub} equal : u32 -> u32 -> makes :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (true, true) -> (
       match code_at (a + 1) m ^ code_at (b + 1) m with
@@ -309,7 +308,7 @@ let {pub} equal : u32 -> u32 -> mut model -> u32 / work :=
         | _        -> node_of 14 (u64 a) (u64 b) m
     )
 
-let equal_to : u32 -> u64 -> mut model -> u32 / work :=
+let equal_to : u32 -> u64 -> makes :=
   | id other m -> (
     let (base, more) := base_of id m;
     let other := other - more;

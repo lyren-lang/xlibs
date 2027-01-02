@@ -2,24 +2,17 @@
 // of them leaves the scope, and when all of them are right.
 let env.core.(
   array.(vec),
-  bool.(bool, false, true),
+  bool.(false, true),
   effect.(diverge, state),
   mem.(mut),
-  num.(u32, u64),
+  num.(u32),
 )
-let env.std.vec
 let env.package.(
-  tables.(
-    at_start, changes, field_at, makes, mask_of, model, now, relation_at, row_len,
-    sort_at, span, stack_len, stack_push
-  ),
-  cells.(ones, work),
-  gates.(
-    all_from, and, cell, constant, either, few, field_test, inside, is_constant,
-    kind_at, negate, or, simple, some
-  ),
+  tables.(at_start, changes, field_at, model, now, relation_at, span, stack_push),
+  cells.(work),
+  gates.(and, cell, constant, either, few, inside, kind_at, negate, or, simple, some),
   lower.(field_value),
-  values.(agreed, any, as_relation, as_set, is_integer, is_part, row),
+  values.(as_relation, as_set, is_integer, is_part, row),
   words.(fault),
 )
 
@@ -48,7 +41,7 @@ let {pub} stored : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32) / work
 
 // A sort goes into another one if it is a part of it. Int goes into Nat, and a negative
 // integer leaves the scope there. A first value may also be of a greater sort.
-let fits : u32 -> u32 -> mut model -> () / work :=
+let fits : u32 -> u32 -> changes :=
   | 0xffff _ _  -> ()
   | sort over m ->
     match (is_part sort over m, is_integer sort m, is_integer over m) with

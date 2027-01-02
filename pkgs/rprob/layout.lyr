@@ -1,20 +1,19 @@
 // Gives every atom a bit of 64, and every relation its place in the words of a state.
 let env.core.(
   array.(vec),
-  bool.(bool, false, true),
+  bool.(false, true),
   effect.(diverge, state),
   mem.(mut),
   num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
     at_atoms, at_config, at_first, at_integers, at_ints, at_lowest, at_numbers,
-    at_state, changes, failed, field_len, field_push, info_at, info_set, kid_at,
-    kid_len, kid_push, makes, mask_push, mask_of, model, note, now, reads, relation_at,
-    relation_len, relation_set, sort_at, sort_four, sort_len, sort_set
+    at_state, changes, failed, field_push, info_at, info_set, kid_at, kid_len, kid_push,
+    makes, mask_of, model, note, now, relation_at, relation_len, relation_set, sort_at,
+    sort_four, sort_len, sort_set
   ),
-  cells.(bit, lowest, ones, top, work),
+  cells.(wide_push, bit, lowest, top, work),
   declarations.(declare),
   words.(fault, name_of),
 )
@@ -82,7 +81,7 @@ let of_kind : u32 -> u32 -> mut model -> () / work :=
     )
     | _             -> ()
 
-let entity : u32 -> mut model -> () / work :=
+let entity : u32 -> changes :=
   | sort m -> (
     let word    := sort_at sort m;
     let members := sort_at (sort + 6) m;
@@ -102,7 +101,7 @@ let entity : u32 -> mut model -> () / work :=
       | _          -> new_atoms sort (size - 1) m
   )
 
-let new_atoms : u32 -> u32 -> mut model -> () / work :=
+let new_atoms : u32 -> u32 -> changes :=
   | sort count m -> (
     let first := now at_atoms m;
     match 64 < first + count with
@@ -185,7 +184,7 @@ let copied : u32 -> u32 -> u32 -> mut model -> () / work :=
   )
   | _ _ _ _ -> ()
 
-let integers : u32 -> mut model -> () / work :=
+let integers : u32 -> changes :=
   | sort m -> (
     let count := now at_integers m;
     let first := now at_first    m;
@@ -228,7 +227,7 @@ let masks : u32 -> mut model -> () / work :=
     | false -> ()
     | true  -> (
       let atoms := mask 0 (sort_at (sort + 2) m) (sort_at (sort + 3) m) 0 m;
-      mask_push atoms m;
+      wide_push atoms m.masks;
       masks (sort + 8) m
     )
 
@@ -260,7 +259,7 @@ let placed : u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
     let binary := relation_at (relation + 2) m;
     let over   := sort_of (relation_at (relation + 5) m) m;
     relation_set (relation + 5) over m;
-    relation_set (relation + 6) (field_len m) m;
+    relation_set (relation + 6) (vec.len m.fields) m;
     let atoms  := mask_of over m;
     let single := match relation_at (relation + 3) m with
       | 1 -> 256

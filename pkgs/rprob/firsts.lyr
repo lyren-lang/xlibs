@@ -7,16 +7,14 @@ let env.core.(
   mem.(mut),
   num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
-    at_doubt, at_facts, at_fixed, at_init, at_start, changes, digit_four, fact_at,
-    failed, field_at, first_push, first_set, giver_at, giver_cut, giver_four, giver_len,
-    giver_set, info_at, init_at, kid_at, known_at, local_cut, local_len, known_push,
-    known_set, makes, mask_of, model, note, now, plan_four, relation_at, relation_len,
-    row_cut, row_len, sort_at, span, stack_at, stack_cut, stack_len, stack_push, tells
+    at_doubt, at_facts, at_fixed, at_init, at_start, changes, digit_four, giver_at,
+    giver_four, giver_len, giver_set, info_at, kid_at, known_at, known_set, local_cut,
+    local_len, model, note, relation_at, relation_len, row_cut, row_len, sort_at, span,
+    stack_at, stack_cut, stack_len, tells
   ),
-  cells.(bit, ones, small_bit, work),
+  cells.(at, push_four, wide_set, wide_push, push, bit, small_bit, work),
   trees.(
     binary, called_body, first, inner, kind, list_of, moved, name_node, node, second,
     third
@@ -39,7 +37,7 @@ let {pub} prepare : changes :=
     note at_doubt (all_doubts 0    m) m;
     note at_facts (all_from   from m) m;
     note at_fixed 0 m;
-    giver_cut 0 m;
+    vec.truncate 0 m.givers;
     all_equations 0 1 m;
     narrow 1 m;
     note at_start 1 m;
@@ -54,13 +52,13 @@ let unknown : u32 -> mut model -> () / work :=
   | relation m -> match relation < relation_len m with
     | false -> ()
     | true  -> (
-      known_push 0 m;
+      push 0 m.known;
       unknown (relation + 8) m
     )
 
 let nothing : u32 -> mut model -> () / work :=
   | field m when field < vec.len m.fields -> (
-    first_push 0 m;
+    wide_push 0 m.firsts;
     nothing (field + 4) m
   )
   | _ _ -> ()
@@ -86,9 +84,9 @@ let conditions : u32 -> mut model -> u32 :=
   | 0 m -> vec.len m.facts
   | _ m -> vec.len m.inits
 
-let condition_at : u32 -> u32 -> mut model -> u32 / state :=
-  | i 0 m -> fact_at i m
-  | i _ m -> init_at i m
+let condition_at : u32 -> u32 -> mut model -> u32 :=
+  | i 0 m -> at i m.facts
+  | i _ m -> at i m.inits
 
 // Equations
 
@@ -164,13 +162,13 @@ let parameter : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
         | _ -> parameter (i + 1) body word m
     )
 
-let emptied : u32 -> u32 -> mut model -> () / work :=
+let emptied : u32 -> u32 -> changes :=
   | id is_var m -> match relation_of id is_var m with
     | 0xffffffff -> ()
     | relation   -> giver_four relation (node 3 0 0 0 m) 0 0 m
 
 // An equation with a number in front is one of numbers, if the relation has one integer.
-let several : u32 -> u32 -> u32 -> mut model -> () / work :=
+let several : u32 -> u32 -> u32 -> changes :=
   | target id is_var m -> match relation_of target is_var m with
     | 0xffffffff -> ()
     | relation   -> (
@@ -180,7 +178,7 @@ let several : u32 -> u32 -> u32 -> mut model -> () / work :=
         | _ -> equation target id is_var m
     )
 
-let equation : u32 -> u32 -> u32 -> mut model -> () / work :=
+let equation : u32 -> u32 -> u32 -> changes :=
   | target id is_var m -> match relation_of target is_var m with
     | 0xffffffff -> (
       let (key, relation) := row_of target is_var m;
@@ -210,7 +208,7 @@ let row_of : u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
   )
 
 // x.r = e for all x of the sort of the keys gives a value of all keys.
-let for_all : u32 -> u32 -> u32 -> mut model -> () / work :=
+let for_all : u32 -> u32 -> u32 -> changes :=
   | binder body is_var m -> match (kind body m, first body m & 11) with
     | (28, 0) -> (
       let a := second body m;
@@ -220,7 +218,7 @@ let for_all : u32 -> u32 -> u32 -> mut model -> () / work :=
     )
     | _       -> ()
 
-let every : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+let every : u32 -> u32 -> u32 -> u32 -> changes :=
   | binder target id is_var m -> (
     let (key, relation) := row_of target is_var m;
     let over := second binder m;
@@ -234,7 +232,7 @@ let every : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
   )
 
 // Notes the row of a member of an enum. The rows of all members are the value.
-let pinned : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+let pinned : u32 -> u32 -> u32 -> u32 -> changes :=
   | relation atom key id m -> (
     let from  := sort_at (relation_at (relation + 4) m + 2) m;
     let place := pins_of 0 relation m;
@@ -275,7 +273,7 @@ let pins_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
 
 // Narrowing
 
-let narrow : u32 -> mut model -> () / work :=
+let narrow : u32 -> changes :=
   | is_var m -> (
     note at_start 1 m;
     fixed_ones is_var m;
@@ -485,7 +483,7 @@ let pin_value : u32 -> u32 -> u32 -> changes :=
         known_set relation 1 m;
         let count := stack_len m - from;
         // Others may be computed from it, and were planned before.
-        plan_four (is_var + 2) 1 (moved from m) count m
+        push_four (is_var + 2) 1 (moved from m) count m.plans
       )
       | (_, _, 0)     -> (
         known_set relation 2 m;
@@ -499,7 +497,7 @@ let pin_value : u32 -> u32 -> u32 -> changes :=
 
 // Plans to give a relation its value. A value that is known is used wherever the relation is
 // read.
-let give : u32 -> u32 -> u32 -> bool -> mut model -> () / work :=
+let give : u32 -> u32 -> u32 -> bool -> changes :=
   | relation id is_var is_fixed m -> (
     let rows := row_len m;
     let x    := lower id m;
@@ -517,7 +515,7 @@ let give : u32 -> u32 -> u32 -> bool -> mut model -> () / work :=
       | _            -> known_set relation 2 m;
     let start := moved from m;
     let fits  := and right (negate exits m) m;
-    plan_four is_var (or doubt fits m) start count m;
+    push_four is_var (or doubt fits m) start count m.plans;
     row_cut rows m
   )
 
@@ -533,7 +531,7 @@ let firsts_from : u32 -> mut model -> () / state, diverge :=
   | i m when i < vec.len m.stack -> (
     let field := stack_at i m;
     let atoms := support (stack_at (i + 1) m) m & span field m;
-    first_set field atoms m;
+    wide_set (field >> 2) atoms m.firsts;
     firsts_from (i + 2) m
   )
   | _ _ -> ()
@@ -542,7 +540,7 @@ let firsts_from : u32 -> mut model -> () / state, diverge :=
 
 // Each one is computed once all that it reads has its value. If some wait for each other, the
 // first one is tried instead.
-let computed_ones : u32 -> mut model -> () / work :=
+let computed_ones : u32 -> changes :=
   | is_var m -> (
     let from := giver_len m;
     wanted 0 from m;
@@ -562,7 +560,7 @@ let wanted : u32 -> u32 -> mut model -> () / work :=
   )
   | _ _ _ -> ()
 
-let is_wanted : u32 -> mut model -> bool / state, diverge :=
+let is_wanted : u32 -> tells :=
   | i m -> (
     let relation := giver_at i m;
     let own      := reads_of i m & bit (relation >> 3);
@@ -635,7 +633,7 @@ let compute : u32 -> u64 -> u32 -> mut model -> () / work :=
       let last := giver_len m - 4;
       giver_set i (giver_at last m) m;
       giver_set (i + 1) (giver_at (last + 1) m) m;
-      giver_cut last m;
+      vec.truncate last m.givers;
       give relation id is_var false m;
       compute from (done | bit (relation >> 3)) is_var m
     )

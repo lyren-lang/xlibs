@@ -7,9 +7,8 @@ let env.core.(
   mem.(mut),
   num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
-  tables.(at_config, at_doubt, at_state, changes, model, now),
+  tables.(at_config, at_doubt, at_state, changes, makes, model, now),
   cells.(at, set, wide, wide_push, wide_set, work),
   gates.(low),
 )
@@ -81,7 +80,7 @@ let turned : u32 -> u64 -> u32 -> mut model -> u32 / state :=
 
 // Puts the bit to those of the last step that was kept if it is of the same action and turns
 // lower bits the same way. This leaves the order of the states as it is.
-let joined : u32 -> u32 -> u32 -> u64 -> u32 -> mut model -> u32 / work :=
+let joined : u32 -> u32 -> u32 -> u64 -> u32 -> makes :=
   | i end guard bit way m -> (
     let last := match end with
       | 0 -> 0
@@ -108,7 +107,7 @@ let joined : u32 -> u32 -> u32 -> u64 -> u32 -> mut model -> u32 / work :=
   )
 
 // The condition is that the bits are not all as the step leaves them.
-let began : u32 -> u32 -> u32 -> u64 -> u64 -> mut model -> u32 / work :=
+let began : u32 -> u32 -> u32 -> u64 -> u64 -> makes :=
   | i end guard bit more m -> (
     let node := vec.len m.code;
     let word := wide (guard + 1) m.code;

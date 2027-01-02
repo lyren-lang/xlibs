@@ -1,0 +1,137 @@
+// Rows of a relation that stand in one word, each as far from the one in front of it as the
+// others, are read from there and not one node after the other.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(code_at, code_len, code_push, model),
+  cells.(bit, down, lowest, top, up, wide_set),
+  gates.(cell, kind_at),
+)
+
+// Makes rows (38) and reached (42) nodes of the kinds 45 and 46, where there are at least
+// two rows.
+let {pub} pack : u32 -> mut model -> () / state, diverge :=
+  | id m -> match (kind_at id m, u32 ((code_at id m >> 8) & 0xffffff)) with
+    | (38, count) when 1 < count -> packed 45 id count m
+    | (42, count) when 1 < count -> packed 46 id count m
+    | _                          -> ()
+
+let packed : u64 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | kind id count m -> (
+    let atom  := cell (id + 3) m;
+    let field := cell (id + 4) m;
+    let by    := lower_of (cell (id + 6) m) m - lower_of field m;
+    let next  := cell (id + 5) m - atom;
+    match decide_bool (kind_at field m = 33 ∧ next = 1 ∧ 0 < by ∧ by < 64) with
+      | false -> ()
+      | true  -> (
+        let atoms := like_first 0 (id + 3) count by field m 0;
+        match atoms with
+          | 0 -> ()
+          | _ -> (
+            let place := code_at field m & 0xffffffff00ffff00;
+            let row   := down (code_at (field + 2) m) (raise_of field m);
+            wide_set id (place | (u64 by << 24) | kind) m.code;
+            wide_set (id + 3) row   m.code;
+            wide_set (id + 4) atoms m.code;
+            wide_set (id + 5) (u64 atom) m.code
+          )
+      )
+  )
+
+// What the closure of the relation of a reached node is, as a node of the kind 47, or 0 if
+// its rows do not start with the atom that has the first of them.
+let {pub} closure_of : u32 -> mut model -> u32 / alloc, fail oom, state, diverge :=
+  | id m -> (
+    let head := code_at id m;
+    let row  := code_at (id + 3) m;
+    match raise_of id m ^ cell (id + 5) m with
+      | 0 -> (
+        let made   := code_len m;
+        let by     := by_of id m;
+        let keys   := down (code_at (id + 4) m) (raise_of id m);
+        let starts := spread keys 0 by 0;
+        code_push (head & 0xffffffffff00ff00 | 47) m;
+        code_push (starts * row) m;
+        code_push row    m;
+        code_push starts m;
+        code_push (u64 (lowest (top keys) + 1)) m;
+        made
+      )
+      | _ -> 0
+  )
+
+// The places of the lowest bits of the rows of some keys.
+let spread : u64 -> u32 -> u32 -> u64 -> u64 / diverge :=
+  | 0 _ _ found -> found
+  | keys place by found -> (
+    let more := match keys & 1 with
+      | 0 -> 0
+      | _ -> bit place;
+    spread (keys >> 1) (place + by) by (found | more)
+  )
+
+// Lets a reached node read the word that has the closure. Where it starts with a row of the
+// same relation, it is that row of the closure.
+let {pub} read_closure : u32 -> u32 -> mut model -> () / state, diverge :=
+  | id word m -> (
+    let set   := cell (id + 2) m;
+    let raise := u64 (raise_of id m) << 16;
+    let row   := up (code_at (id + 3) m) (raise_of id m);
+    let lower := lower_of set m - lower_of id m;
+    let by    := by_of id m;
+    let place := (u64 word << 32) | raise;
+    let same  := (code_at set m ^ code_at id m) & 0xffffffff00ff0000;
+    let other := (code_at (set + 2) m ^ row) | code_at (set + 3) m | same;
+    match (
+      kind_at set m,
+      other,
+      is_row lower by (code_at (id + 4) m) (raise_of id m)
+    ) with
+      | (33, 0, true) -> (
+        wide_set id (place | (u64 lower << 8) | 33) m.code;
+        wide_set (id + 2) row m.code;
+        wide_set (id + 3) 0   m.code
+      )
+      | _             -> wide_set id (place | (u64 by << 24) | 48) m.code
+  )
+
+// Whether a row starts there.
+let is_row : u32 -> u32 -> u64 -> u32 -> bool / diverge :=
+  | lower by keys atom -> match lower with
+    | 0 -> decide_bool (down keys atom & 1 = 1)
+    | _ -> (
+      match by ≤ lower ∧ lower < 64 with
+        | true  -> is_row (lower - by) by keys (atom + 1)
+        | false -> false
+    )
+
+// The atoms of all rows, or 0 if one of them is not where it should be.
+let like_first :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> u64 -> u64 / state, diverge :=
+  | i from count by field m atoms when i < count -> (
+    let atom  := cell (from + i * 2) m;
+    let other := cell (from + i * 2 + 1) m;
+    let lower := lower_of field m + (atom - cell from m) * by;
+    let same  := (code_at other m ^ code_at field m) & 0xffffffff00ff00ff;
+    let taken := code_at (other + 2) m ^ code_at (field + 2) m;
+    match same | taken | code_at (other + 3) m | u64 (lower_of other m ^ lower) with
+      | 0 -> like_first (i + 1) from count by field m (atoms | bit atom)
+      | _ -> 0
+  )
+  | _ _ _ _ _ _ atoms -> atoms
+
+let by_of : u32 -> mut model -> u32 :=
+  | id m -> u32 ((code_at id m >> 24) & 255)
+
+let lower_of : u32 -> mut model -> u32 :=
+  | field m -> u32 ((code_at field m >> 8) & 255)
+
+let raise_of : u32 -> mut model -> u32 :=
+  | field m -> u32 ((code_at field m >> 16) & 255)

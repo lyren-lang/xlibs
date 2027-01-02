@@ -2,21 +2,19 @@
 // enabled and what it does to the words of a state.
 let env.core.(
   array.(vec),
-  bool.(bool, false, true),
+  bool.(false, true),
   effect.(diverge, state),
   mem.(mut),
   num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
-    action_at, action_len, at_doubt, at_step, changes, check_at, check_len, check_set,
-    doubt_len, failed, info_at, kid_at, kid_len, kid_push, law_at, law_len, law_set,
-    local_cut, local_len, makes, model, move_at, move_len, move_push, move_set, note,
-    relation_at, row_cut, row_len, sort_at, span, stack_at, stack_cut, stack_len,
-    stack_push, step_four
+    action_at, at_doubt, at_late, at_step, changes, check_at, code_len, doubt_len,
+    failed, info_at, kid_at, kid_len, kid_push, law_at, local_cut, local_len, makes,
+    model, move_at, move_push, note, relation_at, row_cut, row_len, sort_at, span,
+    stack_at, stack_cut, stack_len, stack_push, step_four
   ),
-  cells.(bit, work),
+  cells.(set, wide_set, bit, work),
   trees.(first, kind, moved),
   gates.(
     again, all_doubts, all_from, and, behind, behind_all, has, in_word, negate, or,
@@ -31,6 +29,7 @@ let env.package.(
 
 let {pub} plan : changes :=
   | m -> (
+    note at_late (code_len m) m;
     laws 0 m;
     note (at_doubt + 3) (all_doubts 0 m) m;
     checks 0 m;
@@ -40,24 +39,24 @@ let {pub} plan : changes :=
 
 // The conditions of the properties take the place of their nodes.
 let checks : u32 -> mut model -> () / work :=
-  | i m -> match i < check_len m with
+  | i m -> match i < vec.len m.checks with
     | false -> ()
     | true  -> (
       let holds := judge (check_at (i + 2) m) m;
-      check_set (i + 3) holds m;
+      set (i + 3) holds m.checks;
       checks (i + 4) m
     )
 
 // A transition without an action is the same for all steps.
 let laws : u32 -> mut model -> () / work :=
-  | i m -> match i < law_len m with
+  | i m -> match i < vec.len m.laws with
     | false -> ()
     | true  -> (
       let on := law_at (i + 1) m;
       match (on, info_at (on * 4) m, info_at (on * 4 + 2) m) with
         | (0, _, _) -> (
           let holds := judge_step (law_at (i + 2) m) m;
-          law_set (i + 3) holds m
+          set (i + 3) holds m.laws
         )
         | (_, 5, 1) -> ()
         | _ -> (
@@ -78,7 +77,7 @@ let judge_step : u32 -> makes :=
 // Actions
 
 let actions : u32 -> mut model -> () / work :=
-  | action m -> match (action < action_len m, failed m) with
+  | action m -> match (action < vec.len m.actions, failed m) with
     | (true, false) -> (
       let base := local_len m;
       let from := stack_len m;
@@ -165,7 +164,7 @@ let bound : u32 -> u32 -> u32 -> mut model -> () / work :=
   )
   | _ _ _ _ -> ()
 
-let step : u32 -> mut model -> () / work :=
+let step : u32 -> changes :=
   | action m -> (
     let count  := action_at (action + 2) m;
     let base   := local_len m;
@@ -189,10 +188,10 @@ let step : u32 -> mut model -> () / work :=
     row_cut rows m
   )
 
-let enabled : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+let enabled : u32 -> u32 -> u32 -> u32 -> changes :=
   | action base guard doubts m -> (
     let from  := stack_len m;
-    let moves := move_len m;
+    let moves := vec.len m.moves;
     let sets  := kid_len m;
     let start := action_at (action + 8) m;
     let count := action_at (action + 9) m;
@@ -207,7 +206,7 @@ let enabled : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
     let law_count := (stack_len m - from) >> 1;
     let laws      := moved from m;
     step_four action guard right exits m;
-    step_four moves (move_len m - moves) sets set_count m;
+    step_four moves (vec.len m.moves - moves) sets set_count m;
     step_four laws law_count doubt 0 m
   )
 
@@ -265,8 +264,8 @@ let moved_word : u32 -> u64 -> u64 -> u64 -> mut model -> () / work :=
       | 0 -> (
         let kept := move_at (i + 1) m;
         let all  := move_at (i + 2) m;
-        move_set (i + 1) (kept & keep) m;
-        move_set (i + 2) (all | more) m
+        wide_set (i + 1) (kept & keep) m.moves;
+        wide_set (i + 2) (all | more) m.moves
       )
       | _ -> moved_word (i + 3) word keep more m
   )
@@ -279,7 +278,7 @@ let moved_word : u32 -> u64 -> u64 -> u64 -> mut model -> () / work :=
 // Leaves the transitions on the stack that are about the steps of the action, with their
 // conditions for these parameters.
 let step_laws : u32 -> u32 -> mut model -> () / work :=
-  | i action m -> match i < law_len m with
+  | i action m -> match i < vec.len m.laws with
     | false -> ()
     | true  -> (
       match law_at (i + 1) m ^ action with

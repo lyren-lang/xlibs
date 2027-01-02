@@ -105,6 +105,34 @@ let roads : str := """
   }
   """
 
+// The same closure in several properties, and steps that only some configurations allow.
+let lines : str := """
+  model Lines {
+    enum Stop = North | Middle | South
+    rel open: set Stop
+    var line: Stop -> set Stop
+    init { no line }
+    behavior join(a: Stop, b: Stop) {
+      guard { a in open, b in open, a != b }
+      update { line = line + a -> b }
+    }
+    invariant Whole { closure(closure(line)) = closure(line) }
+    invariant Onward { all s: Stop | s.line.closure(line) in s.closure(line) }
+    invariant Inner {
+      all a: Stop | all b: a.closure(line) | b.closure(line) in a.closure(line)
+    }
+    invariant Near {
+      some South.line implies
+        reachableFrom(South.line, map(t: Stop | North.line)) = South.line + North.line
+    }
+    invariant Apart { all s: Stop | s not in reachableFrom(s.line, line) }
+    reachable Circle { closure(line) = Stop -> Stop }
+    transition Grows { before(closure(line)) in after(closure(line)) }
+    transition Same on join { before(closure(line)) = after(closure(line)) }
+    scope steps = 6
+  }
+  """
+
 let main :=
   | () -> with suite
     with it "checks with the fewest steps that lead to them"
@@ -119,6 +147,10 @@ let main :=
       expect (
         found closure 100000
       ) "Scope: Holds\nDeclarations: Holds\nNo_ring: Holds\nLong: Reachable { depth: 2 }\naction link: Some(true)\n"
+    with it "what several properties and only some configurations need"
+      expect (
+        found lines 100000
+      ) "Scope: Holds\nDeclarations: Holds\nWhole: Holds\nOnward: Holds\nInner: Holds\nNear: Holds\nApart: Violated { depth: 2 }\nCircle: Reachable { depth: 3 }\nGrows: Holds\nSame: Violated { depth: 1 }\naction join: Some(true)\n"
     with it "steps that turn one bit"
       expect (
         found roads 18

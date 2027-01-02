@@ -54,6 +54,7 @@ fn main() {
     write_folds();
     write_des();
     write_twofish();
+    write_words();
 }
 
 /// All pairs of z85 letters, so that one look finds two of them.
@@ -291,4 +292,41 @@ fn write_twofish() {
     );
     row("For each byte 256 columns of the product, behind the last step.", "columns", columns.collect());
     std::fs::write("pkgs/twofish/tables.lyr", out).unwrap();
+}
+
+/// The words of `rprob` with a meaning. Their numbers are their places here: 1 to 27 on the
+/// first two lines, which are never names, and up to 49 those that start a declaration.
+const WORDS: &str = r#"
+  model record true false enum type sig rel var fact init invariant reachable scope
+  set lone one some no all not and or implies iff in none
+  entity behavior action transition deadlock derive const description fairness eventually
+  leads_to until unless config sequence variant data ordered always unchecked export import
+  guard update on expect let if then else select sum map max min keys closure
+  reachableFrom withoutKeys union difference before after unchanged bool steps Int Nat
+  Bool holds violated unreachable
+  => -> != <= >= ++ { } [ ] ( ) : , . + - * / % & # = < > ' | " .. choose
+"#;
+
+/// What `rprob` notes of each word, as `sought` in pkgs/rprob/words.lyr would do it, so that a
+/// model does not begin with these words.
+fn write_words() {
+    let words = || std::iter::once("").chain(WORDS.split_whitespace());
+    let notes = words().flat_map(|word| {
+        let hash = word.bytes().fold(0u32, |hash, c| {
+            (hash ^ u32::from(c)).wrapping_mul(0x9e37_79b1).wrapping_add(hash >> 17)
+        });
+        let hash = hash.wrapping_mul(0x9e37_79b1);
+        let hash = hash ^ (hash >> 15);
+        let is_name = word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        let digits = (0..6).rev().map(move |place| (hash >> (6 * place)) as u8 & 63);
+        [word.len() as u8, 2 * u8::from(is_name)].into_iter().chain(digits)
+    });
+    let letters = words().collect::<String>().replace('"', "\\\"");
+    let mut out = format!(
+        "// The words with a meaning, written by reference/src/bin/tables.rs, which has their list.\n\
+         let env.core.text.(str)\n\nlet {{pub}} letters : str := \"{letters}\"\n"
+    );
+    let about = "For each word how many letters it has, 2 for a name, and six digits for its hash.";
+    text(&mut out, about, "notes", notes);
+    std::fs::write("pkgs/rprob/known.lyr", out).unwrap();
 }

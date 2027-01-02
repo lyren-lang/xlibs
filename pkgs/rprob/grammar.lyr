@@ -7,7 +7,6 @@ let env.core.(
   num.(u32),
   text.(string),
 )
-let env.std.vec
 let env.package.(
   tables.(
     at_deep, at_place, changes, failed, makes, model, name_at, note, now, reads,
@@ -196,18 +195,9 @@ let condition_follows : tells :=
       | _          -> true
   )
 
-let has_then : tells :=
-  | m -> match peek_next m with
-    | 86 -> (
-      match token_at (behind (now at_place m + 1) 0 m) m with
-        | 56 -> true
-        | _  -> false
-    )
-    | _  -> false
-
 // Expressions
 
-let deeper : mut model -> () / work :=
+let deeper : changes :=
   | m -> (
     let deep := now at_deep m + 1;
     note at_deep deep m;
@@ -716,7 +706,7 @@ let upward : u32 -> bool :=
   | 83  -> true
   | _   -> false
 
-let alone : u32 -> mut model -> u32 / work :=
+let alone : u32 -> makes :=
   | left m -> match (kind left m, first left m) with
     | (5, 9) -> (
       let one    := second left m;

@@ -8,7 +8,6 @@ let env.core.(
   num.(u32, u64),
   result.(err, ok),
 )
-let env.std.vec
 
 // What most functions here may do.
 let {pub} work : effect := (alloc, fail oom, state, diverge)
@@ -45,16 +44,10 @@ let {pub} push_four :
       | err _ -> fail (oom ())
   )
 
-let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
-  | n xs when 3 < n -> (
-    push_four 0 0 0 0 xs;
-    zeros (n - 4) xs
-  )
-  | 0 _  -> ()
-  | n xs -> (
-    push 0 xs;
-    zeros (n - 1) xs
-  )
+let {pub} zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | n xs -> match vec.repeat 0 n xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 // The same for numbers of 64 bits.
 let {pub} wide : u32 -> mut (vec u64) -> u64 :=
@@ -78,13 +71,10 @@ let {pub} wide_push : u64 -> mut {r} (vec u64) -> () / alloc, fail oom, state r 
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let {pub} wide_zeros :
-  u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r, diverge :=
-  | 0 _  -> ()
-  | n xs -> (
-    wide_push 0 xs;
-    wide_zeros (n - 1) xs
-  )
+let {pub} wide_zeros : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | n xs -> match vec.repeat 0 n xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let {pub} mixed : u32 -> u32 -> u32 :=
   | hash x -> (
