@@ -1,0 +1,160 @@
+// What the values of a data or of a variant have as their parts, and what has given parts. See
+// values.lyr for what a value is.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_atoms, changes, info_at, kid_at, makes, model, now, stack_cut, stack_len,
+    stack_push,
+  ),
+  cells.(bit, work),
+  records.(all_atoms, case_mask, part_rows, part_sort, whole_mask),
+  gates.(
+    both, constant, doubted, inside, is_single, negate, or, pairs_node, some, support,
+  ),
+  values.(any, as_set, is_integer, is_part, new_rows, row, row_to, rows_of),
+  words.(fault, name_of),
+)
+
+// Reading
+
+// A field of values, or of all that a relation leads to.
+let {pub} part_of :
+  u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | sort i x m -> (
+    let over := part_sort sort i m;
+    let (what, all, a, out) := x;
+    match 3 < what with
+      | false -> (
+        stays out m;
+        (what, over, parts_of sort i a m, 0)
+      )
+      | true  -> (
+        let made := new_rows m;
+        each_key 0 sort i a made m;
+        (what, (all & 0xffff0000) | over, made, 0)
+      )
+  )
+
+let stays : u32 -> changes :=
+  | 0 _ -> ()
+  | _ m -> fault "unsupported: a part of a value that may leave the scope" m
+
+let each_key : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key sort i rows made m -> match key < now at_atoms m with
+    | false -> ()
+    | true  -> (
+      let (set, out) := row rows key m;
+      stays out m;
+      match set with
+        | 2 -> ()
+        | _ -> row_to made key (parts_of sort i set m) 0 m;
+      each_key (key + 1) sort i rows made m
+    )
+
+// The atoms of a part whose values are among some.
+let parts_of : u32 -> u32 -> u32 -> makes :=
+  | sort i set m -> (
+    let from := stack_len m;
+    let (start, count) := all_atoms (part_sort sort i m) m;
+    let (sure, most) := met 0 count start (part_rows sort i m) set 0 0 m;
+    let single := match is_single set m with
+      | true  -> 0x100000000
+      | false -> 0;
+    match stack_len m - from with
+      | 0 -> constant sure m
+      | _ -> parts_node (single | 39) (sure | most) sure from m
+  )
+
+let parts_node : u64 -> u64 -> u64 -> u32 -> makes :=
+  | kind most sure from m -> pairs_node kind most sure from m
+
+// Leaves the atoms on the stack with what of the set has them. Gives those that are always
+// there, and the others.
+let met :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> mut model -> (u64, u64) / work :=
+  | i count start rows set sure most m when i < count -> (
+    let atom := kid_at (start + i) m;
+    let (own, _) := row rows atom m;
+    let here := both own set m;
+    match some here m with
+      | 0 -> met (i + 1) count start rows set sure most m
+      | 1 -> met (i + 1) count start rows set (sure | bit atom) most m
+      | _ -> (
+        stack_push atom m;
+        stack_push here m;
+        met (i + 1) count start rows set sure (most | bit atom) m
+      )
+  )
+  | _ _ _ _ _ sure most _ -> (sure, most)
+
+// Cases
+
+// Which case of the sort of a value a word is, or 0xffffffff.
+let {pub} case_of :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | word (what, sort, _, out) m -> (
+    stays out m;
+    let owner := info_at (word * 4 + 1) m ^ sort;
+    match (info_at (word * 4) m, owner, 3 < what) with
+      | (6, 0, false) -> info_at (word * 4 + 2) m
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is no case of this value" m;
+        0xffffffff
+      )
+  )
+
+let {pub} is_case :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | case (_, sort, set, _) m -> (
+    let all := constant (case_mask sort case m) m;
+    some (both set all m) m
+  )
+
+// The payload of a value if it is of a case, and otherwise nothing.
+let {pub} payload :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | case (what, sort, set, _) m -> match part_sort sort case m with
+    | 0    -> (
+      fault "a case without a payload" m;
+      (0, any, 0, 0)
+    )
+    | over -> (
+      let all  := case_mask sort case m;
+      let what := match support set m & (all ^ 0xffffffffffffffff) with
+        | 0 -> what
+        | _ -> 2;
+      (what, over, parts_of sort case set m, 0)
+    )
+
+// Making
+
+// All values of a sort that have a part, and when there is no such value.
+let {pub} with_part :
+  u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | sort i x m -> (
+    let over := part_sort sort i m;
+    let (what, own, set, out) := as_set x m;
+    match (is_part own over m, is_integer own m, is_integer over m) with
+      | (true, _, _)    -> ()
+      | (_, true, true) -> ()
+      | _               -> fault "a part has a value of another sort" m;
+    match (what, is_single set m) with
+      | (3, _)    -> ()
+      | (_, true) -> doubted set m
+      | _         -> fault "unsupported: not known to be exactly one value" m;
+    let whole  := constant (whole_mask over m) m;
+    let beyond := negate (inside set whole m) m;
+    let (made, _) := rows_of set (part_rows sort i m) m;
+    (made, or out beyond m)
+  )

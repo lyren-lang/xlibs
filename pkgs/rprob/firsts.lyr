@@ -3,8 +3,9 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -12,7 +13,7 @@ let env.package.(
     at_doubt, at_facts, at_fixed, at_init, at_start, changes, digit_four, giver_at,
     giver_four, giver_len, giver_set, info_at, kid_at, known_at, known_set, local_cut,
     local_len, model, note, relation_at, relation_len, row_cut, row_len, sort_at, span,
-    stack_at, stack_cut, stack_len, tells,
+    stack_at, stack_cut, stack_len, stack_set, tells,
   ),
   cells.(at, push_four, wide_set, wide_push, push, bit, small_bit, work),
   trees.(
@@ -20,12 +21,15 @@ let env.package.(
     third,
   ),
   gates.(all_doubts, all_from, and, is_constant, negate, or, support),
-  lower.(atom_value, bind, lower, next_part),
+  lower.(lower_for, next_part),
+  names.(atom_value, bind, hoped),
+  records.(is_wide),
+  shapes.(leaves_of),
   storing.(stored),
   words.(comes_before, fault, name_of),
 )
 
-let {pub} prepare : changes :=
+let {pub} prepare : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     unknown 0 m;
     nothing 0 m;
@@ -227,8 +231,11 @@ let every : u32 -> u32 -> u32 -> u32 -> changes :=
     let from := info_at (word * 4 + 1) m ^ relation_at (relation + 4) m;
     match (relation, same, from) with
       | (0xffffffff, _, _) -> ()
-      | (_, 0, 0)          -> giver_four relation (node 9 binder id 0 m) id 0 m
-      | _                  -> ()
+      | (_, 0, 0) -> (
+        let id := hoped (relation_at (relation + 5) m) id m;
+        giver_four relation (node 9 binder id 0 m) id 0 m
+      )
+      | _         -> ()
   )
 
 // Notes the row of a member of an enum. The rows of all members are the value.
@@ -247,6 +254,7 @@ let pinned : u32 -> u32 -> u32 -> u32 -> changes :=
     let member  := small_bit (atom - kid_at from m);
     match members & member with
       | 0 -> (
+        let id  := hoped (relation_at (relation + 5) m) id m;
         let row := binary 5 key id m;
         let all := match giver_at (place + 1) m with
           | 0   -> row
@@ -307,7 +315,7 @@ let fixed_from : u32 -> u32 -> bool -> mut model -> bool / work :=
     )
 
 // Whether a giver is one and not the rows that are still collected.
-let usable : u32 -> mut model -> bool / state :=
+let usable : u32 -> mut model -> bool :=
   | i m -> giver_at (i + 3) m < 2
 
 // Whether an expression reads nothing but what is known. Names that are no more than names
@@ -329,6 +337,8 @@ let closed : u32 -> bool -> mut model -> bool / state, diverge :=
         | _ -> true
     )
     | 10 -> all_closed 0 id is_inside m
+    | 17 -> all_closed 0 id is_inside m
+    | 19 -> all_closed 0 id is_inside m
     | 14 -> (
       match all_closed 0 id is_inside m with
         | true  -> closed (third (called_body id m) m) true m
@@ -339,17 +349,28 @@ let closed : u32 -> bool -> mut model -> bool / state, diverge :=
       match is_simple id m with
         | false -> false
         | true  -> (
-          match closed a is_inside m with
-            | true  -> closed b is_inside m
-            | false -> false
+          match (closed a is_inside m, is_field id m) with
+            | (true, true)  -> true
+            | (true, false) -> closed b is_inside m
+            | _             -> false
         )
     )
 
+// Whether a name stands behind a point that means nothing else. Then it is the one of a field.
+let is_field : u32 -> mut model -> bool :=
+  | id m -> (
+    let b := third id m;
+    match (kind id m, first id m, kind b m, info_at (first b m * 4) m) with
+      | (4, 6, 1, 0) -> true
+      | _            -> false
+  )
+
 // Whether a node is one of those that may be in such an expression.
-let is_simple : u32 -> mut model -> bool / state :=
+let is_simple : u32 -> mut model -> bool :=
   | id m -> match kind id m with
     | 5  -> first id m < 7
     | 16 -> true
+    | 18 -> true
     | k  -> k < 5
 
 // For all nodes of a list, or all that is given to a derive that uses it.
@@ -388,15 +409,15 @@ let pins : u32 -> u32 -> mut model -> () / work :=
       let over := second binder m;
       let word := first over m;
       let sort := info_at (word * 4 + 1) m;
-      match (kind over m, info_at (word * 4) m) with
-        | (1, 1) -> (
+      match (kind over m, info_at (word * 4) m, is_wide sort m) with
+        | (1, 1, false) -> (
           let here := local_len m;
           let atom := kid_at (sort_at (sort + 2) m) m;
           bind (first binder m) (atom_value sort atom m) m;
           pins (second id m) is_var m;
           local_cut here m
         )
-        | _      -> ()
+        | _             -> ()
     )
     | (27, 4)  -> pin (second id m) (node 3 0 0 0 m) is_var m
     | (28, op) -> (
@@ -473,7 +494,7 @@ let all_written : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
 let pin_value : u32 -> u32 -> u32 -> changes :=
   | relation id is_var m -> (
     let rows := row_len m;
-    let x    := lower id m;
+    let x    := lower_for relation id m;
     let from := stack_len m;
     let (exits, right) := stored relation x m;
     match (all_constant from true m, right, exits) with
@@ -481,9 +502,7 @@ let pin_value : u32 -> u32 -> u32 -> changes :=
       | (_, 1, 0)     -> (
         firsts_from from m;
         known_set relation 1 m;
-        let count := stack_len m - from;
-        // Others may be computed from it, and were planned before.
-        push_four (is_var + 2) 1 (moved from m) count m.plans
+        settled from from is_var m
       )
       | (_, _, 0)     -> (
         known_set relation 2 m;
@@ -500,12 +519,11 @@ let pin_value : u32 -> u32 -> u32 -> changes :=
 let give : u32 -> u32 -> u32 -> bool -> changes :=
   | relation id is_var is_fixed m -> (
     let rows := row_len m;
-    let x    := lower id m;
+    let x    := lower_for relation id m;
     let from := stack_len m;
     // If what it reads is missing, the condition that it is from tells that.
     let doubt := all_doubts 0 m;
     let (exits, right) := stored relation x m;
-    let count     := stack_len m - from;
     let all_known := all_constant from true m;
     match (is_fixed ∧ doubt < 1, all_known) with
       | (true, true) -> (
@@ -513,6 +531,8 @@ let give : u32 -> u32 -> u32 -> bool -> changes :=
         known_set relation 1 m
       )
       | _            -> known_set relation 2 m;
+    settled from from is_var m;
+    let count := stack_len m - from;
     let start := moved from m;
     let fits  := and right (negate exits m) m;
     push_four is_var (or doubt fits m) start count m.plans;
@@ -526,6 +546,27 @@ let all_constant : u32 -> bool -> mut model -> bool / state, diverge :=
       | false -> false
   )
   | _ all _ -> all
+
+// Takes the fields off the stack whose sets are constants. They are put into the words once and
+// not for each choice.
+let settled : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i to is_var m when i < vec.len m.stack -> (
+    let field := stack_at i m;
+    let set   := stack_at (i + 1) m;
+    match is_constant set m with
+      | true  -> (
+        push is_var m.settled;
+        push field  m.settled;
+        push set    m.settled;
+        settled (i + 2) to is_var m
+      )
+      | false -> (
+        stack_set to field m;
+        stack_set (to + 1) set m;
+        settled (i + 2) (to + 2) is_var m
+      )
+  )
+  | _ to _ m -> stack_cut to m
 
 let firsts_from : u32 -> mut model -> () / state, diverge :=
   | i m when i < vec.len m.stack -> (
@@ -656,7 +697,7 @@ let reads : u32 -> mut model -> u64 / state, diverge :=
   | id m -> seen id 0 0 m
 
 // The same for 0. For another word gives 1 if the expression has that name.
-let seen : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+let {pub} seen : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
   | 0 _ found _ -> found
   | id asked found m -> match kind id m with
     | 1  -> (
@@ -672,6 +713,8 @@ let seen : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
         )
     )
     | 10 -> all_seen 0 id asked found m
+    | 17 -> all_seen 0 id asked found m
+    | 19 -> all_seen 0 id asked found m
     | 20 -> all_seen 0 id asked found m
     | 14 -> (
       let found := all_seen 0 id asked found m;
@@ -706,9 +749,10 @@ let is_used : u32 -> u32 -> mut model -> bool / state, diverge :=
     | 14 -> (
       let body := called_body id m;
       let word := kid_at (first body m + i) m;
-      match i < second body m with
-        | true  -> 0 < seen (third body m) word 0 m
-        | false -> false
+      match (body, i < second body m) with
+        | (0, _)    -> true
+        | (_, true) -> 0 < seen (third body m) word 0 m
+        | _         -> false
     )
     | _  -> true
 
@@ -753,12 +797,15 @@ let digits : u32 -> u32 -> u32 -> mut model -> () / work :=
       let start := sort_at (over + 2) m;
       let count := sort_at (over + 3) m;
       let all   := small_bit count;
+      let field := relation_at (relation + 6) m + i * 4;
       let (low, high) := match how with
         | 0 -> (0, all)
         | 1 -> (0, count)
         | 2 -> (0, count + 1)
         | _ -> (1, all);
-      digit_four (relation_at (relation + 6) m + i * 4) start count how m;
+      match is_wide over m with
+        | true  -> digit_four field over (how >> 1) 4 m
+        | false -> digit_four field start count how m;
       digit_four low high low is_var m;
-      digits (i + 1) relation is_var m
+      digits (i + leaves_of over (how >> 1) m) relation is_var m
     )

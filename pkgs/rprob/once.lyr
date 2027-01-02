@@ -4,8 +4,9 @@
 let env.core.(
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -34,7 +35,7 @@ let survey := (
   counts : bool,
 )
 
-let {pub} settle : changes :=
+let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     let v := mut (
       survey (
@@ -264,7 +265,7 @@ let reading : u32 -> mut survey -> mut model -> u32 / work :=
   )
 
 // The first word that nothing uses yet.
-let next_slot : mut survey -> mut model -> u32 / state :=
+let next_slot : mut survey -> mut model -> u32 :=
   | v m -> (now at_config m + now at_state m) * 2 + vec.len v.levels
 
 let slot : u32 -> u32 -> u32 -> mut survey -> changes :=
@@ -443,7 +444,7 @@ let tests_level : u32 -> u32 -> u32 -> mut survey -> mut model -> u32 / work :=
   )
   | _ _ level _ _ -> level
 
-let word_level : u32 -> mut survey -> mut model -> u32 / state :=
+let word_level : u32 -> mut survey -> mut model -> u32 :=
   | word v m -> (
     let config := now at_config m;
     let width  := config + now at_state m;

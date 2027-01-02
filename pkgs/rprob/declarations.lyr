@@ -2,27 +2,28 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32),
   text.(str),
 )
 let env.package.(
   tables.(
-    action_four, at_integers, at_ints, at_lowest, changes, info_at, info_set, kid_at,
-    makes, model, note, now, relation_four, sort_four, sort_len, stack_at, stack_cut,
-    stack_len, stack_push, stack_set,
+    action_four, at_integers, at_ints, at_lowest, at_scoped, changes, info_at, info_set,
+    kid_at, makes, model, note, now, relation_four, sort_four, sort_len, stack_at,
+    stack_cut, stack_len, stack_push, stack_set,
   ),
   cells.(push_four, push, work),
   grammar.(
     not_expected, block, block_parts, block_rest, drop, expect, expression, formula,
-    named, number, peek, peek_next, signed, skip, take, unexpected, value,
+    is_name, named, number, peek, peek_next, signed, skip, take, unexpected, value,
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
   words.(create, fault, name_of, order_of, scan),
 )
 
-let {pub} read : str -> model / work :=
+let {pub} read : str -> model / (alloc, diverge, fail oom, state) :=
   | source -> (
     let m := mut (create ());
     let _ := node 0 0 0 0 m;
@@ -49,6 +50,9 @@ let types : mut model -> () / work :=
       | 28 -> shared word m
       | 5  -> shared word m
       | 6  -> shared word m
+      | 42 -> shared word m
+      | 43 -> shared word m
+      | 44 -> shared word m
       | _  -> expect 1 m
   )
 
@@ -77,6 +81,9 @@ let declaration : u32 -> changes :=
     | 28 -> entity m
     | 5  -> enumeration m
     | 6  -> sum m
+    | 42 -> sequence m
+    | 44 -> data m
+    | 43 -> variant m
     | 9  -> relation 1 m
     | 8  -> relation 0 m
     | 34 -> relation 0 m
@@ -99,7 +106,13 @@ let declaration : u32 -> changes :=
     | 13 -> property 1 m
     | 32 -> deadlock m
     | 33 -> derivation m
-    | 14 -> sizes m
+    | 14 -> (
+      match now at_scoped m with
+        | 0 -> ()
+        | _ -> fault "a second scope" m;
+      note at_scoped 1 m;
+      sizes m
+    )
     | 41 -> config m
     | 35 -> (
       expect 102 m;
@@ -111,7 +124,8 @@ let declaration : u32 -> changes :=
     )
 
 // Notes what a word stands for. A word can stand for one thing only.
-let {pub} declare : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} declare :
+  u32 -> u32 -> u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | word kind a b m -> match (info_at (word * 4) m, (73 < word) ∧ (word < 77)) with
     | (0, false) -> (
       info_set (word * 4) kind m;
@@ -124,7 +138,7 @@ let {pub} declare : u32 -> u32 -> u32 -> u32 -> changes :=
     )
 
 // Whether the word that is next starts a declaration or ends the model.
-let ends : mut model -> bool / state :=
+let ends : mut model -> bool :=
   | m -> (
     let word := peek m;
     match (word < 15, 27 < word ∧ word < 50, word) with
@@ -233,6 +247,176 @@ let sum : changes :=
     let from := stack_len m;
     parts 95 m;
     new_sort word 2 from m
+  )
+
+// Values
+
+// A sequence has one part without a word, and then the number of elements that it has at most.
+let sequence : changes :=
+  | m -> (
+    let word := named m;
+    expect 102 m;
+    let over := named m;
+    expect 93  m;
+    expect 61  m;
+    expect 102 m;
+    let most := number m;
+    match most - 1 < 32 with
+      | true  -> ()
+      | false -> fault "the max of a sequence is 1 to 32" m;
+    let from := stack_len m;
+    stack_push 0    m;
+    stack_push over m;
+    value_sort word 6 (moved from m) 1 most m
+  )
+
+// A data, with its fields in braces, or around one value.
+let data : changes :=
+  | m -> (
+    let word := named m;
+    expect 102 m;
+    let from := stack_len m;
+    match take 86 m with
+      | true  -> fields m
+      | false -> (
+        let over := named m;
+        stack_push 110  m;
+        stack_push over m
+      );
+    let count := (stack_len m - from) >> 1;
+    let start := moved from m;
+    let says  := match take 111 m with
+      | false -> 0
+      | true  -> (
+        expect 86 m;
+        let from := stack_len m;
+        clauses m;
+        listed 10 0 from m
+      );
+    value_sort word 4 start count says m
+  )
+
+let value_sort : u32 -> u32 -> u32 -> u32 -> u32 -> changes :=
+  | word kind start count says m -> (
+    declare word 1 (sort_len m) 0 m;
+    sort_four word kind  0     0    m;
+    sort_four 0    start count says m
+  )
+
+let fields : mut model -> () / work :=
+  | m -> (
+    let word := named m;
+    expect 92 m;
+    let over := named m;
+    stack_push word m;
+    stack_push over m;
+    match (take 93 m, take 87 m) with
+      | (_, true)     -> ()
+      | (true, false) -> fields m
+      | _             -> expect 87 m
+  )
+
+// Leaves a word and its two sides on the stack for each comparison of a where.
+let clauses : mut model -> () / work :=
+  | m -> (
+    chain 0 (side m) m;
+    match (take 87 m, peek m) with
+      | (true, _) -> ()
+      | (_, 22)   -> (
+        skip m;
+        clauses m
+      )
+      | _ -> (
+        expect 93 m;
+        match (take 87 m, ends m) with
+          | (true, _)      -> ()
+          | (false, false) -> clauses m
+          | _              -> expect 87 m
+      )
+  )
+
+// The comparisons that follow one side. 1 stands for = and !=, which do not go on, 2 for the
+// ones that go up and 3 for those that go down.
+let chain : u32 -> u32 -> mut model -> () / work :=
+  | way left m -> (
+    let word := peek m;
+    let next := match word with
+      | 102 -> 1
+      | 82  -> 1
+      | 103 -> 2
+      | 83  -> 2
+      | 104 -> 3
+      | 84  -> 3
+      | _   -> 0;
+    match (way, next, way ^ next) with
+      | (0, 0, _) -> unexpected "a comparison" m
+      | (_, 0, _) -> ()
+      | (0, _, _) -> compared word left next m
+      | (1, _, _) -> fault "= and != stand alone in a where" m
+      | (_, _, 0) -> compared word left next m
+      | _         -> fault "a chain of comparisons goes in one direction" m
+  )
+
+let compared : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | word left way m -> (
+    skip m;
+    let right := side m;
+    match (kind left m, kind right m) with
+      | (2, 2) -> unexpected "a field" m
+      | _      -> ();
+    stack_push word  m;
+    stack_push left  m;
+    stack_push right m;
+    chain way right m
+  )
+
+// A number, or a list of the words of fields.
+let side : makes :=
+  | m -> match is_name (peek m) m with
+    | false -> node 2 (signed m) 0 0 m
+    | true  -> (
+      let from := stack_len m;
+      path m;
+      listed 10 0 from m
+    )
+
+let path : mut model -> () / work :=
+  | m -> (
+    let word := named m;
+    stack_push word m;
+    match take 94 m with
+      | true  -> path m
+      | false -> ()
+  )
+
+let variant : changes :=
+  | m -> (
+    let word := named m;
+    expect 102 m;
+    drop 106 m;
+    let from := stack_len m;
+    cases 0 m;
+    let count := (stack_len m - from) >> 1;
+    let start := moved from m;
+    value_sort word 5 start count 0 m
+  )
+
+let cases : u32 -> mut model -> () / work :=
+  | i m -> (
+    let word := named m;
+    declare word 6 (sort_len m) i m;
+    let over := match take 90 m with
+      | false -> 0
+      | true  -> (
+        let over := named m;
+        expect 91 m;
+        over
+      );
+    stack_push word m;
+    stack_push over m;
+    match (take 106 m, ends m) with
+      | (true, false) -> cases (i + 1) m
+      | _             -> ()
   )
 
 // Relations

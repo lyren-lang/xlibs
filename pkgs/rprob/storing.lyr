@@ -2,32 +2,40 @@
 // of them leaves the scope, and when all of them are right.
 let env.core.(
   array.(vec),
-  bool.(false, true),
-  effect.(diverge, state),
-  mem.(mut),
-  num.(u32),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
 )
 let env.package.(
-  tables.(at_start, changes, field_at, model, now, relation_at, span, stack_push),
-  cells.(work),
+  tables.(field_at, mask_of, model, relation_at, stack_cut, stack_len),
+  cells.(lowest, work),
+  records.(is_wide, whole_mask),
   gates.(and, cell, constant, either, few, inside, kind_at, negate, or, simple, some),
-  lower.(field_value),
-  values.(as_relation, as_set, is_integer, is_part, row),
-  words.(fault),
+  shapes.(leaves_of),
+  slots.(atoms_stored, field_value, fits, only_member, store),
+  values.(as_relation, as_set, row),
+  wides.(as_rows, is_there, item),
 )
 
 // Leaves the fields and their sets on the stack. Gives when it leaves the scope and when it
 // is right.
-let {pub} stored : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32) / work :=
+let {pub} stored :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
   | relation x m -> (
     let over  := relation_at (relation + 5) m;
     let field := relation_at (relation + 6) m;
     match relation_at (relation + 2) m with
-      | 0 -> (
-        let (what, sort, set, out) := as_set x m;
-        fits sort over m;
-        one_field relation field what set out m
-      )
+      | 0 -> match is_wide over m with
+        | true  -> wide_row relation over field 0 1 x m
+        | false -> (
+          let (what, sort, set, out) := as_set x m;
+          fits sort over m;
+          one_field relation field what set out m
+        )
+      | _ when is_rows x -> wide_rows relation x m
       | _ -> (
         let (what, sort, rows, _) := as_relation x m;
         fits (sort & 0xffff) over m;
@@ -35,21 +43,25 @@ let {pub} stored : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32) / work
         let single := match what with
           | 5 -> 3
           | _ -> 2;
-        each_field 0 relation field single rows 0 1 m
+        let from  := relation_at (relation + 4) m;
+        let stray := whole_mask from m & (mask_of from m ^ 0xffffffffffffffff);
+        let whole := whole_mask over m;
+        let (exits, right) := no_rows stray rows whole 0 1 m;
+        each_field 0 relation field single rows exits right m
       )
   )
 
-// A sort goes into another one if it is a part of it. Int goes into Nat, and a negative
-// integer leaves the scope there. A first value may also be of a greater sort.
-let fits : u32 -> u32 -> changes :=
-  | 0xffff _ _  -> ()
-  | sort over m ->
-    match (is_part sort over m, is_integer sort m, is_integer over m) with
-      | (true, _, _)    -> ()
-      | (_, true, true) -> ()
-      | _ -> match (now at_start m, is_part over sort m) with
-        | (1, true) -> ()
-        | _         -> fault "a value of another sort is assigned" m
+// Whether a value of keys that break their where leaves the scope, and whether they have
+// no rows.
+let no_rows : u64 -> u32 -> u64 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | 0 _ _ exits right _ -> (exits, right)
+  | keys rows whole exits right m -> (
+    let (set, out) := row rows (lowest keys) m;
+    let within := inside set (constant whole m) m;
+    let exits  := or exits (or out (negate within m) m) m;
+    let right  := and right (negate (or (some set m) out m) m) m;
+    no_rows (keys & (keys - 1)) rows whole exits right m
+  )
 
 let each_field :
   u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
@@ -66,13 +78,69 @@ let each_field :
 
 let one_field : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
   | relation field what set out m -> (
-    let atoms  := constant (span field m) m;
-    let within := inside set atoms m;
-    let how    := relation_at (relation + 3) m;
-    let fit    := admitted how what set field m;
-    stack_push field m;
-    stack_push set   m;
-    (or out (negate within m) m, fit)
+    let how := relation_at (relation + 3) m;
+    let fit := admitted how what set field m;
+    let (exit, holds) := atoms_stored (relation_at (relation + 5) m) field set out m;
+    (exit, and fit holds m)
+  )
+
+// Values that have no atoms
+
+let is_rows : (u32, u32, u32, u32) -> bool :=
+  | (8, _, _, _) -> true
+  | _            -> false
+
+// A relation has one such value at most for each key. One and lone are the only ways to have
+// them, so that two different ones are not right.
+let wide_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32) / work :=
+  | relation over field exits right x m -> (
+    let how := relation_at (relation + 3) m;
+    let (one, fit) := only_member x m;
+    let fit := match how with
+      | 1 -> and fit (is_there one m) m
+      | _ -> fit;
+    let right := and right fit m;
+    let (exits, right, _) := store over one (how >> 1) field exits right m;
+    (exits, right)
+  )
+
+let wide_rows : u32 -> (u32, u32, u32, u32) -> mut model -> (u32, u32) / work :=
+  | relation x m -> (
+    let from  := relation_at (relation + 4) m;
+    let field := relation_at (relation + 6) m;
+    let end   := field + relation_at (relation + 7) m * 4;
+    let (sort, list) := as_rows x m;
+    fits (sort >> 16) from m;
+    let stray := whole_mask from m & (mask_of from m ^ 0xffffffffffffffff);
+    let (exits, right) := stray_rows stray relation list field 0 1 m;
+    each_row relation list field end exits right m
+  )
+
+let each_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | relation list field end exits right m when field < end -> (
+    let over := relation_at (relation + 5) m;
+    let step := leaves_of over (relation_at (relation + 3) m >> 1) m;
+    let one  := item (field_at (field + 3) m) list m;
+    let (exits, right) := wide_row relation over field exits right one m;
+    each_row relation list (field + step * 4) end exits right m
+  )
+  | _ _ _ _ exits right _ -> (exits, right)
+
+// Keys that break their where have no rows. What is given to them may still leave the scope.
+let stray_rows :
+  u64 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | 0 _ _ _ exits right _ -> (exits, right)
+  | keys relation list field exits right m -> (
+    let one  := item (lowest keys) list m;
+    let from := stack_len m;
+    let over := relation_at (relation + 5) m;
+    let (exits, _) := wide_row relation over field exits 1 one m;
+    stack_cut from m;
+    let right := and right (negate (is_there one m) m) m;
+    stray_rows (keys & (keys - 1)) relation list field exits right m
   )
 
 // Whether a field may hold a set. That what it holds is right is known, and so is that a

@@ -5,10 +5,10 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(mut),
+  mem.(alloc, mut),
   num.(u32, u64, u8),
-  result.(err, ok),
   option.(none, option, some),
+  result.(err, ok),
   text.(str, string),
 )
 
@@ -47,7 +47,7 @@ let {pub} outcome := (
 )
 
 // Reads a model and plans how to explore it.
-let {pub} parse : str -> model / work :=
+let {pub} parse : str -> model / (alloc, diverge, fail oom, state) :=
   | source -> (
     let m := mut (declarations.read source);
     start m;
@@ -69,12 +69,12 @@ let passes : u32 -> mut model -> () / work :=
   )
 
 // What is wrong with the model, if anything is.
-let {pub} trouble : mut model -> option string / work :=
+let {pub} trouble : mut model -> option string / (alloc, fail oom) :=
   | m -> words.trouble m
 
 // Explores a model without a fault. Looks at no more configurations and states than the
 // number says.
-let {pub} analyze : mut model -> u64 -> search / work :=
+let {pub} analyze : mut model -> u64 -> search / (alloc, diverge, fail oom, state) :=
   | m most -> explore m most
 
 // Whether a model reads somewhere the integer of an empty set, or its least or greatest one, or
@@ -107,7 +107,7 @@ let {pub} scope : mut search -> outcome :=
 let {pub} checks : mut model -> u32 :=
   | m -> vec.len m.checks >> 2
 
-let {pub} check : u32 -> mut model -> mut search -> outcome / state :=
+let {pub} check : u32 -> mut model -> mut search -> outcome :=
   | i m s -> (
     let depth := at i s.checks;
     match (check_at (i * 4 + 1) m, depth) with
@@ -120,7 +120,7 @@ let {pub} check : u32 -> mut model -> mut search -> outcome / state :=
       | _      -> at_depth depth s
   )
 
-let {pub} check_name : u32 -> mut model -> string / work :=
+let {pub} check_name : u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | i m -> name_of (check_at (i * 4) m) m
 
 let {pub} transitions : mut model -> u32 :=
@@ -129,7 +129,8 @@ let {pub} transitions : mut model -> u32 :=
 let {pub} transition : u32 -> mut search -> outcome :=
   | i s -> at_depth (at i s.laws) s
 
-let {pub} transition_name : u32 -> mut model -> string / work :=
+let {pub} transition_name :
+  u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | i m -> name_of (law_at (i * 4) m) m
 
 let {pub} actions : mut model -> u32 / state, diverge :=
@@ -147,11 +148,13 @@ let {pub} enabled : u32 -> mut search -> option bool :=
     | (_, holds) -> some false
     | _          -> none
 
-let {pub} action_name : u32 -> mut model -> string / work :=
+let {pub} action_name :
+  u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | i m -> name_of (action_at (i * 12) m) m
 
 // A line for each finding.
-let {pub} report : mut model -> mut search -> string / work :=
+let {pub} report :
+  mut model -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m s -> (
     let out : vec u8 := mut (vec.empty ());
     add "Scope: " (scope s) out;

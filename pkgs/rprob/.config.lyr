@@ -18,19 +18,21 @@ let gates   := lib (name := "gates",   deps := [cells, tables])
 
 let numbers := lib (name := "numbers", deps := [cells, tables, words, gates])
 
-let layout  := lib (
-  name := "layout", deps := [cells, tables, words, trees, grammar, declarations]
-)
+let records := lib (name := "records", deps := [cells, tables, words, trees, gates, numbers])
+
+let layout := lib (name := "layout", deps := [cells, tables, words, declarations, records])
 
 let values := lib (name := "values", deps := [cells, tables, words, gates, numbers])
 
-let lower := lib (name := "lower", deps := [cells, tables, words, trees, gates, numbers, values])
+let made := lib (name := "made", deps := [cells, tables, words, records, gates, values])
 
-let storing := lib (name := "storing", deps := [cells, tables, words, gates, values, lower])
+let lower := lib (name := "lower", deps := [cells, tables, words, trees, records, gates, numbers, values, made])
+
+let storing := lib (name := "storing", deps := [cells, tables, words, records, gates, values, lower])
 
 let firsts := lib (name := "firsts", deps := [cells, tables, words, trees, gates, lower, storing])
 
-let steps := lib (name := "steps", deps := [cells, tables, words, trees, gates, layout, values, lower, storing])
+let steps := lib (name := "steps", deps := [cells, tables, words, trees, records, gates, values, lower, storing])
 
 let short    := lib (name := "short",    deps := [cells, tables, gates])
 
@@ -44,7 +46,7 @@ let kernel   := lib (name := "kernel",   deps := [cells, tables, evaluate, gates
 
 let {pub} rprob := package (
   targets := [
-    cells, tables, known, words, trees, grammar, declarations, gates, numbers, layout, values, lower, storing, firsts, steps, short, packs, once, evaluate, kernel,
+    cells, tables, known, words, trees, grammar, declarations, gates, numbers, records, layout, values, made, lower, storing, firsts, steps, short, packs, once, evaluate, kernel,
     lib (
       name := "rprob",
       deps := [cells, tables, words, declarations, gates, layout, firsts, steps, short, once, kernel],

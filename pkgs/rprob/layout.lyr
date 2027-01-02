@@ -2,8 +2,9 @@
 let env.core.(
   array.(vec),
   bool.(false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
@@ -15,10 +16,12 @@ let env.package.(
   ),
   cells.(wide_push, bit, lowest, top, work),
   declarations.(declare),
+  records.(is_wide, part_sort, sort_of, use_of, value_rows, value_sorts),
+  shapes.(leaves_of, mark),
   words.(fault, name_of),
 )
 
-let {pub} lay : changes :=
+let {pub} lay : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     built_in 76 1 m;
     of_kind 0 0 m;
@@ -37,11 +40,13 @@ let {pub} lay : changes :=
       );
     note at_first (now at_atoms m) m;
     of_kind 3 0 m;
+    value_sorts 0 m;
     sized 0 m;
     masks 0 m;
     match failed m with
       | true  -> ()
       | false -> (
+        value_rows 0 m;
         let config := fields 0 0 0 0 m;
         note at_config config m;
         let all := fields 0 1 config 0 m;
@@ -226,7 +231,9 @@ let masks : u32 -> mut model -> () / work :=
   | sort m -> match sort < sort_len m with
     | false -> ()
     | true  -> (
-      let atoms := mask 0 (sort_at (sort + 2) m) (sort_at (sort + 3) m) 0 m;
+      let atoms := match is_wide sort m with
+        | true  -> 0
+        | false -> mask 0 (sort_at (sort + 2) m) (sort_at (sort + 3) m) 0 m;
       wide_push atoms m.masks;
       masks (sort + 8) m
     )
@@ -257,38 +264,90 @@ let fields : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / work :=
 let placed : u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
   | relation word place m -> (
     let binary := relation_at (relation + 2) m;
+    let how    := relation_at (relation + 3) m;
     let over   := sort_of (relation_at (relation + 5) m) m;
     relation_set (relation + 5) over m;
     relation_set (relation + 6) (vec.len m.fields) m;
-    let atoms  := mask_of over m;
-    let single := match relation_at (relation + 3) m with
+    let single := match how with
       | 1 -> 256
       | 2 -> 256
       | _ -> 0;
+    let own := how >> 1;
+    match (single, sort_at (over + 1) m < 4, is_wide over m, binary) with
+      | (256, _, _, _)   -> ()
+      | (_, true, _, _)  -> ()
+      | (_, _, false, 0) -> ()
+      | (_, _, _,     0) -> (
+        let name := name_of (sort_at over m) m;
+        fault "unsupported: a set of ${name}, which has no atoms" m
+      )
+      | _ -> (
+        let name := name_of (sort_at over m) m;
+        fault "a relation to ${name} has one or lone value, and not a set" m
+      );
     match binary with
       | 0 -> (
-        relation_set (relation + 7) 1 m;
-        field word place 0 single atoms m
+        relation_set (relation + 7) (leaves_of over own m) m;
+        row word place 0 single over own m
       )
       | _ -> (
         let from := sort_of (relation_at (relation + 4) m) m;
         relation_set (relation + 4) from m;
         let count := sort_at (from + 3) m;
-        relation_set (relation + 7) count m;
-        match sort_at (from + 1) m with
-          | 3 -> fault "unsupported: integers as keys" m
-          | _ -> ();
-        rows 0 count (sort_at (from + 2) m) word place single atoms m
+        relation_set (relation + 7) (count * leaves_of over own m) m;
+        match (sort_at (from + 1) m, use_of from m, how & 1) with
+          | (3, _, _) -> fault "unsupported: integers as keys" m
+          | (_, 0, _) -> fault "these values cannot be keys"   m
+          | (_, 2, 1) -> fault "one and some need a fixed set of keys" m
+          | _         -> ();
+        rows 0 count (sort_at (from + 2) m) word place single over own m
       )
   )
 
 let rows :
-  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
-  | i count start word place single atoms m when i < count -> (
-    let (word, place) := field word place (kid_at (start + i) m) single atoms m;
-    rows (i + 1) count start word place single atoms m
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32) / work :=
+  | i count start word place single over own m when i < count -> (
+    let (word, place) := row word place (kid_at (start + i) m) single over own m;
+    rows (i + 1) count start word place single over own m
   )
-  | _ _ _ word place _ _ _ -> (word, place)
+  | _ _ _ word place _ _ _ _ -> (word, place)
+
+let row : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | word place key single over own m -> match is_wide over m with
+    | false -> field word place key single (mask_of over m) m
+    | true  -> leaves word place key over own m
+
+// The fields for the leaves of a part. See shapes.lyr.
+let leaves : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | word place key part own m -> match (part, is_wide part m) with
+    | (0, _)     -> field word place key 256 (mark m) m
+    | (_, false) -> field word place key 256 (mask_of part m) m
+    | _ -> (
+      let (word, place) := match own with
+        | 0 -> (word, place)
+        | _ -> field word place key 256 (mark m) m;
+      match sort_at (part + 1) m with
+        | 6 -> elements 0 (sort_at (part + 7) m) word place key (part_sort part 0 m) m
+        | 7 -> inner 0 word place key part 0 m
+        | _ -> inner 0 word place key part 1 m
+    )
+
+let elements :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | i count word place key part m when i < count -> (
+    let (word, place) := leaves word place key part 1 m;
+    elements (i + 1) count word place key part m
+  )
+  | _ _ word place _ _ _ -> (word, place)
+
+let inner : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
+  | i word place key sort own m -> match i < sort_at (sort + 6) m with
+    | false -> (word, place)
+    | true  -> (
+      let (word, place) := leaves word place key (part_sort sort i m) own m;
+      inner (i + 1) word place key sort own m
+    )
 
 // One field. It is never in two words. With its place stands 256 if it has one atom at most.
 let field : u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
@@ -305,20 +364,3 @@ let field : u32 -> u32 -> u32 -> u32 -> u64 -> mut model -> (u32, u32) / work :=
         (word, place + width)
       )
   )
-
-let {pub} sort_of : u32 -> makes :=
-  | word m -> match (info_at (word * 4) m, word) with
-    | (1, _)  -> info_at (word * 4 + 1) m
-    | (_, 74) -> (
-      fault "the scope has no integers" m;
-      0
-    )
-    | (_, 75) -> (
-      fault "the scope has no integers" m;
-      0
-    )
-    | _ -> (
-      let name := name_of word m;
-      fault "unsupported: ${name} as a sort" m;
-      0
-    )
