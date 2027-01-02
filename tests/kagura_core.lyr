@@ -11,9 +11,10 @@ let env.core.(
 )
 let env.std.testing.(expect, it, suite)
 let env.deps.(
-  kagura_core.pathfind, kagura_core.physics2d, kagura_core.random, kagura_core.solver,
-  kagura_core.timestep,
+  kagura_core.angle, kagura_core.joints, kagura_core.pathfind, kagura_core.physics2d,
+  kagura_core.random, kagura_core.solver, kagura_core.timestep,
   kagura_core.grid.(nowhere),
+  kagura_core.joints.(joint),
   kagura_core.physics2d.(body, constraint),
   kagura_core.vector.(vec2,    zero2),
 )
@@ -46,15 +47,15 @@ let blank : () -> constraint :=
 // A ball of radius 0.5 falls from a height of 2 onto a floor. The contacts of a frame
 // warm up the next one.
 let fall :
-  mut (slice body) -> mut (slice constraint) -> mut (slice constraint) -> u32 -> u32 ->
-    () / state, diverge, fail bounds :=
-  | _ _ _ _ 0 -> ()
-  | bodies now before n frames -> (
+  mut (slice body) -> mut (slice constraint) -> mut (slice constraint) ->
+    mut (slice joint) -> u32 -> u32 -> () / state, diverge, fail bounds :=
+  | _ _ _ _ _ 0 -> ()
+  | bodies now before js n frames -> (
     let counts := solver.iterations (count := 4, velocity := 1, relax := 0);
-    let m      := solver.step_2d bodies now before[0..n] (
+    let m      := solver.step_2d bodies now before[0..n] js (
       at 0.0 (-9.8)
     ) (1.0 / 60.0) 30.0 1.0 counts false;
-    fall bodies before now m (frames - 1)
+    fall bodies before now js m (frames - 1)
   )
 
 let height : u32 -> u64 / state, diverge, fail bounds :=
@@ -65,8 +66,23 @@ let height : u32 -> u64 / state, diverge, fail bounds :=
     ];
     let one := mut [blank ()];
     let two := mut [blank ()];
-    fall (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) 0 frames;
+    let js  := mut [joints.revolute_joint 0 1 zero2 zero2 0.0 0.0];
+    fall (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) (mut js[0..0]) 0 frames;
     bits.u64 bodies[1].p.y
+  )
+
+// A ball hangs from a post beside its centre, by a rod or by a pin.
+let swing : joint -> u32 -> (u64, u64) / state, diverge, fail bounds :=
+  | link frames -> (
+    let bodies := mut [
+      physics2d.static_circle (at 0.0 5.0) 0.1,
+      physics2d.circle (at 2.0 5.0) zero2 0.2 1.0 0.4 0.0,
+    ];
+    let one := mut [blank ()];
+    let two := mut [blank ()];
+    let js  := mut [link];
+    fall (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) (mut js[0..1]) 0 frames;
+    (bits.u64 bodies[1].p.x, bits.u64 bodies[1].p.y)
   )
 
 // A board of three by two with a wall at the top.
@@ -122,3 +138,11 @@ let main :=
     with it "physics2d"
       expect "${height 30}" "4605082679124715327"
       expect "${height 60}" "4602559630032847242"
+    with it "angle"
+      let (s, c) := angle.sin_cos 2.5
+      expect "${bits.u64 s} ${bits.u64 c}" "4603565777395632816 13828763316576947069"
+    with it "joints"
+      let (x, y) := swing (joints.distance_joint 0 1 zero2 (at 0.0 0.1) 2.0 4.0 0.5) 60
+      expect "${x} ${y}" "13826867793708915331 4613513302995803770"
+      let (x, y) := swing (joints.revolute_joint 0 1 zero2 (at (-2.0) 0.1) 0.0 0.0) 60
+      expect "${x} ${y}" "13830037568144494785 4614461646629376296"

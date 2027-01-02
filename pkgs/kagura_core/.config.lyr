@@ -32,12 +32,16 @@ let forces     := lib (name := "forces",     deps := [vector, physics2d])
 
 let sleep      := lib (name := "sleep",      deps := [vector, physics2d])
 
-let solver := lib (name := "solver", deps := [numbers, vector, physics2d, broadphase, ccd, forces, sleep])
+let angle      := lib (name := "angle",      deps := [numbers])
+
+let joints     := lib (name := "joints", deps := [angle, numbers, vector, physics2d])
+
+let solver := lib (name := "solver", deps := [numbers, vector, physics2d, broadphase, ccd, forces, joints, sleep])
 
 let ecs := lib (name := "ecs", deps := [vector])
 
 let {pub} kagura_core := package (
   targets := [
-    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, sweep, physics2d, broadphase, ccd, forces, sleep, solver, ecs,
+    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, sweep, physics2d, broadphase, ccd, forces, sleep, angle, joints, solver, ecs,
   ],
 )

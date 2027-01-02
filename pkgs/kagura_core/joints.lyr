@@ -1,0 +1,222 @@
+// Joints hold two bodies together at an anchor in each. A rod keeps the anchors at a
+// distance, a pin keeps them on one point. Bodies with a joint still collide.
+let env.core.(
+  arith.(ieee),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mem, mut),
+  num.(f64, u32, u64),
+)
+let env.package.(
+  angle.(sin_cos),
+  numbers.(magnitude),
+  physics2d.(body, effective, reciprocal, softness, spring),
+  vector.(add, cross, dot, length, perpendicular, scale, sub, vec2, zero2),
+)
+
+// The caller sets the fields up to damping. Each step works out the others.
+let {pub} joint_fields := (
+  a       : u32,
+  b       : u32,
+  pin     : u32,
+  at_a    : vec2,
+  at_b    : vec2,
+  rest    : f64,
+  hertz   : f64,
+  damping : f64,
+  ra      : vec2,
+  rb      : vec2,
+  axis    : vec2,
+  xx      : f64,
+  xy      : f64,
+  yy      : f64,
+  gamma   : f64,
+  beta    : f64,
+  sum     : vec2,
+)
+
+let {pub} joint := layout c joint_fields
+
+let make_joint : u32 -> u32 -> u32 -> vec2 -> vec2 -> f64 -> f64 -> f64 -> joint :=
+  | pin a b at_a at_b rest hertz damping ->
+    joint (
+      a       := a,
+      b       := b,
+      pin     := pin,
+      at_a    := at_a,
+      at_b    := at_b,
+      rest    := rest,
+      hertz   := hertz,
+      damping := damping,
+      ra      := zero2,
+      rb      := zero2,
+      axis    := zero2,
+      xx      := 0.0,
+      xy      := 0.0,
+      yy      := 0.0,
+      gamma   := 0.0,
+      beta    := 0.0,
+      sum     := zero2,
+    )
+
+// The anchors are relative to the centres of the bodies and turn with them. A hertz of
+// zero makes a joint rigid.
+let {pub} distance_joint : u32 -> u32 -> vec2 -> vec2 -> f64 -> f64 -> f64 -> joint :=
+  | a b at_a at_b rest hertz damping -> make_joint 0 a b at_a at_b rest hertz damping
+
+let {pub} revolute_joint : u32 -> u32 -> vec2 -> vec2 -> f64 -> f64 -> joint :=
+  | a b at_a at_b hertz damping -> make_joint 1 a b at_a at_b 0.0 hertz damping
+
+let {pub} put_joint : mut (slice joint) -> u32 -> joint -> () / state, fail bounds :=
+  | js i j -> (
+    js[i] := j;
+  )
+
+let {pub} joint_stride : () -> u64 :=
+  | () -> mem.size_of joint
+
+// A rigid joint closes its error like one of 60 hertz with a damping of 2.
+let joint_spring : f64 -> f64 -> f64 -> softness :=
+  | dt hz _ when ieee.equal hz 0.0 -> (
+    let omega := 2.0 * 3.141592653589793 * 60.0;
+    softness (gamma := 0.0, beta := omega / (2.0 * 2.0 + dt * omega))
+  )
+  | dt hz damping -> spring dt hz damping
+
+let turned : vec2 -> f64 -> vec2 / diverge :=
+  | v angle -> (
+    let (s, c) := sin_cos angle;
+    vec2 (x := v.x * c - v.y * s, y := v.x * s + v.y * c)
+  )
+
+// Inverse of the matrix from a push at the anchor to the speed it gives. A push beside
+// the centre also turns the body, so both directions belong together.
+let point_mass : body -> body -> vec2 -> vec2 -> f64 -> (f64, f64, f64) :=
+  | a b ra rb gamma -> (
+    let ia     := a.inv_inertia;
+    let ib     := b.inv_inertia;
+    let linear := a.inv_mass + b.inv_mass + gamma;
+    let xx     := linear + ra.y * ra.y * ia + rb.y * rb.y * ib;
+    let yy     := linear + ra.x * ra.x * ia + rb.x * rb.x * ib;
+    let xy     := 0.0 - (ra.x * ra.y * ia + rb.x * rb.y * ib);
+    let det    := xx * yy - xy * xy;
+    match det > 1e-12 * xx * yy with
+      | true  -> (
+        let inv := 1.0 / det;
+        (yy * inv, (0.0 - xy) * inv, xx * inv)
+      )
+      | false -> (0.0, 0.0, 0.0)
+  )
+
+let {package} prepare_joints :
+  slice body -> mut (slice joint) -> f64 -> u32 -> () / state, diverge, fail bounds :=
+  | bs js dt i when i < slice.len js -> (
+    let j : joint := js[i];
+    let a : body  := bs[j.a];
+    let b : body  := bs[j.b];
+    let soft := joint_spring dt j.hertz j.damping;
+    js[i].gamma := soft.gamma;
+    js[i].beta := soft.beta;
+    js[i].sum := zero2;
+    match j.pin with
+      | 0 -> (
+        let ra   := turned j.at_a a.angle;
+        let rb   := turned j.at_b b.angle;
+        let d    := sub (add b.p rb) (add a.p ra);
+        let size := length d;
+        let axis := match size > 1e-8 with
+          | true  -> scale d (1.0 / size)
+          | false -> vec2 (x := 1.0, y := 0.0);
+        js[i].ra := ra;
+        js[i].rb := rb;
+        js[i].axis := axis;
+        js[i].xx := reciprocal (effective a b ra rb axis + soft.gamma);
+      )
+      | _ -> turn_pin bs js i;
+    prepare_joints bs js dt (i + 1)
+  )
+  | _ _ _ _ -> ()
+
+let turn_pin :
+  slice body -> mut (slice joint) -> u32 -> () / state, diverge, fail bounds :=
+  | bs js i -> (
+    let j : joint := js[i];
+    let a : body  := bs[j.a];
+    let b : body  := bs[j.b];
+    let ra := turned j.at_a a.angle;
+    let rb := turned j.at_b b.angle;
+    let (xx, xy, yy) := point_mass a b ra rb j.gamma;
+    js[i].ra := ra;
+    js[i].rb := rb;
+    js[i].xx := xx;
+    js[i].xy := xy;
+    js[i].yy := yy;
+  )
+
+// A light body turns far within a step. Pushed along its old arm it would swing ever
+// faster.
+let {package} turn_pins :
+  slice body -> mut (slice joint) -> u32 -> () / state, diverge, fail bounds :=
+  | bs js i when i < slice.len js -> (
+    match js[i].pin + 0 with
+      | 0 -> ()
+      | _ -> turn_pin bs js i;
+    turn_pins bs js (i + 1)
+  )
+  | _ _ _ -> ()
+
+let anchor_speed : body -> vec2 -> vec2 :=
+  | b r -> add b.v (scale (perpendicular r) b.spin)
+
+let solve_rod : body -> body -> joint -> bool -> vec2 :=
+  | a b j biased -> (
+    let speed := dot (sub (anchor_speed b j.rb) (anchor_speed a j.ra)) j.axis;
+    let error := dot (sub (add b.p j.rb) (add a.p j.ra)) j.axis - j.rest;
+    let push  := match biased with
+      | true  -> (0.0 - (speed + j.beta * error + j.gamma * j.sum.x)) * j.xx
+      | false -> (0.0 - speed) * reciprocal (effective a b j.ra j.rb j.axis);
+    vec2 (x := j.sum.x + push, y := 0.0)
+  )
+
+let solve_pin : body -> body -> joint -> bool -> vec2 :=
+  | a b j biased -> (
+    let speed := sub (anchor_speed b j.rb) (anchor_speed a j.ra);
+    let (p, (xx, xy, yy)) := match biased with
+      | true  -> (
+        let error := sub (add b.p j.rb) (add a.p j.ra);
+        let p     := add (add speed (scale error j.beta)) (scale j.sum j.gamma);
+        (p, (j.xx, j.xy, j.yy))
+      )
+      | false -> (speed, point_mass a b j.ra j.rb 0.0);
+    vec2 (x := j.sum.x - (xx * p.x + xy * p.y), y := j.sum.y - (xy * p.x + yy * p.y))
+  )
+
+let {package} solve_joints :
+  mut (slice body) -> mut (slice joint) -> bool -> u32 ->
+    () / state, diverge, fail bounds :=
+  | bs js biased i when i < slice.len js -> (
+    let j : joint := js[i];
+    let a : body  := bs[j.a];
+    let b : body  := bs[j.b];
+    let sum := match j.pin with
+      | 0 -> solve_rod a b j biased
+      | _ -> solve_pin a b j biased;
+    let d := sub sum j.sum;
+    match () with
+      | _ when magnitude d.x > 1e-15 ∨ magnitude d.y > 1e-15 -> (
+        // The push of a rod stays on its axis, and its turn has the length last.
+        let (p, turn_a, turn_b) := match j.pin with
+          | 0 -> (scale j.axis d.x, cross j.ra j.axis * d.x, cross j.rb j.axis * d.x)
+          | _ -> (d, cross j.ra d, cross j.rb d);
+        bs[j.a].v := sub a.v (scale p a.inv_mass);
+        bs[j.a].spin := a.spin - turn_a * a.inv_inertia;
+        bs[j.b].v := add b.v (scale p b.inv_mass);
+        bs[j.b].spin := b.spin + turn_b * b.inv_inertia;
+      )
+      | _                                                    -> ();
+    js[i].sum := sum;
+    solve_joints bs js biased (i + 1)
+  )
+  | _ _ _ _ -> ()
