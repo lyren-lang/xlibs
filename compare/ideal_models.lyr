@@ -1,0 +1,1610 @@
+// Random models in the language of Idealis, and some as people write them, for the cases of rprob
+// and idealis_semantics.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(text.builder, vec, text.builder.(builder))
+let env.deps.(oracle.dice, oracle.dice.(dice))
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+let {pub} one : slice str -> mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | words d -> (
+    let i := dice.below (slice.len words) d;
+    "${word i words}"
+  )
+
+let word : u32 -> slice str -> str :=
+  | i words when i < slice.len words -> words[i]
+  | _ _ -> ""
+
+let keep : u32 -> mut (vec u32) -> () / work :=
+  | x all -> match vec.push x all with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let at : u32 -> mut (vec u32) -> u32 :=
+  | i all when i < vec.len all -> all[i]
+  | _ _ -> 0
+
+// The model so far. Sorts are 0 for the entity A, 1 for the entity B, 2 for the enum E, 3 for
+// P, which is A + E, and 4 for integers. 5 stands for none.
+let sketch := (
+  // The sort of the keys and of the values of each relation, and how many values there are: 0
+  // for set, 1 for one, 2 for lone and 3 for some. They are called r0, r1 and so on. The
+  // first ones do not change.
+  from : vec u32,
+  to   : vec u32,
+  how  : vec u32,
+  rels : u32,
+  // The sorts of the names that are bound: x0, x1 and so on.
+  bound : vec u32,
+  // 0 where relations have one state only, 1 in transitions, and 2 in facts.
+  place : u32,
+)
+
+let sorts       := ["A", "B", "E", "P", "Int"]
+
+let amounts     := ["set", "one", "lone", "some"]
+
+let members     := ["E1", "E2", "E3"]
+
+let orders      := ["<", "<=", ">", ">=", "=", "!="]
+
+let equals      := ["=", "!=", "in"]
+
+let tests       := ["some", "no", "one", "lone"]
+
+let joints      := ["and", "or", "implies", "iff"]
+
+let quantifiers := ["all", "some"]
+
+let none        := 0xffffffff
+
+let fits : u32 -> u32 -> bool :=
+  | 3 2 -> true
+  | 3 0 -> true
+  | asked given -> match asked ^ given with
+    | 0 -> true
+    | _ -> false
+
+// A relation with these sorts, from a place on.
+let sought : u32 -> u32 -> u32 -> u32 -> mut sketch -> u32 / state, diverge :=
+  | i left from to s when 0 < left -> (
+    let i := match i < vec.len s.to with
+      | true  -> i
+      | false -> 0;
+    let open := (i < s.rels) ∨ (s.place < 2);
+    match (at i s.from ^ from, fits to (at i s.to), open) with
+      | (0, true, true) -> i
+      | _               -> sought (i + 1) (left - 1) from to s
+  )
+  | _ _ _ _ _ -> none
+
+let some_relation : u32 -> u32 -> mut dice -> mut sketch -> u32 / state, diverge :=
+  | from to d s -> (
+    let count := vec.len s.to;
+    sought (dice.below count d) count from to s
+  )
+
+let named : u32 -> mut dice -> mut sketch -> string / work :=
+  | i d s -> match (s.place, i < s.rels) with
+    | (1, false) -> (
+      match dice.below 2 d with
+        | 0 -> "before(r${i})"
+        | _ -> "after(r${i})"
+    )
+    | _          -> "r${i}"
+
+// A name that is bound and has this sort.
+let bound : u32 -> u32 -> mut sketch -> u32 / state, diverge :=
+  | i sort s when i < vec.len s.bound -> (
+    match fits sort s.bound[i] with
+      | true  -> i
+      | false -> bound (i + 1) sort s
+  )
+  | _ _ _ -> none
+
+// One atom of a sort.
+let atom : u32 -> mut dice -> mut sketch -> string / work :=
+  | sort d s -> (
+    let near     := bound (dice.below (vec.len s.bound + 1) d) sort s;
+    let relation := some_relation 5 sort d s;
+    match (dice.below 4 d, near, relation) with
+      | (3, _, _)          -> plain_atom sort d
+      | (0, _, 0xffffffff) -> plain_atom sort d
+      | (0, _, _) -> (
+        match at relation s.how with
+          | 1 -> named relation d s
+          | _ -> plain_atom sort d
+      )
+      | (_, 0xffffffff, _) -> plain_atom sort d
+      | _                  -> "x${near}"
+  )
+
+let plain_atom : u32 -> mut dice -> string / work :=
+  | 0 _  -> "choose(a: A)"
+  | 1 _  -> "choose(b: B)"
+  | 4 d  -> "${dice.below 4 d}"
+  | 6 d  -> "D { f: ${one members[0..2] d}, g: ${one members[0..2] d} }"
+  | 7 d  -> "N(${dice.below 4 d})"
+  | 8 d  -> (
+    match dice.below 3 d with
+      | 0 -> "X()"
+      | 1 -> "Y(${one members[0..2] d})"
+      | _ -> "Z(N(${dice.below 4 d}))"
+  )
+  | 9 d  -> "S[${listed (dice.below 4 d) 2 d}]"
+  | 10 d -> "Q[${listed (dice.below 3 d) 6 d}]"
+  | _ d  -> one members[0..2] d
+
+let listed : u32 -> u32 -> mut dice -> string / work :=
+  | 0 _ _        -> ""
+  | 1 sort d     -> plain_atom sort d
+  | count sort d -> "${plain_atom sort d}, ${listed (count - 1) sort d}"
+
+let bind : u32 -> mut sketch -> u32 / work :=
+  | sort s -> (
+    let place := vec.len s.bound;
+    keep sort s.bound;
+    place
+  )
+
+let leaf : u32 -> mut dice -> mut sketch -> string / work :=
+  | sort d s -> (
+    let relation := some_relation 5 sort d s;
+    match (dice.below 5 d, relation, sort) with
+      | (4, _, 4)          -> "{1, 2}"
+      | (4, _, _)          -> "none"
+      | (3, _, _)          -> atom sort d s
+      | (_, 0xffffffff, 4) -> "{0, 3}"
+      | (_, 0xffffffff, _) -> "${word sort sorts[0..5]}"
+      | _                  -> named relation d s
+  )
+
+let set : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort 0     d s -> leaf sort d s
+  | sort depth d s -> (
+    let deep := depth - 1;
+    let way  := dice.below 9 d;
+    match (way < 3, sort) with
+      | (true, 4) -> joined_numbers deep d s
+      | (true, _) -> (
+        let a := set sort deep d s;
+        let b := set sort deep d s;
+        "(${a} ${one signs[0..3] d} ${b})"
+      )
+      | _ -> (
+        match (way, sort) with
+          | (3, _) -> row sort deep d s
+          | (4, _) -> row sort deep d s
+          | (5, 4) -> leaf sort d s
+          | (5, _) -> keys_of sort deep d s
+          | (6, 4) -> leaf sort d s
+          | (6, _) -> (
+            let x    := bind sort s;
+            let body := condition deep d s;
+            vec.truncate x s.bound;
+            "select(x${x}: ${word sort sorts[0..5]} | ${body})"
+          )
+          | (7, _) -> (
+            let test := condition deep d s;
+            let a    := set sort deep d s;
+            let b    := set sort deep d s;
+            "(if { ${test} } then ${a} else ${b})"
+          )
+          | _      -> leaf sort d s
+      )
+  )
+
+let signs := ["+", "-", "&"]
+
+let joined_numbers : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let a := set 4 depth d s;
+    let b := set 4 depth d s;
+    match dice.below 3 d with
+      | 0 -> "union(${a}, ${b})"
+      | 1 -> "difference(${a}, ${b})"
+      | _ -> "(${a} & ${b})"
+  )
+
+// What some keys have in a relation.
+let row : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort depth d s -> (
+    let from     := dice.below 4 d;
+    let relation := some_relation from sort d s;
+    match relation with
+      | 0xffffffff -> leaf sort d s
+      | _ -> (
+        let keys := set from depth d s;
+        "(${keys}).${named relation d s}"
+      )
+  )
+
+let keys_of : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | from depth d s -> (
+    let to       := dice.below 4 d;
+    let relation := some_relation from to d s;
+    match (relation, dice.below 2 d) with
+      | (0xffffffff, _) -> leaf from d s
+      | (_, 0)          -> "keys(${named relation d s})"
+      | _ -> (
+        let values := set to depth d s;
+        "(${named relation d s}.(${values}))"
+      )
+  )
+
+let number : u32 -> mut dice -> mut sketch -> string / work :=
+  | 0 d s     -> atom 4 d s
+  | depth d s -> (
+    let deep := depth - 1;
+    match dice.below 7 d with
+      | 0 -> "(${number deep d s} + ${number deep d s})"
+      | 1 -> "(${number deep d s} - ${number deep d s})"
+      | 2 -> "(${number deep d s} * 2)"
+      | 3 -> "#(${set (dice.below 4 d) deep d s})"
+      | 4 -> (
+        let test := condition deep d s;
+        "(if { ${test} } then ${number deep d s} else ${number deep d s})"
+      )
+      | 5 -> (
+        let sort := dice.below 4 d;
+        let x    := bind sort s;
+        let body := number deep d s;
+        vec.truncate x s.bound;
+        "sum(x${x}: ${word sort sorts[0..5]} | ${body})"
+      )
+      | _ -> atom 4 d s
+  )
+
+// A relation with keys. None has integers as values but those that are named.
+let graph : u32 -> u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | from to depth d s -> (
+    let relation := some_relation from to d s;
+    match (dice.below 6 d, relation, depth) with
+      | (0, _, 0)          -> product from to d s
+      | (_, 0xffffffff, _) -> product from to d s
+      | (0, _, _) -> (
+        let a := graph from to (depth - 1) d s;
+        let b := graph from to (depth - 1) d s;
+        "(${a} ${one signs[0..3] d} ${b})"
+      )
+      | (1, _, _) -> product from to d s
+      | (2, _, _) -> (
+        let x    := bind from s;
+        let body := set to 1 d s;
+        vec.truncate x s.bound;
+        "map(x${x}: ${word from sorts[0..5]} | ${word to sorts[0..5]} & ${body})"
+      )
+      | _         -> named relation d s
+  )
+
+let product : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | from to d s -> (
+    let keys   := set from 0 d s;
+    let values := set to   0 d s;
+    "(${keys} -> ${values})"
+  )
+
+let condition : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    match (dice.below 10 d, depth) with
+      | (0, _) -> "${number depth d s} ${one orders[0..6] d} ${number depth d s}"
+      | (1, _) -> "${number depth d s} ${one orders[0..6] d} ${number depth d s}"
+      | (2, _) -> "${one tests[0..4] d} ${set (dice.below 5 d) depth d s}"
+      | (_, 0) -> "${one tests[0..4] d} ${set (dice.below 4 d) 0 d s}"
+      | (3, _) -> compared (dice.below 4 d) deep d s
+      | (4, _) -> compared (dice.below 4 d) deep d s
+      | (5, _) -> (
+        let from := dice.below 3 d;
+        let to   := dice.below 4 d;
+        let a    := graph from to deep d s;
+        let b    := graph from to deep d s;
+        "${a} ${one equals[0..3] d} ${b}"
+      )
+      | (6, _) -> "not (${condition deep d s})"
+      | (7, _) -> "(${condition deep d s} ${one joints[0..4] d} ${condition deep d s})"
+      | _ -> (
+        let sort := dice.below 4 d;
+        let x    := bind sort s;
+        let body := condition deep d s;
+        vec.truncate x s.bound;
+        "(${one quantifiers[0..2] d} x${x}: ${word sort sorts[0..5]} | ${body})"
+      )
+  )
+
+let compared : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort depth d s -> (
+    let a := set sort depth d s;
+    let b := set sort depth d s;
+    "${a} ${one equals[0..3] d} ${b}"
+  )
+
+// Models
+
+// The sort of a value. Integers are always one, so that none is missing where it is read.
+let relations : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let to   := dice.below 5 d;
+    let from := match dice.below 2 d with
+      | 0 -> 5
+      | _ -> dice.below 4 d;
+    let how := match to with
+      | 4 -> 1
+      | _ -> dice.below 4 d;
+    keep from s.from;
+    keep to   s.to;
+    keep how  s.how;
+    let keys := match from with
+      | 5 -> ""
+      | _ -> "${word from sorts[0..5]} -> ";
+    let kind := match i < s.rels with
+      | true  -> "rel"
+      | false -> "var";
+    let many := word how amounts[0..4];
+    add "  ${kind} r${i}: ${keys}${many} ${word to sorts[0..5]}\n" out;
+    relations (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+// An equation that gives a relation its value.
+let given : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | i depth d s -> (
+    let from := at i s.from;
+    let to   := at i s.to;
+    match (from, at i s.how, to) with
+      | (5, 1, 4) -> "r${i} = ${number depth d s}"
+      | (5, 1, _) -> "r${i} = ${atom to d s}"
+      | (5, _, _) -> "r${i} = ${set to depth d s}"
+      | (_, 1, _) -> (
+        let x     := bind from s;
+        let value := match to with
+          | 4 -> number 0 d s
+          | _ -> atom to d s;
+        vec.truncate x s.bound;
+        "(all x${x}: ${word from sorts[0..5]} | x${x}.r${i} = ${value})"
+      )
+      | _         -> "r${i} = ${graph from to depth d s}"
+  )
+
+let first_values : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i end d s out when i < end -> (
+    match dice.below 5 d with
+      | 0 -> ()
+      | _ -> add "  ${given i 0 d s}\n" out;
+    first_values (i + 1) end d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let updates : u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i d s out when i < vec.len s.to -> (
+    let from := at i s.from;
+    let to   := at i s.to;
+    let way  := dice.below 6 d;
+    match (way < 2, from, at i s.how) with
+      | (true, _, _) -> ()
+      | (_, 5, _)    -> add "      ${given i 1 d s}\n" out
+      | (_, _, 1)    -> (
+        let key   := atom from d s;
+        let value := match to with
+          | 4 -> number 1 d s
+          | _ -> atom to d s;
+        match way with
+          | 2 -> add "      r${i} = r${i} ++ ${key} -> ${value}\n" out
+          | 3 -> (
+            let test := condition 1 d s;
+            add "      if { ${test} } then { r${i}[${key}] = ${value} }\n" out
+          )
+          | _ -> add "      r${i}[${key}] = ${value}\n" out
+      )
+      | _            -> add "      r${i} = ${graph from to 1 d s}\n" out;
+    updates (i + 1) d s out
+  )
+  | _ _ _ _ -> ()
+
+let behaviors : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let given := dice.below 3 d;
+    add "  behavior b${i}(" out;
+    parameters 0 given d s out;
+    add ") {\n" out;
+    match dice.below 3 d with
+      | 0 -> ()
+      | _ -> add "    guard { ${condition 1 d s} }\n" out;
+    add "    update {\n" out;
+    updates s.rels d s out;
+    add "    }\n  }\n" out;
+    vec.truncate 0 s.bound;
+    behaviors (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let parameters : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let sort := dice.below 5 d;
+    let x    := bind sort s;
+    match i with
+      | 0 -> ()
+      | _ -> add ", " out;
+    add "x${x}: ${word sort sorts[0..5]}" out;
+    parameters (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let checks : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    match dice.below 4 d with
+      | 0 -> add "  reachable c${i} { ${condition 1 d s} }\n" out
+      | 1 -> (
+        s.place := 1;
+        add "  transition c${i} { ${condition 1 d s} }\n" out;
+        s.place := 0;
+        ()
+      )
+      | 2 -> add "  deadlock c${i} unless { ${condition 0 d s} }\n" out
+      | _ -> add "  invariant c${i} { ${condition 2 d s} }\n" out;
+    checks (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} source : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> (
+    let s := mut (
+      sketch (
+        from  := vec.empty (),
+        to    := vec.empty (),
+        how   := vec.empty (),
+        rels  := dice.below 2 d,
+        bound := vec.empty (),
+        place := 0,
+      )
+    );
+    let out  := mut (empty ());
+    let most := word (dice.below 6 d) budgets[0..6];
+    add "${most}\nmodel M {\n" out;
+    add "  entity A\n  entity B\n  enum E = E1 | E2\n  type P = A + E\n" out;
+    let count := s.rels + 1 + dice.below 3 d;
+    relations 0 count d s out;
+    s.place := 2;
+    match (s.rels, dice.below 3 d) with
+      | (0, _) -> ()
+      | (_, 0) -> ()
+      | _ -> (
+        add "  fact {\n" out;
+        first_values 0 s.rels d s out;
+        add "  }\n" out
+      );
+    s.place := 0;
+    add "  init {\n" out;
+    first_values s.rels count d s out;
+    add "  }\n" out;
+    behaviors 0 (1 + dice.below 2 d) d s out;
+    checks 0 (1 + dice.below 3 d) d s out;
+    let a := 1 + dice.below 2 d;
+    let b := 1 + dice.below 2 d;
+    add "  scope A = ${a}, B = ${b}, Int = 0..3, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+// How many states may be looked at.
+let budgets := ["1", "7", "60", "1000", "20000", "20000"]
+
+// Models whose values are made of others
+//
+// Besides the sorts above there are 6 for a data D with the fields f: E and g: P, 7 for a data N
+// around an integer, and 8 for a variant V with the cases X, Y(E) and Z(N). r0 has a D, r1 a V,
+// r2 an N for each E and r3 a set of D.
+
+let value : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort 0     d s -> atom sort d s
+  | sort depth d s -> (
+    let deep := depth - 1;
+    match (dice.below 5 d, sort) with
+      | (0, _) -> (
+        let test := told deep d s;
+        "(if { ${test} } then ${value sort deep d s} else ${value sort deep d s})"
+      )
+      | (1, _) -> atom sort d s
+      | (_, 2) -> "(${value 6 deep d s}).f"
+      | (_, 3) -> "(${value 6 deep d s}).g"
+      | (2, 4) -> "(${value 4 deep d s} + ${value 4 deep d s})"
+      | (_, 4) -> "(${value 7 deep d s}).value"
+      | (_, 6) -> "D { g: ${value 3 deep d s}, f: ${value 2 deep d s} }"
+      | (2, 7) -> "N(${value 4 deep d s})"
+      | (_, 7) -> "(${value 2 deep d s}).${named 2 d s}"
+      | (2, 8) -> "Y(${value 2 deep d s})"
+      | (_, 8) -> "Z(${value 7 deep d s})"
+      | _      -> atom sort d s
+  )
+
+// A condition on such values.
+let told : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    match (dice.below 8 d, depth) with
+      | (0, _) -> "${value 4 depth d s} ${one orders[0..6] d} ${value 4 depth d s}"
+      | (1, _) -> held deep d s
+      | (2, _) -> held deep d s
+      | (3, _) -> "${value 6 deep d s} in ${named 3 d s}"
+      | (4, 1) -> "not (${told deep d s})"
+      | (5, 1) -> "(${told deep d s} ${one joints[0..4] d} ${told deep d s})"
+      | (6, 1) -> (
+        let way  := dice.below 4 d;
+        let sort := match way with
+          | 1 -> 7
+          | 2 -> 8
+          | _ -> 6;
+        let over := match way with
+          | 0 -> named 3 d s
+          | _ -> "${word (sort - 6) made[0..3]}";
+        let x    := bind sort s;
+        let body := told deep d s;
+        vec.truncate x s.bound;
+        "(${one quantifiers[0..2] d} x${x}: ${over} | ${body})"
+      )
+      | _ -> (
+        let sort := word_at (dice.below 5 d);
+        "${value sort deep d s} ${one equals[0..2] d} ${value sort deep d s}"
+      )
+  )
+
+let made := ["D", "N", "V"]
+
+let word_at : u32 -> u32 :=
+  | 0 -> 2
+  | 1 -> 3
+  | i -> i + 4
+
+// Which case a value has, and maybe what is in it.
+let held : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let whole := value 8 depth d s;
+    match dice.below 5 d with
+      | 0 -> "is(${whole}, X)"
+      | 1 -> "is(${whole}, Y)"
+      | 2 -> "is(${whole}, Z)"
+      | 3 -> "(is(${whole}, Y) and payload(${whole}, Y) = ${value 2 depth d s})"
+      | _ -> "(is(${whole}, Z) implies payload(${whole}, Z) != ${value 7 depth d s})"
+  )
+
+// What r3 is to be.
+let several : mut dice -> mut sketch -> string / work :=
+  | d s -> match dice.below 4 d with
+    | 0 -> "none"
+    | 1 -> value 6 1 d s
+    | 2 -> "(${named 3 d s} + ${value 6 1 d s})"
+    | _ -> "(${named 3 d s} - ${value 6 1 d s})"
+
+let assigned : mut dice -> mut sketch -> mut builder -> () / work :=
+  | d s out -> (
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r0 = ${value 6 1 d s}\n" out;
+    match dice.below 3 d with
+      | 0 -> ()
+      | 1 -> add "      if { ${told 0 d s} } then { r1 = ${value 8 1 d s} }\n" out
+      | _ -> add "      r1 = ${value 8 1 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r2[${value 2 0 d s}] = ${value 7 1 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r3 = ${several d s}\n" out
+  )
+
+let moves : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let sort := word_at (dice.below 5 d);
+    let name := match sort with
+      | 2 -> "E"
+      | 3 -> "P"
+      | _ -> word (sort - 6) made[0..3];
+    let x := bind sort s;
+    add "  behavior b${i}(x${x}: ${name}) {\n    guard { ${told 1 d s} }\n" out;
+    add "    update {\n" out;
+    assigned d s out;
+    add "    }\n  }\n" out;
+    vec.truncate x s.bound;
+    moves (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let claims : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    match dice.below 3 d with
+      | 0 -> add "  reachable c${i} { ${told 1 d s} }\n" out
+      | 1 -> (
+        s.place := 1;
+        add "  transition c${i} { ${told 1 d s} }\n" out;
+        s.place := 0;
+        ()
+      )
+      | _ -> add "  invariant c${i} { ${told 1 d s} }\n" out;
+    claims (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} composed : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> (
+    let s := mut (
+      sketch (
+        from  := vec.empty (),
+        to    := vec.empty (),
+        how   := vec.empty (),
+        rels  := 0,
+        bound := vec.empty (),
+        place := 0,
+      )
+    );
+    let out  := mut (empty ());
+    let most := word (dice.below 6 d) budgets[0..6];
+    let rule := match dice.below 3 d with
+      | 0 -> ""
+      | 1 -> " where { value <= 2 }"
+      | _ -> " where { 0 < value <= 3 }";
+    relation 5 6 1 s;
+    relation 5 8 1 s;
+    relation 2 7 1 s;
+    relation 5 6 0 s;
+    add "${most}\nmodel M {\n" out;
+    add "  entity A\n  enum E = E1 | E2\n  type P = A + E\n" out;
+    add "  data D = { f: E, g: P }\n  data N = Int${rule}\n" out;
+    add "  variant V = X | Y(E) | Z(N)\n" out;
+    add "  var r0: one D\n  var r1: one V\n  var r2: E -> one N\n  var r3: set D\n" out;
+    let first := plain_atom 6 d;
+    let other := plain_atom 8 d;
+    add
+      "  init {\n    r0 = ${first}, r1 = ${other}, r2 = E -> N(${dice.below 4 d})\n"
+      out;
+    add "    r3 = ${plain_atom 6 d}\n  }\n" out;
+    moves 0 (1 + dice.below 2 d) d s out;
+    claims 0 (1 + dice.below 3 d) d s out;
+    add "  scope A = 2, Int = 0..3, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+let relation : u32 -> u32 -> u32 -> mut sketch -> () / work :=
+  | from to how s -> (
+    keep from s.from;
+    keep to   s.to;
+    keep how  s.how
+  )
+
+// Models with sequences
+//
+// 9 is a sequence S of E and 10 a sequence Q of D. r0 has an S, r1 a Q, r2 an S for each A, r3
+// one E or none and r4 a number.
+
+let line : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort 0     d s -> atom sort d s
+  | sort depth d s -> (
+    let deep := depth - 1;
+    match dice.below 9 d with
+      | 0 -> "tail(${line sort deep d s})"
+      | 1 -> "take(${line sort deep d s}, ${count deep d s})"
+      | 2 -> "removeAt(${line sort deep d s}, ${count deep d s})"
+      | 3 -> "removeAll(${line sort deep d s}, ${items (item_of sort) deep d s})"
+      | 4 -> (
+        let test := seen deep d s;
+        "(if { ${test} } then ${line sort deep d s} else ${line sort deep d s})"
+      )
+      | 5 -> atom sort d s
+      | _ -> "append(${line sort deep d s}, ${item (item_of sort) deep d s})"
+  )
+
+let item_of : u32 -> u32 :=
+  | 9 -> 2
+  | _ -> 6
+
+// Exactly one.
+let item : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort depth d s -> match (dice.below 4 d, sort) with
+    | (0, 6) -> "D { f: ${item 2 depth d s}, g: ${atom 3 d s} }"
+    | (0, _) -> "(${atom 6 d s}).f"
+    | _      -> atom sort d s
+
+// Any number of them.
+let items : u32 -> u32 -> mut dice -> mut sketch -> string / work :=
+  | sort depth d s -> (
+    let all := match sort with
+      | 2 -> 9
+      | _ -> 10;
+    match (dice.below 5 d, sort) with
+      | (0, 2) -> "r3"
+      | (1, _) -> item sort depth d s
+      | (2, _) -> "at(${line all depth d s}, ${count depth d s})"
+      | (3, _) -> "(${item sort depth d s} + ${item sort depth d s})"
+      | _      -> "elements(${line all depth d s})"
+  )
+
+let count : u32 -> mut dice -> mut sketch -> string / work :=
+  | 0 d s     -> atom 4 d s
+  | depth d s -> (
+    let deep := depth - 1;
+    let sort := 9 + dice.below 2 d;
+    match dice.below 5 d with
+      | 0 -> "#elements(${line sort deep d s})"
+      | 1 -> (
+        let over := line sort deep d s;
+        let x    := bind (item_of sort) s;
+        let sum  := bind 4 s;
+        let test := seen deep d s;
+        vec.truncate x s.bound;
+        "fold(x${x}: ${over}, x${sum} = 0 | if { ${test} } then x${sum} + 1 else x${sum})"
+      )
+      | 2 -> atom 4 d s
+      | _ -> "len(${line sort deep d s})"
+  )
+
+// A condition on sequences.
+let seen : u32 -> mut dice -> mut sketch -> string / work :=
+  | depth d s -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    let sort := 9 + dice.below 2 d;
+    let part := item_of sort;
+    match (dice.below 9 d, depth) with
+      | (0, _) -> "${count depth d s} ${one orders[0..6] d} ${count depth d s}"
+      | (1, _) -> "${count depth d s} ${one orders[0..6] d} ${count depth d s}"
+      | (2, _) ->
+        "${items part depth d s} ${one equals[0..3] d} ${items part depth d s}"
+      | (3, _) -> "${item part depth d s} in elements(${line sort deep d s})"
+      | (4, _) -> "${one tests[0..4] d} ${items part depth d s}"
+      | (5, 1) -> "not (${seen deep d s})"
+      | (6, 1) -> "(${seen deep d s} ${one joints[0..4] d} ${seen deep d s})"
+      | (7, 1) -> (
+        let over := line sort deep d s;
+        let x    := bind part s;
+        let body := seen deep d s;
+        vec.truncate x s.bound;
+        "(${one quantifiers[0..2] d} x${x}: elements(${over}) | ${body})"
+      )
+      | _      -> "${line sort deep d s} ${one equals[0..2] d} ${line sort deep d s}"
+  )
+
+let changed : mut dice -> mut sketch -> mut builder -> () / work :=
+  | d s out -> (
+    match dice.below 4 d with
+      | 0 -> ()
+      | 1 -> add "      if { ${seen 0 d s} } then { r0 = ${line 9 1 d s} }\n" out
+      | _ -> add "      r0 = ${line 9 2 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r1 = ${line 10 2 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r2[choose(a: A)] = ${line 9 1 d s}\n" out;
+    match dice.below 3 d with
+      | 0 -> ()
+      | 1 -> add "      r3 = at(${line 9 1 d s}, ${count 0 d s})\n" out
+      | _ -> add "      r3 = ${item 2 1 d s}\n" out;
+    match dice.below 2 d with
+      | 0 -> ()
+      | _ -> add "      r4 = ${count 1 d s}\n" out
+  )
+
+let takes : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    let (sort, name) := match dice.below 4 d with
+      | 0 -> (2, "E")
+      | 1 -> (3, "P")
+      | 2 -> (6, "D")
+      | _ -> (9, "S");
+    let x := bind sort s;
+    add "  behavior b${i}(x${x}: ${name}) {\n    guard { ${seen 1 d s} }\n" out;
+    add "    update {\n" out;
+    changed d s out;
+    add "    }\n  }\n" out;
+    vec.truncate x s.bound;
+    takes (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let asks : u32 -> u32 -> mut dice -> mut sketch -> mut builder -> () / work :=
+  | i count d s out when i < count -> (
+    match dice.below 3 d with
+      | 0 -> add "  reachable c${i} { ${seen 1 d s} }\n" out
+      | 1 -> (
+        s.place := 1;
+        add "  transition c${i} { ${seen 1 d s} }\n" out;
+        s.place := 0;
+        ()
+      )
+      | _ -> add "  invariant c${i} { ${seen 1 d s} }\n" out;
+    asks (i + 1) count d s out
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} queued : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> (
+    let s := mut (
+      sketch (
+        from  := vec.empty (),
+        to    := vec.empty (),
+        how   := vec.empty (),
+        rels  := 0,
+        bound := vec.empty (),
+        place := 0,
+      )
+    );
+    let out  := mut (empty ());
+    let most := word (dice.below 5 d) budgets[0..5];
+    relation 5 9  1 s;
+    relation 5 10 1 s;
+    relation 0 9  1 s;
+    relation 5 2  2 s;
+    relation 5 4  1 s;
+    add "${most}\nmodel M {\n" out;
+    add "  entity A\n  enum E = E1 | E2\n  type P = A + E\n" out;
+    add "  data D = { f: E, g: P }\n" out;
+    add "  sequence S = E, max = 3\n  sequence Q = D, max = 2\n"   out;
+    add "  var r0: one S\n  var r1: one Q\n  var r2: A -> one S\n" out;
+    add "  var r3: lone E\n  var r4: one Nat\n" out;
+    let first := plain_atom 9  d;
+    let other := plain_atom 10 d;
+    add "  init {\n    r0 = ${first}, r1 = ${other}, r2 = A -> ${first}\n" out;
+    add "    no r3, r4 = ${dice.below 4 d}\n  }\n" out;
+    takes 0 (1 + dice.below 2 d) d s out;
+    asks 0 (1 + dice.below 3 d) d s out;
+    add "  scope A = ${1 + dice.below 2 d}, Int = 0..3, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+// Models of ranks, cases and configurations
+//
+// e is a rank, v a variant with the cases X, Y(E) and Z(Nat), n a number, k one of the numbers
+// that a configuration gives, and s a sequence of ranks.
+
+// The names that can be used, as places in the lists below. Those that are always there come
+// first.
+let scene := (
+  ranks   : vec u32,
+  numbers : vec u32,
+)
+
+let ranks   := ["E1", "E2", "E3", "e", "tally.f", "p", "g", "y", "x", "d.f", "q"]
+
+let numbers := ["0", "1", "2", "n", "k", "tally.n", "m", "j", "d.n"]
+
+let configs := ["small", "middle", "large"]
+
+let knows : u32 -> u32 -> mut (vec u32) -> bool / diverge :=
+  | i x all when i < vec.len all -> match at i all ^ x with
+    | 0 -> true
+    | _ -> knows (i + 1) x all
+  | _ _ _ -> false
+
+let keep_up_to : u32 -> u32 -> mut (vec u32) -> () / work :=
+  | i end all when i < end -> (
+    keep i all;
+    keep_up_to (i + 1) end all
+  )
+  | _ _ _ -> ()
+
+let some_rank : mut dice -> mut scene -> string / work :=
+  | d a -> (
+    let i := at (dice.below (vec.len a.ranks) d) a.ranks;
+    "${word i ranks[0..11]}"
+  )
+
+let some_number : mut dice -> mut scene -> string / work :=
+  | d a -> (
+    let i := at (dice.below (vec.len a.numbers) d) a.numbers;
+    "${word i numbers[0..9]}"
+  )
+
+// The cases of v, each with what it has under a name. Gives what stands in the three arms.
+let arms : u32 -> u32 -> mut dice -> mut scene -> string / work :=
+  | way depth d a -> match knows 0 7 a.ranks ∨ knows 0 6 a.numbers with
+    | true  -> branch way depth d a
+    | false -> (
+      let first := branch way depth d a;
+      keep 7 a.ranks;
+      let second := branch way depth d a;
+      vec.truncate (vec.len a.ranks - 1) a.ranks;
+      keep 6 a.numbers;
+      let third := branch way depth d a;
+      vec.truncate (vec.len a.numbers - 1) a.numbers;
+      "(match v { X => ${first}  Y(y) => ${second}  Z(m) => ${third} })"
+    )
+
+let branch : u32 -> u32 -> mut dice -> mut scene -> string / work :=
+  | 0 depth d a -> rank depth d a
+  | 1 depth d a -> amount depth d a
+  | _ depth d a -> "(${holds depth d a})"
+
+let rank : u32 -> mut dice -> mut scene -> string / work :=
+  | 0 d a     -> some_rank d a
+  | depth d a -> (
+    let deep := depth - 1;
+    match dice.below 8 d with
+      | 0 -> "(if { ${holds deep d a} } then ${rank deep d a} else ${rank deep d a})"
+      | 1 -> "max(${rank deep d a} + ${rank deep d a})"
+      | 2 -> "min(${rank deep d a} + ${rank deep d a})"
+      | 3 -> "worth(${one_case deep d a})"
+      | 4 -> arms 0 deep d a
+      | _ -> some_rank d a
+  )
+
+let one_case : u32 -> mut dice -> mut scene -> string / work :=
+  | depth d a -> match dice.below 5 d with
+    | 0 -> "X()"
+    | 1 -> "Y(${rank depth d a})"
+    | 2 -> "Z(${dice.below 3 d})"
+    | _ -> "v"
+
+let amount : u32 -> mut dice -> mut scene -> string / work :=
+  | 0 d a     -> some_number d a
+  | depth d a -> (
+    let deep := depth - 1;
+    match dice.below 8 d with
+      | 0 ->
+        "(if { ${holds deep d a} } then ${amount deep d a} else ${amount deep d a})"
+      | 1 -> "(${amount deep d a} + ${amount deep d a})"
+      | 2 -> "(${amount deep d a} - ${amount deep d a})"
+      | 3 -> "len(s)"
+      | 4 -> arms 1 deep d a
+      | _ -> some_number d a
+  )
+
+let holds : u32 -> mut dice -> mut scene -> string / work :=
+  | depth d a -> (
+    let deep := match depth with
+      | 0 -> 0
+      | _ -> depth - 1;
+    match (dice.below 9 d, depth) with
+      | (0, _) -> "is(v, Y)"
+      | (1, 1) -> "not (${holds deep d a})"
+      | (2, 1) -> "(${holds deep d a} ${one joints[0..4] d} ${holds deep d a})"
+      | (3, 1) -> arms 2 deep d a
+      | (4, 1) -> (
+        keep 8 a.ranks;
+        let body := holds deep d a;
+        vec.truncate (vec.len a.ranks - 1) a.ranks;
+        "(${one quantifiers[0..2] d} x: E | ${body})"
+      )
+      | (5, 1) -> (
+        keep 7 a.numbers;
+        let body := holds deep d a;
+        vec.truncate (vec.len a.numbers - 1) a.numbers;
+        "(${one quantifiers[0..2] d} j: K | ${body})"
+      )
+      | (i, _) when i < 7 -> "${rank deep d a} ${one orders[0..6] d} ${rank deep d a}"
+      | _ -> "${amount deep d a} ${one orders[0..6] d} ${amount deep d a}"
+  )
+
+// What a step stores. The parts of a behavior that includes others assign different variables.
+let stores : u32 -> mut dice -> mut scene -> mut builder -> () / work :=
+  | part d a out -> match (part, dice.below 4 d) with
+    | (_, 0) -> ()
+    | (0, 1) -> add "      if { ${holds 0 d a} } then { e = ${rank 1 d a} }\n" out
+    | (0, 2) -> add "      e = ${rank 1 d a}, v = ${one_case 1 d a}\n" out
+    | (0, _) -> add "      v = ${one_case 1 d a}\n" out
+    | (1, 1) -> add "      n = ${amount 1 d a}\n"   out
+    | (1, 2) -> (
+      let less := amount 0 d a;
+      let more := amount 0 d a;
+      add
+        "      match v { X => { n = ${less} } Y(_) => { n = ${more} } Z(_) => { } }\n"
+        out
+    )
+    | (1, _) -> add "      s = S[${rank 0 d a}]\n" out
+    | (_, 1) -> add "      k = ${amount 0 d a}\n"  out
+    | _      -> add "      k = (k + 1)\n" out
+
+let guard : u32 -> mut dice -> mut scene -> mut builder -> () / work :=
+  | part d a out -> match (dice.below 3 d, part) with
+    | (0, _) -> ()
+    | (1, 0) -> (
+      add "    guard {\n      let g = ${rank 1 d a},\n" out;
+      keep 6 a.ranks;
+      add "      ${holds 1 d a}\n    }\n" out
+    )
+    | _      -> add "    guard { ${holds 1 d a} }\n" out
+
+let steps : mut dice -> mut scene -> mut builder -> () / work :=
+  | d a out -> (
+    let count := vec.len a.ranks;
+    add "  behavior b0(p: E) {\n" out;
+    keep 5 a.ranks;
+    guard 0 d a out;
+    add "    update {\n" out;
+    stores 0 d a out;
+    add "    }\n  }\n  behavior b1() {\n" out;
+    vec.truncate count a.ranks;
+    guard 1 d a out;
+    add "    update {\n" out;
+    stores 1 d a out;
+    add "    }\n  }\n  behavior b2()" out;
+    let way := dice.below 4 d;
+    match way with
+      | 1 -> add " includes b0(${rank 1 d a})" out
+      | 2 -> add " includes b0(${rank 0 d a}), b1()" out
+      | _ -> ();
+    add " -> r: E {\n" out;
+    guard 2 d a out;
+    match way with
+      | 3 -> (
+        add "    when { ${holds 0 d a} } includes b0(${rank 0 d a})\n" out;
+        add "    or when { ${holds 0 d a} } includes b1()\n" out
+      )
+      | _ -> ();
+    add "    update {\n" out;
+    stores 2 d a out;
+    add "    }\n    return ${rank 1 d a}\n  }\n" out
+  )
+
+let wishes : mut dice -> mut scene -> mut builder -> () / work :=
+  | d a out -> (
+    add "  invariant c0 { ${holds 1 d a} }\n" out;
+    add "  reachable c1 { ${holds 1 d a} }\n" out;
+    let sign := one orders[0..6] d;
+    match dice.below 3 d with
+      | 0 -> add "  transition c2 { before(n) ${sign} after(n) }\n" out
+      | 1 -> add "  transition c2 on b2 { before(e) ${sign} after(e) }\n" out
+      | _ -> ();
+    match dice.below 3 d with
+      | 0 -> add "  always reachable c3 { ${holds 1 d a} }\n" out
+      | 1 -> (
+        add "  always reachable c3 { ${holds 1 d a} } unless { ${holds 0 d a} }\n" out
+      )
+      | _ -> (
+        keep 10 a.ranks;
+        add "  always reachable c3(q: E) { ${holds 1 d a} }" out;
+        match dice.below 2 d with
+          | 0 -> add "\n" out
+          | _ -> add " unless { ${holds 0 d a} }\n" out;
+        vec.truncate (vec.len a.ranks - 1) a.ranks
+      )
+  )
+
+// A model without what stands in front of it.
+let {pub} ranked : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> (
+    let a   := mut (scene (ranks := vec.empty (), numbers := vec.empty ()));
+    let out := mut (empty ());
+    add "model M {\n  ordered enum E = E1 | E2 | E3\n"  out;
+    add "  const size: one Nat\n  entity K = 1..size\n" out;
+    add "  data D = { f: E, n: Nat }\n  variant V = X | Y(E) | Z(Nat)\n" out;
+    add "  sequence S = E, max = 2\n" out;
+    add
+      "  var e: one E\n  var v: one V\n  var n: one Nat\n  var k: one K\n  var s: one S\n"
+      out;
+    keep_up_to 0 4 a.ranks;
+    keep_up_to 0 5 a.numbers;
+    let first := rank 0 d a;
+    add "  derive worth(c: V) = match c { X => ${first} Y(y) => y Z(_) => E2 }\n" out;
+    let start := "D { f: ${rank 0 d a}, n: ${dice.below 3 d} }";
+    let over  := one domains[0..3] d;
+    keep 9 a.ranks;
+    keep 8 a.numbers;
+    let more := "D { f: ${rank 1 d a}, n: d.n + ${some_number d a} }";
+    add "  derive tally = fold(i: ${over}, d: D = ${start} | ${more})\n" out;
+    vec.truncate 4 a.ranks;
+    vec.truncate 5 a.numbers;
+    keep 4 a.ranks;
+    keep 5 a.numbers;
+    add "  init {\n    e = ${one members[0..3] d}, v = ${one starts[0..3] d}\n" out;
+    add "    n = ${dice.below 3 d}, k = 1, s = S[E2]\n  }\n" out;
+    steps d a out;
+    wishes d a out;
+    add "  config small { size = 1 }\n" out;
+    add "  config middle { size = 2, scope Int = 0..3, steps = 3 }\n" out;
+    add "  config large { size = 3, checks { c0 } }\n" out;
+    add "  scope Int = 0..4, steps = 4\n}\n" out;
+    builder.text out
+  )
+
+let domains := ["s", "S[E1, E3]", "1..2"]
+
+let starts  := ["X()", "Y(E2)", "Z(1)"]
+
+// Models with a fault
+
+let parts := [
+  "",
+  " ",
+  "{",
+  "}",
+  "(",
+  ")",
+  "]",
+  ",",
+  "|",
+  ":",
+  ".",
+  "#",
+  "+",
+  "=",
+  "3",
+  "//",
+  " one ",
+  " no ",
+  " in ",
+  " A ",
+  " E1 ",
+  " r0 ",
+  " x1 ",
+  " var ",
+  " set ",
+  " init ",
+  " some ",
+  " else ",
+  " not ",
+  " before ",
+  " scope ",
+  " Int ",
+]
+
+let {pub} damaged : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> (
+    let whole := source d;
+    // The first line stays as it is.
+    let at   := 10 + dice.below (str.len (string.view whole) - 10) d;
+    let part := one parts[0..32] d;
+    cut_in at (string.view part) (string.view whole)
+  )
+
+let cut_in : u32 -> str -> str -> string / alloc, fail oom :=
+  | at part whole ->
+    match (str.slice 0 at whole, str.slice (at + 1) (str.len whole) whole) with
+      | (ok before, ok after) -> "${before}${part}${after}"
+      | _                     -> "${whole}"
+
+// The first line of such a model.
+let {pub} budget : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> one budgets[0..6] d
+
+let {pub} config : mut dice -> string / (alloc, fail oom, state, diverge) :=
+  | d -> one configs[0..3] d
+
+// Parcels on their way, as people write such models: numbers, a few behaviors and checks.
+let {pub} parcels : str := """
+  1000000
+  model Parcels {
+    entity Parcel
+    enum Place = Shop | Truck | Door | Lost
+    var at: Parcel -> one Place
+    var tries: Parcel -> one Nat
+    var paid: set Parcel
+    derive waiting = at.Shop
+    derive moving(p: Parcel) = p.at
+    init {
+      at = Parcel -> Shop
+      all p: Parcel | p.tries = 0
+      no paid
+    }
+    behavior pay(p: Parcel) {
+      guard { p not in paid }
+      update { paid = paid + p }
+    }
+    behavior load(p: Parcel) {
+      guard { p in waiting, p in paid }
+      update { at[p] = Truck }
+    }
+    behavior ring(p: Parcel, opened: Bool) {
+      guard { moving(p) = Truck, p.tries < 2 }
+      update {
+        tries[p] = p.tries + 1
+        if { opened = true } then { at[p] = Door }
+      }
+    }
+    behavior lose(p: Parcel) {
+      guard { p.at = Truck, p.tries = 2 }
+      update { at[p] = Lost }
+    }
+    invariant OnlyPaid { all p: Parcel | p.at != Shop implies p in paid }
+    invariant FewTries { all p: Parcel | p.tries <= 2 }
+    invariant AtMostOneLost { lone at.Lost }
+    reachable AllThere { at = Parcel -> Door }
+    reachable LostAtOnce { some at.Lost and all p: Parcel | p.tries < 2 }
+    transition PaidStays { before(paid) in after(paid) }
+    deadlock Stuck unless { all p: Parcel | p.at in Door + Lost }
+    scope Parcel = 3, Int = 0..2, steps = 20
+  }
+  """
+
+// Many choices of what does not change, with few states each.
+let {pub} grants : str := """
+  1000000
+  model Grants {
+    entity User
+    entity Group
+    entity Page
+    rel within: User -> set Group
+    rel reads: Group -> set Page
+    rel owner: Page -> one User
+    var open: User -> lone Page
+    derive allowed(u: User) = u.within.reads + owner.u
+    fact { all g: Group | some g.reads }
+    init { no open }
+    behavior visit(u: User, p: Page) {
+      guard { p in allowed(u) }
+      update { open[u] = p }
+    }
+    behavior leave(u: User) {
+      guard { some u.open }
+      update { open = open - (u -> Page) }
+    }
+    invariant Allowed { all u: User | u.open in allowed(u) }
+    invariant Owners { all p: Page | p in allowed(p.owner) }
+    reachable Together { some p: Page | all u: User | u.open = p }
+    reachable Foreign { some u: User | some u.open & (Page - owner.u) }
+    scope User = 2, Group = 2, Page = 2, steps = 4
+  }
+  """
+
+// What can be reached along pointers.
+let {pub} heap : str := """
+  1000000
+  model Heap {
+    entity Cell
+    rel top: one Cell
+    var next: Cell -> set Cell
+    var marked: set Cell
+    fact { top = choose(c: Cell) }
+    init { no next, marked = top }
+    behavior link(a: Cell, b: Cell) {
+      guard { a in reachableFrom(top, next), a != b }
+      update { next = next + a -> b }
+    }
+    behavior mark(a: Cell) {
+      guard { some marked & next.a }
+      update { marked = marked + a }
+    }
+    behavior sweep() {
+      guard { marked.next in marked }
+      update { next = map(c: Cell | if { c in marked } then c.next else none), marked = top }
+    }
+    invariant Kept { marked in reachableFrom(top, next) }
+    invariant Tree { all c: Cell | c not in c.closure(next) }
+    reachable All { reachableFrom(top, next) = Cell }
+    scope Cell = 3, steps = 12
+  }
+  """
+
+// Hardly any states, so that reading the model takes the time.
+let {pub} small : str := """
+  1000
+  model Switch {
+    enum State = On | Off
+    var state: one State
+    var presses: one Nat
+    init { state = Off, presses = 0 }
+    behavior press() {
+      guard { presses < 3 }
+      update {
+        state = if { state = On } then Off else On
+        presses = presses + 1
+      }
+    }
+    invariant Count { presses <= 3 }
+    invariant Parity { state = On iff presses % 2 = 1 }
+    reachable Third { presses = 3 and state = On }
+    scope Int = 0..3, steps = 5
+  }
+  """
+
+// A set of pairs that changes by one pair at a time. Both take the steps of a behavior here
+// from the bits that can be turned, without a look at the condition of each.
+let {pub} roads : str := """
+  1000000
+  model Roads {
+    entity Town
+    var road: Town -> set Town
+    init { no road }
+    behavior build(a: Town, b: Town) {
+      guard { b not in a.road }
+      update { road = road + a -> b }
+    }
+    behavior close(a: Town, b: Town) {
+      guard { b in a.road }
+      update { road = road - a -> b }
+    }
+    invariant Inside { road in Town -> Town }
+    reachable All { road = Town -> Town }
+    scope Town = 3, steps = 9
+  }
+  """
+
+// Steps whose conditions are decided by what does not change, each with many parts.
+let {pub} shelves : str := """
+  1000000
+  model Shelves {
+    entity Reader
+    entity Card
+    entity Book
+    rel holds: Reader -> set Card
+    rel opens: Card -> set Book
+    rel rare: set Book
+    var lent: Reader -> set Book
+    fact { some rare }
+    init { no lent }
+    behavior lend(r: Reader, b: Book) {
+      guard { b in r.holds.opens }
+      update { lent = lent + r -> b }
+    }
+    behavior give_back(r: Reader, b: Book) {
+      guard { b in r.lent }
+      update { lent = lent - r -> b }
+    }
+    invariant Allowed { all r: Reader | r.lent in r.holds.opens }
+    invariant WithCard { all r: Reader | some r.lent implies some r.holds }
+    reachable Rare { some r: Reader | some r.lent & rare }
+    scope Reader = 2, Card = 2, Book = 2, steps = 6
+  }
+  """
+
+// The same closure in several properties and before and after each step.
+let {pub} trains : str := """
+  1000000
+  model Trains {
+    enum Station = North | Middle | South
+    var line: Station -> set Station
+    init { no line }
+    behavior open(a: Station, b: Station) {
+      guard { (a -> b) not in line }
+      update { line = line + (a -> b) }
+    }
+    behavior shut(a: Station, b: Station) {
+      guard { (a -> b) in line }
+      update { line = line - (a -> b) }
+    }
+    invariant Whole { closure(closure(line)) = closure(line) }
+    invariant Direct { line in closure(line) }
+    invariant Onward { all s: Station | s.line.closure(line) in s.closure(line) }
+    reachable Circle { some s: Station | s in s.closure(line) }
+    transition Grows on open { before(closure(line)) in after(closure(line)) }
+    transition Shrinks on shut { after(closure(line)) in before(closure(line)) }
+  }
+  """
+
+// Values made of others: the line of each order, and what happened to it.
+let {pub} shop : str := """
+  1000000
+  model Shop {
+    entity Order
+    enum Item = Tea | Cup
+    data Count = Nat where { 1 <= value <= 2 }
+    data Line = { item: Item, count: Count }
+    variant State = Open | Paid(Line) | Sent(Line) | Back(Item)
+    var state: Order -> one State
+    var stock: Item -> one Nat
+    init { state = Order -> Open(), all i: Item | i.stock = 3 }
+    behavior pay(o: Order, line: Line) {
+      guard { is(o.state, Open), line.count.value <= line.item.stock }
+      update {
+        state[o] = Paid(line)
+        stock[line.item] = line.item.stock - line.count.value
+      }
+    }
+    behavior send(o: Order) {
+      guard { is(o.state, Paid) }
+      update { state[o] = Sent(payload(o.state, Paid)) }
+    }
+    behavior give_back(o: Order) {
+      guard { is(o.state, Sent) }
+      update { state[o] = Back(payload(o.state, Sent).item) }
+    }
+    behavior again(o: Order) {
+      guard { is(o.state, Back) }
+      update { state[o] = Open() }
+    }
+    invariant Stock { all i: Item | i.stock <= 3 }
+    invariant Counted {
+      all o: Order | is(o.state, Paid) implies payload(o.state, Paid).count.value < 3
+    }
+    reachable Empty { all i: Item | i.stock = 0 }
+    reachable AllSent { all o: Order | is(o.state, Sent) }
+    transition Kept {
+      all o: Order | is(o.before(state), Sent) implies not is(o.after(state), Paid)
+    }
+    scope Order = 3, Int = 0..3, steps = 20
+  }
+  """
+
+// Letters that wait in a line, are on the road in another, and may get lost there.
+let {pub} mail : str := """
+  1000000
+  model Mail {
+    enum Id = First | Second | Third
+    data Letter = { id: Id, tries: Nat }
+    sequence Line = Letter, max = 3
+    sequence Done = Id, max = 3
+    var waiting: one Line
+    var road: one Line
+    var read: one Done
+    init { waiting = Line[], road = Line[], read = Done[] }
+    behavior write(i: Id) {
+      guard {
+        i not in elements(read)
+        len(waiting) < 3
+        all l: elements(waiting) + elements(road) | l.id != i
+      }
+      update { waiting = append(waiting, Letter { id: i, tries: 0 }) }
+    }
+    behavior send(l: Letter) {
+      guard { at(waiting, 0) = l, len(road) < 2 }
+      update { waiting = tail(waiting), road = append(road, l) }
+    }
+    behavior lose(l: Letter) {
+      guard { l in elements(road), l.tries < 2 }
+      update {
+        road = removeAll(road, l)
+        waiting = append(waiting, Letter { id: l.id, tries: l.tries + 1 })
+      }
+    }
+    behavior open(l: Letter) {
+      guard { at(road, 0) = l }
+      update { road = tail(road), read = append(read, l.id) }
+    }
+    invariant Once { #elements(read) = len(read) }
+    invariant Few { len(waiting) + len(road) + len(read) <= 3 }
+    invariant Tried { fold(l: road, sum = 0 | sum + l.tries) <= 2 }
+    reachable Back { read = Done[Third, Second, First] }
+    transition Kept { take(after(read), len(before(read))) = before(read) }
+    scope Int = 0..3, steps = 12
+  }
+  """
+
+// Nothing but names. What a model costs at least.
+let {pub} names : str := """
+  1000
+  model Names {
+    enum Colour = Red | Green | Blue
+  }
+  """
+
+// A counter that answers each order once and keeps its answer. One behavior has many ifs in each
+// other, and each new value is a data that comes from one of them.
+let {pub} counter : str := """
+  model Counter {
+    enum Desk = East | West
+    enum Item = Map | Atlas | Globe
+    enum Mark = Kept | Turned | Mixed
+    data Order = { had: Item, wants: Item }
+    data Answer = { mark: Mark, round: Nat }
+
+    var stock: one Item
+    var round: one Nat
+    var orders: Desk -> lone Order
+    var answers: Desk -> lone Answer
+    var asking: lone Desk
+    var reply: lone Answer
+    var lost: one Bool
+
+    init {
+      stock = Map, round = 0, lost = false
+      no orders, no answers, no asking, no reply
+    }
+    behavior ask(desk: Desk, order: Order) {
+      guard { no asking }
+      update {
+        let next = round + 1
+        let kept = Answer { mark: Kept, round: next }
+        let turned = Answer { mark: Turned, round: round }
+        asking = desk
+        if { some desk.orders } then {
+          reply = if { order = desk.orders } then desk.answers
+            else Answer { mark: Mixed, round: round }
+        } else {
+          orders = orders ++ desk -> order
+          if { stock = order.had or stock = order.wants } then {
+            stock = order.wants
+            round = next
+            reply = kept
+            answers = answers ++ desk -> kept
+          } else {
+            reply = turned
+            answers = answers ++ desk -> turned
+          }
+        }
+      }
+    }
+    behavior drop() {
+      guard { some asking }
+      update {
+        if { asking = East } then { lost = true }
+        asking = none
+        reply = none
+      }
+    }
+    transition AskedAgain on ask {
+      order = before(desk.orders) implies after(reply) = before(desk.answers)
+    }
+    transition Rounds on ask {
+      after(round) = (if { after(stock) = Globe } then before(round) + 1 else before(round))
+    }
+    transition Marks on ask {
+      after(reply.mark) = (if { after(stock) = order.wants } then Kept
+        else if { after(stock) = Globe } then Mixed else Turned)
+    }
+    invariant Steady { no reply or some asking }
+    reachable Twice { lost, no asking, round = 2, stock = Globe }
+    reachable Answered {
+      reply = Answer { mark: Mixed, round: 1 }
+      East.orders = Order { had: Map, wants: Atlas }
+    }
+    scope Int = 0..3, steps = 10
+  }
+  """
+
+// Patients and the beds that a configuration gives: behaviors that include others, matches, a fold
+// that carries a data, and questions about what can always be reached.
+let {pub} wards : str := """
+  model Wards {
+    const beds: one Nat
+    ordered enum Need = Low | High | Urgent
+    enum Ward = North | South
+    entity Patient
+    entity Bed = 1..beds
+    data Load = { ill: Nat, worst: Need }
+    variant Place = Home | Waits(Need) | Lies(Ward)
+    sequence Round = Ward, max = 2
+    var place: Patient -> one Place
+    var bed: Patient -> lone Bed
+    var used: Ward -> one Nat
+    derive need(p: Patient) = match p.place { Home => Low  Waits(how) => how  Lies(_) => High }
+    derive load = fold(w: Round[North, South], l: Load = Load { ill: 0, worst: Low } | Load { ill: l.ill + w.used, worst: max(l.worst + if { w.used > 0 } then High else Low) })
+    init { place = Patient -> Home(), no bed, used = Ward -> 0 }
+    behavior ill(p: Patient, how: Need) {
+      guard { p.place = Home() }
+      update { place[p] = Waits(how) }
+    }
+    behavior take(w: Ward) {
+      guard { w.used < 2 }
+      update { used[w] = w.used + 1 }
+    }
+    behavior admit(p: Patient, w: Ward, b: Bed) includes take(w) -> was: Need {
+      guard {
+        let wanted = need(p)
+        is(p.place, Waits), b not in Patient.bed
+        all q: Patient | is(q.place, Waits) implies need(q) <= wanted
+      }
+      update { place[p] = Lies(w), bed[p] = b }
+      return wanted
+    }
+    behavior leave(p: Patient) {
+      guard { is(p.place, Lies) }
+      update {
+        match p.place {
+          Lies(w) => { used[w] = w.used - 1 }
+          Home => { }
+          Waits(_) => { }
+        }
+        place[p] = Home(), bed[p] = none
+      }
+    }
+    invariant OneBed { all b: Bed | lone bed.b }
+    invariant Counted { load.ill = #(select(p: Patient | is(p.place, Lies))) }
+    invariant Known { load.worst = High iff some bed }
+    reachable Full { #(Patient.bed) = beds }
+    transition Freed on leave { before(load.ill) > after(load.ill) }
+    always reachable Empty { all p: Patient | p.place = Home() }
+    always reachable Helped(p: Patient) { is(p.place, Lies) }
+    always reachable First(p: Patient, b: Bed) { p.bed = b } unless { b in Patient.bed }
+    config day { beds = 3 }
+    config night { beds = 2 }
+    scope Patient = 3, Int = 0..4, steps = 30
+  }
+  """

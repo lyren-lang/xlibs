@@ -288,12 +288,12 @@ let each_atom :
   | _ _ _ _ _ _ -> ()
 
 // The first states for each choice of the relations that do not change, each as the beginning of
-// a path. No more are tried than the number says.
+// a path. Gives no more than the number says, and tries 10,000,000 choices.
 let {pub} beginnings :
   mut model -> mut world -> u64 -> string / (alloc, diverge, fail oom, state) :=
   | m w most -> (
     let out : vec u8 := mut (vec.empty ());
-    let s := mut (empty most 0);
+    let s := mut (empty 10000000 most);
     find_vars 0 w s;
     s.from_equations := 1;
     choices 0 0 w s;
@@ -310,19 +310,24 @@ let {pub} beginnings :
     text_of out
   )
 
+// Whether one more choice may be tried. If not, that is said once.
 let has_more : mut search -> mut (vec u8) -> bool / alloc, fail oom, state :=
-  | s out -> match s.explored < s.most with
-    | true  -> (
+  | s out -> match (s.stop, s.explored < s.most) with
+    | (0, true)  -> (
       s.explored := s.explored + 1;
       true
     )
-    | false -> (
-      match s.stop with
-        | 0 -> put "...\n" out
-        | _ -> ();
-      s.stop := 1;
+    | (0, false) -> (
+      ends s out;
       false
     )
+    | _          -> false
+
+let ends : mut search -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | s out -> (
+    put "...\n" out;
+    s.stop := 1;
+  )
 
 let each_config :
   u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
@@ -344,14 +349,16 @@ let each_first :
   | statics m w s out -> match has_more s out with
     | false -> ()
     | true  -> (
-      match computed 1 w s ∧ each_init 0 w with
-        | true  -> (
+      match (computed 1 w s ∧ each_init 0 w, s.left) with
+        | (false, _) -> ()
+        | (_, 0)     -> ends s out
+        | _ -> (
+          s.left := s.left - 1;
           put "Given:\n" out;
           each_line 0 0 m w out;
           put "Start:\n" out;
           each_line 0 1 m w out
-        )
-        | false -> ();
+        );
       match next_choice statics (vec.len s.choices) w s with
         | true  -> each_first statics m w s out
         | false -> ()

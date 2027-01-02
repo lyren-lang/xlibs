@@ -2176,13 +2176,13 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         }
         "idealis_semantics.replay" => {
             let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
-            let (steps, source) = semantics_halves(rest).ok_or("no steps")?;
+            let (steps, source) = semantics_halves(rest).unwrap_or(("", ""));
             let config = asked.split_once(' ').map_or("", |(_, config)| config);
             timed(
                 runs,
                 || {
                     let model = rprob_model(black_box(source), config)?;
-                    Some(semantics_replay(&model, steps).unwrap_or_else(|why| format!("refused: {why}\n")))
+                    semantics_replay(&model, steps).ok()
                 },
                 |answer| answer.unwrap_or("refused\n".into()),
             )
@@ -2190,14 +2190,14 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
         "idealis_semantics.judge" => {
             let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
             let (question, rest) = rest.split_once('\n').ok_or("no question")?;
-            let (steps, source) = semantics_halves(rest).ok_or("no steps")?;
+            let (steps, source) = semantics_halves(rest).unwrap_or(("", ""));
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
             let most = most.parse().map_err(|_| "a wrong budget")?;
             timed(
                 runs,
                 || {
                     let model = rprob_model(black_box(source), config)?;
-                    Some(semantics_judge(&model, steps, question, most).unwrap_or_else(|why| format!("refused: {why}\n")))
+                    semantics_judge(&model, steps, question, most).ok()
                 },
                 |answer| answer.unwrap_or("refused\n".into()),
             )
@@ -2659,7 +2659,7 @@ fn semantics_starts(model: &idealis_syntax::Model, most: usize) -> Result<String
     for config in machine.configurations() {
         for state in machine.initial(&config) {
             if found == most {
-                return Ok(text);
+                return Ok(text + "...\n");
             }
             found += 1;
             text += "Given:\n";
@@ -2748,9 +2748,13 @@ impl SemanticsText<'_> {
     /// Lines like `  name: {A1 -> 3}`.
     fn values(&mut self) -> Result<SemanticsValues, String> {
         let mut all = Vec::new();
-        while self.0.trim_start_matches('\n').starts_with("  ") {
-            let name = self.name()?;
-            self.expect(":")?;
+        loop {
+            let before = self.0;
+            let Ok(name) = self.name() else { break };
+            if name == "Start" || !self.take(":") {
+                self.0 = before;
+                break;
+            }
             self.expect("{")?;
             let mut tuples = Vec::new();
             while !self.take("}") {

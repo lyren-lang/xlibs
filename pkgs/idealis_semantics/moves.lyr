@@ -42,7 +42,7 @@ let env.package.(
   nodes.(both, condition, first, from_sort, moved, node, op, second, to_sort),
   typed.(
     added, bind, domain, expected, expression, judged, new_slot, rows_of, sort_named,
-    on_step, has_numbers_for,
+    on_step, has_numbers_for, joined,
   ),
   walks.(has),
 )
@@ -496,14 +496,20 @@ let updates : u32 -> u32 -> mut model -> mut world -> () / work :=
     updates (place + 2) (count - 1) m w
   )
 
-// A value with the wrong number of columns cannot be that of a relation.
+// A value with the wrong number of columns cannot be that of a relation, nor one of values that
+// its sorts have nothing to do with.
 let fits : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
   | value from to word m w -> match (from_sort value w, to_sort value w, to) with
-    | (0xffffffff, _, _)          -> ()
-    | (_, 0xffffffff, 0xffffffff) -> ()
-    | (_, 0xffffffff, _)          -> wrong word m
-    | (_, _, 0xffffffff)          -> wrong word m
-    | _                           -> ()
+    | (0xffffffff, _, _) -> ()
+    | (one, 0xffffffff, 0xffffffff) -> (
+      let _ := joined from one m w;
+    )
+    | (_, 0xffffffff, _) -> wrong word m
+    | (_, _, 0xffffffff) -> wrong word m
+    | (one, other, _)    -> (
+      let _ := joined from one   m w;
+      let _ := joined to   other m w;
+    )
 
 let wrong : u32 -> mut model -> () / work :=
   | word m -> (

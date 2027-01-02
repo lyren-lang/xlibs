@@ -111,7 +111,9 @@ let any_atom : u32 -> mut model -> mut world -> u64 / alloc, fail oom, state, di
     let x    := match kind_of sort w with
       | 3 -> integer (wider (signed m))
       | 4 -> (
-        let _ := named m;
+        match named m ^ tables.sort_at sort m with
+          | 0 -> ()
+          | _ -> no_value sort m;
         expect 86 m;
         fields 0 sort m w;
         expect 87 m;

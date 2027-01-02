@@ -165,8 +165,8 @@ let {pub} steps :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> runs.following m w s
 
-// All first states, each as the beginning of a path. No more choices are tried than the number
-// says. If there are more, the last line is "...".
+// All first states, each as the beginning of a path, but no more than the number says. If there are
+// more, or 10,000,000 choices were tried, the last line is "...".
 let {pub} first_states :
   mut model -> mut world -> u64 -> string / (alloc, diverge, fail oom, state) :=
   | m w most -> runs.beginnings m w most

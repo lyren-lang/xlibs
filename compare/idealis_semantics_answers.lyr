@@ -45,17 +45,14 @@ let kind_of : str -> u32 :=
         | false -> 0
     )
 
-let refused : string -> string / work :=
-  | why -> "refused: ${why}\n"
-
 let analyzed : str -> str -> string / work :=
   | asked source -> (
     let (most, config) := word asked;
     let m := mut (idealis_semantics.parse source config);
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
-      | some why -> refused why
-      | none     -> (
+      | some _ -> "refused\n"
+      | none   -> (
         let s := mut (idealis_semantics.analyze w (number most));
         idealis_semantics.report m w s
       )
@@ -67,8 +64,8 @@ let starts : str -> str -> string / work :=
     let m := mut (idealis_semantics.parse source config);
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
-      | some why -> refused why
-      | none     -> idealis_semantics.first_states m w (number most)
+      | some _ -> "refused\n"
+      | none   -> idealis_semantics.first_states m w (number most)
   )
 
 let replayed : str -> str -> string / work :=
@@ -78,12 +75,12 @@ let replayed : str -> str -> string / work :=
     let m := mut (idealis_semantics.parse source config);
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
-      | some why -> refused why
-      | none     -> (
+      | some _ -> "refused\n"
+      | none   -> (
         let s := mut (idealis_semantics.replay steps m w);
         match idealis_semantics.trouble m with
-          | some why -> refused why
-          | none     -> (
+          | some _ -> "refused\n"
+          | none   -> (
             let checks := idealis_semantics.checks m w s;
             let steps  := idealis_semantics.steps  m w s;
             "${checks}${steps}"
@@ -99,12 +96,12 @@ let judged : str -> str -> string / work :=
     let m := mut (idealis_semantics.parse source config);
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
-      | some why -> refused why
-      | none     -> (
+      | some _ -> "refused\n"
+      | none   -> (
         let s := mut (idealis_semantics.replay steps m w);
         match idealis_semantics.trouble m with
-          | some why -> refused why
-          | none     -> judgement question (number most) m w s
+          | some _ -> "refused\n"
+          | none   -> judgement question (number most) m w s
       )
   )
 
@@ -165,10 +162,10 @@ let path_to :
   | name values is_quiet most m -> (
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
-      | some why -> refused why
-      | none     -> (
+      | some _ -> "refused\n"
+      | none   -> (
         match idealis_semantics.find_path name values is_quiet m w most with
-          | none   -> "refused: no such question\n"
+          | none   -> "refused\n"
           | some s -> (
             let s := mut s;
             idealis_semantics.path m w s

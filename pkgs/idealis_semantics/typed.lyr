@@ -25,7 +25,7 @@ let env.package.(
   atoms.(integer, is_integer, zero),
   sorts.(
     has_numbers, is_listed, is_range, part_count, part_maker, part_named, part_sort,
-    part_word, sequence_maker,
+    part_word, sequence_maker, kind_of,
   ),
   nodes.(
     all_of, all_two, atom_in, atom_node, both, condition, from_sort, is_few, is_one,
@@ -118,9 +118,33 @@ let named : u32 -> mut model -> mut world -> u32 / work :=
 // All values of a sort, in the order of atoms.
 let all_values : u32 -> mut model -> mut world -> u32 / work :=
   | sort m w -> (
+    match is_fixed sort w with
+      | true  -> ()
+      | false -> no_set sort m;
     listed sort m w;
     let start := sort_at (sort + 3) w;
     node 4 start (start + sort_at (sort + 2) w) 0 sort nothing w
+  )
+
+// Whether the scope alone says which values a sort has: atoms, an entity of numbers, and a data
+// of such values. Of what has integers in it, or any number of parts, there may be values that
+// no state has.
+let is_fixed : u32 -> mut world -> bool / state, diverge :=
+  | sort w -> match kind_of sort w with
+    | 4 -> parts_fixed 0 sort w
+    | n -> n < 3 ∨ is_range sort w
+
+let parts_fixed : u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i sort w -> match i < part_count sort w with
+    | false -> true
+    | true  -> match is_fixed (part_sort sort i w) w with
+      | true  -> parts_fixed (i + 1) sort w
+      | false -> false
+
+let no_set : u32 -> mut model -> () / work :=
+  | sort m -> (
+    let name := name_of (tables.sort_at sort m) m;
+    fault "the values of ${name} are no fixed set" m
   )
 
 // A model that goes over all integers, or has a relation of them, needs to say which there are.
@@ -362,7 +386,8 @@ let is_numeric : u32 -> mut world -> bool :=
     | _          -> false
 
 // The sort that holds both, as the front end knows the sum of each.
-let joined : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+let {pub} joined :
+  u32 -> u32 -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
   | a b m w -> match (a ^ b, a, b) with
     | (0, _, _)          -> a
     | (_, 0xffffffff, _) -> b
@@ -430,7 +455,11 @@ let binary : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / 
     let x := expected a hope    nothing m w;
     let y := expected b hope_to nothing m w;
     match (to_sort x w, to_sort y w) with
-      | (0xffffffff, 0xffffffff) -> node 9 x y 0 (from_sort x w) (from_sort y w) w
+      | (0xffffffff, 0xffffffff) -> match (from_sort x w, from_sort y w) with
+        // Nothing beside none is a set of any type.
+        | (0xffffffff, _) -> node 9 x y 0 nothing nothing w
+        | (_, 0xffffffff) -> node 9 x y 0 nothing nothing w
+        | (from, to)      -> node 9 x y 0 from    to      w
       | _ -> (
         fault "a product of pairs" m;
         none w
@@ -594,6 +623,9 @@ let {pub} domain :
     match (kind over m, info_at (word * 4) m, local) with
       | (1, 1, 0xffffffff) -> (
         let sort := info_at (word * 4 + 1) m;
+        match has_numbers sort w ∨ is_fixed sort w with
+          | true  -> ()
+          | false -> no_set sort m;
         listed sort m w;
         let start := sort_at (sort + 1) w;
         let all   := node 4 start (start + sort_at (sort + 2) w) 1 sort nothing w;
