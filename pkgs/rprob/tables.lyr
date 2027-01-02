@@ -203,6 +203,9 @@ let {pub} at_inside := 27
 
 let {pub} at_reader := 28
 
+// When a key of a row that a step gives leaves the scope.
+let {pub} at_strays := 29
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -248,7 +251,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 29 m.now;
+    zeros 30 m.now;
     m
   )
 

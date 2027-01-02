@@ -10,12 +10,13 @@ let env.core.(
   num.(u32, u64),
 )
 let env.package.(
+  limits.(ends),
   tables.(
-    at_after, at_atoms, at_base, at_config, at_fixed, at_ints, at_numbers, at_start,
-    at_state, at_step, changes, doubt_len, failed, field_at, info_at, info_set, kid_at,
-    known_at, local_at, local_cut, local_len, local_push, makes, mask_of, model, note,
-    now, relation_at, row_cut, row_len, sort_at, stack_at, stack_cut, stack_len,
-    stack_push
+    at_strays, at_after, at_atoms, at_base, at_config, at_fixed, at_ints, at_numbers,
+    at_start, at_state, at_step, changes, doubt_len, failed, field_at, info_at,
+    info_set, kid_at, known_at, local_at, local_cut, local_len, local_push, makes,
+    mask_of, model, note, now, relation_at, row_cut, row_len, sort_at, stack_at,
+    stack_cut, stack_len, stack_push
   ),
   cells.(set, bit, lowest, work),
   trees.(first, kind, listed, made_of, node, second, seen, third),
@@ -27,7 +28,8 @@ let env.package.(
     has, lowest_of, negate, or, pairs_node, set_if, sole, support
   ),
   numbers.(
-    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
+    below, arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if,
+    only
   ),
   values.(
     agreed, any, as_number, as_relation, as_set, closure, is_integer, known_number,
@@ -396,10 +398,16 @@ let range : u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
     let made := match stack_len m - end with
       | 0 -> constant sure m
       | _ -> pairs_node 40 (sure | most) sure end m;
-    let first := literal (integer_of (stack_at from m) m) m;
-    let last  := literal (integer_of (stack_at (end - 1) m) m) m;
-    let under := leaves x (less low  first m);
-    let over  := leaves y (less last high  m);
+    let first := integer_of (stack_at from m) m;
+    let last  := integer_of (stack_at (end - 1) m) m;
+    let (least, _) := ends low m;
+    let (_, most) := ends high m;
+    let under := match below least first with
+      | false -> 0
+      | true  -> leaves x (less low (literal first m) m);
+    let over := match below last most with
+      | false -> 0
+      | true  -> leaves y (less (literal last m) high m);
     stack_cut from m;
     (2, sort, made, and (at_most low high m) (or under over m) m)
   )
@@ -575,13 +583,26 @@ let rows_given :
   | i start count condition (given, covered) m when i < count -> (
     let key     := lower (kid_at (start + i) m) m;
     let one     := lower (kid_at (start + i + 1) m) m;
-    let key     := guarded condition key m;
+    let key     := within (guarded condition key m) m;
     let row     := product key one m;
     let given   := together 1 0 given   row m;
     let covered := together 1 0 covered key m;
     rows_given (i + 2) start count condition (given, covered) m
   )
   | _ _ _ _ rows _ -> rows
+
+// A key that leaves the scope has no row. It is noted that the step does.
+let within : (u32, u32, u32, u32) -> mut model -> (u32, u32, u32, u32) / work :=
+  | key m -> (
+    let (what, sort, set, out) := as_set key m;
+    match out with
+      | 0 -> key
+      | _ -> (
+        let all := or (now at_strays m) out m;
+        note at_strays all m;
+        (what, sort, set, 0)
+      )
+  )
 
 // What a name goes over
 

@@ -23,8 +23,8 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_atoms, changes, makes, model, now, row_len, row_set, sort_at, stack_cut,
-    stack_len, stack_push
+    at_numbers, at_atoms, changes, makes, model, now, row_len, row_set, sort_at,
+    stack_cut, stack_len, stack_push
   ),
   cells.(zeros, at, bit, lowest, work),
   gates.(
@@ -69,7 +69,7 @@ let {pub} agreed : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, s
   | a 0xffff _ -> a
   | a b m -> match (a ^ b, is_integer a m, is_integer b m) with
     | (0, _, _)       -> a
-    | (_, true, true) -> a
+    | (_, true, true) -> now at_numbers m
     | _               -> agreed_sum a b b m
 
 let agreed_sum : u32 -> u32 -> u32 -> mut model -> u32 / work :=

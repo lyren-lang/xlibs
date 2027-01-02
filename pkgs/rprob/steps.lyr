@@ -10,11 +10,11 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    action_at, action_len, at_doubt, at_late, at_nexts, at_step, changes, check_at,
-    code_len, doubt_cut, doubt_len, failed, info_at, kid_at, law_at, local_cut,
-    local_len, makes, model, move_at, move_push, note, now, relation_at, row_cut,
-    row_len, sort_at, span, stack_at, stack_cut, stack_len, stack_push, stack_set,
-    step_four
+    at_strays, action_at, action_len, at_doubt, at_late, at_nexts, at_step, changes,
+    check_at, code_len, doubt_cut, doubt_len, failed, info_at, kid_at, law_at,
+    local_cut, local_len, makes, model, move_at, move_push, note, now, relation_at,
+    row_cut, row_len, sort_at, span, stack_at, stack_cut, stack_len, stack_push,
+    stack_set, step_four
   ),
   cells.(set, wide_set, bit, down, work),
   trees.(first, kind, moved, second, seen, third),
@@ -30,6 +30,7 @@ let env.package.(
   names.(atom_value, bind),
   slots.(only_member, place, store, value_at),
   storing.(stored),
+  limits.(exits_of),
   wides.(is_there, surely),
   values.(as_set),
   words.(fault, name_of),
@@ -299,7 +300,7 @@ let each_atom : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work
     )
     | _             -> ()
 
-let step : u32 -> changes :=
+let step : u32 -> mut model -> () / work :=
   | action m -> (
     let count  := action_at (action + 2) m;
     let base   := local_len m;
@@ -319,6 +320,7 @@ let step : u32 -> changes :=
       | 0 -> ()
       | _ -> (
         let doubts := doubt_len m;
+        note at_strays 0 m;
         let (start, count) := match more with
           | 0 -> (
             bound 0 (action_at (action + 6) m) (action_at (action + 7) m) m;
@@ -347,6 +349,9 @@ let enabled : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> changes :=
     let from  := stack_len m;
     let moves := vec.len m.moves;
     let (exits, right) := assigned 0 start count moves 0 1 m;
+    let strays := now at_strays m;
+    let exits  := or exits (exits_of strays m) m;
+    let right  := and right (negate strays m) m;
     behind doubts guard m;
     let set_count := (stack_len m - from) >> 2;
     let sets      := moved from m;

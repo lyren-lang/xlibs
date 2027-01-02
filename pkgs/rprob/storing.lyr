@@ -11,7 +11,8 @@ let env.core.(
 let env.package.(
   tables.(field_at, mask_of, model, relation_at, stack_cut, stack_len),
   cells.(lowest, work),
-  records.(is_wide, whole_mask),
+  records.(is_range, is_wide, whole_mask),
+  limits.(exits_of),
   gates.(and, cell, constant, either, few, inside, kind_at, negate, or, simple, some),
   shapes.(leaves_of),
   slots.(atoms_stored, field_value, fits, only_member, store),
@@ -45,21 +46,28 @@ let {pub} stored :
           | _ -> 2;
         let from  := relation_at (relation + 4) m;
         let stray := whole_mask from m & (mask_of from m ^ 0xffffffffffffffff);
-        let whole := whole_mask over m;
+        let whole := match is_range over m with
+          | true  -> 0
+          | false -> whole_mask over m;
         let (exits, right) := no_rows stray rows whole 0 1 m;
         each_field 0 relation field single rows exits right m
       )
   )
 
-// Whether a value of keys that break their where leaves the scope, and whether they have
-// no rows.
+// Whether a value of keys that break their where leaves the scope, which has these atoms, or
+// none if it cannot be left. Then whether they have no rows.
 let no_rows : u64 -> u32 -> u64 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
   | 0 _ _ exits right _ -> (exits, right)
   | keys rows whole exits right m -> (
     let (set, out) := row rows (lowest keys) m;
-    let within := inside set (constant whole m) m;
-    let exits  := or exits (or out (negate within m) m) m;
-    let right  := and right (negate (or (some set m) out m) m) m;
+    let exits := match whole with
+      | 0 -> exits
+      | _ -> (
+        let within := inside set (constant whole m) m;
+        let exit   := or (exits_of out m) (negate within m) m;
+        or exits exit m
+      );
+    let right := and right (negate (or (some set m) out m) m) m;
     no_rows (keys & (keys - 1)) rows whole exits right m
   )
 

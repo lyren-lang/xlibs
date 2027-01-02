@@ -17,8 +17,8 @@ let env.package.(
   cells.(push_four, push, work),
   behaviors.(behavior, not_steps, old_action),
   grammar.(
-    block, block_parts, block_rest, drop, expect, is_name, lets, named, number, peek,
-    peek_next, signed, skip, take, unexpected, value
+    block, block_parts, block_rest, drop, expect, expression, is_name, lets, named,
+    number, peek, peek_next, signed, skip, take, unexpected, value
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
   words.(create, declare, fault, name_of, scan),
@@ -210,11 +210,26 @@ let entity : mut model -> () / work :=
       | (86, 87) -> fault "an entity without members" m
       | (86, _)  -> (
         skip m;
-        members m
+        members m;
+        new_sort word 0 from m
       )
-      | (102, _) -> fault "unsupported: an entity of numbers" m
-      | _        -> ();
-    new_sort word 0 from m
+      | (102, _) -> (
+        skip m;
+        numbers word m
+      )
+      | _        -> new_sort word 0 from m
+  )
+
+// An entity of numbers has the nodes of its two ends where others have their words.
+let numbers : u32 -> changes :=
+  | word m -> (
+    let id := expression 0 m;
+    match kind id m with
+      | 16 -> ()
+      | _  -> unexpected ".." m;
+    declare word 1 (sort_len m) 0 m;
+    sort_four word 3 0 0 m;
+    sort_four 0 (first id m) (second id m) 1 m
   )
 
 let members : mut model -> () / work :=

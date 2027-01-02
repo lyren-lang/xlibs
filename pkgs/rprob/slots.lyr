@@ -13,7 +13,8 @@ let env.core.(
 let env.package.(
   tables.(field_at, kid_at, mask_of, model, now, sort_at, span, stack_push, at_start),
   cells.(bit, wide, wide_set, work),
-  records.(is_wide, part_sort, whole_mask),
+  records.(is_range, is_wide, part_sort, whole_mask),
+  limits.(exits_of),
   shapes.(case_at, length_at, mark, values_of),
   gates.(
     all_from, and, constant, field, in_word, inside, negate, or, place_of_field, set_if,
@@ -172,25 +173,32 @@ let {pub} fits : u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, stat
         | (1, true) -> ()
         | _         -> fault "a value of another sort is assigned" m
 
-// Leaves a field and its new set on the stack. A value that breaks its where leaves no scope,
-// but is not right.
+// Leaves a field and its new set on the stack. A value that breaks its where, or is not of its
+// entity of numbers, leaves no scope, but is not right.
 let {pub} atoms_stored :
   u32 -> u32 -> u32 -> u32 -> mut model ->
     (u32, u32) / (alloc, diverge, fail oom, state) :=
   | over field set out m -> (
-    let whole  := whole_mask over m;
-    let atoms  := constant whole m;
-    let within := inside set atoms m;
-    let good   := mask_of over m;
-    let fit    := match whole ^ good with
-      | 0 -> 1
-      | _ -> (
-        let right := constant good m;
-        inside set right m
-      );
     stack_push field m;
     stack_push set   m;
-    (or out (negate within m) m, fit)
+    let good := mask_of over m;
+    match is_range over m with
+      | true  -> (
+        let right := inside set (constant good m) m;
+        (0, and right (negate out m) m)
+      )
+      | false -> (
+        let whole  := whole_mask over m;
+        let within := inside set (constant whole m) m;
+        let fit    := match whole ^ good with
+          | 0 -> 1
+          | _ -> inside set (constant good m) m;
+        let exits := exits_of out m;
+        let fit   := match exits ^ out with
+          | 0 -> fit
+          | _ -> and fit (negate out m) m;
+        (or exits (negate within m) m, fit)
+      )
   )
 
 // The only member of a set, and whether it has no other one.

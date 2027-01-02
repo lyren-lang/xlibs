@@ -30,7 +30,7 @@ let env.package.(
   cells.(set, zeros, bit, up, work),
   trees.(first, kind, second),
   gates.(constant),
-  numbers.(below, integer_of, wider),
+  numbers.(all_integers, below, integer_of, wider),
   shapes.(spread),
   words.(fault, name_of),
 )
@@ -60,6 +60,12 @@ let {pub} is_data : u32 -> mut model -> bool :=
     | 4 -> true
     | 7 -> true
     | _ -> false
+
+// Whether it is an entity of numbers.
+let {pub} is_range : u32 -> mut model -> bool :=
+  | sort m -> match (sort_at (sort + 1) m, sort_at (sort + 7) m) with
+    | (3, 1) -> true
+    | _      -> false
 
 // Whether the values of a sort have no atoms.
 let {pub} is_wide : u32 -> mut model -> bool :=
@@ -101,11 +107,12 @@ let {pub} all_atoms : u32 -> mut model -> (u32, u32) :=
       (kid_at place m, kid_at (place + 1) m)
     )
 
-// The same atoms as bits.
+// The same atoms as bits. What should be one of an entity of numbers may be any integer.
 let {pub} whole_mask : u32 -> mut model -> u64 :=
-  | sort m -> match 3 < sort_at (sort + 1) m with
-    | false -> mask_of sort m
-    | true  -> (
+  | sort m -> match (3 < sort_at (sort + 1) m, is_range sort m) with
+    | (false, true) -> all_integers m
+    | (false, _)    -> mask_of sort m
+    | _ -> (
       let (start, count) := all_atoms sort m;
       up (some_ones count) (kid_at start m)
     )
@@ -136,7 +143,7 @@ let {pub} wraps : u32 -> mut model -> bool :=
 // integers of the scope, and 0 if it has no keys either.
 let {pub} use_of : u32 -> mut model -> u32 / state, diverge :=
   | sort m -> match sort_at (sort + 1) m with
-    | 3 -> 2
+    | 3 -> 2 - sort_at (sort + 7) m
     | 4 -> use_of_fields 0 sort 1 m
     | 5 -> 0
     | 6 -> 0
@@ -212,6 +219,10 @@ let needed : u32 -> u32 -> u32 -> mut model -> () / work :=
         | word -> (
           let part := sort_of word m;
           value_sort part (deep + 1) m;
+          match (sort_at (sort + 1) m, is_range part m) with
+            | (4, _)    -> ()
+            | (_, true) -> fault "an entity of numbers is no part of this" m
+            | _         -> ();
           set place part m.kids
         );
       needed (i + 1) sort deep m

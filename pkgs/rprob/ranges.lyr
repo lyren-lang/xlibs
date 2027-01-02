@@ -1,0 +1,109 @@
+// The ends of an entity of numbers. They are known before any state: numbers, a derive, a
+// relation that a fact gives a number, and what is computed from those.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(info_at, kid_at, model, relation_at),
+  cells.(at, work),
+  trees.(first, kind, second, third),
+  numbers.(parts, wider),
+)
+
+// The number that an expression is, if it is known to be one.
+let {pub} fixed_number :
+  u32 -> u32 -> mut model -> (bool, u64) / (alloc, diverge, fail oom, state) :=
+  | 0 _ _     -> (false, 0)
+  | deep id m -> (
+    let a := second id m;
+    let b := third id m;
+    match (kind id m, first id m) with
+      | (2, x)    -> (true, wider x)
+      | (1, word) -> named (deep - 1) word m
+      | (5, 2)    -> (
+        let (is_known, x) := fixed_number (deep - 1) a m;
+        (is_known, 0 - x)
+      )
+      | (4, op)   -> (
+        let (is_known, x) := fixed_number (deep - 1) a m;
+        match is_known with
+          | false -> (false, 0)
+          | true  -> (
+            let (is_known, y) := fixed_number (deep - 1) b m;
+            match is_known with
+              | false -> (false, 0)
+              | true  -> computed op x y
+          )
+      )
+      | _         -> (false, 0)
+  )
+
+let computed : u32 -> u64 -> u64 -> (bool, u64) :=
+  | 1 x y -> (true, x + y)
+  | 2 x y -> (true, x - y)
+  | 7 x y -> (true, x * y)
+  | 8 x y -> (
+    let (quotient, _) := parts x y;
+    (positive y, quotient)
+  )
+  | 9 x y -> (
+    let (_, rest) := parts x y;
+    (positive y, rest)
+  )
+  | _ _ _ -> (false, 0)
+
+let positive : u64 -> bool :=
+  | 0 -> false
+  | x -> x < 0x8000000000000000
+
+let named : u32 -> u32 -> mut model -> (bool, u64) / work :=
+  | deep word m -> (
+    let place := info_at (word * 4 + 1) m;
+    match (info_at (word * 4) m, relation_at (place + 1) m) with
+      | (4, _) -> fixed_number deep place m
+      | (3, 0) -> by_facts 0 deep word m
+      | _      -> (false, 0)
+  )
+
+let by_facts : u32 -> u32 -> u32 -> mut model -> (bool, u64) / work :=
+  | i deep word m -> match i < vec.len m.facts with
+    | false -> (false, 0)
+    | true  -> (
+      let (is_known, x) := by_fact (at i m.facts) deep word m;
+      match is_known with
+        | true  -> (true, x)
+        | false -> by_facts (i + 1) deep word m
+    )
+
+// What a fact gives a relation, if it is an equation or has one among its parts.
+let by_fact : u32 -> u32 -> u32 -> mut model -> (bool, u64) / work :=
+  | id deep word m -> match (kind id m, first id m) with
+    | (20, start) -> by_parts start (second id m) deep word m
+    | (28, op)    -> (
+      let a := second id m;
+      let b := third id m;
+      match (op & 3, is_name a word m, is_name b word m) with
+        | (0, true, _)    -> fixed_number deep b m
+        | (0, _,    true) -> fixed_number deep a m
+        | _               -> (false, 0)
+    )
+    | _           -> (false, 0)
+
+let by_parts : u32 -> u32 -> u32 -> u32 -> mut model -> (bool, u64) / work :=
+  | _ 0 _ _ _ -> (false, 0)
+  | start count deep word m -> (
+    let (is_known, x) := by_fact (kid_at start m) deep word m;
+    match is_known with
+      | true  -> (true, x)
+      | false -> by_parts (start + 1) (count - 1) deep word m
+  )
+
+let is_name : u32 -> u32 -> mut model -> bool :=
+  | id word m -> match (kind id m, first id m ^ word) with
+    | (1, 0) -> true
+    | _      -> false

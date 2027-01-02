@@ -52,6 +52,7 @@ let turned : slice u64 -> slice u64 -> u32 -> bool -> bool / diverge :=
   | code now id opposite when id < slice.len code ∧ 1 < slice.len code - id -> (
     match (u32 (code[id] & 255), opposite) with
       | (6, _) -> turned code now (low code[id + 1]) (other opposite)
+      | (5, _) -> turned code now (low code[id + 1]) opposite
       | (kind, _) when kind < 4 -> (
         match (tested code now id, opposite) with
           | (0, _)     -> opposite
