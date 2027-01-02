@@ -50,25 +50,51 @@ let condition_of : u32 -> u32 -> mut model -> u32 / work :=
 let {pub} step :
   str -> str -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | behavior condition m -> (
-    let on := word_named behavior m;
-    match (info_at (on * 4) m, info_at (on * 4 + 2) m) with
-      | (5, 1) -> ()
-      | _      -> fault "no action named ${behavior}" m;
-    let id := match failed m with
-      | true  -> 0
-      | false -> (
-        note at_place (vec.len m.tokens) m;
-        scan condition m;
-        let id := formula m;
-        match peek m with
-          | 0 -> ()
-          | _ -> unexpected "the end" m;
-        node 24 id 0 0 m
-      );
+    let on := behavior_named behavior m;
+    let id := read condition m;
     let (word, name) := fresh "WitnessStep" 0 m;
-    push_four word on id 1 m.laws;
+    push_four word on (node 24 id 0 0 m) 1 m.laws;
     name
   )
+
+// Says that a step of a behavior is seen from outside as an event, if a condition on the step
+// holds or if it is "". This is a question for history.lyr alone. What it says of the steps of a
+// behavior is a transition with the name of the event.
+let {pub} event :
+  str -> str -> str -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | behavior name condition m -> (
+    let on := behavior_named behavior m;
+    match str.len name with
+      | 0 -> fault "an event of ${behavior} has no name" m
+      | _ -> ();
+    let id := match str.len condition with
+      | 0 -> node 20 0 0 0 m
+      | _ -> read condition m;
+    push_four (word_named name m) on id 2 m.laws
+  )
+
+let behavior_named : str -> mut model -> u32 / work :=
+  | name m -> (
+    let word := word_named name m;
+    match (info_at (word * 4) m, info_at (word * 4 + 2) m) with
+      | (5, 1) -> ()
+      | _      -> fault "no action named ${name}" m;
+    word
+  )
+
+// Reads a condition on a step.
+let read : str -> mut model -> u32 / work :=
+  | condition m -> match failed m with
+    | true  -> 0
+    | false -> (
+      note at_place (vec.len m.tokens) m;
+      scan condition m;
+      let id := formula m;
+      match peek m with
+        | 0 -> ()
+        | _ -> unexpected "the end" m;
+      id
+    )
 
 // The word with some letters.
 let {pub} word_named : str -> mut model -> u32 / (alloc, diverge, fail oom, state) :=

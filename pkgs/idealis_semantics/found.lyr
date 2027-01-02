@@ -104,6 +104,15 @@ let {pub} search := (
   has_exit : bool,
   inside   : bool,
   valid    : bool,
+  // For two states that look the same: the names and the nodes of the values that are looked at, of
+  // which the first ones are observed, and each of these values for the first state of each group,
+  // with the number of the state behind them. Then a table of the groups, see keyed.lyr, and where
+  // the calls of the second path start.
+  watched  : vec u32,
+  observed : u32,
+  groups   : vec u32,
+  grouped  : vec u32,
+  middle   : u32,
   // What a path is looked for to: a property, by its number, with the transitions behind all
   // others, or one of the numbers below. Then whether there is one, and the path: the values of
   // the relations that do not change, the states, for each step its action and where its
@@ -173,6 +182,11 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       has_exit        := false,
       inside          := true,
       valid           := true,
+      watched         := vec.empty (),
+      observed        := 0,
+      groups          := vec.empty (),
+      grouped         := vec.empty (),
+      middle          := 0,
       target          := nothing,
       has_path        := false,
       config          := vec.empty (),
@@ -236,6 +250,8 @@ let {pub} forgotten : mut search -> () / (alloc, fail oom, state) :=
     vec.truncate 0 s.lasts;
     vec.truncate 0 s.steps;
     vec.truncate 0 s.exits;
+    vec.truncate 0 s.groups;
+    vec.truncate 0 s.grouped;
     vec.truncate 0 s.seen;
     zeros size s.seen
   )

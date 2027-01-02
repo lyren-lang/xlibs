@@ -2200,6 +2200,62 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.unwrap_or("refused\n".into()),
             )
         }
+        "idealis_semantics.observe" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (question, source) = rest.split_once('\n').ok_or("no question")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    let [point, same, apart] = semantics_parts(question)?;
+                    let found = idealis_semantics::reference::observation_pair(
+                        &model,
+                        point,
+                        &semantics_names(same),
+                        &semantics_names(apart),
+                        most,
+                    );
+                    Some((model, found.ok()?))
+                },
+                |answer| answer.map_or("refused\n".into(), |(model, found)| semantics_pair(&model, found)),
+            )
+        }
+        "idealis_semantics.histories" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (question, rest) = rest.split_once('\n').ok_or("no question")?;
+            let (events, source) = semantics_halves(rest).ok_or("no events")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    let [point, same, apart, silent] = semantics_parts(question)?;
+                    let events: Vec<_> = events
+                        .lines()
+                        .map(|line| {
+                            let mut parts = line.splitn(3, " | ");
+                            let action = parts.next().unwrap_or_default();
+                            let event = parts.next().unwrap_or_default();
+                            idealis_semantics::reference::ObservationEvent { action, event, when: parts.next() }
+                        })
+                        .collect();
+                    let found = idealis_semantics::reference::observation_history_pair(
+                        &model,
+                        point,
+                        &semantics_names(same),
+                        &semantics_names(apart),
+                        &semantics_names(silent),
+                        &events,
+                        most,
+                    );
+                    Some((model, found.ok()?))
+                },
+                |answer| answer.map_or("refused\n".into(), |(model, found)| semantics_pair(&model, found)),
+            )
+        }
         "idealis_semantics.branches" => {
             let (asked, source) = input.split_once('\n').ok_or("no budget")?;
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
@@ -2843,6 +2899,33 @@ fn semantics_path(
     }
     if let Some(witness) = found.witness {
         text += &semantics_way(model, witness);
+    }
+    text
+}
+
+/// What stands between the bars of a line.
+fn semantics_parts<const N: usize>(question: &str) -> Option<[&str; N]> {
+    question.split(" | ").collect::<Vec<_>>().try_into().ok()
+}
+
+fn semantics_names(names: &str) -> Vec<String> {
+    names.split_whitespace().map(String::from).collect()
+}
+
+fn semantics_pair(
+    model: &idealis_syntax::Model,
+    found: idealis_semantics::reference::ObservationPairResult,
+) -> String {
+    let mut text = format!("Answer: {:?}\nComplete: {}\n", found.outcome, found.complete);
+    if let Some(error) = &found.error {
+        text += &format!("Stop: {error}\n");
+    }
+    for mut witness in found.pair.into_iter().flatten() {
+        let events = witness.events.take().unwrap_or_default();
+        text += &semantics_way(model, witness);
+        for event in events {
+            text += &format!("Event {}: {}\n{}", event.step, event.event, semantics_values(&event.observation));
+        }
     }
     text
 }

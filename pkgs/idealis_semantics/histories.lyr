@@ -1,0 +1,487 @@
+// Two runs that look the same from outside and lead to states that differ.
+//
+// From outside one sees the values of some fields in the first state and behind each step, and
+// the event that a step has. Steps that are not seen can stand in one run alone. All others stand
+// in both, with the same event and the same values behind them. So two runs are a path through
+// pairs of states, and the nearest pair that differs in the other fields is looked for.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(text)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, at_about, at_fault, kid_at, law_at, law_len, nothing,
+    now, world, note,
+  ),
+  asking.(word_named),
+  bindings.(bound, given, how_many),
+  evaluate.(all_true, is_true),
+  found.(find_vars, forgotten, loaded, noted, search),
+  groups.(number_of),
+  history.(awaited, cleared, grown, history),
+  keyed.(first_like),
+  machine.(action_named, in_sets),
+  pairs.(answered, asked, point_named, wrong),
+  ranks.(sorted),
+  runs.(text_of),
+  search.(
+    as_before, assigned, each_fact, each_init, prepared, put_next, put_state, all_nexts,
+  ),
+  starts.(computed, first_choice, next_choice),
+  tellings.(both_told),
+  verdicts.(reachable, unknown, unreachable),
+)
+let env.package.found
+
+let env.package.history
+
+let env.package.verdicts
+let env.deps.rprob.(tables.(model), cells.(at, push, push_four, set, work, zeros))
+
+// Searches for two runs to states where the condition of a reachable holds, with the same
+// relations that do not change. What is observed is named in the first line, one of the values in
+// the second line is not the same in both, and the third one has the names of the behaviors that
+// are not seen. Gives the two runs with the least steps together. Each choice of first values, of
+// a pair and of parameters is one of those that the number allows.
+let {pub} sought :
+  str -> str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart silent m w most -> (
+    let h   := mut (history.empty ());
+    let ask := point_named (word_named point m) 0 w;
+    match asked same apart ask point m w h.fields with
+      | err why     -> err why
+      | ok observed -> (
+        h.observed := observed;
+        zeros (action_len w >> 3) h.rules;
+        match ruled silent m w h with
+          | some why -> err why
+          | none     -> ok (searched ask most m w h)
+      )
+  )
+
+// Rules
+
+let ruled : str -> mut model -> mut world -> mut history -> option string / work :=
+  | silent m w h -> match each_silent silent m w h with
+    | some why -> some why
+    | none     -> each_rule 0 w h
+
+let each_silent :
+  str -> mut model -> mut world -> mut history -> option string / work :=
+  | names m w h -> match text.cut_ascii 32 names with
+    | some (name, more) -> match one_silent name m w h with
+      | some why -> some why
+      | none     -> each_silent more m w h
+    | none -> one_silent names m w h
+
+let one_silent : str -> mut model -> mut world -> mut history -> option string / work :=
+  | "" _ _ _   -> none
+  | name m w h -> match action_named (word_named name m) 0 w with
+    | 0xffffffff -> some "no action named ${name}"
+    | action     -> (
+      set (action >> 3) nothing h.rules;
+      none
+    )
+
+// The events that were asked for are transitions with a 2.
+let each_rule : u32 -> mut world -> mut history -> option string / work :=
+  | law w h -> match law < law_len w with
+    | false -> none
+    | true  -> (
+      let action := match law_at (law + 2) w with
+        | 2 -> action_named (law_at (law + 1) w) 0 w
+        | _ -> nothing;
+      match (action, at (action >> 3) h.rules) with
+        | (0xffffffff, _) -> each_rule (law + 4) w h
+        | (_, 0) -> (
+          let place := action_at (action + 10) w;
+          let end   := place + action_at (action + 11) w * 2;
+          set (action >> 3) (law_at law w + 1) h.rules;
+          set ((action >> 3) + 1) (condition_of (law >> 2) place end w + 1) h.rules;
+          each_rule (law + 4) w h
+        )
+        | _      -> some "a behavior has two events, or one and is not seen"
+    )
+
+let condition_of : u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | law place end w when place < end -> (
+    match kid_at place w ^ law with
+      | 0 -> kid_at (place + 1) w
+      | _ -> condition_of law (place + 2) end w
+  )
+  | _ _ _ _ -> nothing
+
+// Findings
+
+let searched : u32 -> u64 -> mut model -> mut world -> mut history -> string / work :=
+  | ask most m w h -> (
+    let s := mut (found.empty 0 most);
+    s.target := ask;
+    s.from_equations := 1;
+    find_vars 0 w s;
+    zeros 128 s.seen;
+    let statics := prepared w s;
+    match (s.stop, first_choice 0 statics w s) with
+      | (0, true) -> configurations statics m w s h
+      | _         -> ();
+    let out : vec u8 := mut (vec.empty ());
+    let is_complete := decide_bool (s.stop = 0) ∧ decide_bool (s.escaped = nothing);
+    match (now at_fault w, h.best, is_complete) with
+      | (0, 0xffffffff, true)  -> (
+        let answer := match s.initial with
+          | true  -> unreachable
+          | false -> verdicts.empty;
+        answered answer true out
+      )
+      | (0, 0xffffffff, false) -> answered unknown false out
+      | (0, steps, _) -> answered (reachable steps) is_complete out
+      | (kind, _, _)  -> (
+        vec.truncate 0 h.text;
+        wrong kind (now at_about w) m w out
+      );
+    note at_fault 0 w;
+    let first := text_of out;
+    let paths := text_of h.text;
+    "${first}${paths}"
+  )
+
+// Whether some more may be tried. Nothing goes on after a fault.
+let spends : u64 -> mut world -> mut search -> bool / state :=
+  | n w s -> match (now at_fault w, s.left < n) with
+    | (0, false) -> (
+      s.left := s.left - n;
+      true
+    )
+    | _ -> (
+      s.stop := 1;
+      false
+    )
+
+let configurations :
+  u32 -> mut model -> mut world -> mut search -> mut history -> () / work :=
+  | statics m w s h -> match spends 1 w s with
+    | false -> ()
+    | true  -> (
+      match computed 0 w s ∧ each_fact 0 w with
+        | true  -> configuration statics m w s h
+        | false -> ();
+      match (s.stop, next_choice 0 statics w s) with
+        | (0, true) -> configurations statics m w s h
+        | _         -> ()
+    )
+
+let configuration :
+  u32 -> mut model -> mut world -> mut search -> mut history -> () / work :=
+  | statics m w s h -> (
+    forgotten s;
+    cleared h;
+    match first_choice statics (vec.len s.choices) w s with
+      | true  -> first_states statics w s
+      | false -> ();
+    match s.stop with
+      | 0 -> (
+        all_nexts 0 w;
+        let count := vec.len s.depths;
+        grown count h;
+        first_pairs 0 0 count w s h;
+        each_total 0 m w s h
+      )
+      | _ -> ()
+  )
+
+let first_states : u32 -> mut world -> mut search -> () / work :=
+  | statics w s -> match spends 1 w s with
+    | false -> ()
+    | true  -> (
+      match computed 1 w s ∧ each_init 0 w with
+        | false -> ()
+        | true  -> (
+          put_state 0 w s;
+          let _ := noted 0 s;
+          s.initial := true;
+        );
+      match next_choice statics (vec.len s.choices) w s with
+        | true  -> first_states statics w s
+        | false -> ()
+    )
+
+let first_pairs :
+  u32 -> u32 -> u32 -> mut world -> mut search -> mut history -> () / work :=
+  | i j count w s h -> match (i < count, j < count) with
+    | (false, _) -> ()
+    | (_, false) -> first_pairs (i + 1) 0 count w s h
+    | _ -> match spends 1 w s with
+      | false -> ()
+      | true  -> (
+        match same 0 h.observed i j w s h with
+          | true  -> reached i j 0 0 0 0 h
+          | false -> ();
+        first_pairs i (j + 1) count w s h
+      )
+
+// Notes that two runs lead to a pair of states, unless that is known with as few steps.
+let reached : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut history -> () / work :=
+  | i j steps before left right h -> (
+    push i h.pairs;
+    push j h.pairs;
+    push_four steps before left right h.pairs;
+    let last := vec.len h.pairs - 6;
+    let pair := first_like 2 6 h.pairs h.known;
+    match (pair ^ last, steps < at (pair + 2) h.pairs) with
+      | (0, _)     -> awaited pair steps h
+      | (_, false) -> vec.truncate last h.pairs
+      | _ -> (
+        vec.truncate last h.pairs;
+        set (pair + 2) steps  h.pairs;
+        set (pair + 3) before h.pairs;
+        set (pair + 4) left   h.pairs;
+        set (pair + 5) right  h.pairs;
+        awaited pair steps h
+      )
+  )
+
+// Values of states
+
+// Whether two states have the same values in some of the fields.
+let same :
+  u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | k end i j w s h when k < end -> (
+    let a := value_of k i w s h;
+    let b := value_of k j w s h;
+    match a ^ b with
+      | 0 -> same (k + 1) end i j w s h
+      | _ -> false
+  )
+  | _ _ _ _ _ _ _ -> true
+
+// The number of a value and one more.
+let value_of : u32 -> u32 -> mut world -> mut search -> mut history -> u32 / work :=
+  | k i w s h -> (
+    let place := i * (vec.len h.fields >> 1) + k;
+    match at place h.values with
+      | 0 -> (
+        loaded 0 (i * vec.len s.vars) w s;
+        let number := number_of (at (k * 2 + 1) h.fields) w + 1;
+        set place number h.values;
+        number
+      )
+      | x -> x
+  )
+
+// Whether the observation point holds in a state.
+let is_point : u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | i w s h -> match at (i * 4) h.facts with
+    | 0 -> (
+      loaded 0 (i * vec.len s.vars) w s;
+      let holds := is_true (ask_at (s.target * 8 + 2) w) w;
+      let fact  := match holds with
+        | true  -> 2
+        | false -> 1;
+      set (i * 4) fact h.facts;
+      holds
+    )
+    | x -> 1 < x
+
+// Pairs
+
+let each_total :
+  u32 -> mut model -> mut world -> mut search -> mut history -> () / work :=
+  | steps m w s h -> match steps < vec.len h.heads ∧ s.stop < 1 with
+    | false -> ()
+    | true  -> (
+      vec.truncate 0 h.order;
+      gathered (at steps h.heads) steps h;
+      let count := vec.len h.order;
+      sorted 0 count w s h;
+      each_pair 0 steps m w s h;
+      each_total (steps + 1) m w s h
+    )
+
+// A pair to which less steps lead was looked at before.
+let gathered : u32 -> u32 -> mut history -> () / work :=
+  | 0 _ _ -> ()
+  | place steps h -> (
+    let pair := at (place - 1) h.waiting;
+    match at (pair + 2) h.pairs ^ steps with
+      | 0 -> push pair h.order
+      | _ -> ();
+    gathered (at place h.waiting) steps h
+  )
+
+let each_pair :
+  u32 -> u32 -> mut model -> mut world -> mut search -> mut history -> () / work :=
+  | n steps m w s h when n < vec.len h.order ∧ s.stop < 1 -> (
+    let pair := at n    h.order;
+    let i    := at pair h.pairs;
+    let j    := at (pair + 1) h.pairs;
+    match steps < h.best ∧ is_found i j w s h with
+      | true  -> (
+        h.best := steps;
+        both_told pair m w s h
+      )
+      | false -> ();
+    match moved i w s h ∧ moved j w s h with
+      | true  -> followed pair i j steps w s h
+      | false -> ();
+    each_pair (n + 1) steps m w s h
+  )
+  | _ _ _ _ _ _ -> ()
+
+let is_found : u32 -> u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | i j w s h -> match same h.observed (vec.len h.fields >> 1) i j w s h with
+    | true  -> false
+    | false -> is_point i w s h ∧ is_point j w s h
+
+let followed :
+  u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> mut history -> () / work :=
+  | pair i j steps w s h -> (
+    let (from, end) := steps_of i h;
+    let (start, last) := steps_of j h;
+    one_side from  end  0 pair i j steps w s h;
+    one_side start last 1 pair i j steps w s h;
+    both_sides from end start start last pair steps w s h
+  )
+
+let steps_of : u32 -> mut history -> (u32, u32) :=
+  | i h -> (at (i * 4 + 1) h.facts - 1, at (i * 4 + 2) h.facts)
+
+// The steps that are not seen are taken by one of both runs.
+let one_side :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    mut history -> () / work :=
+  | move end side pair i j steps w s h when move < end -> (
+    let goes_on := match at (move + 3) h.moves with
+      | 0xffffffff -> (
+        let next := at move h.moves;
+        let can  := spends 1 w s;
+        match (can, side) with
+          | (false, _) -> ()
+          | (_, 0)     -> reached next j (steps + 1) (pair + 1) (move + 1) 0 h
+          | _          -> reached i next (steps + 1) (pair + 1) 0 (move + 1) h;
+        can
+      )
+      | _          -> true;
+    match goes_on with
+      | true  -> one_side (move + 4) end side pair i j steps w s h
+      | false -> ()
+  )
+  | _ _ _ _ _ _ _ _ _ _ -> ()
+
+let both_sides :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    mut history -> () / work :=
+  | a end b start last pair steps w s h ->
+    match (a < end, at (a + 3) h.moves, b < last, s.stop) with
+      | (false, _, _, _) -> ()
+      | (_, 0xffffffff, _, _) ->
+        both_sides (a + 4) end start start last pair steps w s h
+      | (_, _, false, _) -> both_sides (a + 4) end start start last pair steps w s h
+      | (_, event, _, 0) -> (
+        match at (b + 3) h.moves with
+          | 0xffffffff -> ()
+          | other -> match (spends 1 w s, other ^ event) with
+            | (true, 0) -> (
+              let i := at a h.moves;
+              let j := at b h.moves;
+              match same 0 h.observed i j w s h with
+                | true  -> reached i j (steps + 2) (pair + 1) (a + 1) (b + 1) h
+                | false -> ()
+            )
+            | _         -> ();
+        both_sides a end (b + 4) start last pair steps w s h
+      )
+      | _                -> ()
+
+// Steps
+
+// Finds all steps from a state, or counts again what that took. Whether that could be done.
+let moved : u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | i w s h -> match at (i * 4 + 1) h.facts with
+    | 0 -> (
+      let start := vec.len h.moves;
+      let left  := s.left;
+      loaded 0 (i * vec.len s.vars) w s;
+      match each_action 0 w s h with
+        | true  -> (
+          set (i * 4 + 1) (start + 1) h.facts;
+          set (i * 4 + 2) (vec.len h.moves) h.facts;
+          set (i * 4 + 3) (u32 ((left - s.left) & 0xffffffff)) h.facts;
+          true
+        )
+        | false -> false
+    )
+    | _ -> spends (u64 (at (i * 4 + 3) h.facts)) w s
+
+let each_action : u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | action w s h -> match action < action_len w with
+    | false -> true
+    | true  -> (
+      let before  := action_at (action + 3) w;
+      let place   := action_at (action + 1) w;
+      let n       := action_at (action + 2) w;
+      let goes_on := match all_true before (before + action_at (action + 4) w) w with
+        | false -> true
+        | true  -> each_choice 0 (how_many place n w) action w s h;
+      match goes_on with
+        | true  -> each_action (action + 16) w s h
+        | false -> false
+    )
+
+// Goes over all values of the sorts, also where a parameter is from a set, as in the crate.
+let each_choice :
+  u64 -> u64 -> u32 -> mut world -> mut search -> mut history -> bool / work :=
+  | k count action w s h when k < count -> match spends 1 w s with
+    | false -> false
+    | true  -> (
+      let place := action_at (action + 1) w;
+      let n     := action_at (action + 2) w;
+      let after := action_at (action + 5) w;
+      bound place n k w;
+      match all_true after (after + action_at (action + 6) w) w ∧ in_sets place n w with
+        | true  -> taken action w s h
+        | false -> ();
+      each_choice (k + 1) count action w s h
+    )
+  | _ _ _ _ _ _ -> true
+
+let taken : u32 -> mut world -> mut search -> mut history -> () / work :=
+  | action w s h -> (
+    let first := action_at (action + 7) w;
+    let end   := first + action_at (action + 8) w * 2;
+    s.inside := true;
+    s.valid := true;
+    assigned first end w s;
+    match (s.inside, s.valid) with
+      | (false, _) -> (
+        s.escaped := 0;
+      )
+      | (_, false) -> ()
+      | _ -> (
+        put_next 0 w s;
+        let next := noted 0 s;
+        grown (next + 1) h;
+        push next   h.moves;
+        push action h.moves;
+        push (vec.len s.args) h.moves;
+        push (event_of (action >> 3) w h) h.moves;
+        given (action_at (action + 1) w) (action_at (action + 2) w) w s.args
+      );
+    as_before first end w
+  )
+
+// The event of the step that is taken, as in rules. Without the condition it is not seen.
+let event_of : u32 -> mut world -> mut history -> u32 / work :=
+  | rule w h -> match (at rule h.rules, at (rule + 1) h.rules) with
+    | (event, 0)  -> event
+    | (event, id) -> match is_true (id - 1) w with
+      | true  -> event
+      | false -> nothing

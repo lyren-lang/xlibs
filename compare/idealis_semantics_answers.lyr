@@ -44,8 +44,9 @@ let with_world :
   u32 -> str -> str -> str -> u64 -> mut idealis_semantics.model -> string / work :=
   | op about text source most m -> (
     match op with
-      | 98 -> idealis_semantics.ask_arms m
-      | _  -> ();
+      | 98  -> idealis_semantics.ask_arms m
+      | 104 -> events text m
+      | _   -> ();
     let w := mut (idealis_semantics.build m);
     match idealis_semantics.trouble m with
       | some _ -> "refused\n"
@@ -61,8 +62,10 @@ let answer :
     | 99  -> called about most m w
     | 100 -> idealis_semantics.data_edges m w
     | 101 -> example about text m w
+    | 104 -> history about most m w
     | 108 -> limited about most m w
     | 110 -> needs about m w
+    | 111 -> observed about most m w
     | 115 -> idealis_semantics.first_states m w most
     | _   -> on_run op about text most m w
 
@@ -81,6 +84,7 @@ let has_question : u32 -> bool :=
 
 let has_text : u32 -> bool :=
   | 101 -> true
+  | 104 -> true
   | 106 -> true
   | 114 -> true
   | 116 -> true
@@ -108,6 +112,49 @@ let needs :
   | name m w -> match idealis_semantics.reads name m w with
     | some text -> text
     | none      -> "no answer\n"
+
+// Two states that look the same: the name of a reachable, the names of the values that are seen
+// and those of others, with " | " between them.
+let observed :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (point, rest) := part about;
+    let (same, apart) := part rest;
+    match idealis_semantics.pair point same apart m w most with
+      | ok answer -> answer
+      | err _     -> "refused\n"
+  )
+
+// The same for two runs. The names of the behaviors that are not seen stand behind another bar.
+let history :
+  str -> u64 -> mut idealis_semantics.model -> mut idealis_semantics.world ->
+    string / work :=
+  | about most m w -> (
+    let (point, rest) := part about;
+    let (same, rest) := part rest;
+    let (apart, silent) := part rest;
+    match idealis_semantics.run_pair point same apart silent m w most with
+      | ok answer -> answer
+      | err _     -> "refused\n"
+  )
+
+// Lines with a behavior, its event, and a condition if there is one.
+let events : str -> mut idealis_semantics.model -> () / work :=
+  | "" _   -> ()
+  | text m -> (
+    let (rule, more) := line text;
+    let (behavior, rest) := part rule;
+    let (name, condition) := part rest;
+    idealis_semantics.ask_event behavior name condition m;
+    events more m
+  )
+
+// What is in front of the first bar and what is behind it.
+let part : str -> (str, str) :=
+  | line -> match text.cut " | " line with
+    | some parts -> parts
+    | none       -> (line, "")
 
 // A search for the arms that updates take.
 let covered :

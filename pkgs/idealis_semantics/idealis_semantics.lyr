@@ -39,6 +39,10 @@ let env.package.reached
 
 let env.package.ends
 
+let env.package.pairs
+
+let env.package.histories
+
 let env.package.paths
 
 let env.package.found
@@ -218,6 +222,38 @@ let {pub} find_path :
 let {pub} path :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> paths.told m w s
+
+// Two paths
+
+// Searches for two states that look the same and are not: the condition of the reachable with the
+// first name holds in both, the values with the names in the second line are the same and one of
+// those in the third is another one. The names stand in a line with blanks between them, and each
+// is that of a relation or of a derive without parameters. Gives what was found and the two paths
+// with the least steps together, or what is wrong with a name.
+let {pub} pair :
+  str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart m w most -> pairs.sought point same apart m w most
+
+// Says for run_pair that a step of a behavior is seen as an event with a name, before what was
+// read gets its meaning. With a condition as in a transition, and not "", only the steps that it
+// holds for are seen.
+let {pub} ask_event :
+  str -> str -> str -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | behavior name condition m -> asking.event behavior name condition m
+
+// Searches for two runs that look the same and lead to states as those of pair. Seen are the
+// observed values of the first state and of those behind each step, and the event of a step.
+// Steps of the behaviors in the fourth line are not seen, and can stand in one run alone. No more
+// first values, pairs of states and choices of parameters are tried than the number says.
+//
+// Gives what was found and the two paths with the least steps together. Behind each path are its
+// events, each with the number of its step and the observed values.
+let {pub} run_pair :
+  str -> str -> str -> str -> mut model -> mut world -> u64 ->
+    result string string / (alloc, diverge, fail oom, state) :=
+  | point same apart silent m w most ->
+    histories.sought point same apart silent m w most
 
 // Runs
 
