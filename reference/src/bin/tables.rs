@@ -310,26 +310,45 @@ const WORDS: &str = r#"
   match includes when return checks _ step
 "#;
 
-/// What `rprob` notes of each word, as `sought` in pkgs/rprob/words.lyr would do it, so that a
+/// What `rprob` notes of each word, as `sought` in pkgs/rprob/scanner.lyr would do it, so that a
 /// model does not begin with these words.
 fn write_words() {
+    const PLACES: usize = 512;
     let words = || std::iter::once("").chain(WORDS.split_whitespace());
-    let notes = words().flat_map(|word| {
+    let mut names = Vec::new();
+    let mut places = vec![0u32; PLACES];
+    let mut start = 0;
+    for (word, number) in words().zip(1..) {
         let hash = word.bytes().fold(0u32, |hash, c| {
             (hash ^ u32::from(c)).wrapping_mul(0x9e37_79b1).wrapping_add(hash >> 17)
         });
         let hash = hash.wrapping_mul(0x9e37_79b1);
         let hash = hash ^ (hash >> 15);
         let is_name = word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
-        let digits = (0..6).rev().map(move |place| (hash >> (6 * place)) as u8 & 63);
-        [word.len() as u8, 2 * u8::from(is_name)].into_iter().chain(digits)
-    });
+        names.extend([start, word.len() as u32, 2 * u32::from(is_name), hash]);
+        start += word.len() as u32;
+        let free = (hash as usize..).map(|place| place % PLACES).find(|&place| places[place] == 0);
+        places[free.expect("no place for a word")] = number;
+    }
     let letters = words().collect::<String>().replace('"', "\\\"");
     let mut out = format!(
         "// The words with a meaning, written by reference/src/bin/tables.rs, which has their list.\n\
-         let env.core.text.(str)\n\nlet {{pub}} letters : str := \"{letters}\"\n"
+         let env.core.(array.(array), num.(u32), text.(str))\n\n\
+         let {{pub}} letters : str := \"{letters}\"\n"
     );
-    let about = "For each word how many letters it has, 2 for a name, and six digits for its hash.";
-    text(&mut out, about, "notes", notes);
+    let about = "For each word where its letters start, how many they are, 2 for a name, and its hash.";
+    let hashes = [
+        (about, "names", &names),
+        ("The number of each word and one more at the place that its hash says.", "places", &places),
+    ];
+    for (about, name, all) in hashes {
+        let count = all.len();
+        write!(out, "\n// {about}\nlet {{pub}} {name} : array u32 {count} := [").unwrap();
+        for (i, x) in all.iter().enumerate() {
+            let space = if i % 12 == 0 { "\n  " } else { " " };
+            write!(out, "{space}{x},").unwrap();
+        }
+        out += "\n]\n";
+    }
     std::fs::write("pkgs/rprob/known.lyr", out).unwrap();
 }

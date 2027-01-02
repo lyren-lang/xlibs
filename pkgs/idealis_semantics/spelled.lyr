@@ -1,0 +1,170 @@
+// Atoms, values and faults as text.
+//
+// The members of entities and enums are their names, and integers have their digits. A data is
+// Name{field: value, ...}, a sequence [value, ...] and a case name or name(value).
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, case_at, kid_at, name_at, now, part_at, pool_at, relation_at,
+    span_at, world,
+  ),
+  atoms.(is_integer, is_made, is_negative, maker, number, part, parts_count),
+  sorts.(part_word),
+)
+let env.deps.(
+  rprob.tables.(model),
+  rprob.tables,
+  rprob.cells.(work),
+  rprob.words.(name_of),
+)
+
+let {pub} put : string -> mut (vec u8) -> () / (alloc, fail oom, state) :=
+  | text out -> match vec.append (str.bytes (string.view text)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let word : u32 -> mut model -> mut (vec u8) -> () / work :=
+  | w m out -> (
+    let name := name_of w m;
+    put name out
+  )
+
+let {pub} atom :
+  u64 -> mut model -> mut world -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | x m w out -> match (is_made x, is_integer x) with
+    | (true, _) -> (
+      let by    := maker x w;
+      let count := parts_count x w;
+      match by >> 24 with
+        | 1 -> (
+          let sort := by & 0xffffff;
+          word (tables.sort_at sort m) m out;
+          put "{" out;
+          each_field 0 count sort x m w out;
+          put "}" out
+        )
+        | 2 -> (
+          put "[" out;
+          each_item 0 count x m w out;
+          put "]" out
+        )
+        | _ -> (
+          word (case_at (by & 0xffffff) w) m out;
+          match count with
+            | 0 -> ()
+            | _ -> (
+              put "(" out;
+              atom (part x 0 w) m w out;
+              put ")" out
+            )
+        )
+    )
+    | (_, true) -> (
+      let n := number x;
+      match is_negative n with
+        | true  -> put "-${0 - n}" out
+        | false -> put "${n}" out
+    )
+    | _         -> word (name_at (u32 (x & 0xffffffff)) w) m out
+
+let comma : u32 -> mut (vec u8) -> () / work :=
+  | 0 _   -> ()
+  | _ out -> put ", " out
+
+let each_field :
+  u32 -> u32 -> u32 -> u64 -> mut model -> mut world -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | i count sort x m w out when i < count -> (
+    comma i out;
+    word (part_word sort i w) m out;
+    put ": " out;
+    atom (part x i w) m w out;
+    each_field (i + 1) count sort x m w out
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let each_item :
+  u32 -> u32 -> u64 -> mut model -> mut world -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | i count x m w out when i < count -> (
+    comma i out;
+    atom (part x i w) m w out;
+    each_item (i + 1) count x m w out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The value of a relation by its number: its atoms in braces, or its pairs as key -> atom.
+let {pub} value :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | r id m w out -> (
+    let start := span_at (id * 2) w;
+    let end   := span_at (id * 2 + 1) w;
+    put "{" out;
+    match relation_at (r + 3) w with
+      | 0xffffffff -> each_atom start start end m w out
+      | _          -> each_pair start start end m w out;
+    put "}" out
+  )
+
+let each_atom :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | i start end m w out when i < end -> (
+    comma (i - start) out;
+    atom (pool_at i w) m w out;
+    each_atom (i + 1) start end m w out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_pair :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+  | i start end m w out when i < end -> (
+    comma (i - start) out;
+    atom (pool_at i w) m w out;
+    put " -> " out;
+    atom (pool_at (i + 1) w) m w out;
+    each_pair (i + 2) start end m w out
+  )
+  | _ _ _ _ _ _ -> ()
+
+// What a fault says, by its kind and what it is about: 1 if one value is read and nothing is
+// there, 2 for a choice from no values of a sort, 3 if the set that a parameter is from has an
+// integer that the scope has not, and 4 if an integer has more than 61 bits.
+let {pub} fault :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | kind about m w out -> match kind with
+    | 1 -> put "a value read as exactly one is empty" out
+    | 2 -> (
+      put "choose from an empty set of " out;
+      word (tables.sort_at about m) m out
+    )
+    | 3 -> (
+      word (owner about 0 w) m out;
+      put ": the domain of " out;
+      word (kid_at about w) m out;
+      put " holds an integer outside the scope Int" out
+    )
+    | _ -> put "an integer is too large" out
+
+// The word of the action that has a parameter.
+let owner : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | place action w -> match action < action_len w with
+    | false -> 0
+    | true  -> (
+      let start := action_at (action + 1) w;
+      match start ≤ place ∧ place < start + action_at (action + 2) w * 4 with
+        | true  -> action_at action w
+        | false -> owner place (action + 16) w
+    )

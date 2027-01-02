@@ -1,0 +1,194 @@
+// Atoms, each in 64 bits.
+//
+// The members of entities and enums are numbered from 0. An integer has bit 62, and is as much
+// higher as it is above the lowest one. What is made of parts has bit 63, and is the number of
+// its four numbers in heads. So two atoms are the same if their bits are, and the order of the
+// bits is the one of the reference semantics, but for two that are both made of parts.
+//
+// Heads begin with what an atom is made by: 1 for a data, 2 for a sequence and 3 for a case of a
+// variant, in the highest bits, and below it the number of the data, or the place of the case
+// among the names of all cases in the order of their letters.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.worlds.(
+  bucket_at, bucket_len, bucket_set, buckets_new, changes, finds, head_at, head_four,
+  head_len, looks, part_at, part_len, part_push, pool_at, pool_cut, pool_len, world,
+)
+let env.deps.rprob.cells.(mixed, work)
+
+// Integers
+
+let {pub} zero : u64 := 0x6000000000000000
+
+let {pub} integer : u64 -> u64 :=
+  | x -> zero + x
+
+let {pub} number : u64 -> u64 :=
+  | atom -> atom - zero
+
+// Whether an integer, as 64 bits with a sign, can be an atom.
+let {pub} fits : u64 -> bool :=
+  | x -> x + 0x1000000000000000 < 0x2000000000000000
+
+let {pub} is_integer : u64 -> bool :=
+  | atom -> match atom >> 62 with
+    | 1 -> true
+    | _ -> false
+
+// Whether one integer is less than another, both as 64 bits with a sign.
+let {pub} below : u64 -> u64 -> bool :=
+  | a b -> (a ^ 0x8000000000000000) < (b ^ 0x8000000000000000)
+
+let {pub} is_negative : u64 -> bool :=
+  | x -> 0x7fffffffffffffff < x
+
+// Parts
+
+let {pub} is_made : u64 -> bool :=
+  | atom -> 0x7fffffffffffffff < atom
+
+// The place in heads of an atom with parts.
+let head_of : u64 -> u32 :=
+  | atom -> u32 (atom & 0x3fffffff) << 2
+
+// What an atom with parts is made by.
+let {pub} maker : u64 -> looks :=
+  | atom w -> head_at (head_of atom) w
+
+let {pub} parts_start : u64 -> looks :=
+  | atom w -> head_at (head_of atom + 1) w
+
+let {pub} parts_count : u64 -> looks :=
+  | atom w -> head_at (head_of atom + 2) w
+
+let {pub} part : u64 -> u32 -> finds :=
+  | atom i w -> part_at (parts_start atom w + i) w
+
+// Two atoms: 0 if they are the same, 1 if the first one comes first, and otherwise 2.
+let {pub} order : u64 -> u64 -> mut world -> u32 / state, diverge :=
+  | a b w -> match (a ^ b, is_made (a & b)) with
+    | (0, _)     -> 0
+    | (_, false) -> sooner (a < b)
+    | _ -> (
+      let x := maker a w;
+      let y := maker b w;
+      match x ^ y with
+        | 0 ->
+          ordered (parts_start a w) (parts_count a w) (parts_start b w) (
+            parts_count b w
+          ) w
+        | _ -> sooner (x < y)
+    )
+
+let sooner : bool -> u32 :=
+  | true  -> 1
+  | false -> 2
+
+let ordered : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | _ 0 _ 0 _ -> 0
+  | _ 0 _ _ _ -> 1
+  | _ _ _ 0 _ -> 2
+  | i n j k w -> match order (part_at i w) (part_at j w) w with
+    | 0 -> ordered (i + 1) (n - 1) (j + 1) (k - 1) w
+    | x -> x
+
+// Whether the first atom comes before the second one.
+let {pub} before : u64 -> u64 -> mut world -> bool / (state, diverge) :=
+  | a b w -> match is_made (a & b) with
+    | false -> a < b
+    | true  -> (
+      match order a b w with
+        | 1 -> true
+        | _ -> false
+    )
+
+// The atom that is made by something of the atoms that the pool has from a place on. They leave
+// the pool.
+let {pub} made : u32 -> u32 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | by from w -> (
+    let count := pool_len w - from;
+    let hash  := hashed from (pool_len w) (mixed by count) w;
+    let size  := bucket_len w;
+    match size < head_len w with
+      | true  -> more_buckets (size * 2 + 64) w
+      | false -> ();
+    let mask  := bucket_len w - 1;
+    let found := look (hash & mask) mask hash by from count w;
+    pool_cut from w;
+    0x8000000000000000 | u64 found
+  )
+
+let {pub} hashed : u32 -> u32 -> u32 -> mut world -> u32 / (state, diverge) :=
+  | i end hash w when i < end -> (
+    let x := pool_at i w;
+    hashed (i + 1) end (mixed (mixed hash (u32 (x & 0xffffffff))) (u32 (x >> 32))) w
+  )
+  | _ _ hash _ -> hash
+
+// Each bucket has one more than the number of an atom, or 0. Gives the atom that is there, or
+// puts it there.
+let look : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> u32 / work :=
+  | i mask hash by from count w -> match bucket_at i w with
+    | 0 -> (
+      let id := head_len w >> 2;
+      bucket_set i (id + 1) w;
+      head_four by (part_len w) count hash w;
+      kept from count w;
+      id
+    )
+    | x -> (
+      let head := (x - 1) << 2;
+      let same := match (
+        head_at (head + 3) w ^ hash,
+        head_at head w ^ by,
+        head_at (head + 2) w ^ count,
+      ) with
+        | (0, 0, 0) -> equal (head_at (head + 1) w) from count w
+        | _         -> false;
+      match same with
+        | true  -> x - 1
+        | false -> look ((i + 1) & mask) mask hash by from count w
+    )
+
+let kept : u32 -> u32 -> mut world -> () / work :=
+  | i count w -> match count with
+    | 0 -> ()
+    | _ -> (
+      part_push (pool_at i w) w;
+      kept (i + 1) (count - 1) w
+    )
+
+let equal : u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | _ _ 0 _ -> true
+  | i j n w -> match part_at i w ^ pool_at j w with
+    | 0 -> equal (i + 1) (j + 1) (n - 1) w
+    | _ -> false
+
+let more_buckets : u32 -> changes :=
+  | least w -> (
+    buckets_new (power 64 least) w;
+    again 0 (bucket_len w - 1) w
+  )
+
+// The first power of 2 from a number on that is as high as another one.
+let {pub} power : u32 -> u32 -> u32 / diverge :=
+  | n least when n < least -> power (n * 2) least
+  | n _ -> n
+
+let again : u32 -> u32 -> mut world -> () / work :=
+  | id mask w -> match id * 4 < head_len w with
+    | false -> ()
+    | true  -> (
+      put (head_at (id * 4 + 3) w & mask) mask (id + 1) w;
+      again (id + 1) mask w
+    )
+
+let put : u32 -> u32 -> u32 -> mut world -> () / state, diverge :=
+  | i mask x w -> match bucket_at i w with
+    | 0 -> bucket_set i x w
+    | _ -> put ((i + 1) & mask) mask x w

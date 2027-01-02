@@ -1,0 +1,100 @@
+// The path that a search found: how a state is reached from a first one.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(action_at, next_at, nothing, relation_len, value_at, world),
+  bindings.(given),
+  found.(search),
+)
+let env.deps.rprob.cells.(at, push, wide, wide_push, work)
+
+// Notes the path to a state.
+let {pub} recorded :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | i w s -> (
+    begun w s;
+    walked i w s
+  )
+
+// Notes the path to a state and the step that is taken from there.
+let {pub} way :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | action i w s -> (
+    begun w s;
+    walked i w s;
+    called action (vec.len s.given) s;
+    given (action_at (action + 1) w) (action_at (action + 2) w) w s.given;
+    each_next 0 w s
+  )
+
+let called : u32 -> u32 -> mut search -> () / work :=
+  | action place s -> (
+    push action s.calls;
+    push place  s.calls
+  )
+
+let begun : mut world -> mut search -> () / work :=
+  | w s -> (
+    s.has_path := true;
+    vec.truncate 0 s.config;
+    vec.truncate 0 s.path;
+    vec.truncate 0 s.calls;
+    vec.truncate 0 s.given;
+    all_values 0 w s
+  )
+
+let all_values : u32 -> mut world -> mut search -> () / work :=
+  | r w s -> match r * 8 < relation_len w with
+    | false -> ()
+    | true  -> (
+      push (value_at r w) s.config;
+      all_values (r + 1) w s
+    )
+
+let each_next : u32 -> mut world -> mut search -> () / work :=
+  | v w s when v < vec.len s.vars -> (
+    push (next_at (at v s.vars) w) s.path;
+    each_next (v + 1) w s
+  )
+  | _ _ _ -> ()
+
+// The states from the first one on. A state that has no way is a first one.
+let walked : u32 -> mut world -> mut search -> () / work :=
+  | i w s -> (
+    let first := firsts s;
+    match i < first with
+      | true  -> ()
+      | false -> (
+        let place  := (i - first) * 4;
+        let action := at (place + 1) s.ways;
+        let args   := at (place + 2) s.ways;
+        walked (at place s.ways) w s;
+        called action (vec.len s.given) s;
+        atoms args (args + action_at (action + 2) w) s
+      );
+    state_of (i * vec.len s.vars) (vec.len s.vars) s
+  )
+
+// How many first states there are. All others have a way.
+let firsts : mut search -> u32 :=
+  | s -> vec.len s.depths - (vec.len s.ways >> 2)
+
+let atoms : u32 -> u32 -> mut search -> () / work :=
+  | i end s when i < end -> (
+    wide_push (wide i s.args) s.given;
+    atoms (i + 1) end s
+  )
+  | _ _ _ -> ()
+
+let state_of : u32 -> u32 -> mut search -> () / work :=
+  | _ 0 _ -> ()
+  | i n s -> (
+    push (at i s.states) s.path;
+    state_of (i + 1) (n - 1) s
+  )

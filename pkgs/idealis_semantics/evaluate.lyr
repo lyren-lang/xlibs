@@ -1,0 +1,698 @@
+// What expressions and conditions are in the state that is looked at, and for what stands inside
+// of after in the one behind a step.
+//
+// A set goes to the end of the pool, or is a part of what the pool has already. What is left
+// there of its parts is for the caller to cut off. What gives one atom or a truth leaves the pool
+// as it was.
+//
+// Where one value is read and nothing is there, that is a fault. It is noted, and the evaluation
+// goes on with 0. Only the first fault counts.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_about, at_fault, carry_at, carry_set, kid_at, next_at, no_atom, note, now,
+    pool_at, pool_cut, pool_len, pool_push, pool_set, slot_at, slot_set, sort_at,
+    span_at, value_at, world,
+  ),
+  atoms.(
+    below, fits, integer, is_negative, made, maker, number, part, parts_count, zero,
+  ),
+  sets.(
+    copied, first_of, gives, is_same, is_within, moved_down, tidy, up_to_here, keys,
+    closure, union, minus, meet, override, product, join, without_keys, reached,
+    with_each,
+  ),
+  sorts.(has_numbers, holds, place_of, sequence_maker),
+  nodes.(atom_in, first, from_sort, is_one, op, second, step_of, third),
+)
+let env.deps.(rprob.cells.(work), rprob.numbers.(parts))
+
+let fault : u32 -> u32 -> mut world -> () / state :=
+  | what about w -> match now at_fault w with
+    | 0 -> (
+      note at_fault what  w;
+      note at_about about w
+    )
+    | _ -> ()
+
+// Notes a fault of a kind, unless there was one before. See faults.lyr for the kinds.
+let {pub} wrong : u32 -> u32 -> mut world -> () / state :=
+  | what about w -> fault what about w
+
+// Sets
+
+// The value of a relation that has a number.
+let span : u32 -> mut world -> (u32, u32) :=
+  | id w -> (span_at (id * 2) w, span_at (id * 2 + 1) w)
+
+let {pub} set_of : u32 -> mut world -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | id w -> match is_one id w with
+    | true  -> (
+      let atom  := one id w;
+      let start := pool_len w;
+      match atom with
+        | 0xffffffffffffffff -> ()
+        | _                  -> pool_push atom w;
+      up_to_here start w
+    )
+    | false -> (
+      let a := first id w;
+      let b := second id w;
+      let c := third id w;
+      match op id w with
+        | 1   -> (0, 0)
+        | 2   -> span (value_at (a >> 3) w) w
+        | 3   -> span (next_at  (a >> 3) w) w
+        | 4   -> (a, b)
+        | 13  -> (
+          let (i, end) := set_of a w;
+          match step_of a w with
+            | 1 -> (i, end)
+            | _ -> keys i end w
+        )
+        | 14  -> (
+          let (i, end) := set_of a w;
+          closure i end w
+        )
+        | 15  -> (
+          let low   := integer_of a w;
+          let high  := integer_of b w;
+          let start := pool_len w;
+          up_to low high w;
+          up_to_here start w
+        )
+        | 16  -> (
+          let (i, end) := set_of a w;
+          match i < end with
+            | true  -> (end - 1, end)
+            | false -> (i, i)
+        )
+        | 17  -> (
+          let (i, end) := set_of a w;
+          match i < end with
+            | true  -> (i, i + 1)
+            | false -> (i, i)
+        )
+        | 18  -> match is_true a w with
+          | true  -> set_of b w
+          | false -> set_of c w
+        | 19  -> (
+          let (i, end) := set_of b w;
+          let start := pool_len w;
+          chosen i end a c w;
+          ordered b start 1 w;
+          up_to_here start w
+        )
+        | 20  -> (
+          let (i, end) := set_of b w;
+          let start := pool_len w;
+          mapped i end a c w;
+          ordered b start 2 w;
+          up_to_here start w
+        )
+        | 21  -> (carry_at (a * 2) w, carry_at (a * 2 + 1) w)
+        | 22  -> fold_rows a w
+        | 23  -> (
+          let atom  := exactly a w;
+          let start := pool_len w;
+          each_part 0 (length_of atom w) atom w;
+          tidy start 1 w;
+          up_to_here start w
+        )
+        | 24  -> (
+          let (i, end) := set_of a w;
+          let step  := step_of a w;
+          let start := pool_len w;
+          fields i end step b w;
+          tidy start step w;
+          up_to_here start w
+        )
+        | how -> of_two how id a b w
+    )
+
+let of_two : u32 -> u32 -> u32 -> u32 -> mut world -> (u32, u32) / work :=
+  | how id a b w -> (
+    let (i, end) := set_of a w;
+    let (j, last) := set_of b w;
+    match how with
+      | 5  -> union i end j last (step_of id w) w
+      | 6  -> minus i end j last (step_of id w) w
+      | 7  -> meet i end j last (step_of id w) w
+      | 8  -> override i end j last w
+      | 9  -> product i end j last w
+      | 10 -> join i end (step_of a w) j last (step_of b w) w
+      | 11 -> without_keys i end j last w
+      | _  -> reached i end j last w
+  )
+
+// What goes over the list of a sort can be out of the order of atoms.
+let ordered : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | over start step w -> match (op over w, third over w) with
+    | (4, 1) -> tidy start step w
+    | _      -> ()
+
+let up_to : u64 -> u64 -> mut world -> () / work :=
+  | low high w -> match below high low with
+    | true  -> ()
+    | false -> (
+      pool_push (integer low) w;
+      up_to (low + 1) high w
+    )
+
+let chosen : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end slot test w when i < end -> (
+    let atom := pool_at i w;
+    slot_set slot atom w;
+    match is_true test w with
+      | true  -> pool_push atom w
+      | false -> ();
+    chosen (i + 1) end slot test w
+  )
+  | _ _ _ _ _ -> ()
+
+// The pairs of a key go behind its values, and then move down to them.
+let mapped : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end slot body w when i < end -> (
+    let key := pool_at i w;
+    slot_set slot key w;
+    match is_one body w with
+      | true  -> (
+        match one body w with
+          | 0xffffffffffffffff -> ()
+          | atom -> (
+            pool_push key  w;
+            pool_push atom w
+          )
+      )
+      | false -> (
+        let top := pool_len w;
+        let (j, last) := set_of body w;
+        let start := pool_len w;
+        with_each key j last w;
+        let end_of := moved_down start (pool_len w) top w;
+        pool_cut end_of w
+      );
+    mapped (i + 1) end slot body w
+  )
+  | _ _ _ _ _ -> ()
+
+let each_part : u32 -> u32 -> u64 -> mut world -> () / work :=
+  | i count atom w when i < count -> (
+    pool_push (part atom i w) w;
+    each_part (i + 1) count atom w
+  )
+  | _ _ _ _ -> ()
+
+let fields : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end step field w when i < end -> (
+    match step with
+      | 1 -> ()
+      | _ -> pool_push (pool_at i w) w;
+    pool_push (part (pool_at (i + step - 1) w) field w) w;
+    fields (i + step) end step field w
+  )
+  | _ _ _ _ _ -> ()
+
+// Folds
+
+// What is carried moves down to where the first value started, so that the pool does not grow.
+let fold_rows : u32 -> mut world -> (u32, u32) / work :=
+  | place w -> (
+    let (kind, low, high) := elements_of place w;
+    let mark := pool_len w;
+    let (i, end) := set_of (kid_at (place + 5) w) w;
+    let slot  := kid_at (place + 3) w;
+    let carry := kid_at (place + 4) w;
+    carry_set (carry * 2) i w;
+    carry_set (carry * 2 + 1) end w;
+    each_row kind low high slot carry (kid_at (place + 6) w) mark w;
+    (carry_at (carry * 2) w, carry_at (carry * 2 + 1) w)
+  )
+
+let each_row :
+  u32 -> u64 -> u64 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | kind i end slot carry body mark w -> match is_over kind i end with
+    | true  -> ()
+    | false -> (
+      slot_set slot (element kind i end w) w;
+      let (j, last) := set_of body w;
+      match j < mark with
+        | true  -> (
+          carry_set (carry * 2) j w;
+          carry_set (carry * 2 + 1) last w
+        )
+        | false -> (
+          let last := moved_down j last mark w;
+          carry_set (carry * 2) mark w;
+          carry_set (carry * 2 + 1) last w;
+          pool_cut last w
+        );
+      each_row kind (i + 1) end slot carry body mark w
+    )
+
+// The first and the last integer, or the place of the first element and the sequence.
+let elements_of : u32 -> mut world -> (u32, u64, u64) / work :=
+  | place w -> match kid_at place w with
+    | 0 -> (
+      let low  := integer_of (kid_at (place + 1) w) w;
+      let high := integer_of (kid_at (place + 2) w) w;
+      match below high low with
+        | true  -> (2, 0, 0)
+        | false -> (0, low, high + 1)
+    )
+    | _ -> (
+      let atom := exactly (kid_at (place + 1) w) w;
+      match length_of atom w with
+        | 0 -> (2, 0, 0)
+        | n -> (n + 3, 0, atom)
+    )
+
+// Whether all elements were visited. The kind is 0 for integers, 2 if there are none and
+// otherwise 3 more than the length of the sequence.
+let is_over : u32 -> u64 -> u64 -> bool :=
+  | 0 i end  -> decide_bool (i = end)
+  | 2 _ _    -> true
+  | kind i _ -> u64 (kind - 3) ≤ i
+
+let element : u32 -> u64 -> u64 -> mut world -> u64 :=
+  | 0 i _ _    -> integer i
+  | _ i atom w -> part atom (u32 (i & 0xffffffff)) w
+
+let fold_one : u32 -> mut world -> u64 / work :=
+  | place w -> (
+    let (kind, low, high) := elements_of place w;
+    let start := exactly (kid_at (place + 5) w) w;
+    let slot  := kid_at (place + 3) w;
+    let carry := kid_at (place + 4) w;
+    slot_set carry start w;
+    each_one kind low high slot carry (kid_at (place + 6) w) w;
+    slot_at carry w
+  )
+
+let each_one : u32 -> u64 -> u64 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | kind i end slot carry body w -> match is_over kind i end with
+    | true  -> ()
+    | false -> (
+      slot_set slot (element kind i end w) w;
+      slot_set carry (exactly body w) w;
+      each_one kind (i + 1) end slot carry body w
+    )
+
+// Single atoms
+
+// One atom, or that there is none. Of several it is the first one.
+let {pub} one : u32 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | id w -> (
+    let a := first id w;
+    let b := second id w;
+    match op id w with
+      | 2   -> first_in (value_at (a >> 3) w) w
+      | 3   -> first_in (next_at  (a >> 3) w) w
+      | 10  -> match is_one a w with
+        | true  -> value_of a b w
+        | false -> first_of_set id w
+      | 18  -> match is_true a w with
+        | true  -> one b w
+        | false -> one (third id w) w
+      | 32  -> atom_in id w
+      | 33  -> slot_at a w
+      | 34  -> integer (u64 (count_of a w))
+      | 35  -> (
+        let x := integer_of a w;
+        let y := integer_of b w;
+        arithmetic (third id w) x y w
+      )
+      | 37  -> (
+        let mark := pool_len w;
+        let (i, end) := set_of b w;
+        let total := summed i end a (third id w) 0 w;
+        pool_cut mark w;
+        as_atom total w
+      )
+      | 38  -> taken a b w
+      | 39  -> (
+        let atom := exactly a w;
+        match (maker atom w ^ b, parts_count atom w) with
+          | (0, 1) -> part atom 0 w
+          | _      -> no_atom
+      )
+      | 40  -> (
+        let from := pool_len w;
+        each_made a (a + b) w;
+        made (third id w) from w
+      )
+      | 48  -> fold_one a w
+      | 49  -> (
+        match one a w with
+          | 0xffffffffffffffff -> no_atom
+          | atom               -> part atom b w
+      )
+      | how -> match 40 < how ∧ how < 48 with
+        | true  -> of_sequence how a b w
+        | false -> first_of_set id w
+  )
+
+let first_in : u32 -> mut world -> u64 :=
+  | id w -> (
+    let (i, end) := span id w;
+    match i < end with
+      | true  -> pool_at i w
+      | false -> no_atom
+  )
+
+let first_of_set : u32 -> mut world -> u64 / work :=
+  | id w -> (
+    let mark := pool_len w;
+    let (i, end) := set_of id w;
+    let atom := match i < end with
+      | true  -> pool_at i w
+      | false -> no_atom;
+    pool_cut mark w;
+    atom
+  )
+
+// What pairs have for a key, if that is one atom.
+let value_of : u32 -> u32 -> mut world -> u64 / work :=
+  | key over w -> (
+    let key  := one key w;
+    let mark := pool_len w;
+    let (i, end) := set_of over w;
+    let i := match key with
+      | 0xffffffffffffffff -> end
+      | _                  -> first_of i end key w;
+    let atom := match (i < end, pool_at i w ^ key) with
+      | (true, 0) -> pool_at (i + 1) w
+      | _         -> no_atom;
+    pool_cut mark w;
+    atom
+  )
+
+// An atom where there has to be one.
+let {pub} exactly : u32 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | id w -> match one id w with
+    | 0xffffffffffffffff -> (
+      fault 1 0 w;
+      zero
+    )
+    | atom -> atom
+
+let {pub} integer_of : u32 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | id w -> number (exactly id w)
+
+// How many rows a set has.
+let {pub} count_of : u32 -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | id w -> match is_one id w with
+    | true  -> (
+      match one id w with
+        | 0xffffffffffffffff -> 0
+        | _                  -> 1
+    )
+    | false -> (
+      let mark := pool_len w;
+      let (i, end) := set_of id w;
+      pool_cut mark w;
+      match step_of id w with
+        | 1 -> end - i
+        | _ -> (end - i) >> 1
+    )
+
+let as_atom : u64 -> mut world -> u64 / state :=
+  | x w -> match fits x with
+    | true  -> integer x
+    | false -> (
+      fault 4 0 w;
+      zero
+    )
+
+let arithmetic : u32 -> u64 -> u64 -> mut world -> u64 / state :=
+  | how x y w -> match how with
+    | 0 -> as_atom (x + y) w
+    | 1 -> as_atom (x - y) w
+    | 2 -> (
+      let size_x := size x;
+      let size_y := size y;
+      match size_x < 0x40000000 ∧ size_y < 0x40000000 with
+        | true  -> integer (x * y)
+        | false -> (
+          fault 4 0 w;
+          zero
+        )
+    )
+    | _ -> (
+      let (quotient, rest) := parts x y;
+      match how with
+        | 3 -> integer quotient
+        | _ -> integer rest
+    )
+
+let size : u64 -> u64 :=
+  | x -> match is_negative x with
+    | true  -> 0 - x
+    | false -> x
+
+let summed : u32 -> u32 -> u32 -> u32 -> u64 -> mut world -> u64 / work :=
+  | i end slot body total w when i < end -> (
+    slot_set slot (pool_at i w) w;
+    summed (i + 1) end slot body (total + integer_of body w) w
+  )
+  | _ _ _ _ total _ -> total
+
+// The least integer, or the atom that comes first in the list of its sort.
+let taken : u32 -> u32 -> mut world -> u64 / work :=
+  | set sort w -> (
+    let mark := pool_len w;
+    let (i, end) := set_of set w;
+    let start := sort_at (sort + 1) w;
+    let atom  := match (
+      i < end,
+      decide_bool (start = sort_at (sort + 3) w) ∨ has_numbers sort w,
+    ) with
+      | (false, _) -> (
+        fault 2 sort w;
+        no_atom
+      )
+      | (_, true)  -> pool_at i w
+      | (_, false) -> first_listed start (start + sort_at (sort + 2) w) i end w;
+    pool_cut mark w;
+    atom
+  )
+
+let first_listed : u32 -> u32 -> u32 -> u32 -> mut world -> u64 / state, diverge :=
+  | i end j last w when i < end -> (
+    let atom := pool_at i w;
+    match place_of j last atom w < last with
+      | true  -> atom
+      | false -> first_listed (i + 1) end j last w
+  )
+  | _ _ _ _ _ -> no_atom
+
+let each_made : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    let atom := exactly (kid_at i w) w;
+    pool_push atom w;
+    each_made (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// Sequences
+
+// After a fault there is an integer in the place of a sequence.
+let length_of : u64 -> mut world -> u32 :=
+  | atom w -> match atom >> 63 with
+    | 0 -> 0
+    | _ -> parts_count atom w
+
+let of_sequence : u32 -> u32 -> u32 -> mut world -> u64 / work :=
+  | how a b w -> (
+    let atom  := exactly a w;
+    let count := length_of atom w;
+    match how with
+      | 41 -> (
+        let more := exactly b w;
+        let from := pool_len w;
+        some_parts 0 count atom w;
+        pool_push more w;
+        made sequence_maker from w
+      )
+      | 42 -> (
+        let from := pool_len w;
+        some_parts 1 count atom w;
+        made sequence_maker from w
+      )
+      | 43 -> (
+        let n   := integer_of b w;
+        let end := match (is_negative n, n < u64 count) with
+          | (true, _) -> 0
+          | (_, true) -> u32 (n & 0xffffffff)
+          | _         -> count;
+        let from := pool_len w;
+        some_parts 0 end atom w;
+        made sequence_maker from w
+      )
+      | 44 -> (
+        let i := integer_of b w;
+        match i < u64 count with
+          | false -> atom
+          | true  -> (
+            let i    := u32 (i & 0xffffffff);
+            let from := pool_len w;
+            some_parts 0 i atom w;
+            some_parts (i + 1) count atom w;
+            made sequence_maker from w
+          )
+      )
+      | 45 -> (
+        let mark := pool_len w;
+        let (i, end) := set_of b w;
+        let from := pool_len w;
+        others 0 count atom i end w;
+        let atom := made sequence_maker from w;
+        pool_cut mark w;
+        atom
+      )
+      | 46 -> integer (u64 count)
+      | _  -> (
+        let i := integer_of b w;
+        match i < u64 count with
+          | true  -> part atom (u32 (i & 0xffffffff)) w
+          | false -> no_atom
+      )
+  )
+
+let some_parts : u32 -> u32 -> u64 -> mut world -> () / work :=
+  | i end atom w -> each_part i end atom w
+
+let others : u32 -> u32 -> u64 -> u32 -> u32 -> mut world -> () / work :=
+  | i count atom j last w when i < count -> (
+    let item := part atom i w;
+    match holds j last item w with
+      | true  -> ()
+      | false -> pool_push item w;
+    others (i + 1) count atom j last w
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Conditions
+
+let {pub} is_true : u32 -> mut world -> bool / (alloc, diverge, fail oom, state) :=
+  | id w -> (
+    let a := first id w;
+    let b := second id w;
+    let c := third id w;
+    match op id w with
+      | 64 -> all_true a (a + b) w
+      | 65 -> match is_true a w with
+        | true  -> true
+        | false -> is_true b w
+      | 66 -> match is_true a w with
+        | true  -> is_true b w
+        | false -> true
+      | 67 -> ¬is_true a w
+      | 68 -> ¬for_some a b c false w
+      | 69 -> for_some a b c true w
+      | 70 -> (
+        let x := integer_of a w;
+        let y := integer_of b w;
+        match c with
+          | 0 -> below x y
+          | 1 -> ¬below y x
+          | 2 -> decide_bool (x = y)
+          | _ -> ¬decide_bool (x = y)
+      )
+      | 71 -> compared a b c w
+      | 72 -> (
+        let atom := exactly a w;
+        match (atom >> 63, maker atom w ^ b) with
+          | (1, 0) -> true
+          | _      -> false
+      )
+      | 73 -> (
+        let count := count_of a w;
+        match b with
+          | 0 -> true
+          | 1 -> decide_bool (count = 1)
+          | 2 -> count < 2
+          | 3 -> 0 < count
+          | _ -> count < 1
+      )
+      | 74 -> true
+      | 75 -> false
+      | _  -> (
+        let x := one a w;
+        let y := one b w;
+        match (x, y, c) with
+          | (0xffffffffffffffff, _, _) -> true
+          | (_, 0xffffffffffffffff, _) -> false
+          | (_, _, 0) -> x < y
+          | _         -> x ≤ y
+      )
+  )
+
+// Whether all conditions of a list in kids hold.
+let {pub} all_true :
+  u32 -> u32 -> mut world -> bool / (alloc, diverge, fail oom, state) :=
+  | i end w when i < end -> (
+    match is_true (kid_at i w) w with
+      | true  -> all_true (i + 1) end w
+      | false -> false
+  )
+  | _ _ _ -> true
+
+// Whether a condition is as it is looked for with one of the atoms that a name goes over.
+let for_some : u32 -> u32 -> u32 -> bool -> mut world -> bool / work :=
+  | slot over body wanted w -> (
+    let mark := pool_len w;
+    let (i, end) := set_of over w;
+    let found := tried i end slot body wanted w;
+    pool_cut mark w;
+    found
+  )
+
+let tried : u32 -> u32 -> u32 -> u32 -> bool -> mut world -> bool / work :=
+  | i end slot body wanted w when i < end -> (
+    slot_set slot (pool_at i w) w;
+    match (is_true body w, wanted) with
+      | (true, true)   -> true
+      | (false, false) -> true
+      | _              -> tried (i + 1) end slot body wanted w
+  )
+  | _ _ _ _ _ _ -> false
+
+let compared : u32 -> u32 -> u32 -> mut world -> bool / work :=
+  | a b how w -> match (is_one a w, is_one b w, how) with
+    | (true, true, _) -> (
+      let x := one a w;
+      let y := one b w;
+      match (how, x) with
+        | (0, 0xffffffffffffffff) -> true
+        | (0, _) -> decide_bool (x = y)
+        | (2, _) -> decide_bool (x = y)
+        | _      -> ¬decide_bool (x = y)
+    )
+    | (true, _, 0)    -> (
+      let x    := one a w;
+      let mark := pool_len w;
+      let (i, end) := set_of b w;
+      let found := match x with
+        | 0xffffffffffffffff -> true
+        | _                  -> holds i end x w;
+      pool_cut mark w;
+      found
+    )
+    | _ -> (
+      let mark := pool_len w;
+      let (i, end) := set_of a w;
+      let (j, last) := set_of b w;
+      let found := match how with
+        | 0 -> is_within i end j last (step_of a w) w
+        | 2 -> is_same i end j last w
+        | _ -> ¬is_same i end j last w;
+      pool_cut mark w;
+      found
+    )

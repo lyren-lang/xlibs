@@ -1,0 +1,126 @@
+// Reads what is said about whole runs of a model: eventually, leads_to, until, unless, and which
+// behaviors are fair. rprob does not judge these. idealis_semantics does, for a given run.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  text.(string),
+)
+let env.package.(
+  tables.(model, stack_len, stack_push),
+  cells.(push, push_four, work),
+  grammar.(
+    block, drop, expect, is_name, named, peek, peek_next, skip, take, unexpected,
+  ),
+  behaviors.(pairs, params),
+  trees.(moved),
+  properties.(expectation),
+  words.(declare, name_of),
+)
+
+// What follows one of the words eventually, leads_to, until and unless.
+let {pub} temporal : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | how m -> (
+    let kind := match (how, peek m, peek_next m) with
+      | (37, 46, next) ->
+        match is_name next m ∧ ¬decide_bool (next = 53) ∧ ¬is_called "with" next m with
+          | true  -> (
+            skip m;
+            1
+          )
+          | false -> 0
+      | (37, _, _)     -> 0
+      | _              -> how - 36;
+    let word := named m;
+    declare word 5 0 0 m;
+    let from := stack_len m;
+    match take 90 m with
+      | true  -> params m
+      | false -> ();
+    let (start, count) := pairs from m;
+    expectation m;
+    let own := match is_called "with" (peek m) m with
+      | false -> 0
+      | true  -> (
+        skip m;
+        expect 86 m;
+        rules ((vec.len m.temporals >> 3) + 1) m;
+        1
+      );
+    let trigger := match how with
+      | 37 -> 0
+      | _  -> block m;
+    let hold := match how with
+      | 37 -> 0
+      | 38 -> 0
+      | _  -> block m;
+    let goal := block m;
+    push_four word kind  trigger hold m.temporals;
+    push_four goal start count   own  m.temporals
+  )
+
+let is_called : string -> u32 -> mut model -> bool / work :=
+  | text word m -> match is_name word m with
+    | true  -> (
+      let own := name_of word m;
+      decide_bool (string.view own = string.view text)
+    )
+    | false -> false
+
+let rules : u32 -> mut model -> () / work :=
+  | of m -> match take 87 m with
+    | true  -> ()
+    | false -> (
+      fairness of m;
+      drop 93 m;
+      rules of m
+    )
+
+// A rule for the temporal property of a number, or for all without rules of their own for 0.
+let {pub} fairness : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | of m -> (
+    let word := peek m;
+    let kind := match (is_called "weak" word m, is_called "strong" word m) with
+      | (true, _) -> 0
+      | (_, true) -> 1
+      | _ -> (
+        unexpected "weak or strong" m;
+        0
+      );
+    skip m;
+    let from := stack_len m;
+    let each := match take 90 m with
+      | true  -> (
+        group m;
+        0
+      )
+      | false -> (
+        let word := named m;
+        stack_push word m;
+        match take 90 m with
+          | false -> 0
+          | true  -> (
+            expect 97 m;
+            expect 91 m;
+            2
+          )
+      );
+    let count := stack_len m - from;
+    let start := moved from m;
+    push_four of (kind + each) start count m.fairness
+  )
+
+let group : mut model -> () / work :=
+  | m -> (
+    let word := named m;
+    stack_push word m;
+    match take 91 m with
+      | true  -> ()
+      | false -> (
+        expect 106 m;
+        group m
+      )
+  )

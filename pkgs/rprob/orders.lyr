@@ -42,13 +42,17 @@ let each_part : u32 -> mut model -> () / work :=
       targets (action_at (i + 8) m) (action_at (i + 9) m) m;
       match action_at (i + 10) m with
         | 0    -> ()
-        | more -> (
-          included (kid_at (more + 1) m) (kid_at (more + 2) m) m;
-          included (kid_at (more + 3) m) (kid_at (more + 4) m) m;
-          targets (kid_at (more + 5) m) (kid_at (more + 6) m) m
-        );
+        | more -> with_parts more m;
       each_part (i + 12) m
     )
+
+// The same for the behaviors that it includes.
+let with_parts : u32 -> mut model -> () / work :=
+  | more m -> (
+    included (kid_at (more + 1) m) (kid_at (more + 2) m) m;
+    included (kid_at (more + 3) m) (kid_at (more + 4) m) m;
+    targets (kid_at (more + 5) m) (kid_at (more + 6) m) m
+  )
 
 // Only vars can be assigned, even if the guard never holds.
 let targets : u32 -> u32 -> mut model -> () / work :=

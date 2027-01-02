@@ -1,0 +1,713 @@
+// Turns the behaviors of a model into steps, each with its conditions and the new values.
+//
+// An action is 16 numbers:
+//
+//    0  its word
+//    1  the place in kids of its parameters, each as its word, its slot, its sort, and one more
+//       than the node of the set that it is from, or 0
+//    2  how many they are
+//    3  the place of the conditions that do not read a parameter, in front of all others
+//    4  how many
+//    5  the place of the conditions from there on
+//    6  how many
+//    7  the place of what it assigns, each as the place of a relation and a node
+//    8  how many
+//    9  1 if a parameter is from a set
+//   10  the place of the transitions that judge it, each as its number and a condition
+//   11  how many
+//   12  one more than the node of what it returns, or 0
+//   13  the word of its behavior
+//   14  the place of the same conditions as they are written, for estimates.lyr
+//   15  how many
+//
+// A behavior that is included is a part of the step. Its names stand for what it is given. What a
+// part assigns is four numbers on the stack for each relation: its place, the new value, and if
+// it only gives rows, the nodes of their keys and of the rows, or nothing for both. Its
+// conditions and transitions go to the stack of the front end, as nothing or the number of the
+// transition, and a node.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  array.(vec),
+)
+let env.package.(
+  worlds.(
+    action_push, at_phase, at_primes, kid_at, kid_len, kid_push, note, nothing,
+    relation_at, relation_set, result_at, result_cut, result_len, result_push,
+    result_set, stack_at, stack_cut, stack_len, stack_push, stack_set, world,
+  ),
+  nodes.(both, condition, first, from_sort, moved, node, op, second, to_sort),
+  typed.(
+    added, bind, domain, expected, expression, judged, new_slot, rows_of, sort_named,
+    on_step, has_numbers_for, joined,
+  ),
+  walks.(has),
+)
+let env.deps.(
+  rprob.tables.(at_base, info_at, local_at, local_cut, local_len, local_push, model),
+  rprob.tables,
+  rprob.cells.(work),
+  rprob.trees.(kind, only_rows, seen),
+  rprob.words.(fault, name_of),
+)
+
+let {pub} actions : mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | m w -> each_action 0 m w
+
+let each_action : u32 -> mut model -> mut world -> () / work :=
+  | action m w ->
+    match (
+      action < tables.action_len m,
+      tables.action_at (action + 11) m,
+      tables.failed m,
+    ) with
+      | (true, 0, false) -> (
+        step action m w;
+        each_action (action + 12) m w
+      )
+      | _                -> ()
+
+let step : u32 -> mut model -> mut world -> () / work :=
+  | action m w -> (
+    let base    := local_len m;
+    let from    := tables.stack_len m;
+    let count   := tables.action_at (action + 2) m;
+    let here    := stack_len w;
+    let sets    := parameters 0 count action 0 m w;
+    let start   := moved here w;
+    let back    := part action base base m w;
+    let changed := stack_len w - here;
+    let assigns := assigned here w;
+    let (low, high) := slots_of start count w;
+    let has_before := match count with
+      | 0 -> false
+      | _ -> true;
+    conditions from (tables.stack_len m) has_before low high m w;
+    let split  := number_before here w;
+    let all    := stack_len w - here - split;
+    let before := moved_from here (here + split) w;
+    let after  := moved_from (here + split) (stack_len w) w;
+    stack_cut here w;
+    let written := kid_len w;
+    each_written from (tables.stack_len m) m w;
+    let writes    := kid_len w - written;
+    let law_count := judges from (tables.stack_len m) 0 m w;
+    let laws      := moved here w;
+    action_push (tables.action_at action m) w;
+    action_push start   w;
+    action_push count   w;
+    action_push before  w;
+    action_push split   w;
+    action_push after   w;
+    action_push all     w;
+    action_push assigns w;
+    action_push (changed >> 2) w;
+    action_push sets      w;
+    action_push laws      w;
+    action_push law_count w;
+    action_push back      w;
+    action_push (behavior_of action m) w;
+    action_push written w;
+    action_push writes  w;
+    tables.stack_cut from m;
+    local_cut base m
+  )
+
+let behavior_of : u32 -> mut model -> u32 :=
+  | action m -> match tables.action_at (action + 10) m with
+    | 0    -> tables.action_at action m
+    | more -> tables.kid_at    more   m
+
+// Leaves four numbers for each parameter on the stack, and gives 1 if one is from a set.
+let parameters : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | i count action sets m w when i < count -> (
+    let place := tables.action_at (action + 1) m + i * 2;
+    let word  := tables.kid_at place m;
+    let over  := tables.kid_at (place + 1) m;
+    let (set, sort) := from_where over m w;
+    let slot := new_slot w;
+    bind word 1 slot sort 0 m;
+    stack_push word w;
+    stack_push slot w;
+    stack_push sort w;
+    stack_push set  w;
+    let sets := match set with
+      | 0 -> sets
+      | _ -> 1;
+    parameters (i + 1) count action sets m w
+  )
+  | _ _ _ sets _ _ -> sets
+
+// One more than the node of a set, or 0 for a whole sort, and the sort.
+let from_where : u32 -> mut model -> mut world -> (u32, u32) / work :=
+  | over m w -> match (kind over m, sort_named (trees_first over m) m) with
+    | (1, sort) when sort < nothing -> (
+      has_numbers_for sort m;
+      (0, sort)
+    )
+    | _ -> (
+      let (set, sort) := domain over m w;
+      (set + 1, sort)
+    )
+
+let trees_first : u32 -> mut model -> u32 :=
+  | id m -> tables.node_at (id + 1) m
+
+let slots_of : u32 -> u32 -> mut world -> (u32, u32) :=
+  | start count w -> match count with
+    | 0 -> (0, 0)
+    | _ -> (kid_at (start + 1) w, kid_at (start + count * 4 - 3) w + 1)
+
+// Moves the changes from the stack to kids, without their rows.
+let assigned : u32 -> mut world -> u32 / work :=
+  | from w -> (
+    let place := kid_len w;
+    each_changed from w;
+    stack_cut from w;
+    place
+  )
+
+let each_changed : u32 -> mut world -> () / work :=
+  | i w -> match i < stack_len w with
+    | false -> ()
+    | true  -> (
+      kid_push (stack_at i w) w;
+      kid_push (stack_at (i + 1) w) w;
+      each_changed (i + 4) w
+    )
+
+// Conditions
+
+// Leaves the parts of all conditions on the stack. Behind the ones that do not read a parameter
+// there is nothing as a mark.
+let conditions :
+  u32 -> u32 -> bool -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i end before low high m w when i < end -> (
+    let before := match tables.stack_at i m with
+      | 0xffffffff -> clauses (tables.stack_at (i + 1) m) before low high w
+      | _          -> before;
+    conditions (i + 2) end before low high m w
+  )
+  | _ _ true _ _ _ w  -> stack_push nothing w
+  | _ _ false _ _ _ _ -> ()
+
+let each_written : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i end m w when i < end -> (
+    match tables.stack_at i m with
+      | 0xffffffff -> kid_push (tables.stack_at (i + 1) m) w
+      | _          -> ();
+    each_written (i + 2) end m w
+  )
+  | _ _ _ _ -> ()
+
+let clauses : u32 -> bool -> u32 -> u32 -> mut world -> bool / work :=
+  | id before low high w -> match op id w with
+    | 64 -> each_clause (first id w) (first id w + second id w) before low high w
+    | _  -> (
+      let still := match before with
+        | false -> false
+        | true  -> match has 0 id low high w with
+          | false -> true
+          | true  -> (
+            stack_push nothing w;
+            false
+          );
+      stack_push id w;
+      still
+    )
+
+let each_clause : u32 -> u32 -> bool -> u32 -> u32 -> mut world -> bool / work :=
+  | i end before low high w when i < end -> (
+    let before := clauses (kid_at i w) before low high w;
+    each_clause (i + 1) end before low high w
+  )
+  | _ _ before _ _ _ -> before
+
+// How many parts stand in front of the mark, which goes.
+let number_before : u32 -> mut world -> u32 / state, diverge :=
+  | from w -> (
+    let place := mark_in from w;
+    match place < stack_len w with
+      | false -> 0
+      | true  -> (
+        moved_up place w;
+        place - from
+      )
+  )
+
+let mark_in : u32 -> mut world -> u32 / state, diverge :=
+  | i w -> match i < stack_len w with
+    | false -> i
+    | true  -> match stack_at i w with
+      | 0xffffffff -> i
+      | _          -> mark_in (i + 1) w
+
+let moved_up : u32 -> mut world -> () / state, diverge :=
+  | i w -> match i + 1 < stack_len w with
+    | false -> stack_cut i w
+    | true  -> (
+      stack_set i (stack_at (i + 1) w) w;
+      moved_up (i + 1) w
+    )
+
+let moved_from : u32 -> u32 -> mut world -> u32 / work :=
+  | i end w -> (
+    let place := kid_len w;
+    each_moved i end w;
+    place
+  )
+
+let each_moved : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    kid_push (stack_at i w) w;
+    each_moved (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// Leaves each transition that judges the step on the stack with its condition, in the order of the
+// model, and gives how many they are.
+let judges : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | from end law m w -> match law < vec.len m.laws with
+    | false -> 0
+    | true  -> (
+      let id := match tables.law_at (law + 1) m with
+        | 0 -> tables.law_at (law + 3) m
+        | _ -> judged_by from end law m;
+      let here := match id with
+        | 0xffffffff -> 0
+        | _ -> (
+          stack_push (law >> 2) w;
+          stack_push id w;
+          1
+        );
+      here + judges from end (law + 4) m w
+    )
+
+let judged_by : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i end law m when i < end -> (
+    match tables.stack_at i m ^ law with
+      | 0 -> tables.stack_at (i + 1) m
+      | _ -> judged_by (i + 2) end law m
+  )
+  | _ _ _ _ -> nothing
+
+// Parts
+
+// Goes over a behavior whose parameters are bound from a place on, in a step whose own ones start
+// at another place. Gives one more than the node of what it returns, or 0.
+let part : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | action top root m w -> (
+    let base := tables.now at_base m;
+    tables.note at_base top m;
+    entered action m;
+    bindings (tables.action_at (action + 4) m) (tables.action_at (action + 5) m) m w;
+    let more := tables.action_at (action + 10) m;
+    let from := stack_len w;
+    let seen := result_len w;
+    includes more 1 from seen root m w;
+    condition_of (judged (tables.action_at (action + 3) m) m w) m;
+    match top ^ root with
+      | 0 -> ()
+      | _ -> in_sets 0 (tables.action_at (action + 2) m) action m w;
+    includes more 3 from seen root m w;
+    gives from true w;
+    note at_primes 2 w;
+    let middle := stack_len w;
+    match more with
+      | 0 ->
+        bindings (tables.action_at (action + 6) m) (tables.action_at (action + 7) m) m w
+      | _ -> updates (tables.kid_at (more + 5) m) (tables.kid_at (more + 6) m) m w;
+    updates (tables.action_at (action + 8) m) (tables.action_at (action + 9) m) m w;
+    gives from false w;
+    gathered from middle m w;
+    let back := returned more from m w;
+    result_cut seen w;
+    laws 0 (behavior_of action m) action top root back m w;
+    tables.action_set (action + 11) (tables.action_at (action + 11) m - 2) m;
+    tables.note at_base base m;
+    back
+  )
+
+// Notes that a behavior is being read, to see when it includes itself.
+let entered : u32 -> mut model -> () / work :=
+  | action m -> (
+    let flags := tables.action_at (action + 11) m;
+    match flags < 2 with
+      | true  -> ()
+      | false -> (
+        let name := name_of (behavior_of action m) m;
+        fault "${name} includes itself" m
+      );
+    tables.action_set (action + 11) (flags + 2) m
+  )
+
+// Lets, each as a word and a node.
+let bindings : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ -> ()
+  | place count m w -> (
+    let id := expression (tables.kid_at (place + 1) m) m w;
+    bind (tables.kid_at place m) 2 id 0 0 m;
+    bindings (place + 2) (count - 1) m w
+  )
+
+let condition_of : u32 -> mut model -> () / work :=
+  | id m -> (
+    tables.stack_push nothing m;
+    tables.stack_push id m
+  )
+
+// What an included behavior is given has to be in the sets of its parameters.
+let in_sets : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count action m w when i < count -> (
+    let place := tables.action_at (action + 1) m + i * 2;
+    let over  := tables.kid_at (place + 1) m;
+    match (kind over m, info_at (trees_first over m * 4) m) with
+      | (1, 1) -> ()
+      | _ -> (
+        let one := local_at (tables.now at_base m + i * 5 + 2) m;
+        let (set, _) := domain over m w;
+        condition_of (condition 71 one set 0 w) m
+      );
+    in_sets (i + 1) count action m w
+  )
+  | _ _ _ _ _ -> ()
+
+let includes : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | 0 _ _ _ _ _ _ -> ()
+  | more at from seen root m w ->
+    each_include (tables.kid_at (more + at) m) (
+      tables.kid_at (more + at + 1) m
+    ) from seen root m w
+
+let each_include :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | start count from seen root m w -> match (count, tables.failed m) with
+    | (0, _)     -> ()
+    | (_, true)  -> ()
+    | (_, false) -> (
+      let word   := tables.kid_at start m;
+      let action := info_at (word * 4 + 1) m;
+      let needed := tables.action_at (action + 2) m;
+      let top    := local_len m;
+      match needed ^ tables.kid_at (start + 2) m with
+        | 0 -> (
+          arguments 0 needed (tables.kid_at (start + 1) m) action m w;
+          named_again 0 needed top action m;
+          let middle := stack_len w;
+          let back   := part action top root m w;
+          gathered from middle m w;
+          local_cut top m;
+          has_result word action seen back m w
+        )
+        | _ -> (
+          let name := name_of word m;
+          fault "${name} needs ${needed} arguments" m
+        );
+      each_include (start + 3) (count - 3) from seen root m w
+    )
+
+// Binds what is given to no name, so that the arguments behind it do not see it.
+let arguments : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count start action m w when i < count -> (
+    let over := tables.kid_at (tables.action_at (action + 1) m + i * 2 + 1) m;
+    let hope := match kind over m with
+      | 1 -> sort_named (trees_first over m) m
+      | _ -> nothing;
+    let one := expected (tables.kid_at (start + i) m) hope nothing m w;
+    bind 0 2 one 0 0 m;
+    arguments (i + 1) count start action m w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let named_again : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count top action m when i < count -> (
+    let word := tables.kid_at (tables.action_at (action + 1) m + i * 2) m;
+    tables.local_set (top + i * 5) word m;
+    named_again (i + 1) count top action m
+  )
+  | _ _ _ _ _ -> ()
+
+// What an included behavior returns can be read, unless it is included twice.
+let has_result : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | word action seen back m w -> match back with
+    | 0 -> ()
+    | _ -> (
+      let place := known_result seen word w;
+      match place < result_len w with
+        | true  -> result_set (place + 2) 0xfffffffe w
+        | false -> (
+          result_push word w;
+          result_push (tables.kid_at (tables.action_at (action + 10) m + 7) m) w;
+          result_push (back - 1) w
+        )
+    )
+
+let known_result : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i word w -> match i < result_len w with
+    | false -> i
+    | true  -> match result_at i w ^ word with
+      | 0 -> i
+      | _ -> known_result (i + 3) word w
+
+// What it assigns
+
+// Says of the relations that are on the stack what the step gives them, or takes that back.
+let gives : u32 -> bool -> mut world -> () / state, diverge :=
+  | i on w -> match i < stack_len w with
+    | false -> ()
+    | true  -> (
+      let value := match on with
+        | true  -> stack_at (i + 1) w + 1
+        | false -> 0;
+      relation_set (stack_at i w + 5) value w;
+      gives (i + 4) on w
+    )
+
+let updates : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ -> ()
+  | place count m w -> (
+    let word     := tables.kid_at place m;
+    let id       := tables.kid_at (place + 1) m;
+    let relation := info_at (word * 4 + 1) m;
+    let from     := relation_at (relation + 3) w;
+    let over     := relation_at (relation + 4) w;
+    let (from, to) := match from with
+      | 0xffffffff -> (over, nothing)
+      | _          -> (from, over);
+    let (keys, rows) := match (to, only_rows word id m) with
+      | (0xffffffff, _) -> (nothing, nothing)
+      | (_, false)      -> (nothing, nothing)
+      | _ -> (
+        let keys := rows_of 0 from over id m w;
+        let rows := rows_of 1 from over id m w;
+        (keys, rows)
+      );
+    let value := match keys with
+      | 0xffffffff -> expected id from to m w
+      | _          -> with_rows relation keys rows w;
+    fits value from to word m w;
+    stack_push relation w;
+    stack_push value    w;
+    stack_push keys     w;
+    stack_push rows     w;
+    updates (place + 2) (count - 1) m w
+  )
+
+// A value with the wrong number of columns cannot be that of a relation, nor one of values that
+// its sorts have nothing to do with.
+let fits : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | value from to word m w -> match (from_sort value w, to_sort value w, to) with
+    | (0xffffffff, _, _) -> ()
+    | (one, 0xffffffff, 0xffffffff) -> (
+      let _ := joined from one m w;
+    )
+    | (_, 0xffffffff, _) -> wrong word m
+    | (_, _, 0xffffffff) -> wrong word m
+    | (one, other, _)    -> (
+      let _ := joined from one   m w;
+      let _ := joined to   other m w;
+    )
+
+let wrong : u32 -> mut model -> () / work :=
+  | word m -> (
+    let name := name_of word m;
+    fault "what ${name} is given has another shape" m
+  )
+
+// The present rows of a relation, with other ones for some keys.
+let with_rows : u32 -> u32 -> u32 -> mut world -> u32 / work :=
+  | relation keys rows w -> (
+    let from := relation_at (relation + 3) w;
+    let over := relation_at (relation + 4) w;
+    let all  := node 2 relation 0 0 from over w;
+    match op keys w with
+      | 1 -> all
+      | _ -> (
+        let rest := node 11 all keys 0 from over w;
+        node 5 rest rows 0 from over w
+      )
+  )
+
+// Puts the changes from a place on together with those before it.
+let gathered : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | from middle m w -> each_gathered from middle middle m w
+
+let each_gathered : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | from end i m w -> match i < stack_len w with
+    | false -> stack_cut end w
+    | true  -> (
+      let relation := stack_at i w;
+      let value    := stack_at (i + 1) w;
+      let keys     := stack_at (i + 2) w;
+      let rows     := stack_at (i + 3) w;
+      let place    := changed from end relation w;
+      match place < end with
+        | false -> (
+          put end relation value keys rows w;
+          each_gathered from (end + 4) (i + 4) m w
+        )
+        | true  -> (
+          let (value, keys, rows) := together relation value keys rows (
+            stack_at (place + 2) w
+          ) (stack_at (place + 3) w) m w;
+          put place relation value keys rows w;
+          each_gathered from end (i + 4) m w
+        )
+    )
+
+let put : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / state :=
+  | place relation value keys rows w -> (
+    stack_set place relation w;
+    stack_set (place + 1) value w;
+    stack_set (place + 2) keys  w;
+    stack_set (place + 3) rows  w
+  )
+
+let changed : u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i end relation w when i < end -> (
+    match stack_at i w ^ relation with
+      | 0 -> i
+      | _ -> changed (i + 4) end relation w
+  )
+  | _ end _ _ -> end
+
+// Several parts may only give rows to the same relation, and only if two values for one key are
+// wrong.
+let together :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world ->
+    (u32, u32, u32) / work :=
+  | relation value keys rows others more m w -> (
+    let is_binary := match relation_at (relation + 3) w with
+      | 0xffffffff -> false
+      | _          -> true;
+    match (is_binary, relation_at (relation + 2) w - 1 < 2, keys, others) with
+      | (true, true, _, _) when keys < nothing ∧ others < nothing -> (
+        let keys := added others keys m w;
+        let rows := added more   rows m w;
+        (with_rows relation keys rows w, keys, rows)
+      )
+      | _ -> (
+        let name := name_of (relation_at relation w) m;
+        fault "${name} is assigned twice" m;
+        (value, keys, rows)
+      )
+  )
+
+// What a part returns, with its new values behind the names that have a '.
+let returned : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | more from m w -> (
+    let named := match more with
+      | 0 -> 0
+      | _ -> tables.kid_at (more + 7) m;
+    let back := match named with
+      | 0 -> 0
+      | _ -> (
+        gives from true w;
+        note at_primes 3 w;
+        let id := expression (tables.kid_at (more + 8) m) m w;
+        gives from false w;
+        id + 1
+      );
+    note at_primes 0 w;
+    back
+  )
+
+// Transitions
+
+// Those on a behavior judge all steps that it is part of. They see the parameters of the step
+// and what the behavior returns. Those of asking.lyr judge only the steps that are not part of
+// others.
+let laws :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | law behavior action top root back m w -> match law < vec.len m.laws with
+    | false -> ()
+    | true  -> (
+      let own := tables.law_at (law + 3) m < 1 ∨ decide_bool (top = root);
+      match (tables.law_at (law + 1) m ^ behavior, own) with
+        | (0, true) -> (
+          let id := law_of (tables.law_at (law + 2) m) action top root back m w;
+          tables.stack_push law m;
+          tables.stack_push id  m
+        )
+        | _         -> ();
+      laws (law + 4) behavior action top root back m w
+    )
+
+let law_of : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | id action top root back m w -> (
+    let more   := tables.action_at (action + 10) m;
+    let result := match back with
+      | 0 -> 0
+      | _ -> tables.kid_at (more + 7) m;
+    let value := match (result, seen id result 0 m) with
+      | (0, _) -> 0
+      | (_, 0) -> 0
+      | _      -> tables.kid_at (more + 8) m;
+    same_names 0 (tables.action_at (action + 2) m) action id value top root m w;
+    let here := local_len m;
+    let base := tables.now at_base m;
+    visible root (root_end root m) m;
+    tables.note at_base here m;
+    let known := result_len w;
+    match result with
+      | 0 -> ()
+      | _ -> (
+        result_push 0 w;
+        result_push result w;
+        result_push (back - 1) w
+      );
+    let holds := on_step id m w;
+    result_cut known w;
+    tables.note at_base base m;
+    local_cut here m;
+    holds
+  )
+
+// The parameters of a step stand in front of the slots of its lets.
+let root_end : u32 -> mut model -> u32 / state, diverge :=
+  | i m -> match (i < local_len m, local_at (i + 1) m) with
+    | (true, 1) -> root_end (i + 5) m
+    | _         -> i
+
+let visible : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    local_push (local_at i m) m;
+    visible (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// A transition on an included behavior reads its parameters in the steps that include it. They
+// have to be the same there.
+let same_names :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world ->
+    () / work :=
+  | i count action id back top root m w when i < count -> (
+    let word := tables.kid_at (tables.action_at (action + 1) m + i * 2) m;
+    match (top ^ root, seen id word 0 m + seen back word 0 m) with
+      | (0, _) -> ()
+      | (_, 0) -> ()
+      | _ -> (
+        let given := local_at (top + i * 5 + 2) m;
+        let slot  := slot_named root (root_end root m) word m;
+        match (op given w, first given w ^ slot) with
+          | (33, 0) -> ()
+          | _ -> (
+            let name := name_of word m;
+            fault
+              "a transition reads ${name}, which a step does not pass under this name" m
+          )
+      );
+    same_names (i + 1) count action id back top root m w
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let slot_named : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i end word m when i < end -> (
+    match local_at i m ^ word with
+      | 0 -> local_at (i + 2) m
+      | _ -> slot_named (i + 5) end word m
+  )
+  | _ _ _ _ -> nothing

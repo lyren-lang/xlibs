@@ -2136,6 +2136,72 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), rprob_report),
             )
         }
+        "idealis_semantics.analyze" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    Some(idealis_semantics::reference::analyze(&model, most))
+                },
+                |answer| answer.map_or("refused\n".into(), semantics_report),
+            )
+        }
+        "idealis_semantics.witness" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (question, source) = rest.split_once('\n').ok_or("no question")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    let found = semantics_witness(&model, question, most).ok()?;
+                    Some((model, found))
+                },
+                |answer| answer.map_or("refused\n".into(), |(model, found)| semantics_path(&model, found)),
+            )
+        }
+        "idealis_semantics.starts" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || semantics_starts(&rprob_model(black_box(source), config)?, most).ok(),
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
+        "idealis_semantics.replay" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (steps, source) = semantics_halves(rest).unwrap_or(("", ""));
+            let config = asked.split_once(' ').map_or("", |(_, config)| config);
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    semantics_replay(&model, steps).ok()
+                },
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
+        "idealis_semantics.judge" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (question, rest) = rest.split_once('\n').ok_or("no question")?;
+            let (steps, source) = semantics_halves(rest).unwrap_or(("", ""));
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    semantics_judge(&model, steps, question, most).ok()
+                },
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
         "rprob.analyze" => {
             let (asked, source) = input.split_once('\n').ok_or("no budget")?;
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
@@ -2463,6 +2529,458 @@ fn rprob_report(report: idealis_semantics::reference::Report) -> String {
         text += &format!("action {action}: {enabled:?}\n");
     }
     text
+}
+
+/// All that the reference semantics finds, as the port of idealis-semantics prints it.
+fn semantics_report(report: idealis_semantics::reference::Report) -> String {
+    let mut text = report.stop.as_ref().map_or(String::new(), semantics_stop);
+    text += &format!("Scope: {:?}\nDeclarations: {:?}\n", report.scope, report.declarations);
+    for verdict in &report.verdicts {
+        let name = &verdict.check;
+        text += &format!("{name}: {:?}\n", verdict.outcome);
+        if let Some(message) = report.errors.get(name) {
+            text += &format!("  error: {message}\n");
+        }
+        if report.unjudged.contains(name) {
+            text += "  unjudged\n";
+        }
+        if let Some(trapped) = report.trapped.get(name) {
+            text += &format!("  trapped for {} of {}\n", trapped.values, trapped.asked);
+            for lacking in &trapped.lacking {
+                let args = semantics_arguments(&lacking.args);
+                text += &format!("  ({args}): {} from depth {}\n", lacking.states, lacking.depth);
+            }
+        }
+    }
+    for (action, enabled) in &report.enabled {
+        text += &format!("action {action}: {enabled:?}\n");
+    }
+    text
+}
+
+/// Why a search ended early.
+fn semantics_stop(stop: &idealis_semantics::reference::StopReason) -> String {
+    use idealis_semantics::reference::StopReason;
+    match stop {
+        StopReason::Budget => "Stop: more states than asked for\n".into(),
+        StopReason::ArgumentBudget => "Stop: more steps than asked for\n".into(),
+        StopReason::Evaluation { message } => format!("Stop: {message}\n"),
+        StopReason::ArgumentEnumerationLimit { action, sort } => {
+            format!("Stop: {action} has a parameter with too many values of {sort}\n")
+        }
+        StopReason::ConditionLimit { formula, conditions } => {
+            format!("Stop: {formula} tests {conditions} conditions\n")
+        }
+        StopReason::EnumerationLimit { relation } => {
+            format!("Stop: {relation} has too many first values\n")
+        }
+    }
+}
+
+/// A question is `question NAME`, with arguments behind it for one choice of the parameters of an
+/// always reachable, `deadlock` or `quiet` with or without the name of a reachable, or `step`, a
+/// behavior and a condition.
+fn semantics_witness(
+    model: &idealis_syntax::Model,
+    question: &str,
+    most: usize,
+) -> Result<idealis_semantics::reference::WitnessResult, String> {
+    use idealis_semantics::reference as semantics;
+    let (kind, rest) = question.split_once(' ').unwrap_or((question, ""));
+    let (name, more) = rest.split_once(' ').unwrap_or((rest, ""));
+    let budget = semantics::SearchBudget::for_states(most);
+    let unless = (!name.is_empty()).then_some(name);
+    match kind {
+        "question" if more.is_empty() => semantics::witness(model, name, most),
+        "question" => {
+            let trapped = semantics::analyze_actions(model, most).trapped.remove(name);
+            let all = trapped.map_or(Vec::new(), |trapped| trapped.lacking);
+            let one = all.into_iter().find(|one| semantics_arguments(&one.args) == more);
+            let args: Vec<_> = one.ok_or("no such choice")?.args.into_iter().map(|(_, value)| value).collect();
+            semantics::witness_for_arguments(model, name, &args, budget)
+        }
+        "deadlock" => semantics::deadlock_witness(model, unless, budget),
+        "quiet" => {
+            let mode = semantics::DeadlockMode::IgnoreStutter;
+            semantics::deadlock_witness_with_mode(model, unless, budget, mode)
+        }
+        _ => semantics::transition_witness(model, name, more, most),
+    }
+}
+
+/// The path with all its states. Those between the first and the last one come from a replay.
+fn semantics_path(
+    model: &idealis_syntax::Model,
+    found: idealis_semantics::reference::WitnessResult,
+) -> String {
+    use idealis_semantics::reference::{Next, Runtime};
+    let mut text = format!(
+        "Answer: {:?}\nComplete: {}\nScope: {:?}\nDeclarations: {:?}\n",
+        found.outcome, found.complete, found.scope, found.declarations
+    );
+    if let Some(stop) = &found.stop {
+        text += &semantics_stop(stop);
+    }
+    if !found.args.is_empty() {
+        text += &format!("For: {}\n", semantics_arguments(&found.args));
+    }
+    let Some(witness) = found.witness else { return text };
+    let runtime = Runtime::new(model);
+    let find = |data: &[(String, Vec<Vec<idealis_semantics::reference::Data>>)], name: &str| {
+        data.iter().find(|(own, _)| own == name).map(|(_, value)| value.clone())
+    };
+    text += "Given:\n";
+    text += &semantics_values(&witness.config);
+    text += "Start:\n";
+    text += &semantics_values(&witness.initial);
+    let config = runtime.read_configuration(|relation| find(&witness.config, &relation.name)).expect("a configuration");
+    let mut state = runtime.read_initial(&config, |relation| find(&witness.initial, &relation.name)).expect("a first state");
+    for command in &witness.commands {
+        text += &format!("{}({}):\n", command.action, semantics_arguments(&command.args));
+        let bound = runtime
+            .read_command(&command.action, |name, _| {
+                command.args.iter().find(|(own, _)| own == name).map(|(_, value)| value.clone())
+            })
+            .expect("a command");
+        state = match runtime.execute(&config, &state, &bound).expect("a step that can be taken") {
+            Next::State(next) | Next::Broken(next) | Next::Outside(next) => next,
+        };
+        text += &semantics_values(&runtime.state_data(&state));
+    }
+    assert_eq!(runtime.state_data(&state), witness.final_state);
+    text
+}
+
+/// The first `most` first states, each as the beginning of a path.
+fn semantics_starts(model: &idealis_syntax::Model, most: usize) -> Result<String, String> {
+    let machine = idealis_semantics::reference::Machine::new(model)?;
+    let mut text = String::new();
+    let mut found = 0;
+    for config in machine.configurations() {
+        for state in machine.initial(&config) {
+            if found == most {
+                return Ok(text + "...\n");
+            }
+            found += 1;
+            text += "Given:\n";
+            text += &semantics_values(&machine.configuration_data(&config));
+            text += "Start:\n";
+            text += &semantics_values(&machine.state_data(&state));
+        }
+    }
+    Ok(text)
+}
+
+/// The steps of a run and the model behind the empty line.
+fn semantics_halves(rest: &str) -> Option<(&str, &str)> {
+    match rest.strip_prefix('\n') {
+        Some(source) => Some(("", source)),
+        None => rest.split_once("\n\n"),
+    }
+}
+
+type SemanticsData = idealis_semantics::reference::Data;
+type SemanticsValues = Vec<(String, Vec<Vec<SemanticsData>>)>;
+
+/// Reads values as `semantics_data` writes them.
+struct SemanticsText<'a>(&'a str);
+
+impl SemanticsText<'_> {
+    fn take(&mut self, mark: &str) -> bool {
+        let rest = self.0.trim_start().strip_prefix(mark);
+        self.0 = rest.unwrap_or(self.0);
+        rest.is_some()
+    }
+
+    fn expect(&mut self, mark: &str) -> Result<(), String> {
+        self.take(mark).then_some(()).ok_or(format!("{mark} is expected"))
+    }
+
+    fn name(&mut self) -> Result<String, String> {
+        let text = self.0.trim_start();
+        let end = text.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(text.len());
+        self.0 = &text[end..];
+        if end == 0 { Err("a name is expected".into()) } else { Ok(text[..end].into()) }
+    }
+
+    fn data(&mut self) -> Result<SemanticsData, String> {
+        use idealis_semantics::reference::Data;
+        if self.take("[") {
+            let mut items = Vec::new();
+            while !self.take("]") {
+                if !items.is_empty() {
+                    self.expect(",")?;
+                }
+                items.push(self.data()?);
+            }
+            return Ok(Data::Sequence(items));
+        }
+        let negative = self.take("-");
+        let name = self.name()?;
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            let sign = if negative { "-" } else { "" };
+            return format!("{sign}{name}").parse().map(Data::Int).map_err(|_| "a wrong number".into());
+        }
+        if self.take("{") {
+            return Ok(Data::Record(name, self.arguments("}")?));
+        }
+        if self.take("(") {
+            let payload = self.data()?;
+            self.expect(")")?;
+            return Ok(Data::Variant(name, Some(Box::new(payload))));
+        }
+        Ok(Data::Atom(name))
+    }
+
+    fn arguments(&mut self, end: &str) -> Result<Vec<(String, SemanticsData)>, String> {
+        let mut all = Vec::new();
+        while !self.take(end) {
+            if !all.is_empty() {
+                self.expect(",")?;
+            }
+            let name = self.name()?;
+            self.expect(":")?;
+            all.push((name, self.data()?));
+        }
+        Ok(all)
+    }
+
+    /// Lines like `  name: {A1 -> 3}`.
+    fn values(&mut self) -> Result<SemanticsValues, String> {
+        let mut all = Vec::new();
+        loop {
+            let before = self.0;
+            let Ok(name) = self.name() else { break };
+            if name == "Start" || !self.take(":") {
+                self.0 = before;
+                break;
+            }
+            self.expect("{")?;
+            let mut tuples = Vec::new();
+            while !self.take("}") {
+                if !tuples.is_empty() {
+                    self.expect(",")?;
+                }
+                let mut tuple = vec![self.data()?];
+                if self.take("->") {
+                    tuple.push(self.data()?);
+                }
+                tuples.push(tuple);
+            }
+            all.push((name, tuples));
+        }
+        Ok(all)
+    }
+}
+
+/// A case without a payload is read as an atom, which it is only for an enum.
+fn semantics_typed(model: &idealis_syntax::Model, sort: &str, value: SemanticsData) -> SemanticsData {
+    use idealis_semantics::reference::Data;
+    let typed = |sort: &str, value| semantics_typed(model, sort, value);
+    match value {
+        Data::Atom(tag) if model.variant(sort).is_some() => Data::Variant(tag, None),
+        Data::Variant(tag, Some(payload)) => {
+            let case = model.variant(sort).and_then(|all| all.cases.iter().find(|case| case.tag == tag));
+            let over = case.and_then(|case| case.payload.clone()).unwrap_or_default();
+            Data::Variant(tag, Some(Box::new(typed(&over, *payload))))
+        }
+        Data::Record(name, fields) => {
+            let sorts = model.record(sort).map_or(Vec::new(), |record| record.fields.clone());
+            let fields = fields.into_iter().enumerate().map(|(i, (name, value))| {
+                let over = sorts.get(i).map_or("", |(_, sort)| sort.as_str());
+                (name, typed(over, value))
+            });
+            Data::Record(name, fields.collect())
+        }
+        Data::Sequence(items) => {
+            let over = model.sequence(sort).map_or("", |seq| seq.element.as_str());
+            Data::Sequence(items.into_iter().map(|item| typed(over, item)).collect())
+        }
+        _ => value,
+    }
+}
+
+fn semantics_given(
+    model: &idealis_syntax::Model,
+    values: &SemanticsValues,
+    relation: &idealis_syntax::Relation,
+) -> Option<Vec<Vec<SemanticsData>>> {
+    use idealis_syntax::Shape;
+    let (_, tuples) = values.iter().find(|(name, _)| name == &relation.name)?;
+    let sorts = match &relation.shape {
+        Shape::Unary { sig, .. } => vec![sig],
+        Shape::Binary { from, to, .. } => vec![from, to],
+    };
+    let typed = |tuple: &Vec<SemanticsData>| {
+        let all = tuple.iter().enumerate();
+        all.map(|(i, value)| semantics_typed(model, sorts.get(i).map_or("", |sort| sort.as_str()), value.clone())).collect()
+    };
+    Some(tuples.iter().map(typed).collect())
+}
+
+type SemanticsSnapshot = idealis_semantics::reference::Snapshot;
+
+/// A run that was replayed: its configuration, its states, its steps and how the last one ended.
+struct SemanticsRun<'a> {
+    runtime: idealis_semantics::reference::Runtime<'a>,
+    config: SemanticsSnapshot,
+    states: Vec<SemanticsSnapshot>,
+    commands: Vec<idealis_semantics::reference::BoundCommand<'a>>,
+    right: bool,
+}
+
+fn semantics_run<'a>(model: &'a idealis_syntax::Model, steps: &str) -> Result<SemanticsRun<'a>, String> {
+    use idealis_semantics::reference::{Next, Runtime};
+    let runtime = Runtime::new(model);
+    let sound = |runtime: &Runtime| runtime.evaluation_error().map_or(Ok(()), Err);
+    let mut text = SemanticsText(steps);
+    text.expect("Given:")?;
+    let given = text.values()?;
+    text.expect("Start:")?;
+    let start = text.values()?;
+    let config = runtime.read_configuration(|relation| semantics_given(model, &given, relation)).ok_or("a wrong configuration")?;
+    let first = runtime.read_initial(&config, |relation| semantics_given(model, &start, relation)).ok_or("a wrong first state")?;
+    sound(&runtime)?;
+    let (mut states, mut commands, mut right) = (vec![first], Vec::new(), true);
+    while !text.0.trim_start().is_empty() {
+        if !right {
+            return Err("no step follows a state that is not right".into());
+        }
+        let action = text.name()?;
+        text.expect("(")?;
+        let args = text.arguments(")")?;
+        text.take(":");
+        let command = runtime.read_command(&action, |name, sort| {
+            let (_, value) = args.iter().find(|(own, _)| own == name)?;
+            Some(semantics_typed(model, sort, value.clone()))
+        });
+        let command = command.ok_or("a wrong command")?;
+        let next = runtime.execute(&config, &states[states.len() - 1], &command);
+        sound(&runtime)?;
+        let next = match next.ok_or("a step that cannot be taken")? {
+            Next::State(next) => next,
+            Next::Broken(next) | Next::Outside(next) => {
+                right = false;
+                next
+            }
+        };
+        let now = runtime.state_data(&next);
+        for (name, value) in text.values()? {
+            let same = |(own, real): &(String, _)| own == &name && semantics_values(&vec![(name.clone(), value.clone())]) == semantics_values(&vec![(own.clone(), Clone::clone(real))]);
+            if !now.iter().any(same) {
+                return Err(format!("another value of {name}"));
+            }
+        }
+        states.push(next);
+        commands.push(command);
+    }
+    Ok(SemanticsRun { runtime, config, states, commands, right })
+}
+
+/// What does not hold along a run, and all steps from its last state.
+fn semantics_replay(model: &idealis_syntax::Model, steps: &str) -> Result<String, String> {
+    use idealis_semantics::reference::{FaultKind, Machine, Next};
+    let SemanticsRun { runtime, config, states, commands, right } = semantics_run(model, steps)?;
+    let mut text = String::new();
+    let judged = states.len() - usize::from(!right);
+    let named = |name: &str, broken: bool| match (runtime.evaluation_error(), broken) {
+        (Some(why), _) => format!(" {name} ({why})"),
+        (None, true) => format!(" {name}"),
+        (None, false) => String::new(),
+    };
+    for (index, state) in states[..judged].iter().enumerate() {
+        text += &format!("State {index}:");
+        for check in model.checks.iter().filter(|check| check.kind == idealis_syntax::CheckKind::Invariant) {
+            let broken = runtime.violated_invariant_among(&config, state, |name| name == check.name).is_some();
+            text += &named(&check.name, broken);
+        }
+        text += "\n";
+        if index + 1 < judged {
+            text += &format!("Step {}:", index + 1);
+            for check in &model.transitions {
+                let after = &states[index + 1];
+                let among = |name: &str| name == check.name;
+                let broken = runtime.violated_command_transition_among(&config, state, after, &commands[index], among).is_some();
+                text += &named(&check.name, broken);
+            }
+            text += "\n";
+        }
+    }
+    let last = &states[states.len() - 1];
+    if !right {
+        for fault in runtime.faults(last) {
+            text += &match fault.kind {
+                FaultKind::OutsideScope => format!("{} leaves the scope\n", fault.var),
+                FaultKind::Multiplicity(mult) => format!("{} is not {}\n", fault.var, format!("{mult:?}").to_lowercase()),
+                FaultKind::Domain(sort) => format!("{} has a value that is none of {sort}\n", fault.var),
+            };
+        }
+        return Ok(text);
+    }
+    let machine = Machine::new(model)?;
+    for step in machine.steps(&config, last) {
+        text += &format!("{}({}):", step.action, semantics_arguments(&step.args));
+        let (note, next) = match &step.next {
+            None => {
+                text += " -\n";
+                continue;
+            }
+            Some(Next::State(next)) => ("", next),
+            Some(Next::Broken(next)) => (" breaks a declaration", next),
+            Some(Next::Outside(next)) => (" leaves the scope", next),
+        };
+        text += &format!("{note}\n{}", semantics_values(&machine.state_data(next)));
+        if let Some(values) = &step.result {
+            let values: Vec<_> = values.iter().map(semantics_data).collect();
+            text += &format!("  returns {{{}}}\n", values.join(", "));
+        }
+    }
+    if let Some(why) = machine.evaluation_error() {
+        text += &format!("fault: {why}\n");
+    }
+    Ok(text)
+}
+
+/// Whether a run breaks a property of whole runs. The question is its name and the number of the
+/// state where the loop starts, or `-`.
+fn semantics_judge(model: &idealis_syntax::Model, steps: &str, question: &str, most: u64) -> Result<String, String> {
+    use idealis_semantics::reference::LassoError;
+    let run = semantics_run(model, steps)?;
+    let (name, start) = question.split_once(' ').ok_or("no start of the loop")?;
+    let start = if start == "-" { None } else { Some(start.parse().map_err(|_| "a wrong start of the loop")?) };
+    Ok(match run.runtime.verify_temporal_lasso(&run.config, &run.states, start, name, most) {
+        Ok(()) => "violated\n".into(),
+        Err(LassoError::Invalid(why)) => format!("not shown: {why}\n"),
+        Err(LassoError::Unverified(why)) => format!("undecided: {why}\n"),
+    })
+}
+
+fn semantics_values(values: &[(String, Vec<Vec<idealis_semantics::reference::Data>>)]) -> String {
+    let line = |(name, value): &(String, Vec<Vec<_>>)| {
+        let tuple = |tuple: &Vec<_>| tuple.iter().map(semantics_data).collect::<Vec<_>>().join(" -> ");
+        format!("  {name}: {{{}}}\n", value.iter().map(tuple).collect::<Vec<_>>().join(", "))
+    };
+    values.iter().map(line).collect()
+}
+
+fn semantics_arguments(args: &[(String, idealis_semantics::reference::Data)]) -> String {
+    let all: Vec<_> = args.iter().map(|(name, value)| format!("{name}: {}", semantics_data(value))).collect();
+    all.join(", ")
+}
+
+fn semantics_data(value: &idealis_semantics::reference::Data) -> String {
+    use idealis_semantics::reference::Data;
+    match value {
+        Data::Atom(name) => name.clone(),
+        Data::Int(number) => number.to_string(),
+        Data::Record(name, fields) => format!("{name}{{{}}}", semantics_arguments(fields)),
+        Data::Sequence(items) => {
+            let items: Vec<_> = items.iter().map(|item| semantics_data(item)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Data::Variant(tag, None) => tag.clone(),
+        Data::Variant(tag, Some(payload)) => format!("{tag}({})", semantics_data(payload)),
+    }
 }
 
 fn ralloy_status(status: ralloy::Status) -> &'static str {

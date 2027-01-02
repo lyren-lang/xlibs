@@ -1,0 +1,615 @@
+// Gives all sorts their values. See sorts.lyr for what is noted of each.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  array.(vec),
+  arith.(div),
+)
+let env.deps.(
+  rprob.words.(declare, comes_before, fault, name_of),
+  rprob.tables.(
+    at_integers, at_lowest, failed, info_at, info_set, kid_at, kid_len, kid_push, model,
+    sort_len,
+  ),
+  rprob.cells.(work),
+  rprob.numbers.(wider, below),
+  rprob.ranges.(fixed_number),
+  rprob.trees.(first, kind, second),
+  rprob.tables,
+  rprob.scanner.(spell, spell_number, word_of),
+)
+let env.package.(
+  worlds.(
+    at_atoms, at_bool, at_floor, at_int, at_ints, at_nat, at_ranges, at_wheres,
+    case_set, cases_new, name_push, note, now, nothing, pool_at, pool_cut, pool_len,
+    pool_push, size_push, size_set, sort_at, sort_four, sort_set, world, case_at,
+  ),
+  atoms.(integer, is_negative),
+  sets.(copied, is_tidy, tidy),
+  sorts.(
+    can_list, computed, keeps, part_named, part_sort, plus, powered, size, times,
+    weight,
+  ),
+)
+let env.package.worlds
+
+let {pub} lay : mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    note at_bool (sort_len m) w;
+    built_in 76 1 m;
+    note at_int (sort_len m) w;
+    built_in 74 3 m;
+    note at_nat (sort_len m) w;
+    built_in 75 3 m;
+    note at_ints (tables.now tables.at_ints m) w;
+    started 0 m w;
+    of_kind 0 0 m w;
+    of_kind 1 0 m w;
+    of_kind 2 0 m w;
+    of_kind 3 0 m w;
+    cases_ordered m w;
+    of_kind 4 0 m w;
+    sized 0 m;
+    note at_floor (pool_len w) w
+  )
+
+// Bool, Int and Nat.
+let built_in : u32 -> u32 -> mut model -> () / work :=
+  | word kind m -> (
+    info_set (word * 4) 1 m;
+    info_set (word * 4 + 1) (sort_len m) m;
+    let start := kid_len m;
+    match kind with
+      | 1 -> (
+        kid_push 4 m;
+        kid_push 3 m
+      )
+      | _ -> ();
+    tables.sort_four word kind 0 0 m;
+    tables.sort_four 0 start (kid_len m - start) 0 m
+  )
+
+// A sort without values has the kind 9.
+let started : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> match sort < sort_len m with
+    | false -> ()
+    | true  -> (
+      let flags := match (tables.sort_at (sort + 1) m, tables.sort_at (sort + 7) m) with
+        | (1, 1) -> 10
+        | (1, _) -> 8
+        | (3, 1) -> 1
+        | _      -> 0;
+      sort_four 9 0 0 0     w;
+      sort_four 0 0 0 flags w;
+      size_push 0 w;
+      size_push 1 w;
+      started (sort + 8) m w
+    )
+
+// Gives their values to all sorts of a kind. The last kind stands for all that have parts.
+let of_kind : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | kind sort m w -> match (sort < sort_len m, failed m) with
+    | (true, false) -> (
+      let own := tables.sort_at (sort + 1) m;
+      match (own ^ kind, kind, 3 < own ∧ own < 9) with
+        | (0, 0, _)    -> entity sort m w
+        | (0, 1, _)    -> members sort m w
+        | (0, 2, _)    -> sum sort 0 m w
+        | (0, 3, _)    -> integers sort m w
+        | (_, 4, true) -> value_sort sort 0 m w
+        | _            -> ();
+      of_kind kind (sort + 8) m w
+    )
+    | _             -> ()
+
+// The values of a sort that the pool has from a place on.
+let has_values : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | sort kind start w -> (
+    let end := pool_len w;
+    sort_set sort kind w;
+    sort_set (sort + 1) start w;
+    sort_set (sort + 2) (end - start) w;
+    size_set (sort >> 2) (u64 (end - start)) w;
+    let ordered := match is_tidy start end 1 w with
+      | true  -> start
+      | false -> (
+        copied start end w;
+        tidy end 1 w;
+        end
+      );
+    sort_set (sort + 3) ordered w
+  )
+
+let entity : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> (
+    let word    := tables.sort_at sort m;
+    let members := tables.sort_at (sort + 6) m;
+    let size    := match (info_at (word * 4 + 3) m, members) with
+      | (0, 0) -> 0
+      | (0, _) -> members + 1
+      | (x, _) -> x;
+    match (size, members < size) with
+      | (0, _)     -> (
+        let name := name_of word m;
+        fault "the scope has no size for ${name}" m
+      )
+      | (_, false) -> (
+        let name := name_of word m;
+        fault "${name} has more members than atoms" m
+      )
+      | _ -> (
+        let start := pool_len w;
+        each_named 0 members sort m w;
+        unnamed 0 (size - 1 - members) word m w;
+        has_values sort 0 start w
+      )
+  )
+
+// The next atom, with its word.
+let new_atom : u32 -> mut world -> () / alloc, fail oom, state :=
+  | word w -> (
+    let atom := now at_atoms w;
+    pool_push (u64 atom) w;
+    name_push word w;
+    note at_atoms (atom + 1) w
+  )
+
+let each_named : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count sort m w when i < count -> (
+    let word := kid_at (tables.sort_at (sort + 5) m + i) m;
+    declare word 2 (now at_atoms w) sort m;
+    new_atom word w;
+    each_named (i + 1) count sort m w
+  )
+  | _ _ _ _ _ -> ()
+
+// The others have the name of their sort and a number. Names that are there are left out.
+let unnamed : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ _    -> ()
+  | i n word m w -> (
+    let text := mut (vec.empty ());
+    spell word m text;
+    spell_number i text;
+    let name := word_of text m;
+    match is_member 0 name m with
+      | true  -> unnamed (i + 1) n word m w
+      | false -> (
+        new_atom name w;
+        unnamed (i + 1) (n - 1) word m w
+      )
+  )
+
+// Whether an entity has a member with this word.
+let is_member : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | sort word m -> match sort < sort_len m with
+    | false -> false
+    | true  -> (
+      let is_here := match tables.sort_at (sort + 1) m with
+        | 0 ->
+          has_word (tables.sort_at (sort + 5) m) (tables.sort_at (sort + 6) m) word m
+        | _ -> false;
+      match is_here with
+        | true  -> true
+        | false -> is_member (sort + 8) word m
+    )
+
+let has_word : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ 0 _ _ -> false
+  | place n word m -> match kid_at place m ^ word with
+    | 0 -> true
+    | _ -> has_word (place + 1) (n - 1) word m
+
+let members : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> (
+    let start := pool_len w;
+    each_named 0 (tables.sort_at (sort + 6) m) sort m w;
+    has_values sort 0 start w
+  )
+
+// Sums
+
+// A sum has the atoms of its parts, in their order.
+let sum : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | sort deep m w -> match (sort_at sort w, 20 < deep) with
+    | (_, true) -> fault "a sum is part of itself" m
+    | (9, _)    -> (
+      parts 0 sort deep m w;
+      let start := pool_len w;
+      from_parts 0 sort m w;
+      has_values sort 0 start w
+    )
+    | _         -> ()
+
+// Sees to it that the parts have their atoms. The front end notes the sum that a sort is part
+// of.
+let parts : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i sort deep m w -> match (i < tables.sort_at (sort + 6) m, failed m) with
+    | (true, false) -> (
+      let word := kid_at (tables.sort_at (sort + 5) m + i) m;
+      let part := info_at (word * 4 + 1) m;
+      let kind := tables.sort_at (part + 1) m;
+      match (info_at (word * 4) m, tables.sort_at (part + 4) m, kind < 3) with
+        | (1, 0, true) -> (
+          tables.sort_set (part + 4) (sort + 1) m;
+          match kind with
+            | 2 -> sum part (deep + 1) m w
+            | _ -> ()
+        )
+        | _ -> (
+          let name := name_of word m;
+          fault "${name} cannot be part of a sum here" m
+        );
+      parts (i + 1) sort deep m w
+    )
+    | _             -> ()
+
+let from_parts : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i sort m w -> match i < tables.sort_at (sort + 6) m with
+    | false -> ()
+    | true  -> (
+      let word  := kid_at (tables.sort_at (sort + 5) m + i) m;
+      let part  := info_at (word * 4 + 1) m;
+      let start := sort_at (part + 1) w;
+      copied start (start + sort_at (part + 2) w) w;
+      from_parts (i + 1) sort m w
+    )
+
+// Integers
+
+let integers : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> (
+    let count := tables.now at_integers m;
+    let low   := wider (tables.now at_lowest m);
+    let high  := low + u64 count - 1;
+    let start := pool_len w;
+    match (
+      now at_ints w,
+      sort_at (sort + 7) w & 1,
+      sort ^ now at_nat w,
+      is_negative low,
+    ) with
+      | (0, 1, _, _)    -> fault "an entity of numbers needs a scope for integers" m
+      | (0, _, _, _)    -> ()
+      | (_, 1, _, _)    -> between sort m w
+      | (_, _, 0, true) -> up_to 0   high w
+      | _               -> up_to low high w;
+    has_values sort 3 start w
+  )
+
+// Puts the integers between two into the pool.
+let up_to : u64 -> u64 -> mut world -> () / work :=
+  | low high w -> match below high low with
+    | true  -> ()
+    | false -> (
+      pool_push (integer low) w;
+      up_to (low + 1) high w
+    )
+
+// An entity of numbers has those between its ends.
+let between : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> (
+    let (is_low, low) := fixed_number 32 (tables.sort_at (sort + 5) m) m;
+    let (is_high, high) := fixed_number 32 (tables.sort_at (sort + 6) m) m;
+    note at_ranges 1 w;
+    match (is_low ∧ is_high, high - low < 0x10000) with
+      | (true, true) -> up_to low high w
+      | (true, _) when is_negative (high - low) -> ()
+      | (true, _) -> (
+        let name := name_of (tables.sort_at sort m) m;
+        fault "${name} has too many numbers" m
+      )
+      | _ -> (
+        let name := name_of (tables.sort_at sort m) m;
+        fault "no fact says where ${name} starts or ends" m
+      )
+  )
+
+// Cases
+
+let words : mut model -> u32 :=
+  | m -> vec.len m.info >> 2
+
+// Notes the words of all cases in the order of their letters.
+let cases_ordered : mut model -> mut world -> () / work :=
+  | m w -> (
+    let count := cases_of 0 0 m;
+    cases_new count w;
+    each_case 1 m w
+  )
+
+let cases_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | word count m -> match word < words m with
+    | false -> count
+    | true  -> (
+      match info_at (word * 4) m with
+        | 6 -> cases_of (word + 1) (count + 1) m
+        | _ -> cases_of (word + 1) count m
+    )
+
+let each_case : u32 -> mut model -> mut world -> () / work :=
+  | word m w -> match word < words m with
+    | false -> ()
+    | true  -> (
+      match info_at (word * 4) m with
+        | 6 -> case_set (rank_of 1 word 0 m) word w
+        | _ -> ();
+      each_case (word + 1) m w
+    )
+
+// How many words of cases come before a word.
+let rank_of : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | other word count m -> match other < words m with
+    | false -> count
+    | true  -> (
+      let is_case := match info_at (other * 4) m with
+        | 6 -> comes_before other word m
+        | _ -> false;
+      match is_case with
+        | true  -> rank_of (other + 1) word (count + 1) m
+        | false -> rank_of (other + 1) word count m
+    )
+
+// Values with parts
+
+let value_sort : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | sort deep m w -> match (sort_at sort w, 60 < deep) with
+    | (_, true) -> (
+      let name := name_of (tables.sort_at sort m) m;
+      fault "${name} is part of itself" m
+    )
+    | (9, _)    -> (
+      let kind  := tables.sort_at (sort + 1) m;
+      let count := tables.sort_at (sort + 6) m;
+      part_sorts 0 count sort deep m w;
+      match failed m with
+        | true  -> ()
+        | false -> (
+          let place := worlds.kid_len w;
+          each_part 0 count kind sort m w;
+          sort_set sort kind w;
+          sort_set (sort + 4) place w;
+          sort_set (sort + 5) count w;
+          measured kind count sort m w;
+          listed_values sort m w
+        )
+    )
+    | _         -> ()
+
+// The sort of a part, or nothing for a case without one.
+let sort_of_part : u32 -> u32 -> mut model -> u32 / work :=
+  | i sort m -> (
+    let word := kid_at (tables.sort_at (sort + 5) m + i * 2 + 1) m;
+    match (word, info_at (word * 4) m) with
+      | (0, _) -> nothing
+      | (_, 1) -> info_at (word * 4 + 1) m
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is no sort" m;
+        nothing
+      )
+  )
+
+let part_sorts : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count sort deep m w when i < count -> (
+    let over := sort_of_part i sort m;
+    match (over, tables.sort_at (over + 1) m, now at_ints w) with
+      | (0xffffffff, _, _) -> ()
+      | (_, 3, 0)          -> fault "the scope has no integers" m
+      | (_, kind, _) -> (
+        match 3 < kind with
+          | true  -> value_sort over (deep + 1) m w
+          | false -> ()
+      );
+    match failed m with
+      | true  -> ()
+      | false -> part_sorts (i + 1) count sort deep m w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_part : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count kind sort m w when i < count -> (
+    let word := kid_at (tables.sort_at (sort + 5) m + i * 2) m;
+    let by   := match kind with
+      | 4 -> (0x1000000 | sort)
+      | 5 -> (0x3000000 | place_among 0 word w)
+      | _ -> 0x2000000;
+    worlds.kid_push word w;
+    worlds.kid_push (sort_of_part i sort m) w;
+    worlds.kid_push by w;
+    each_part (i + 1) count kind sort m w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let place_among : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i word w -> match case_at i w ^ word with
+    | 0 -> i
+    | _ -> place_among (i + 1) word w
+
+// How many values there are and how many parts one has at most.
+let measured : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | 4 count sort _ w -> (
+    size_set (sort >> 2) (all_times 0 count sort 1 w) w;
+    size_set ((sort >> 2) + 1) (all_weights 0 count sort 1 w) w
+  )
+  | 5 count sort _ w -> (
+    size_set (sort >> 2) (all_cases 0 count sort 0 w) w;
+    size_set ((sort >> 2) + 1) (1 + heaviest 0 count sort 0 w) w
+  )
+  | _ _ sort m w     -> (
+    let most := tables.sort_at (sort + 7) m;
+    let over := part_sort sort 0 w;
+    sort_set (sort + 6) most w;
+    sort_set (sort + 7) 0    w;
+    size_set (sort >> 2) (by_lengths 0 most (size over w) 0) w;
+    size_set ((sort >> 2) + 1) (1 + times (u64 most) (weight over w)) w
+  )
+
+let all_times : u32 -> u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort n w when i < count ->
+    all_times (i + 1) count sort (times n (size (part_sort sort i w) w)) w
+  | _ _ _ n _ -> n
+
+let all_weights : u32 -> u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort n w when i < count ->
+    all_weights (i + 1) count sort (plus n (weight (part_sort sort i w) w)) w
+  | _ _ _ n _ -> n
+
+let all_cases : u32 -> u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort n w when i < count -> (
+    let more := match part_sort sort i w with
+      | 0xffffffff -> 1
+      | over       -> size over w;
+    all_cases (i + 1) count sort (plus n more) w
+  )
+  | _ _ _ n _ -> n
+
+let heaviest : u32 -> u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort n w when i < count -> (
+    let more := match part_sort sort i w with
+      | 0xffffffff -> 0
+      | over       -> weight over w;
+    match n < more with
+      | true  -> heaviest (i + 1) count sort more w
+      | false -> heaviest (i + 1) count sort n    w
+  )
+  | _ _ _ n _ -> n
+
+let by_lengths : u32 -> u32 -> u64 -> u64 -> u64 / diverge :=
+  | long most size n when long ≤ most ->
+    by_lengths (long + 1) most size (plus n (powered size long))
+  | _ _ _ n -> n
+
+// Lists the values if they are not too many. Those that break a where are no values, so then
+// all of them are looked at.
+let listed_values : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> (
+    let says := match sort_at sort w with
+      | 4 -> tables.sort_at (sort + 7) m
+      | _ -> 0;
+    let start := pool_len w;
+    let count := size sort w;
+    sort_set (sort + 2) nothing w;
+    match (says, count < 0x100000, can_list sort w) with
+      | (0, _, true) -> each_value 0 count sort w
+      | (0, _, _)    -> ()
+      | (_, true, _) -> (
+        note at_wheres 1 w;
+        sort_set (sort + 7) 4 w;
+        let place := comparisons says sort m w;
+        sort_set (sort + 6) place w;
+        each_value 0 count sort w
+      )
+      | _ -> (
+        let name := name_of (tables.sort_at sort m) m;
+        fault "unsupported: ${name} has too many values for a where" m
+      );
+    match (says, can_list sort w) with
+      | (0, false) -> ()
+      | _          -> has_values sort (sort_at sort w) start w
+  )
+
+let each_value : u64 -> u64 -> u32 -> mut world -> () / work :=
+  | i count sort w when i < count -> (
+    let atom := computed sort i w;
+    match keeps sort atom w with
+      | true  -> pool_push atom w
+      | false -> ();
+    each_value (i + 1) count sort w
+  )
+  | _ _ _ _ -> ()
+
+// The where of a data as sorts.lyr wants it.
+let comparisons : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | says sort m w -> (
+    let start := first says m;
+    let count := second says m;
+    let sides := worlds.kid_len w;
+    each_side start count sort m w;
+    let place := worlds.kid_len w;
+    worlds.kid_push (by_three count) w;
+    each_comparison start count sides m w;
+    place
+  )
+
+// There are three numbers for each comparison.
+let by_three : u32 -> u32 :=
+  | n -> div n 3
+
+let each_side : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ _ -> ()
+  | place n sort m w -> (
+    side (kid_at (place + 1) m) sort m w;
+    side (kid_at (place + 2) m) sort m w;
+    each_side (place + 3) (n - 3) sort m w
+  )
+
+let side : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | id sort m w -> match kind id m with
+    | 2 -> (
+      worlds.kid_push nothing w;
+      worlds.kid_push (first id m) w
+    )
+    | _ -> (
+      let count := second id m;
+      worlds.kid_push count w;
+      path (first id m) count sort m w
+    )
+
+let path : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 sort m w     -> match sort_at sort w with
+    | 3 -> ()
+    | _ -> fault "a where compares integers" m
+  | place n sort m w -> (
+    let word := kid_at place m;
+    let i    := match sort_at sort w with
+      | 4 -> part_named 0 sort word w
+      | _ -> nothing;
+    match i with
+      | 0xffffffff -> (
+        let name := name_of word m;
+        fault "${name} is no field" m
+      )
+      | _ -> (
+        worlds.kid_push i w;
+        path (place + 1) (n - 1) (part_sort sort i w) m w
+      )
+  )
+
+// The sides stand in the order of the comparisons.
+let each_comparison : u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _ _ -> ()
+  | place n at_side m w -> (
+    let other := behind_side at_side w;
+    worlds.kid_push (kid_at place m) w;
+    worlds.kid_push at_side w;
+    worlds.kid_push other   w;
+    each_comparison (place + 3) (n - 3) (behind_side other w) m w
+  )
+
+let behind_side : u32 -> mut world -> u32 :=
+  | place w -> match worlds.kid_at place w with
+    | 0xffffffff -> place + 2
+    | count      -> place + 1 + count
+
+// Only entities have a size in the scope.
+let sized : u32 -> mut model -> () / work :=
+  | word m -> match word < words m with
+    | false -> ()
+    | true  -> (
+      let sort := info_at (word * 4 + 1) m;
+      match (
+        info_at (word * 4 + 3) m,
+        info_at (word * 4) m,
+        tables.sort_at (sort + 1) m,
+      ) with
+        | (0, _, _) -> ()
+        | (_, 1, 0) -> ()
+        | _ -> (
+          let name := name_of word m;
+          fault "the scope gives ${name} a size, which is not an entity" m
+        );
+      sized (word + 1) m
+    )

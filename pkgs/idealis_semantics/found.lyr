@@ -1,0 +1,280 @@
+// What is found in a search.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.worlds.(
+  nothing, relation_at, relation_len, world, no_atom, now, at_fault, at_about, note,
+  value_set, next_set,
+)
+let env.deps.rprob.cells.(at, mixed, push, set, work, zeros)
+
+let {pub} search := (
+  // How the first value of each relation is found: its place, and 0 for one of some bits of a
+  // list, 1 for any bits, 2 for one atom of its sort, 3 for one or none, 4 for a fixed value, 5
+  // for a defined one and 6 if there is none. Then the place in lists or the number of the value,
+  // and 0. See starts.lyr. In counts there are how many choices that gives, and the present one.
+  choices : vec u32,
+  counts  : vec u64,
+  lists   : vec u32,
+  // The places of the vars among the values of all relations.
+  vars : vec u32,
+  // The states that were found with the present configuration. Each is the numbers of the values
+  // of its vars. Then a table of their numbers, each and one more.
+  states : vec u32,
+  seen   : vec u32,
+  // How deep each state is, and how it was found first: the state before, or nothing, the
+  // action, and where its arguments are.
+  depths : vec u32,
+  ways   : vec u32,
+  args   : vec u64,
+  // The members of the sets that parameters are from.
+  members : vec u64,
+  // How deep each property and each transition is violated or reached, or nothing. Then the same
+  // for the first fault of each, with its kind and what it is about.
+  depth_of : vec u32,
+  faults   : vec u32,
+  // Whether each action could take place.
+  enabled : vec u32,
+  // For each always reachable six numbers: its place among the properties, where its choices of
+  // parameters start in the next lists, how many these are, 1 if they are too many to be judged,
+  // and the depth and the number of the nearest one that fails. Then how many more states and
+  // choices of each are judged. For each choice the last state where its condition holds, as a
+  // place in links, and how deep the nearest state is that does not lead there and how many there
+  // are. A link is a state and the link in front of it. Places are one more, or 0.
+  asked   : vec u32,
+  pairs   : vec u64,
+  goals   : vec u32,
+  links   : vec u32,
+  trapped : vec u32,
+  // For each state the last of the steps that lead to it, and for each step the state before it
+  // and the step in front of it in the same list. Each is one more, or 0.
+  lasts : vec u32,
+  steps : vec u32,
+  // The states with a step that does not go on, which states lead to what is asked for, and those
+  // that have to be looked at for that.
+  exits   : vec u32,
+  reach   : vec u32,
+  pending : vec u32,
+  // How many configurations, first states and states may be looked at, how many were, and how many
+  // arguments may still be tried.
+  most     : u64,
+  explored : u64,
+  left     : u64,
+  // Why the search stopped: 0 if it did not, 1 for too many states, 2 for too many arguments, 3
+  // for a fault, 4 for a parameter with too many values, 5 for a formula that tests too much and
+  // 6 for a relation with too many values. Then two numbers that say where, and a count.
+  stop   : u32,
+  where  : u32,
+  what   : u32,
+  amount : u64,
+  // Whether there is a first state, and how deep an assignment broke a multiplicity or left the
+  // scope.
+  initial : bool,
+  broken  : u32,
+  escaped : u32,
+  // 1 if first values are taken from equations wherever that is possible. Then only the steps
+  // that change something keep a state from being a deadlock if the next one is 1.
+  from_equations  : u32,
+  ignores_stutter : u32,
+  // Whether the state that is looked at has a step, and whether the step that is taken stays in
+  // the scope and keeps what the model declares.
+  has_exit : bool,
+  inside   : bool,
+  valid    : bool,
+  // What a path is looked for to: a property, by its number, with the transitions behind all
+  // others, or one of the numbers below. Then whether there is one, and the path: the values of
+  // the relations that do not change, the states, for each step its action and where its
+  // arguments are, and these.
+  target   : u32,
+  has_path : bool,
+  config   : vec u32,
+  path     : vec u32,
+  calls    : vec u32,
+  given    : vec u64,
+  // The choice of its parameters that a path is looked for to, or nothing for any. Then the
+  // one that was found.
+  only  : u64,
+  which : u64,
+)
+
+let {pub} to_scope        := 0xfffffffe
+
+let {pub} to_declarations := 0xfffffffd
+
+let {pub} empty : u64 -> u64 -> search / alloc :=
+  | most left ->
+    search (
+      choices         := vec.empty (),
+      counts          := vec.empty (),
+      lists           := vec.empty (),
+      vars            := vec.empty (),
+      states          := vec.empty (),
+      seen            := vec.empty (),
+      depths          := vec.empty (),
+      ways            := vec.empty (),
+      args            := vec.empty (),
+      members         := vec.empty (),
+      depth_of        := vec.empty (),
+      faults          := vec.empty (),
+      enabled         := vec.empty (),
+      asked           := vec.empty (),
+      pairs           := vec.empty (),
+      goals           := vec.empty (),
+      links           := vec.empty (),
+      trapped         := vec.empty (),
+      lasts           := vec.empty (),
+      steps           := vec.empty (),
+      exits           := vec.empty (),
+      reach           := vec.empty (),
+      pending         := vec.empty (),
+      most            := most,
+      explored        := 0,
+      left            := left,
+      stop            := 0,
+      where           := 0,
+      what            := 0,
+      amount          := 0,
+      initial         := false,
+      broken          := nothing,
+      escaped         := nothing,
+      from_equations  := 0,
+      ignores_stutter := 0,
+      has_exit        := false,
+      inside          := true,
+      valid           := true,
+      target          := nothing,
+      has_path        := false,
+      config          := vec.empty (),
+      path            := vec.empty (),
+      calls           := vec.empty (),
+      given           := vec.empty (),
+      only            := no_atom,
+      which           := 0,
+    )
+
+// Where the vars are.
+let {pub} find_vars :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | r w s -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match relation_at (r + 1) w with
+        | 0 -> ()
+        | _ -> push (r >> 3) s.vars;
+      find_vars (r + 8) w s
+    )
+
+// Notes the fault of a property, if there is one.
+let {pub} failed : u32 -> u32 -> mut world -> mut search -> bool / state :=
+  | number depth w s -> match now at_fault w with
+    | 0    -> false
+    | what -> (
+      let place := number * 3;
+      match at place s.faults with
+        | 0xffffffff -> (
+          set place depth s.faults;
+          set (place + 1) what s.faults;
+          set (place + 2) (now at_about w) s.faults
+        )
+        | _          -> ();
+      note at_fault 0 w;
+      true
+    )
+
+// Makes a state the present one, and for now also the next one.
+let {pub} loaded : u32 -> u32 -> mut world -> mut search -> () / (diverge, state) :=
+  | v from w s when v < vec.len s.vars -> (
+    let r  := at v s.vars;
+    let id := at (from + v) s.states;
+    value_set r id w;
+    next_set r id w;
+    loaded (v + 1) from w s
+  )
+  | _ _ _ _ -> ()
+
+// States
+
+// Forgets all states of a configuration.
+let {pub} forgotten : mut search -> () / (alloc, fail oom, state) :=
+  | s -> (
+    let size := vec.len s.seen;
+    vec.truncate 0 s.states;
+    vec.truncate 0 s.depths;
+    vec.truncate 0 s.ways;
+    vec.truncate 0 s.args;
+    vec.truncate 0 s.lasts;
+    vec.truncate 0 s.steps;
+    vec.truncate 0 s.exits;
+    vec.truncate 0 s.seen;
+    zeros size s.seen
+  )
+
+// The number of the state whose values were put behind all others. They go if it is known.
+// Otherwise it is new at a depth, and its number is the one behind the last.
+let {pub} noted : u32 -> mut search -> u32 / (alloc, diverge, fail oom, state) :=
+  | depth s -> (
+    let count := vec.len s.depths;
+    match vec.len s.seen < count * 2 + 64 with
+      | true  -> more_room count s
+      | false -> ();
+    let width := vec.len s.vars;
+    let from  := count * width;
+    let mask  := vec.len s.seen - 1;
+    let place := look (hashed from (from + width) width s & mask) mask from width s;
+    match at place s.seen with
+      | 0 -> (
+        set place (count + 1) s.seen;
+        push depth s.depths;
+        count
+      )
+      | x -> (
+        vec.truncate from s.states;
+        x - 1
+      )
+  )
+
+let hashed : u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | i end hash s when i < end -> hashed (i + 1) end (mixed hash (at i s.states)) s
+  | _ _ hash _                -> hash ^ (hash >> 15)
+
+let look : u32 -> u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | place mask from width s -> match at place s.seen with
+    | 0 -> place
+    | x -> match is_same ((x - 1) * width) from width s with
+      | true  -> place
+      | false -> look ((place + 1) & mask) mask from width s
+
+let is_same : u32 -> u32 -> u32 -> mut search -> bool / state, diverge :=
+  | _ _ 0 _ -> true
+  | i j n s -> match at i s.states ^ at j s.states with
+    | 0 -> is_same (i + 1) (j + 1) (n - 1) s
+    | _ -> false
+
+let more_room : u32 -> mut search -> () / work :=
+  | count s -> (
+    let size := match vec.len s.seen with
+      | 0 -> 128
+      | n -> n * 4;
+    vec.truncate 0 s.seen;
+    zeros size s.seen;
+    again 0 count (size - 1) s
+  )
+
+let again : u32 -> u32 -> u32 -> mut search -> () / state, diverge :=
+  | i count mask s when i < count -> (
+    let width := vec.len s.vars;
+    let hash  := hashed (i * width) (i * width + width) width s;
+    set (free (hash & mask) mask s) (i + 1) s.seen;
+    again (i + 1) count mask s
+  )
+  | _ _ _ _ -> ()
+
+let free : u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | place mask s -> match at place s.seen with
+    | 0 -> place
+    | _ -> free ((place + 1) & mask) mask s

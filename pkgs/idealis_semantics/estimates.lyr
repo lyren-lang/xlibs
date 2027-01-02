@@ -1,0 +1,247 @@
+// How many conditions a formula tests at most when it is evaluated once: one for each
+// comparison, times the sizes of the sorts that the names around it go over. A model with a
+// formula that tests too many is not explored.
+//
+// Nodes stand behind those that they are made of, so one pass over all of them is enough.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, ask_len, code_len, fact_at, fact_len, init_at,
+    init_len, kid_at, law_at, law_len, nothing, sort_at, stack_at, stack_cut, stack_len,
+    world,
+  ),
+  atoms.(below, number),
+  nodes.(atom_in, first, from_sort, op, second, third),
+  sorts.(plus, size, times),
+  walks.(inner),
+)
+let env.deps.rprob.cells.(wide, wide_push, work)
+
+let most : u64 := 0x1000000
+
+// The first formula that tests too many conditions: 0 for none, 1 for a fact, 2 for init, 3 for
+// a property or a transition and 4 for an action, with its word. Then how many it tests.
+let {pub} too_long : mut world -> (u32, u32, u64) / (alloc, diverge, fail oom, state) :=
+  | w -> (
+    let all : vec u64 := mut (vec.empty ());
+    each_node 0 all w;
+    match highest 0 0 all with
+      | true  -> named all w
+      | false -> (0, 0, 0)
+  )
+
+// Most models have no such node at all.
+let highest : u32 -> u64 -> mut (vec u64) -> bool / state, diverge :=
+  | i _ all when i < vec.len all -> (
+    match most < wide i all with
+      | true  -> true
+      | false -> highest (i + 1) 0 all
+  )
+  | _ _ _ -> false
+
+let cost_of : u32 -> mut (vec u64) -> u64 :=
+  | id all -> wide (id >> 2) all
+
+let each_node : u32 -> mut (vec u64) -> mut world -> () / work :=
+  | id all w -> match id < code_len w with
+    | false -> ()
+    | true  -> (
+      let cost := cost id all w;
+      wide_push cost all;
+      each_node (id + 4) all w
+    )
+
+let at_least : u64 -> u64 :=
+  | 0 -> 1
+  | x -> x
+
+let cost : u32 -> mut (vec u64) -> mut world -> u64 / work :=
+  | id all w -> (
+    let b := second id w;
+    let c := third id w;
+    match op id w with
+      | 2  -> 0
+      | 4  -> 0
+      | 32 -> 0
+      | 33 -> 0
+      | 19 -> bound b c all w
+      | 20 -> bound b c all w
+      | 37 -> bound b c all w
+      | 68 -> bound b c all w
+      | 69 -> bound b c all w
+      | 22 -> folded (first id w) all w
+      | 48 -> folded (first id w) all w
+      | k  -> (
+        let sum := all_inner id all w;
+        match 69 < k with
+          | true  -> at_least sum
+          | false -> sum
+      )
+  )
+
+let all_inner : u32 -> mut (vec u64) -> mut world -> u64 / work :=
+  | id all w -> (
+    let from := stack_len w;
+    inner id w;
+    let sum := summed from 0 all w;
+    stack_cut from w;
+    sum
+  )
+
+let summed : u32 -> u64 -> mut (vec u64) -> mut world -> u64 / state, diverge :=
+  | i sum all w -> match i < stack_len w with
+    | false -> sum
+    | true  -> summed (i + 1) (plus sum (cost_of (stack_at i w) all)) all w
+
+// What is inside counts once for each atom that the name goes over.
+let bound : u32 -> u32 -> mut (vec u64) -> mut world -> u64 :=
+  | over body all w -> (
+    let inside := times (reach over w) (at_least (cost_of body all));
+    plus (cost_of over all) inside
+  )
+
+let reach : u32 -> mut world -> u64 :=
+  | over w -> match (op over w, op (first over w) w, op (second over w) w) with
+    | (15, 32, 32) -> between (first over w) (second over w) w
+    | _ -> match from_sort over w with
+      | 0xffffffff -> 0
+      | sort       -> size sort w
+
+let between : u32 -> u32 -> mut world -> u64 :=
+  | a b w -> (
+    let low  := number (atom_in a w);
+    let high := number (atom_in b w);
+    match below high low with
+      | true  -> 0
+      | false -> high - low + 1
+  )
+
+// A fold visits no more than 32 elements.
+let folded : u32 -> mut (vec u64) -> mut world -> u64 :=
+  | place all w -> (
+    let a := kid_at (place + 1) w;
+    let b := kid_at (place + 2) w;
+    let (over, count) := match (kid_at place w, op a w, op b w) with
+      | (0, 32, 32) -> (0, between a b w)
+      | (0, _,  _)  -> (plus (cost_of a all) (cost_of b all), 32)
+      | _           -> (cost_of a all, u64 (sort_at (from_sort a w + 6) w));
+    let inside := times count (at_least (cost_of (kid_at (place + 6) w) all));
+    plus (plus over (cost_of (kid_at (place + 5) w) all)) inside
+  )
+
+// The order in which they are looked at
+
+let named : mut (vec u64) -> mut world -> (u32, u32, u64) / work :=
+  | all w ->
+    first_of (facts 0 all w) (
+      first_of (inits 0 all w) (
+        first_of (asks 0 all w) (
+          first_of (laws 0 all w) (first_of (guards 0 all w) (changes 0 all w))
+        )
+      )
+    )
+
+let first_of : (u32, u32, u64) -> (u32, u32, u64) -> (u32, u32, u64) :=
+  | (0, _, _) other -> other
+  | found _         -> found
+
+let facts : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | i all w -> match i < fact_len w with
+    | false -> (0, 0, 0)
+    | true  -> (
+      let cost := cost_of (fact_at i w) all;
+      match most < cost with
+        | true  -> (1, 0, cost)
+        | false -> facts (i + 1) all w
+    )
+
+let inits : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | i all w -> match i < init_len w with
+    | false -> (0, 0, 0)
+    | true  -> (
+      let cost := cost_of (init_at i w) all;
+      match most < cost with
+        | true  -> (2, 0, cost)
+        | false -> inits (i + 1) all w
+    )
+
+let asks : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | i all w -> match i < ask_len w with
+    | false -> (0, 0, 0)
+    | true  -> (
+      let cost := cost_of (ask_at (i + 2) w) all;
+      let free := match ask_at (i + 3) w with
+        | 0  -> 0
+        | id -> cost_of (id - 1) all;
+      match (most < cost, most < free) with
+        | (true, _) -> (3, ask_at i w, cost)
+        | (_, true) -> (3, ask_at i w, free)
+        | _         -> asks (i + 8) all w
+    )
+
+let laws : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | law all w -> match law < law_len w with
+    | false -> (0, 0, 0)
+    | true  -> match law_cost (law >> 2) 0 all w with
+      | 0    -> laws (law + 4) all w
+      | cost -> (3, law_at law w, cost)
+
+// The condition of a transition stands with the actions that it judges.
+let law_cost : u32 -> u32 -> mut (vec u64) -> mut world -> u64 / state, diverge :=
+  | law action all w -> match action < action_len w with
+    | false -> 0
+    | true  -> (
+      let cost := judging law (action_at (action + 10) w) (
+        action_at (action + 11) w
+      ) all w;
+      match most < cost with
+        | true  -> cost
+        | false -> law_cost law (action + 16) all w
+    )
+
+let judging : u32 -> u32 -> u32 -> mut (vec u64) -> mut world -> u64 / state, diverge :=
+  | _ _ 0 _ _ -> 0
+  | law place n all w -> match kid_at place w ^ law with
+    | 0 -> cost_of (kid_at (place + 1) w) all
+    | _ -> judging law (place + 2) (n - 1) all w
+
+let guards : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | action all w -> match action < action_len w with
+    | false -> (0, 0, 0)
+    | true  ->
+      match listed 1 (action_at (action + 14) w) (action_at (action + 15) w) all w with
+        | 0    -> guards (action + 16) all w
+        | cost -> (4, action_at action w, cost)
+
+// The first cost that is too high of some nodes that stand a step apart.
+let listed : u32 -> u32 -> u32 -> mut (vec u64) -> mut world -> u64 / state, diverge :=
+  | _ _ 0 _ _ -> 0
+  | step place n all w -> (
+    let cost := cost_of (kid_at place w) all;
+    match most < cost with
+      | true  -> cost
+      | false -> listed step (place + step) (n - 1) all w
+  )
+
+let changes : u32 -> mut (vec u64) -> mut world -> (u32, u32, u64) / state, diverge :=
+  | action all w -> match action < action_len w with
+    | false -> (0, 0, 0)
+    | true  -> (
+      let cost := listed 2 (
+        action_at (action + 7) w + 1
+      ) (action_at (action + 8) w) all w;
+      let back := match action_at (action + 12) w with
+        | 0  -> 0
+        | id -> cost_of (id - 1) all;
+      match (cost, most < back) with
+        | (0, false) -> changes (action + 16) all w
+        | (0, true)  -> (4, action_at action w, back)
+        | _          -> (4, action_at action w, cost)
+    )

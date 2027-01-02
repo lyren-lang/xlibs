@@ -1,0 +1,112 @@
+// Questions that are added to a model before it gets its meaning. The answer to them is a path.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u8),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.deps.rprob.(
+  tables.(at_place, check_at, failed, info_at, law_at, model, note, question_at),
+  cells.(push_four, work),
+  scanner.(scan, word_of),
+  grammar.(formula, peek, unexpected),
+  trees.(first, kind, node, second, third),
+  words.(fault),
+)
+
+// Asks for a state that no step leads on from, and where the condition of a reachable does not
+// hold. "" stands for no such condition. Gives the name of the question.
+let {pub} deadlock : str -> mut model -> string / (alloc, diverge, fail oom, state) :=
+  | unless m -> (
+    let condition := match str.len unless with
+      | 0 -> node 21 0 0 0 m
+      | _ -> condition_of (word_named unless m) 0 m;
+    match condition with
+      | 0 -> fault "no reachable completion condition named ${unless}" m
+      | _ -> ();
+    let (word, name) := fresh "Deadlock" 0 m;
+    push_four word 2 condition 1 m.checks;
+    name
+  )
+
+// The condition of a reachable once more, as the order of the conditions is that of the
+// questions. 0 if there is none.
+let condition_of : u32 -> u32 -> mut model -> u32 / work :=
+  | word i m -> match i < vec.len m.checks with
+    | false -> 0
+    | true  -> match (check_at i m ^ word, check_at (i + 1) m) with
+      | (0, 1) -> (
+        let id := check_at (i + 2) m;
+        node (kind id m) (first id m) (second id m) (third id m) m
+      )
+      | _      -> condition_of word (i + 4) m
+
+// Asks for a step of a behavior with a condition as in a transition on it, but only for steps
+// that are taken by itself. Gives the name of the question.
+let {pub} step :
+  str -> str -> mut model -> string / (alloc, diverge, fail oom, state) :=
+  | behavior condition m -> (
+    let on := word_named behavior m;
+    match (info_at (on * 4) m, info_at (on * 4 + 2) m) with
+      | (5, 1) -> ()
+      | _      -> fault "no action named ${behavior}" m;
+    let id := match failed m with
+      | true  -> 0
+      | false -> (
+        note at_place (vec.len m.tokens) m;
+        scan condition m;
+        let id := formula m;
+        match peek m with
+          | 0 -> ()
+          | _ -> unexpected "the end" m;
+        node 24 id 0 0 m
+      );
+    let (word, name) := fresh "WitnessStep" 0 m;
+    push_four word on id 1 m.laws;
+    name
+  )
+
+// The word with some letters.
+let {pub} word_named : str -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | name m -> (
+    let letters : vec u8 := mut (vec.empty ());
+    match vec.append (str.bytes name) letters with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    word_of letters m
+  )
+
+// A name with a number behind it that no question has.
+let fresh : string -> u32 -> mut model -> (u32, string) / work :=
+  | start i m -> (
+    let name := "${start}${i}";
+    let word := word_named (string.view name) m;
+    match is_asked word 0 m ∨ is_law word 0 m with
+      | true  -> fresh start (i + 1) m
+      | false -> (word, name)
+  )
+
+let is_asked : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word i m -> match i < vec.len m.checks with
+    | false -> is_question word 0 m
+    | true  -> match check_at i m ^ word with
+      | 0 -> true
+      | _ -> is_asked word (i + 4) m
+
+let is_question : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word i m -> match i < vec.len m.questions with
+    | false -> false
+    | true  -> match question_at i m ^ word with
+      | 0 -> true
+      | _ -> is_question word (i + 5) m
+
+let is_law : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | word i m -> match i < vec.len m.laws with
+    | false -> false
+    | true  -> match law_at i m ^ word with
+      | 0 -> true
+      | _ -> is_law word (i + 4) m

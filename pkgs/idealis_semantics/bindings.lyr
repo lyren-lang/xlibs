@@ -1,0 +1,124 @@
+// The parameters of steps and questions: which atoms their names stand for.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_floor, kid_at, no_atom, now, pool_at, pool_cut, slot_at, slot_set, sort_at,
+    world,
+  ),
+  evaluate.(set_of, wrong),
+  found.(search),
+  sorts.(can_index, contains, holds, is_value, leaves, nth, size, times),
+)
+let env.deps.rprob.cells.(wide_push, work)
+
+// How many choices there are for some parameters, or a very high number.
+let {pub} how_many : u32 -> u32 -> mut world -> u64 / (diverge, state) :=
+  | place n w -> product place n 1 w
+
+let product : u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | _ 0 count _     -> count
+  | place n count w -> match size (kid_at (place + 2) w) w with
+    | 0 -> 0
+    | x -> product (place + 4) (n - 1) (times count x) w
+
+// Gives the parameters the values of a choice. The last one changes most often.
+let {pub} bound :
+  u32 -> u32 -> u64 -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | _ 0 _ _ -> ()
+  | place n number w -> (
+    let last := place + (n - 1) * 4;
+    let sort := kid_at (last + 2) w;
+    match size sort w with
+      | x when 0 < x -> (
+        slot_set (kid_at (last + 1) w) (nth sort (mod number x) w) w;
+        bound place (n - 1) (div number x) w
+      )
+      | _            -> ()
+  )
+
+// The first step with a parameter whose values cannot even be numbered, and the sort of that.
+let {pub} too_wide : u32 -> u32 -> mut world -> (u32, u32) / (diverge, state) :=
+  | place n w -> match how_many place n w with
+    | 0 -> (0, 0)
+    | _ -> wide_one place n w
+
+let wide_one : u32 -> u32 -> mut world -> (u32, u32) / state, diverge :=
+  | _ 0 _     -> (0, 0)
+  | place n w -> (
+    let sort := kid_at (place + 2) w;
+    match can_index sort w with
+      | true  -> wide_one (place + 4) (n - 1) w
+      | false -> (1, sort)
+  )
+
+// Puts the atoms of the set that a parameter is from behind the members, in the order of its
+// sort. An integer that the scope has not is a fault.
+let {pub} members :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | place w s -> (
+    let sort := kid_at (place + 2) w;
+    let node := kid_at (place + 3) w - 1;
+    let (i, end) := set_of node w;
+    let start := sort_at (sort + 1) w;
+    match is_value sort w ∨ decide_bool (start = sort_at (sort + 3) w) with
+      | true  -> each_member i end sort place w s
+      | false -> (
+        each_wrong i end sort place w;
+        each_listed start (start + sort_at (sort + 2) w) i end w s
+      );
+    pool_cut (now at_floor w) w
+  )
+
+let each_member : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | i end sort place w s when i < end -> (
+    let atom := pool_at i w;
+    match is_of sort atom place w with
+      | true  -> wide_push atom s.members
+      | false -> ();
+    each_member (i + 1) end sort place w s
+  )
+  | _ _ _ _ _ _ -> ()
+
+let is_of : u32 -> u64 -> u32 -> mut world -> bool / state, diverge :=
+  | sort atom place w -> match contains sort atom true w with
+    | true  -> true
+    | false -> (
+      match leaves sort atom w with
+        | true  -> wrong 3 place w
+        | false -> ();
+      false
+    )
+
+let each_wrong : u32 -> u32 -> u32 -> u32 -> mut world -> () / state, diverge :=
+  | i end sort place w when i < end -> (
+    let _ := is_of sort (pool_at i w) place w;
+    each_wrong (i + 1) end sort place w
+  )
+  | _ _ _ _ _ -> ()
+
+let each_listed : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | k last i end w s when k < last -> (
+    let atom := pool_at k w;
+    match holds i end atom w with
+      | true  -> wide_push atom s.members
+      | false -> ();
+    each_listed (k + 1) last i end w s
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Puts the atoms that the parameters have now behind others.
+let {pub} given :
+  u32 -> u32 -> mut world -> mut (vec u64) -> () / (alloc, diverge, fail oom, state) :=
+  | _ 0 _ _ -> ()
+  | place n w atoms -> (
+    wide_push (slot_at (kid_at (place + 1) w) w) atoms;
+    given (place + 4) (n - 1) w atoms
+  )

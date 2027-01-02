@@ -1,0 +1,360 @@
+// Answers that follow from the meaning of the models.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.testing.(expect, it, suite)
+let env.deps.(idealis_semantics, idealis_semantics.(not_shown, undecided, violated))
+
+// A lamp with a door that it lights. Nobody opens the door in the dark.
+let lamp : str := """
+  model Lamp {
+    enum Door = Open | Shut
+    var door: one Door
+    var lit: one Bool
+    var turns: one Nat
+    init { door = Shut, lit = false, turns = 0 }
+    behavior light() {
+      guard { lit = false }
+      update { lit = true, turns = turns + 1 }
+    }
+    behavior dim() {
+      guard { lit = true }
+      update { lit = false }
+    }
+    behavior turn(to: Door) -> was: Door {
+      guard { lit = true, door != to }
+      update { door = to }
+      return to
+    }
+    invariant Seen { door = Open implies (lit = true) }
+    invariant Few { turns < 3 }
+    reachable Inside { door = Open }
+    reachable Nowhere { turns = 0, lit = true }
+    transition Counted { turns <= after(turns) }
+    transition Bright on turn { after(lit) = true }
+    deadlock Ends unless { door = Open }
+    scope Int = 0..2
+  }
+  """
+
+// Cups that are full or not. Nobody has to fill one.
+let cups : str := """
+  model Cups {
+    entity Cup
+    var full: set Cup
+    init { no full }
+    behavior fill(c: Cup) {
+      guard { c not in full }
+      update { full = full + c }
+    }
+    behavior drink(c: full) { update { full = full - c } }
+    fairness weak drink
+    always reachable Filled(c: Cup) { c in full }
+    always reachable Empty expect violated { no Cup }
+    eventually Some { some full }
+    eventually always Dry { no full }
+    leads_to Drunk(c: Cup) { c in full } { c not in full }
+    leads_to Each(c: Cup) with { weak drink(*) } { c in full } { c not in full }
+    until Hold(c: Cup) { c in full } { some full } { full = Cup }
+    unless Rest(c: Cup) { c in full } { some full } { full = Cup }
+    scope Cup = 2
+  }
+  """
+
+// Notes are made of parts, and a line of them is kept.
+let notes : str := """
+  model Notes {
+    enum Name = Ann | Bob
+    data Note = { by: Name, urgent: Bool }
+    sequence Line = Note, max = 2
+    variant Board = Blank | Shows(Note)
+    rel owner: Name -> lone Name
+    var line: one Line
+    var board: one Board
+    fact { owner = Ann -> Bob }
+    init { line = Line[], board = Blank() }
+    behavior write(n: Note) {
+      guard { len(line) < 2, n.by in Ann.owner }
+      update { line = append(line, n) }
+    }
+    behavior show(n: Note) {
+      guard { at(line, 0) = n }
+      update { board = Shows(n), line = tail(line) }
+    }
+    reachable Both { board = Shows(Note { by: Bob, urgent: true }), len(line) = 1 }
+    scope Int = 0..2, steps = 4
+  }
+  """
+
+// Three boxes of which two may be open, as the facts and a configuration say.
+let boxes : str := """
+  model Boxes {
+    enum Box = Red | Green | Blue
+    rel usable: set Box
+    var open: lone Box
+    fact { Red in usable, some usable - Red }
+    init { open in usable, open != Red }
+    behavior shut() { update { open = none } }
+    invariant Usable { open in usable }
+    config two { usable = Red + Blue }
+  }
+  """
+
+// The head of a line is taken where there may be none.
+let queue : str := """
+  model Queue {
+    var waiting: set Int
+    var next: one Int
+    init { no waiting, next = 0 }
+    behavior call() { update { next = choose(x: waiting) } }
+    scope Int = 0..1
+  }
+  """
+
+let found : str -> str -> string / alloc, fail oom, state, diverge :=
+  | source config -> (
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some why -> why
+      | none     -> (
+        let s := mut (idealis_semantics.analyze w 100000);
+        idealis_semantics.report m w s
+      )
+  )
+
+// The path to a property, with the values of its parameters or without.
+let path : str -> str -> str -> string / alloc, fail oom, state, diverge :=
+  | source name values -> (
+    let m := mut (idealis_semantics.parse source "");
+    way name values false m
+  )
+
+let way :
+  str -> str -> bool -> mut idealis_semantics.model ->
+    string / alloc, fail oom, state, diverge :=
+  | name values is_quiet m -> (
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some why -> why
+      | none     -> (
+        match idealis_semantics.find_path name values is_quiet m w 100000 with
+          | none   -> "no such question"
+          | some s -> (
+            let s := mut s;
+            idealis_semantics.path m w s
+          )
+      )
+  )
+
+// What holds in each state of a run, and the steps from the last one.
+let replayed : str -> str -> string / alloc, fail oom, state, diverge :=
+  | source run -> (
+    let m := mut (idealis_semantics.parse source "");
+    let w := mut (idealis_semantics.build m);
+    let s := mut (idealis_semantics.replay run m w);
+    match idealis_semantics.trouble m with
+      | some why -> why
+      | none     -> (
+        let each  := idealis_semantics.checks m w s;
+        let after := idealis_semantics.steps  m w s;
+        "${each}--\n${after}"
+      )
+  )
+
+// What a run says about a temporal property, when it goes on from one of its states again, or
+// from none.
+let never : u32 := 0xffffffff
+
+let judged : str -> u32 -> u64 -> str -> string / alloc, fail oom, state, diverge :=
+  | name loop most run -> (
+    let m := mut (idealis_semantics.parse cups "");
+    let w := mut (idealis_semantics.build m);
+    let s := mut (idealis_semantics.replay run m w);
+    match idealis_semantics.trouble m with
+      | some why -> why
+      | none     -> match idealis_semantics.judge name loop most m w s with
+        | violated      -> "violated"
+        | not_shown why -> why
+        | undecided why -> "undecided: ${why}"
+  )
+
+let first_states : str -> str -> u64 -> string / alloc, fail oom, state, diverge :=
+  | source config most -> (
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    idealis_semantics.first_states m w most
+  )
+
+// A way on which a behavior is taken while a condition holds, and one to a state without steps.
+let asked_step : str -> str -> string / alloc, fail oom, state, diverge :=
+  | behavior condition -> (
+    let m    := mut (idealis_semantics.parse lamp "");
+    let name := idealis_semantics.ask_step behavior condition m;
+    way (string.view name) "" false m
+  )
+
+let asked_deadlock : str -> string / alloc, fail oom, state, diverge :=
+  | unless -> (
+    let m    := mut (idealis_semantics.parse boxes "");
+    let name := idealis_semantics.ask_deadlock unless m;
+    way (string.view name) "" false m
+  )
+
+let main :=
+  | () -> with suite
+    with it "says what holds, and how far it looked when a step leaves the scope"
+      expect (
+        found lamp ""
+      ) "Scope: Violated { depth: 5 }\nDeclarations: Unknown\nSeen: Violated { depth: 3 }\nFew: Unknown\nInside: Reachable { depth: 2 }\nNowhere: Unknown\nEnds: Unknown\nCounted: Unknown\nBright: Unknown\naction light: Some(true)\naction dim: Some(true)\naction turn: Some(true)\n"
+    with it "where what can always be reached no longer can"
+      expect (
+        found cups ""
+      ) "Scope: Holds\nDeclarations: Holds\nFilled: Holds\nEmpty: Violated { depth: 0 }\n  trapped for 1 of 1\n  (): 4 from depth 0\naction fill: Some(true)\naction drink: Some(true)\n"
+    with it "sequences, data and variants"
+      expect (
+        found notes ""
+      ) "Scope: Holds\nDeclarations: Holds\nBoth: Reachable { depth: 3 }\naction write: Some(true)\naction show: Some(true)\n"
+    with it "what the facts leave open"
+      expect (
+        found boxes ""
+      ) "Scope: Holds\nDeclarations: Holds\nUsable: Holds\naction shut: Some(true)\n"
+    with it "a value that has no meaning stops the search"
+      expect (
+        found queue ""
+      ) "Stop: choose from an empty set of Int\nScope: Unknown\nDeclarations: Unknown\naction call: None\n"
+    with it "the path to a violated invariant"
+      expect (
+        path lamp "Seen" ""
+      ) "Answer: Violated { depth: 3 }\nComplete: false\nScope: Violated { depth: 5 }\nDeclarations: Unknown\nGiven:\nStart:\n  door: {Shut}\n  lit: {false}\n  turns: {0}\nlight():\n  door: {Shut}\n  lit: {true}\n  turns: {1}\nturn(to: Open):\n  door: {Open}\n  lit: {true}\n  turns: {1}\ndim():\n  door: {Open}\n  lit: {false}\n  turns: {1}\n"
+    with it "the path to a reachable one, with values of several parts"
+      expect (
+        path notes "Both" ""
+      ) "Answer: Reachable { depth: 3 }\nComplete: true\nScope: Holds\nDeclarations: Holds\nGiven:\n  owner: {Ann -> Bob}\nStart:\n  line: {[]}\n  board: {Blank}\nwrite(n: Note{by: Bob, urgent: true}):\n  line: {[Note{by: Bob, urgent: true}]}\n  board: {Blank}\nwrite(n: Note{by: Bob, urgent: false}):\n  line: {[Note{by: Bob, urgent: true}, Note{by: Bob, urgent: false}]}\n  board: {Blank}\nshow(n: Note{by: Bob, urgent: true}):\n  line: {[Note{by: Bob, urgent: false}]}\n  board: {Shows(Note{by: Bob, urgent: true})}\n"
+    with it "no path where nothing was found"
+      expect (
+        path cups "Filled" ""
+      ) "Answer: Holds\nComplete: true\nScope: Holds\nDeclarations: Holds\n"
+      expect (path cups "Other" "") "no such question"
+    with it "the path to a step with a condition"
+      expect (
+        asked_step "turn" "before(turns) = 2"
+      ) "Answer: Reachable { depth: 4 }\nComplete: false\nScope: Violated { depth: 5 }\nDeclarations: Unknown\nGiven:\nStart:\n  door: {Shut}\n  lit: {false}\n  turns: {0}\nlight():\n  door: {Shut}\n  lit: {true}\n  turns: {1}\ndim():\n  door: {Shut}\n  lit: {false}\n  turns: {1}\nlight():\n  door: {Shut}\n  lit: {true}\n  turns: {2}\nturn(to: Open):\n  door: {Open}\n  lit: {true}\n  turns: {2}\n"
+    with it "a state that no step leads on from"
+      expect (
+        asked_deadlock ""
+      ) "Answer: Unreachable\nComplete: true\nScope: Holds\nDeclarations: Holds\n"
+    with it "first states in each configuration that the facts allow"
+      expect (
+        first_states boxes "two" 10
+      ) "Given:\n  usable: {Red, Blue}\nStart:\n  open: {}\nGiven:\n  usable: {Red, Blue}\nStart:\n  open: {Blue}\n"
+      expect (
+        first_states boxes "" 1
+      ) "Given:\n  usable: {Red, Green}\nStart:\n  open: {}\n...\n"
+    with it "takes the steps of a run again"
+      expect (
+        replayed
+          lamp
+          "Given: Start: door: {Shut} lit: {false} turns: {0} light(): turn(to: Open): dim():"
+      ) "State 0:\nStep 1:\nState 1:\nStep 2:\nState 2:\nStep 3:\nState 3: Seen\n--\nlight():\n  door: {Open}\n  lit: {true}\n  turns: {2}\ndim(): -\nturn(to: Open): -\nturn(to: Shut): -\n"
+      expect (
+        replayed
+          notes
+          "Given: owner: {Ann -> Bob} Start: line: {[]} board: {Blank} write(n: Note{by: Bob, urgent: true}): show(n: Note{by: Bob, urgent: true}):"
+      ) "State 0:\nStep 1:\nState 1:\nStep 2:\nState 2:\n--\nwrite(n: Note{by: Ann, urgent: false}): -\nwrite(n: Note{by: Ann, urgent: true}): -\nwrite(n: Note{by: Bob, urgent: false}):\n  line: {[Note{by: Bob, urgent: false}]}\n  board: {Shows(Note{by: Bob, urgent: true})}\nwrite(n: Note{by: Bob, urgent: true}):\n  line: {[Note{by: Bob, urgent: true}]}\n  board: {Shows(Note{by: Bob, urgent: true})}\nshow(n: Note{by: Ann, urgent: false}): -\nshow(n: Note{by: Ann, urgent: true}): -\nshow(n: Note{by: Bob, urgent: false}): -\nshow(n: Note{by: Bob, urgent: true}): -\n"
+    with it "a run can end out of the scope, but not go on there"
+      expect (
+        replayed
+          lamp
+          "Given: Start: door: {Shut} lit: {false} turns: {0} light(): dim(): light(): dim(): light():"
+      ) "State 0:\nStep 1:\nState 1:\nStep 2:\nState 2:\nStep 3:\nState 3:\nStep 4:\nState 4:\nturns leaves the scope\n--\n"
+      expect (
+        replayed
+          lamp
+          "Given: Start: door: {Shut} lit: {false} turns: {0} light(): dim(): light(): dim(): light(): dim():"
+      ) "no step follows a state that is not right"
+    with it "what is no run of the model"
+      expect (
+        replayed
+          lamp
+          "Given: Start: door: {Shut} lit: {false} turns: {0} light(): turn(to: Open): door: {Open} light():"
+      ) "light cannot be taken"
+      expect (
+        replayed
+          lamp
+          "Given: Start: door: {Shut} lit: {false} turns: {0} light(): turn(to: Open): door: {Shut}"
+      ) "turn gives door another value"
+      expect (replayed cups "Given: Start: full: {Cup0}") "this is no first state"
+      expect (
+        replayed notes "Given: owner: {Ann -> Ann} Start: line: {[]} board: {Blank}"
+      ) "the facts do not hold"
+      expect (
+        replayed notes "Given: Start: line: {[]} board: {Blank}"
+      ) "owner has no value"
+    with it "properties of runs that go round for ever"
+      expect (
+        judged "Some" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "lasso does not violate Some"
+      expect (
+        judged "Dry" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "violated"
+      expect (
+        judged
+          "Drunk" 1 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0):"
+      ) "violated"
+      expect (
+        judged
+          "Drunk" 1 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0): drink(c: Cup1): fill(c: Cup1):"
+      ) "lasso does not violate Drunk"
+      expect (
+        judged
+          "Hold" 1 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0):"
+      ) "lasso does not violate Hold"
+      expect (
+        judged "Hold" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "violated"
+      expect (
+        judged "Rest" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "violated"
+    with it "no run counts that is not fair"
+      expect (
+        judged
+          "Each" 1 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0):"
+      ) "lasso does not satisfy fairness for drink(*)"
+    with it "until and unless can break before a run ends"
+      expect (
+        judged "Hold" never 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "violated"
+      expect (
+        judged "Rest" never 1000 "Given: Start: full: {} fill(c: Cup1): drink(c: Cup1):"
+      ) "violated"
+      expect (
+        judged "Rest" never 1000 "Given: Start: full: {} fill(c: Cup1):"
+      ) "path does not violate Rest"
+      expect (
+        judged "Some" never 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "temporal witness requires loopStart"
+    with it "what is no circle, and no property of runs"
+      expect (
+        judged
+          "Drunk" 0 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0):"
+      ) "last replayed step does not close the loop"
+      expect (
+        judged
+          "Drunk" 9 1000
+          "Given: Start: full: {} fill(c: Cup1): fill(c: Cup0): drink(c: Cup0):"
+      ) "loopStart must name a state before the closing edge"
+      expect (
+        judged "Full" 0 1000 "Given: Start: full: {} fill(c: Cup0): drink(c: Cup0):"
+      ) "no temporal property named Full"

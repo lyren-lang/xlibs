@@ -125,6 +125,8 @@ let {pub} compare := package (
     binary (name := "ralloy_cases", deps := [core, dice, harness]),
     binary (name := "rprob", deps := [core, dice, harness, external (package := "rprob", name := "rprob")]),
     binary (name := "rprob_cases", deps := [core, dice, harness]),
+    binary (name := "idealis_semantics", deps := [external (package := "idealis_semantics", name := "idealis_semantics")]),
+    binary (name := "idealis_semantics_cases", deps := [core, dice, harness]),
     binary (name := "smt", deps := [core, dice, harness, external (package := "smt", name := "smt")]),
     binary (name := "smt_cases", deps := [core, dice, harness]),
   ],

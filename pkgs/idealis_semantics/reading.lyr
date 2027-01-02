@@ -1,0 +1,201 @@
+// Reads values that are written as in paths and reports.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_floor, name_at, no_atom, nothing, now, pool_at, pool_cut, pool_len, pool_push,
+    relation_at, sort_at, world,
+  ),
+  atoms.(integer, made),
+  sets.(tidy),
+  sorts.(
+    contains, kind_of, part_count, part_maker, part_named, part_sort, part_word,
+    sequence_maker,
+  ),
+  values.(admits, kept),
+)
+let env.deps.(
+  rprob.tables,
+  rprob.tables.(failed, model),
+  rprob.cells.(wide, wide_push, work),
+  rprob.grammar.(expect, named, peek, signed, take),
+  rprob.numbers.(wider),
+  rprob.words.(fault, name_of),
+)
+
+// Reads the value of a relation, in braces, and gives its number. What does not fit is a fault of
+// the model.
+let {pub} value :
+  u32 -> bool -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | r strict m w -> (
+    let atoms : vec u64 := mut (vec.empty ());
+    expect 86 m;
+    match take 87 m with
+      | true  -> ()
+      | false -> rows r strict atoms m w;
+    let start := pool_len w;
+    put 0 atoms w;
+    let step := match relation_at (r + 3) w with
+      | 0xffffffff -> 1
+      | _          -> 2;
+    tidy start step w;
+    let end := pool_len w;
+    match (
+      decide_bool (end - start = vec.len atoms),
+      ¬strict ∨ admits r start end w,
+    ) with
+      | (true, true) -> ()
+      | _ -> (
+        let name := name_of (relation_at r w) m;
+        fault "${name} cannot have this value" m
+      );
+    let id := kept start end w;
+    pool_cut (now at_floor w) w;
+    id
+  )
+
+let rows : u32 -> bool -> mut (vec u64) -> mut model -> mut world -> () / work :=
+  | r strict atoms m w -> (
+    match relation_at (r + 3) w with
+      | 0xffffffff -> ()
+      | from -> (
+        wide_push (checked from strict m w) atoms;
+        expect 81 m
+      );
+    wide_push (checked (relation_at (r + 4) w) strict m w) atoms;
+    match take 93 m with
+      | true  -> rows r strict atoms m w
+      | false -> expect 87 m
+  )
+
+let put : u32 -> mut (vec u64) -> mut world -> () / work :=
+  | i atoms w when i < vec.len atoms -> (
+    pool_push (wide i atoms) w;
+    put (i + 1) atoms w
+  )
+  | _ _ _ -> ()
+
+// Reads one value of a sort.
+let {pub} atom :
+  u32 -> mut model -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | sort m w -> checked sort true m w
+
+let checked : u32 -> bool -> mut model -> mut world -> u64 / work :=
+  | sort strict m w -> (
+    let x := any_atom sort m w;
+    match failed m ∨ ¬strict with
+      | true  -> ()
+      | false -> match contains sort x true w with
+        | true  -> ()
+        | false -> no_value sort m;
+    x
+  )
+
+let no_value : u32 -> mut model -> () / work :=
+  | sort m -> (
+    let name := name_of (tables.sort_at sort m) m;
+    fault "a value is none of ${name}" m
+  )
+
+// Reads what looks like a value of a sort. An integer can be too high, and a record can break
+// what has to hold for it.
+let any_atom : u32 -> mut model -> mut world -> u64 / alloc, fail oom, state, diverge :=
+  | sort m w -> (
+    let from := pool_len w;
+    let x    := match kind_of sort w with
+      | 3 -> integer (wider (signed m))
+      | 4 -> (
+        match named m ^ tables.sort_at sort m with
+          | 0 -> ()
+          | _ -> no_value sort m;
+        expect 86 m;
+        fields 0 sort m w;
+        expect 87 m;
+        made (part_maker sort 0 w) from w
+      )
+      | 5 -> (
+        let word := named m;
+        case (part_named 0 sort word w) from sort m w
+      )
+      | 6 -> (
+        expect 88 m;
+        match take 89 m with
+          | true  -> ()
+          | false -> items 0 sort m w;
+        made sequence_maker from w
+      )
+      | _ -> (
+        // true and false are no names.
+        let word  := peek m;
+        let _     := take word m;
+        let start := sort_at (sort + 1) w;
+        member start (start + sort_at (sort + 2) w) word w
+      );
+    match x with
+      | 0xffffffffffffffff -> no_value sort m
+      | _                  -> ();
+    x
+  )
+
+let member : u32 -> u32 -> u32 -> mut world -> u64 / state, diverge :=
+  | i end word w when i < end -> (
+    let x := pool_at i w;
+    match name_at (u32 (x & 0xffffffff)) w ^ word with
+      | 0 -> x
+      | _ -> member (i + 1) end word w
+  )
+  | _ _ _ _ -> no_atom
+
+let fields :
+  u32 -> u32 -> mut model -> mut world -> () / alloc, fail oom, state, diverge :=
+  | i sort m w -> match i < part_count sort w with
+    | false -> ()
+    | true  -> (
+      match i with
+        | 0 -> ()
+        | _ -> expect 93 m;
+      match peek m ^ part_word sort i w with
+        | 0 -> ()
+        | _ -> (
+          let name := name_of (part_word sort i w) m;
+          fault "${name} is expected" m
+        );
+      let _ := named m;
+      expect 92 m;
+      let x := any_atom (part_sort sort i w) m w;
+      pool_push x w;
+      fields (i + 1) sort m w
+    )
+
+let case :
+  u32 -> u32 -> u32 -> mut model -> mut world ->
+    u64 / alloc, fail oom, state, diverge :=
+  | 0xffffffff _ _ _ _ -> no_atom
+  | i from sort m w    -> (
+    match part_sort sort i w with
+      | 0xffffffff -> ()
+      | over -> (
+        expect 90 m;
+        let x := any_atom over m w;
+        pool_push x w;
+        expect 91 m
+      );
+    made (part_maker sort i w) from w
+  )
+
+let items :
+  u32 -> u32 -> mut model -> mut world -> () / alloc, fail oom, state, diverge :=
+  | i sort m w -> (
+    let x := any_atom (part_sort sort 0 w) m w;
+    pool_push x w;
+    match (take 93 m, i < 32) with
+      | (true, true)  -> items (i + 1) sort m w
+      | (true, false) -> fault "a sequence is too long" m
+      | _             -> expect 89 m
+  )

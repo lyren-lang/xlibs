@@ -23,6 +23,7 @@ let env.package.(
   trees.(first, kind, listed, moved, name_node, node, second, third),
   properties.(deadlock, expectation, property, question, unchecked),
   configs.(choose, config, scope),
+  temporals.(fairness, temporal),
   words.(declare, fault, name_of),
   scanner.(create, scan),
 )
@@ -119,6 +120,11 @@ let declaration : u32 -> changes :=
     | 33 -> derivation m
     | 14 -> scope m
     | 41 -> config m
+    | 36 -> fairness 0 m
+    | 37 -> temporal word m
+    | 38 -> temporal word m
+    | 39 -> temporal word m
+    | 40 -> temporal word m
     | 47 -> unchecked m
     | 46 -> question m
     | 21 -> (

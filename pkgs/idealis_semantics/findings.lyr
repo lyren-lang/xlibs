@@ -1,0 +1,221 @@
+// All that a search found as text, with a line for each finding.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(action_at, action_len, ask_at, kid_at, nothing, relation_at, slot_at, world),
+  bindings.(bound),
+  found.(search),
+  spelled.(atom, fault, put),
+  verdicts.(
+    count, declared, enabled, empty, holds, is_unjudged, outcome, place_in_asked,
+    reachable, scope, trouble, unknown, unreachable, verdict, violated, word_of,
+  ),
+)
+let env.deps.(
+  rprob.tables.(model),
+  rprob.tables,
+  rprob.cells.(at, push, work),
+  rprob.words.(name_of),
+)
+
+let {pub} report :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out : vec u8 := mut (vec.empty ());
+    stop m w s out;
+    add "Scope: " (scope s) out;
+    add "Declarations: " (declared s) out;
+    each_verdict 0 m w s out;
+    each_action  0 m w s out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let {pub} add : string -> outcome -> mut (vec u8) -> () / (alloc, fail oom, state) :=
+  | name found out -> (
+    let text := match found with
+      | holds           -> "Holds"
+      | violated depth  -> "Violated { depth: ${depth} }"
+      | reachable depth -> "Reachable { depth: ${depth} }"
+      | unreachable     -> "Unreachable"
+      | empty           -> "Empty"
+      | unknown         -> "Unknown";
+    put "${name}${text}\n" out
+  )
+
+// Why the search ended before all states were found.
+let {pub} stop :
+  mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | m w s out -> (
+    let a := s.where;
+    let b := s.what;
+    match s.stop with
+      | 0 -> ()
+      | 1 -> put "Stop: more states than asked for\n" out
+      | 2 -> put "Stop: more steps than asked for\n"  out
+      | 3 -> (
+        put "Stop: " out;
+        fault a b m w out;
+        put "\n" out
+      )
+      | 4 -> (
+        let sort   := name_of (tables.sort_at b m) m;
+        let action := name_of (action_at a w) m;
+        put "Stop: ${action} has a parameter with too many values of ${sort}\n" out
+      )
+      | 5 -> (
+        let name := name_of b m;
+        let name := match a with
+          | 1 -> "fact"
+          | 2 -> "init"
+          | 4 -> "action ${name}"
+          | _ -> name;
+        put "Stop: ${name} tests ${s.amount} conditions\n" out
+      )
+      | _ -> (
+        let name := name_of (relation_at a w) m;
+        put "Stop: ${name} has too many first values\n" out
+      )
+  )
+
+let each_verdict :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | i m w s out -> match i < count w with
+    | false -> ()
+    | true  -> (
+      let name := name_of (word_of i w) m;
+      add "${name}: " (verdict i w s) out;
+      match trouble i s with
+        | none -> ()
+        | some (kind, about) -> (
+          put "  error: " out;
+          fault kind about m w out;
+          put "\n" out
+        );
+      match is_unjudged i s with
+        | true  -> put "  unjudged\n" out
+        | false -> ();
+      match (s.stop < 4, place_in_asked i 0 s) with
+        | (true, 0xffffffff) -> ()
+        | (true, q)          -> trapped q m w s out
+        | _                  -> ();
+      each_verdict (i + 1) m w s out
+    )
+
+// The choices of parameters with a state that no steps lead from to what is asked for, the
+// nearest ones first, and of these the first 1,000.
+let trapped :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | q m w s out -> (
+    let goals := at (q + 1) s.asked;
+    let count := at (q + 2) s.asked;
+    let found := lacking goals (goals + count) 0 s;
+    match found with
+      | 0 -> ()
+      | _ -> (
+        put "  trapped for ${found} of ${count}\n" out;
+        each_depth 0 1000 q m w s out
+      )
+  )
+
+let lacking : u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | i end found s when i < end -> (
+    match at (i * 2) s.trapped with
+      | 0xffffffff -> lacking (i + 1) end found s
+      | _          -> lacking (i + 1) end (found + 1) s
+  )
+  | _ _ found _ -> found
+
+// Lists those of one depth after those of the last.
+let each_depth :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / work :=
+  | _ 0 _ _ _ _ _ -> ()
+  | depth left q m w s out -> (
+    let goals := at (q + 1) s.asked;
+    let count := at (q + 2) s.asked;
+    match next_depth goals (goals + count) depth nothing s with
+      | 0xffffffff -> ()
+      | depth -> (
+        let left := each_choice 0 count depth left q m w s out;
+        each_depth (depth + 1) left q m w s out
+      )
+  )
+
+let next_depth : u32 -> u32 -> u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | i end least best s when i < end -> (
+    let depth := at (i * 2) s.trapped;
+    match least ≤ depth ∧ depth < best with
+      | true  -> next_depth (i + 1) end least depth s
+      | false -> next_depth (i + 1) end least best  s
+  )
+  | _ _ _ best _ -> best
+
+let each_choice :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> mut search ->
+    mut (vec u8) -> u32 / work :=
+  | i count depth left q m w s out when i < count ∧ 0 < left -> (
+    let place := (at (q + 1) s.asked + i) * 2;
+    let left  := match at place s.trapped ^ depth with
+      | 0 -> (
+        let ask    := at q s.asked;
+        let states := at (place + 1) s.trapped;
+        put "  (" out;
+        arguments (u64 i) ask m w out;
+        put "): ${states} from depth ${depth}\n" out;
+        left - 1
+      )
+      | _ -> left;
+    each_choice (i + 1) count depth left q m w s out
+  )
+  | _ _ _ left _ _ _ _ _ -> left
+
+// The values of a choice of parameters.
+let {pub} arguments :
+  u64 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | i ask m w out -> (
+    let place := ask_at (ask + 4) w;
+    let n     := ask_at (ask + 5) w;
+    bound place n i w;
+    each_argument 0 place n m w out
+  )
+
+let {pub} each_argument :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | _ _ 0 _ _ _ -> ()
+  | i place n m w out -> (
+    match i with
+      | 0 -> ()
+      | _ -> put ", " out;
+    let name := name_of (kid_at place w) m;
+    put "${name}: " out;
+    atom (slot_at (kid_at (place + 1) w) w) m w out;
+    each_argument (i + 1) (place + 4) (n - 1) m w out
+  )
+
+let each_action :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | i m w s out -> match i * 16 < action_len w with
+    | false -> ()
+    | true  -> (
+      let name := name_of (action_at (i * 16) w) m;
+      let text := match enabled i s with
+        | some true  -> "Some(true)"
+        | some false -> "Some(false)"
+        | none       -> "None";
+      put "action ${name}: ${text}\n" out;
+      each_action (i + 1) m w s out
+    )

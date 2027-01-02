@@ -1,0 +1,488 @@
+// The tables of a model that is ready to be evaluated: its atoms, its sorts, its expressions
+// with their types, and the values that were found so far.
+//
+// The fields are only used by the functions here, as in the tables of rprob, which says why.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  universe.(type),
+)
+let env.deps.rprob.cells.(
+  at, push, push_four, set, wide, wide_push, wide_set, wide_zeros, zeros,
+)
+
+let {pub} world := (
+  // The values of a data, a variant or a sequence: for each what it is made by, where its
+  // parts start, how many they are, and its hash. See atoms.lyr.
+  heads   : vec u32,
+  parts   : vec u64,
+  buckets : vec u32,
+  // For each sort eight numbers. See sorts.lyr.
+  sorts : vec u32,
+  // For each sort how many values it has, and how many parts one of them has at most.
+  sizes : vec u64,
+  // Sets one behind the other, each as its atoms in their order, or as the two atoms of each
+  // pair. In front are the sorts and the values of relations that were seen, which stay. Behind
+  // them is what is being evaluated.
+  pool : vec u64,
+  // Where each value of a relation starts in the pool and where it ends, and a table that finds
+  // the values by their hash.
+  spans   : vec u32,
+  shelves : vec u32,
+  kids    : vec u32,
+  // For each relation its word, 1 for a var, its multiplicity as in rprob, its two sorts, or
+  // nothing for the first one if it is a set, one more than the node of what the step that is
+  // read gives it, or 0, what has to be looked at in a new value (see values.lyr), and 1 while
+  // firsts.lyr knows its first value or 2 if that is at fault.
+  relations : vec u32,
+  // Four numbers for each expression and each condition, and the two sorts of its type. See
+  // nodes.lyr.
+  code  : vec u32,
+  types : vec u32,
+  // For each derive its nodes in the present state and in the one behind a step, each and one
+  // more, or 0.
+  derived : vec u32,
+  // The atoms that the names of binders stand for now, and where the sets that folds carry start
+  // and end.
+  slots   : vec u64,
+  carried : vec u32,
+  // The values of all relations in the state that is looked at, and in the one behind a step.
+  values : vec u32,
+  nexts  : vec u32,
+  // For each action 16 numbers, for each property eight and for each transition four. See
+  // moves.lyr.
+  actions : vec u32,
+  asks    : vec u32,
+  laws    : vec u32,
+  // For each property of whole runs its word, its kind, which is that of the front end, one more
+  // than its trigger and than what has to hold until its last condition, or 0, that one, where
+  // its parameters are in kids and how many there are, and 1 if it has rules of its own. For
+  // each rule of fairness its property and its kind as in the front end, and where its steps
+  // are in kids and how many.
+  temporals : vec u32,
+  fairness  : vec u32,
+  facts     : vec u32,
+  inits     : vec u32,
+  stack     : vec u32,
+  // For each node the number of the last walk that came by.
+  marks : vec u32,
+  // What behaviors return that can be read now: the word of the behavior, or 0 if its result can
+  // be read by its own name alone, the word of that name and the node.
+  results : vec u32,
+  // The word of each atom that is neither an integer nor made of parts, and the words of all
+  // cases in the order of their letters.
+  names : vec u32,
+  cases : vec u32,
+  // Single numbers, by the names below.
+  now : vec u32,
+)
+
+// The first place of the pool that does not stay.
+let {pub} at_floor := 0
+
+// What is wrong with what was evaluated, or 0, and the sort or the parameter it is about. See
+// faults.lyr.
+let {pub} at_fault := 1
+
+let {pub} at_about := 2
+
+// How many slots and carried sets there are.
+let {pub} at_slots   := 3
+
+let {pub} at_carries := 4
+
+// 1 if the scope has integers, and the sorts of integers of all kinds.
+let {pub} at_ints := 5
+
+let {pub} at_int  := 6
+
+let {pub} at_nat  := 7
+
+// 1 if a data has a where, and 1 if an entity has numbers.
+let {pub} at_wheres := 8
+
+let {pub} at_ranges := 9
+
+// How many atoms are neither integers nor made of parts.
+let {pub} at_atoms := 10
+
+// The sort of true and false.
+let {pub} at_bool := 11
+
+// Where the expression that is read stands: 0 for the present state, 1 inside of after, and 2
+// inside of after where a step says what it gives. Then what after is for: 0 if it may not be
+// there, 1 for the state behind a step, 2 for what a step gives a relation, and 3 for the same
+// or the present value.
+let {pub} at_phase  := 12
+
+let {pub} at_primes := 13
+
+// How many walks there were. See walks.lyr.
+let {pub} at_walks := 14
+
+// Where firsts.lyr puts what it finds in kids: what fixes each relation, what defines those that
+// do not change and how many these are, and the same for the vars. Then the place of the rows
+// that are given for members.
+let {pub} at_fixed   := 15
+
+let {pub} at_defined := 16
+
+let {pub} at_pinned  := 20
+
+// For what is there but is no number of a list.
+let {pub} nothing := 0xffffffff
+
+// The atom that stands for no atom.
+let {pub} no_atom : u64 := 0xffffffffffffffff
+
+let {pub} empty : () -> world / alloc, fail oom :=
+  | () -> (
+    let w := mut (
+      world (
+        heads     := vec.empty (),
+        parts     := vec.empty (),
+        buckets   := vec.empty (),
+        sorts     := vec.empty (),
+        sizes     := vec.empty (),
+        pool      := vec.empty (),
+        spans     := vec.empty (),
+        shelves   := vec.empty (),
+        kids      := vec.empty (),
+        relations := vec.empty (),
+        code      := vec.empty (),
+        types     := vec.empty (),
+        derived   := vec.empty (),
+        slots     := vec.empty (),
+        carried   := vec.empty (),
+        values    := vec.empty (),
+        nexts     := vec.empty (),
+        actions   := vec.empty (),
+        asks      := vec.empty (),
+        laws      := vec.empty (),
+        temporals := vec.empty (),
+        fairness  := vec.empty (),
+        facts     := vec.empty (),
+        inits     := vec.empty (),
+        stack     := vec.empty (),
+        marks     := vec.empty (),
+        results   := vec.empty (),
+        names     := vec.empty (),
+        cases     := vec.empty (),
+        now       := vec.empty (),
+      )
+    );
+    zeros 24 w.now;
+    w
+  )
+
+// The types of the short functions below. See the tables of rprob.
+let {pub} looks : type := mut world -> u32
+
+let {pub} finds : type := mut world -> u64
+
+let {pub} sets : type := mut world -> () / state
+
+let {pub} grows : type := mut world -> () / (alloc, fail oom, state)
+
+// The same for the longer functions of other modules.
+let {pub} tells : type := mut world -> bool / (state, diverge)
+
+let {pub} makes : type := mut world -> u32 / (alloc, fail oom, state, diverge)
+
+let {pub} changes : type := mut world -> () / (alloc, fail oom, state, diverge)
+
+let {pub} now : u32 -> looks :=
+  | i w -> at i w.now
+
+let {pub} note : u32 -> u32 -> sets :=
+  | i x w -> set i x w.now
+
+let {pub} head_at : u32 -> looks :=
+  | i w -> at i w.heads
+
+let {pub} head_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.heads
+
+let {pub} head_len : looks :=
+  | w -> vec.len w.heads
+
+let {pub} part_at : u32 -> finds :=
+  | i w -> wide i w.parts
+
+let {pub} part_push : u64 -> grows :=
+  | x w -> wide_push x w.parts
+
+let {pub} part_len : looks :=
+  | w -> vec.len w.parts
+
+let {pub} bucket_at : u32 -> looks :=
+  | i w -> at i w.buckets
+
+let {pub} bucket_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.buckets
+
+let {pub} bucket_len : looks :=
+  | w -> vec.len w.buckets
+
+let {pub} buckets_new : u32 -> grows :=
+  | n w -> (
+    vec.truncate 0 w.buckets;
+    zeros n w.buckets
+  )
+
+let {pub} sort_at : u32 -> looks :=
+  | i w -> at i w.sorts
+
+let {pub} sort_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.sorts
+
+let {pub} sort_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.sorts
+
+let {pub} sort_len : looks :=
+  | w -> vec.len w.sorts
+
+let {pub} size_at : u32 -> finds :=
+  | i w -> wide i w.sizes
+
+let {pub} size_set : u32 -> u64 -> sets :=
+  | i x w -> wide_set i x w.sizes
+
+let {pub} size_push : u64 -> grows :=
+  | x w -> wide_push x w.sizes
+
+let {pub} pool_at : u32 -> finds :=
+  | i w -> wide i w.pool
+
+let {pub} pool_set : u32 -> u64 -> sets :=
+  | i x w -> wide_set i x w.pool
+
+let {pub} pool_push : u64 -> grows :=
+  | x w -> wide_push x w.pool
+
+let {pub} pool_len : looks :=
+  | w -> vec.len w.pool
+
+let {pub} pool_cut : u32 -> sets :=
+  | n w -> vec.truncate n w.pool
+
+let {pub} span_at : u32 -> looks :=
+  | i w -> at i w.spans
+
+let {pub} span_push : u32 -> grows :=
+  | x w -> push x w.spans
+
+let {pub} span_len : looks :=
+  | w -> vec.len w.spans
+
+let {pub} shelf_at : u32 -> looks :=
+  | i w -> at i w.shelves
+
+let {pub} shelf_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.shelves
+
+let {pub} shelf_len : looks :=
+  | w -> vec.len w.shelves
+
+let {pub} shelves_new : u32 -> grows :=
+  | n w -> (
+    vec.truncate 0 w.shelves;
+    zeros n w.shelves
+  )
+
+let {pub} kid_at : u32 -> looks :=
+  | i w -> at i w.kids
+
+let {pub} kid_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.kids
+
+let {pub} kid_push : u32 -> grows :=
+  | x w -> push x w.kids
+
+let {pub} kid_len : looks :=
+  | w -> vec.len w.kids
+
+let {pub} relation_at : u32 -> looks :=
+  | i w -> at i w.relations
+
+let {pub} relation_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.relations
+
+let {pub} relation_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.relations
+
+let {pub} relation_len : looks :=
+  | w -> vec.len w.relations
+
+let {pub} code_at : u32 -> looks :=
+  | i w -> at i w.code
+
+let {pub} code_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.code
+
+let {pub} code_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.code
+
+let {pub} code_len : looks :=
+  | w -> vec.len w.code
+
+let {pub} type_at : u32 -> looks :=
+  | i w -> at i w.types
+
+let {pub} type_push : u32 -> grows :=
+  | x w -> push x w.types
+
+let {pub} slot_at : u32 -> finds :=
+  | i w -> wide i w.slots
+
+let {pub} slot_set : u32 -> u64 -> sets :=
+  | i x w -> wide_set i x w.slots
+
+let {pub} slots_new : u32 -> grows :=
+  | n w -> wide_zeros n w.slots
+
+let {pub} carry_at : u32 -> looks :=
+  | i w -> at i w.carried
+
+let {pub} carry_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.carried
+
+let {pub} carries_new : u32 -> grows :=
+  | n w -> zeros n w.carried
+
+let {pub} value_at : u32 -> looks :=
+  | i w -> at i w.values
+
+let {pub} value_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.values
+
+let {pub} next_at : u32 -> looks :=
+  | i w -> at i w.nexts
+
+let {pub} next_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.nexts
+
+let {pub} values_new : u32 -> grows :=
+  | n w -> (
+    zeros n w.values;
+    zeros n w.nexts
+  )
+
+let {pub} action_at : u32 -> looks :=
+  | i w -> at i w.actions
+
+let {pub} action_push : u32 -> grows :=
+  | x w -> push x w.actions
+
+let {pub} action_len : looks :=
+  | w -> vec.len w.actions
+
+let {pub} ask_at : u32 -> looks :=
+  | i w -> at i w.asks
+
+let {pub} ask_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.asks
+
+let {pub} ask_len : looks :=
+  | w -> vec.len w.asks
+
+let {pub} law_at : u32 -> looks :=
+  | i w -> at i w.laws
+
+let {pub} law_four : u32 -> u32 -> u32 -> u32 -> grows :=
+  | a b c d w -> push_four a b c d w.laws
+
+let {pub} law_len : looks :=
+  | w -> vec.len w.laws
+
+let {pub} fact_at : u32 -> looks :=
+  | i w -> at i w.facts
+
+let {pub} fact_push : u32 -> grows :=
+  | x w -> push x w.facts
+
+let {pub} fact_len : looks :=
+  | w -> vec.len w.facts
+
+let {pub} init_at : u32 -> looks :=
+  | i w -> at i w.inits
+
+let {pub} init_push : u32 -> grows :=
+  | x w -> push x w.inits
+
+let {pub} init_len : looks :=
+  | w -> vec.len w.inits
+
+let {pub} stack_at : u32 -> looks :=
+  | i w -> at i w.stack
+
+let {pub} stack_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.stack
+
+let {pub} stack_push : u32 -> grows :=
+  | x w -> push x w.stack
+
+let {pub} stack_len : looks :=
+  | w -> vec.len w.stack
+
+let {pub} stack_cut : u32 -> sets :=
+  | n w -> vec.truncate n w.stack
+
+let {pub} name_at : u32 -> looks :=
+  | i w -> at i w.names
+
+let {pub} name_push : u32 -> grows :=
+  | x w -> push x w.names
+
+let {pub} case_at : u32 -> looks :=
+  | i w -> at i w.cases
+
+let {pub} case_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.cases
+
+let {pub} cases_new : u32 -> grows :=
+  | n w -> zeros n w.cases
+
+let {pub} derived_at : u32 -> looks :=
+  | i w -> at i w.derived
+
+let {pub} derived_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.derived
+
+let {pub} derived_new : u32 -> grows :=
+  | n w -> zeros n w.derived
+
+let {pub} result_at : u32 -> looks :=
+  | i w -> at i w.results
+
+let {pub} result_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.results
+
+let {pub} result_push : u32 -> grows :=
+  | x w -> push x w.results
+
+let {pub} result_len : looks :=
+  | w -> vec.len w.results
+
+let {pub} result_cut : u32 -> sets :=
+  | n w -> vec.truncate n w.results
+
+let {pub} mark_at : u32 -> looks :=
+  | i w -> at i w.marks
+
+let {pub} mark_set : u32 -> u32 -> sets :=
+  | i x w -> set i x w.marks
+
+// Makes sure that each node has a mark.
+let {pub} marks_grow : grows :=
+  | w -> (
+    let has   := vec.len w.marks;
+    let needs := (vec.len w.code) >> 2;
+    match has < needs with
+      | true  -> zeros (needs - has) w.marks
+      | false -> ()
+  )

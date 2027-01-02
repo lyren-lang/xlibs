@@ -1,0 +1,327 @@
+// The first values of relations: which ones are tried for each, and going from one choice for all
+// of them to the next one.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_defined, at_fixed, at_floor, kid_at, note, nothing, now, pool_at, pool_cut,
+    pool_len, pool_push, relation_at, relation_len, sort_at, span_at, value_set, world,
+    at_fault,
+  ),
+  evaluate.(all_true, set_of, wrong),
+  firsts.(fixed_at),
+  found.(search),
+  sets.(tidy),
+  sorts.(can_index, can_list, nth, size, times),
+  values.(admits, in_sorts, kept),
+)
+let env.deps.rprob.cells.(at, push, push_four, set, wide, wide_push, wide_set, work)
+
+// Finds out which values are tried for the relations that do not change, or for the vars. Ends
+// with the first one that has too many, which is noted.
+let {pub} choices :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | r vars w s -> match r < relation_len w with
+    | false -> ()
+    | true  -> match (s.stop, relation_at (r + 1) w ^ vars) with
+      | (0, 0) -> (
+        let count := choose r w s;
+        wide_push count s.counts;
+        wide_push 0     s.counts;
+        choices (r + 8) vars w s
+      )
+      | (0, _) -> choices (r + 8) vars w s
+      | _      -> ()
+
+// Notes how the value of a relation is found, and gives how many there are to try.
+let choose : u32 -> mut world -> mut search -> u64 / work :=
+  | r w s -> (
+    let many     := relation_at (r + 2) w;
+    let from     := relation_at (r + 3) w;
+    let over     := relation_at (r + 4) w;
+    let is_large := too_many from over w;
+    let wanted   := is_large ∨ decide_bool (s.from_equations = 1);
+    match (wanted, fixed_at r w, is_defined r w) with
+      | (true, 0, true)           -> noted r 5 0 1 s
+      | (true, id, _) when 0 < id -> fixed r w s
+      | _ -> match (from, many, is_large) with
+        | (0xffffffff, 1, _) -> one r 2 over w s
+        | (0xffffffff, 2, _) -> one r 3 over w s
+        | (_, _, true)       -> too_large r s
+        | (_, 0, _)          -> noted r 1 0 (u64 1 << u64 ((tuples from over w) & 31)) s
+        | _ -> (
+          let start := vec.len s.lists;
+          let count := tuples from over w;
+          let keys  := match from with
+            | 0xffffffff -> 1
+            | _          -> sort_at (from + 2) w;
+          masks 0 (u32 1 << (count & 31)) keys (sort_at (over + 2) w) many s;
+          noted r 0 start (u64 (vec.len s.lists - start)) s
+        )
+  )
+
+let noted : u32 -> u32 -> u32 -> u64 -> mut search -> u64 / alloc, fail oom, state :=
+  | r how place count s -> (
+    push_four r how place 0 s.choices;
+    count
+  )
+
+let too_large : u32 -> mut search -> u64 / state :=
+  | r s -> (
+    s.stop := 6;
+    s.where := r;
+    0
+  )
+
+let one : u32 -> u32 -> u32 -> mut world -> mut search -> u64 / work :=
+  | r how over w s -> match can_index over w with
+    | false -> too_large r s
+    | true  -> noted r how 0 (size over w + u64 (how - 2)) s
+
+// How many pairs or atoms a relation can have.
+let tuples : u32 -> u32 -> mut world -> u32 :=
+  | 0xffffffff over w -> sort_at (over + 2) w
+  | from over w       -> sort_at (from + 2) w * sort_at (over + 2) w
+
+let too_many : u32 -> u32 -> mut world -> bool :=
+  | from over w -> match from with
+    | 0xffffffff -> 20 < size over w ∨ ¬can_list over w
+    | _ -> 20 < times (size from w) (size over w) ∨ ¬can_list from w ∨ ¬can_list over w
+
+// A fixed value that its relation does not take leaves no choice. What is wrong with it is noted
+// here, and found with the first condition that is tested.
+let fixed : u32 -> mut world -> mut search -> u64 / work :=
+  | r w s -> (
+    let number := kid_at (now at_fixed w + (r >> 2) + 1) w;
+    let id     := number & 0x3fffffff;
+    let start  := span_at (id * 2) w;
+    let end    := span_at (id * 2 + 1) w;
+    match number >> 30 with
+      | 0 -> ()
+      | 2 -> wrong 1 0 w
+      | _ -> wrong 4 0 w;
+    match in_sorts r start end w ∧ admits r start end w with
+      | true  -> noted r 4 id 1 s
+      | false -> noted r 6 0  0 s
+  )
+
+let is_defined : u32 -> mut world -> bool / state, diverge :=
+  | r w -> (
+    let place := at_defined + relation_at (r + 1) w * 2;
+    any_of r (now place w) (now (place + 1) w) w
+  )
+
+let any_of : u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | _ _ 0 _     -> false
+  | r place n w -> match kid_at place w ^ r with
+    | 0 -> true
+    | _ -> any_of r (place + 4) (n - 1) w
+
+// Lists the choices of bits that give each key as many atoms as the multiplicity says.
+let masks : u32 -> u32 -> u32 -> u32 -> u32 -> mut search -> () / work :=
+  | i end keys width many s when i < end -> (
+    match each_fits i keys width many with
+      | true  -> push i s.lists
+      | false -> ();
+    masks (i + 1) end keys width many s
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_fits : u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ 0 _ _ -> true
+  | bits keys width many -> (
+    let row  := bits & ((u32 1 << (width & 31)) - 1);
+    let fits := match many with
+      | 1 -> 0 < row ∧ row & (row - 1) < 1
+      | 2 -> row < 1 ∨ row & (row - 1) < 1
+      | _ -> 0 < row;
+    match fits with
+      | true  -> each_fits (bits >> (width & 31)) (keys - 1) width many
+      | false -> false
+  )
+
+// Choices
+
+// Takes the first choice for the relations whose places in choices are in a range. false if one
+// of them has none.
+let {pub} first_choice :
+  u32 -> u32 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | i end w s -> match any_empty i end s with
+    | true  -> false
+    | false -> (
+      each_first i end w s;
+      true
+    )
+
+let any_empty : u32 -> u32 -> mut search -> bool / state, diverge :=
+  | i end s when i < end -> (
+    match wide (i >> 1) s.counts with
+      | 0 -> true
+      | _ -> any_empty (i + 4) end s
+  )
+  | _ _ _ -> false
+
+let each_first : u32 -> u32 -> mut world -> mut search -> () / work :=
+  | i end w s when i < end -> (
+    wide_set ((i >> 1) + 1) 0 s.counts;
+    put i 0 w s;
+    each_first (i + 4) end w s
+  )
+  | _ _ _ _ -> ()
+
+// The next choice for these. The last relation changes most often. false if there is none.
+let {pub} next_choice :
+  u32 -> u32 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | i end w s when i < end -> (
+    let last  := end - 4;
+    let place := last >> 1;
+    let index := wide (place + 1) s.counts + 1;
+    match index < wide place s.counts with
+      | true  -> (
+        wide_set (place + 1) index s.counts;
+        put last index w s;
+        true
+      )
+      | false -> (
+        wide_set (place + 1) 0 s.counts;
+        match wide place s.counts with
+          | 1 -> ()
+          | _ -> put last 0 w s;
+        next_choice i last w s
+      )
+  )
+  | _ _ _ _ -> false
+
+// Gives a relation the value of a choice.
+let put : u32 -> u64 -> mut world -> mut search -> () / work :=
+  | i index w s -> (
+    let r     := at i s.choices;
+    let place := at (i + 2) s.choices;
+    let id    := match at (i + 1) s.choices with
+      | 0 -> with_bits r (at (place + u32 (index & 0xffffffff)) s.lists) w
+      | 1 -> with_bits r (u32 (index & 0xffffffff)) w
+      | 2 -> with_atom (relation_at (r + 4) w) index w
+      | 3 -> match index with
+        | 0 -> kept 0 0 w
+        | _ -> with_atom (relation_at (r + 4) w) (index - 1) w
+      | 4 -> place
+      | _ -> kept 0 0 w;
+    value_set (r >> 3) id w
+  )
+
+let with_atom : u32 -> u64 -> mut world -> u32 / work :=
+  | sort index w -> (
+    let atom  := nth sort index w;
+    let start := pool_len w;
+    pool_push atom w;
+    ended start w
+  )
+
+// The number of the set that starts somewhere and goes to the end of the pool.
+let ended : u32 -> mut world -> u32 / work :=
+  | start w -> (
+    let id := kept start (pool_len w) w;
+    pool_cut (now at_floor w) w;
+    id
+  )
+
+let with_bits : u32 -> u32 -> mut world -> u32 / work :=
+  | r bits w -> (
+    let from  := relation_at (r + 3) w;
+    let over  := relation_at (r + 4) w;
+    let start := pool_len w;
+    let width := sort_at (over + 2) w;
+    match from with
+      | 0xffffffff -> each_bit bits (sort_at (over + 1) w) w
+      | _ -> each_row bits (sort_at (from + 1) w) (sort_at (over + 1) w) width w;
+    let step := match from with
+      | 0xffffffff -> 1
+      | _          -> 2;
+    tidy start step w;
+    ended start w
+  )
+
+let each_bit : u32 -> u32 -> mut world -> () / work :=
+  | 0 _ _    -> ()
+  | bits i w -> (
+    match bits & 1 with
+      | 0 -> ()
+      | _ -> pool_push (pool_at i w) w;
+    each_bit (bits >> 1) (i + 1) w
+  )
+
+let each_row : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | bits key over width w -> (
+    in_row (bits & ((u32 1 << (width & 31)) - 1)) (pool_at key w) over w;
+    each_row (bits >> (width & 31)) (key + 1) over width w
+  )
+
+let in_row : u32 -> u64 -> u32 -> mut world -> () / work :=
+  | 0 _ _ _ -> ()
+  | bits key i w -> (
+    match bits & 1 with
+      | 0 -> ()
+      | _ -> (
+        pool_push key w;
+        pool_push (pool_at i w) w
+      );
+    in_row (bits >> 1) key (i + 1) w
+  )
+
+// Definitions
+
+// Computes the values that are defined by others. false if there are none.
+let {pub} computed :
+  u32 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | vars w s -> (
+    let place := at_defined + vars * 2;
+    each_defined (now place w) (now (place + 1) w) w s
+  )
+
+let each_defined : u32 -> u32 -> mut world -> mut search -> bool / work :=
+  | _ 0 _ _     -> true
+  | place n w s -> (
+    let r     := kid_at place w;
+    let right := match how_of r 0 s with
+      | 5 -> defined r place w
+      | _ -> true;
+    match right with
+      | true  -> each_defined (place + 4) (n - 1) w s
+      | false -> false
+  )
+
+let how_of : u32 -> u32 -> mut search -> u32 / state, diverge :=
+  | r i s -> match i < vec.len s.choices with
+    | false -> 0
+    | true  -> match at i s.choices ^ r with
+      | 0 -> at (i + 1) s.choices
+      | _ -> how_of r (i + 4) s
+
+let defined : u32 -> u32 -> mut world -> bool / work :=
+  | r place w -> (
+    let guards := kid_at (place + 2) w;
+    match all_true guards (guards + kid_at (place + 3) w) w with
+      | false -> false
+      | true  -> (
+        let (i, end) := set_of (kid_at (place + 1) w) w;
+        match in_sorts r i end w ∧ admits r i end w with
+          | false -> (
+            pool_cut (now at_floor w) w;
+            false
+          )
+          | true  -> (
+            let id := kept i end w;
+            pool_cut (now at_floor w) w;
+            value_set (r >> 3) id w;
+            true
+          )
+      )
+  )

@@ -1,0 +1,266 @@
+// The search for a path to what a question is about, and the path as text.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(
+    action_at, ask_at, ask_len, kid_at, law_at, no_atom, nothing, relation_at,
+    relation_len, slot_set, world,
+  ),
+  bindings.(how_many),
+  found.(empty, search, to_declarations, to_scope),
+  findings.(add, arguments, each_argument, stop),
+  questions.(choice),
+  search.(explore),
+  spelled.(fault, put, value),
+  verdicts.(
+    count, declared, holds, is_unjudged, outcome, place_in_asked, reachable, scope,
+    trouble, unknown, unreachable, verdict, violated, word_of,
+  ),
+)
+let env.package.verdicts
+let env.deps.rprob.(tables.(model), cells.(at, wide, work), words.(name_of))
+
+// Searches for a path to what a name stands for: a property or a transition, or "Scope" and
+// "Declarations" for a step that leaves the integers of the model or breaks what it declares.
+// For an always reachable it can be that for one choice of its parameters, as they are written in
+// a report, and otherwise this is "". With is_quiet steps that change nothing do not count as
+// exits of a deadlock. none if there is no such name or choice.
+let {pub} sought :
+  str -> str -> bool -> mut model -> mut world -> u64 ->
+    option search / (alloc, diverge, fail oom, state) :=
+  | name chosen is_quiet m w most -> (
+    let target := place_of name m w;
+    let only   := match str.len chosen with
+      | 0 -> no_atom
+      | _ -> match target < ask_len w >> 3 with
+        | true  -> chosen_by chosen (target * 8) m w
+        | false -> nowhere;
+    match (target, only) with
+      | (0xffffffff, _)         -> none
+      | (_, 0xfffffffffffffffe) -> none
+      | _ -> (
+        let s := mut (empty most 2000000);
+        s.target := target;
+        s.only := only;
+        s.from_equations := 1;
+        match is_quiet with
+          | true  -> (
+            s.ignores_stutter := 1;
+          )
+          | false -> ();
+        explore w s;
+        some s
+      )
+  )
+
+let nowhere : u64 := 0xfffffffffffffffe
+
+let place_of : str -> mut model -> mut world -> u32 / work :=
+  | name m w ->
+    match (decide_bool (name = "Scope"), decide_bool (name = "Declarations")) with
+      | (true, _) -> to_scope
+      | (_, true) -> to_declarations
+      | _         -> number_of name 0 m w
+
+let number_of : str -> u32 -> mut model -> mut world -> u32 / work :=
+  | name i m w -> match i < count w with
+    | false -> nothing
+    | true  -> (
+      let own := name_of (word_of i w) m;
+      match decide_bool (string.view own = name) with
+        | true  -> i
+        | false -> number_of name (i + 1) m w
+    )
+
+// The number of the choice whose values are written like that.
+let chosen_by : str -> u32 -> mut model -> mut world -> u64 / work :=
+  | text ask m w -> match ask_at (ask + 1) w with
+    | 3 -> (
+      let all := how_many (ask_at (ask + 4) w) (ask_at (ask + 5) w) w;
+      match all ≤ 2000000 with
+        | true  -> each_chosen text 0 all ask m w
+        | false -> nowhere
+    )
+    | _ -> nowhere
+
+let each_chosen : str -> u64 -> u64 -> u32 -> mut model -> mut world -> u64 / work :=
+  | text k count ask m w when k < count -> (
+    let out : vec u8 := mut (vec.empty ());
+    arguments k ask m w out;
+    let is_same := match str.from_utf8 (vec.view out) with
+      | ok own -> decide_bool (own = text)
+      | err _  -> false;
+    match is_same with
+      | true  -> k
+      | false -> each_chosen text (k + 1) count ask m w
+  )
+  | _ _ _ _ _ _ -> nowhere
+
+// Findings
+
+// What is found of the target. To a question of asking.lyr a path is the answer, and there is
+// none if the search saw all.
+let {pub} answer : mut world -> mut search -> outcome / (diverge, state) :=
+  | w s -> match s.target with
+    | 0xfffffffe -> scope s
+    | 0xfffffffd -> declared s
+    | i -> match (verdict i w s, from_asking i w) with
+      | (violated depth, kind) when 0 < kind -> reachable depth
+      | (holds, 1) -> match declared s with
+        // What is behind a step that breaks what the model declares is not looked at.
+        | holds -> unreachable
+        | _     -> unknown
+      | (holds, 2) -> unreachable
+      | (found, _) -> found
+
+// 1 for a deadlock of asking.lyr, 2 for a step, and 0 for all that the model asks itself.
+let from_asking : u32 -> mut world -> u32 :=
+  | i w -> match i < ask_len w >> 3 with
+    | true  -> ask_at (i * 8 + 6) w
+    | false -> law_at ((i - (ask_len w >> 3)) * 4 + 2) w * 2
+
+// Whether the search saw all that can be reached and each step stays in the scope.
+let {pub} is_complete : mut world -> mut search -> bool / (diverge, state) :=
+  | w s -> (
+    let (is_judged, is_deadlock) := match s.target < count w with
+      | false -> (true, false)
+      | true  -> (
+        let one := from_asking s.target w;
+        (¬is_unjudged s.target s, decide_bool (one = 1))
+      );
+    let is_sound := match (is_deadlock, declared s) with
+      | (true, violated _) -> false
+      | _                  -> true;
+    match scope s with
+      | holds          -> is_judged ∧ is_sound
+      | verdicts.empty -> is_judged ∧ is_sound
+      | _              -> false
+  )
+
+// What is found, and the path with the values of the relations in each state.
+let {pub} told :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out : vec u8 := mut (vec.empty ());
+    add "Answer: " (answer w s) out;
+    let complete := match is_complete w s with
+      | true  -> "true"
+      | false -> "false";
+    put "Complete: ${complete}\n" out;
+    add "Scope: " (scope s) out;
+    add "Declarations: " (declared s) out;
+    match s.stop with
+      | 0 -> own_stop m w s out
+      | _ -> stop m w s out;
+    nearest m w s out;
+    match s.has_path with
+      | true  -> path m w s out
+      | false -> ();
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+// Why there is no answer to this question alone.
+let own_stop : mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | m w s out -> match s.target < count w with
+    | false -> ()
+    | true  -> match (trouble s.target s, is_unjudged s.target s) with
+      | (some (kind, about), _) -> (
+        put "Stop: " out;
+        fault kind about m w out;
+        put "\n" out
+      )
+      | (_, true) -> put "Stop: more steps than asked for\n" out
+      | _         -> ()
+
+// The choice of parameters that the last state of the path is trapped for.
+let nearest : mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | m w s out -> match (s.stop < 4, place_in_asked s.target 0 s) with
+    | (_, 0xffffffff) -> ()
+    | (false, _)      -> ()
+    | (true, q) -> match at (q + 4) s.asked with
+      | 0xffffffff -> ()
+      | _ -> (
+        let ask := at q s.asked;
+        match ask_at (ask + 5) w with
+          | 0 -> ()
+          | _ -> (
+            put "For: " out;
+            arguments (choice ask (at (q + 5) s.asked) s) ask m w out;
+            put "\n" out
+          )
+      )
+
+let path : mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | m w s out -> (
+    put "Given:\n" out;
+    each_given 0 m w s out;
+    put "Start:\n" out;
+    values_of 0 0 m w s out;
+    each_call 0 m w s out
+  )
+
+let each_given :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | r m w s out -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match relation_at (r + 1) w with
+        | 0 -> line r (at (r >> 3) s.config) m w out
+        | _ -> ();
+      each_given (r + 8) m w s out
+    )
+
+// A relation with a value.
+let {pub} line :
+  u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | r id m w out -> (
+    let name := name_of (relation_at r w) m;
+    put "  ${name}: " out;
+    value r id m w out;
+    put "\n" out
+  )
+
+// The values of the vars in a state, which starts somewhere in the path.
+let values_of :
+  u32 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | v from m w s out when v < vec.len s.vars -> (
+    line (at v s.vars * 8) (at (from + v) s.path) m w out;
+    values_of (v + 1) from m w s out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let each_call :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | i m w s out when i < vec.len s.calls -> (
+    let action := at i s.calls;
+    let place  := action_at (action + 1) w;
+    let n      := action_at (action + 2) w;
+    let name   := name_of (action_at action w) m;
+    taken_back place n (at (i + 1) s.calls) w s;
+    put "${name}(" out;
+    each_argument 0 place n m w out;
+    put "):\n" out;
+    values_of 0 (((i >> 1) + 1) * vec.len s.vars) m w s out;
+    each_call (i + 2) m w s out
+  )
+  | _ _ _ _ _ -> ()
+
+// Gives the parameters of a step their values again.
+let taken_back : u32 -> u32 -> u32 -> mut world -> mut search -> () / state, diverge :=
+  | _ 0 _ _ _     -> ()
+  | place n i w s -> (
+    slot_set (kid_at (place + 1) w) (wide i s.given) w;
+    taken_back (place + 4) (n - 1) (i + 1) w s
+  )

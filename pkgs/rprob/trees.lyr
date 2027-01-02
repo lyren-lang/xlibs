@@ -49,7 +49,7 @@
 //   36  no step     the word of a behavior, and the node of the one before it
 //
 //   31  fold        a binder, and a let: the name for what is carried along, its first value and
-//                   the next one
+//                   the next one. Then 1 if its type is written and is a set or a relation
 //
 // A list is its first place in kids and how many nodes it has.
 let env.core.(

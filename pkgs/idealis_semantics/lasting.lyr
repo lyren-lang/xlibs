@@ -1,0 +1,138 @@
+// Gives the properties of whole runs their meaning, once all steps are known.
+let env.core.(
+  array.(vec),
+  bool.(false, true, bool),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(action_at, action_len, stack_len, stack_push, world, kid_at),
+  nodes.(moved),
+  typed.(judged),
+  build.(parameters),
+)
+let env.deps.(
+  rprob.tables,
+  rprob.tables.(local_cut, local_len, model),
+  rprob.cells.(at, push_four, work),
+  rprob.words.(fault, name_of),
+)
+
+let {pub} whole_runs :
+  mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    temporals 0 m w;
+    rules 0 m w
+  )
+
+let temporals : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> match i < vec.len m.temporals with
+    | false -> ()
+    | true  -> (
+      let count := at (i + 6) m.temporals;
+      let base  := local_len m;
+      let from  := stack_len w;
+      parameters (at (i + 5) m.temporals) count m w;
+      let start   := moved from w;
+      let trigger := condition (at (i + 2) m.temporals) m w;
+      let hold    := condition (at (i + 3) m.temporals) m w;
+      let goal    := judged (at (i + 4) m.temporals) m w;
+      local_cut base m;
+      push_four (at i m.temporals) (at (i + 1) m.temporals) trigger hold w.temporals;
+      push_four goal start count (at (i + 7) m.temporals) w.temporals;
+      temporals (i + 8) m w
+    )
+
+let condition : u32 -> mut model -> mut world -> u32 / work :=
+  | 0 _ _  -> 0
+  | id m w -> judged id m w + 1
+
+// A rule of fairness is about a set of steps, which no other rule of the same property has.
+let rules : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> match i < vec.len m.fairness with
+    | false -> ()
+    | true  -> (
+      let from  := stack_len w;
+      let count := at (i + 3) m.fairness;
+      let kind  := at (i + 1) m.fairness;
+      each_step (at (i + 2) m.fairness) count m w;
+      let found := stack_len w - from;
+      match (kind & 2, found ^ 1) with
+        | (0, _) -> ()
+        | (_, 0) -> ()
+        | _ -> (
+          let name := name_of (tables.kid_at (at (i + 2) m.fairness) m) m;
+          fault
+            "${name} has alternatives, and fairness to each choice is for one step" m
+        );
+      let start := moved from w;
+      let of    := at i m.fairness;
+      match has_twice start (start + found) w ∨ is_there 0 of start found w with
+        | true  -> fault "fairness is asked twice for the same steps" m
+        | false -> ();
+      push_four of kind start found w.fairness;
+      rules (i + 4) m w
+    )
+
+let has_twice : u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i end w when i < end -> match stands (i + 1) end (kid_at i w) w with
+    | true  -> true
+    | false -> has_twice (i + 1) end w
+  | _ _ _ -> false
+
+let stands : u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i end action w when i < end -> match kid_at i w ^ action with
+    | 0 -> true
+    | _ -> stands (i + 1) end action w
+  | _ _ _ _ -> false
+
+let is_there : u32 -> u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | rule of start count w -> match rule < vec.len w.fairness with
+    | false -> false
+    | true  -> (
+      let own  := at (rule + 2) w.fairness;
+      let same := match (at rule w.fairness ^ of, at (rule + 3) w.fairness ^ count) with
+        | (0, 0) -> all_stand start (start + count) own (own + count) w
+        | _      -> false;
+      match same with
+        | true  -> true
+        | false -> is_there (rule + 4) of start count w
+    )
+
+let all_stand : u32 -> u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i end j last w when i < end -> match stands j last (kid_at i w) w with
+    | true  -> all_stand (i + 1) end j last w
+    | false -> false
+  | _ _ _ _ _ -> true
+
+// The name of a behavior with alternatives stands for all of them.
+let each_step : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _     -> ()
+  | place n m w -> (
+    let word := tables.kid_at place m;
+    let from := stack_len w;
+    steps_named word 0 0 w;
+    match stack_len w ^ from with
+      | 0 -> steps_named word 13 0 w
+      | _ -> ();
+    match stack_len w ^ from with
+      | 0 -> (
+        let name := name_of word m;
+        fault "fairness refers to unknown action ${name}" m
+      )
+      | _ -> ();
+    each_step (place + 1) (n - 1) m w
+  )
+
+// Where the word is at a place of a step.
+let steps_named : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | word place action w -> match action < action_len w with
+    | false -> ()
+    | true  -> (
+      match action_at (action + place) w ^ word with
+        | 0 -> stack_push action w
+        | _ -> ();
+      steps_named word place (action + 16) w
+    )

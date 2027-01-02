@@ -18,32 +18,15 @@ let env.package.known
 
 // A model begins with the words that have a meaning, see known.lyr. Their numbers are 1 to 27
 // for those that are never names, and up to 49 for those that start a declaration.
-let {pub} create : () -> model / (alloc, diverge, fail oom, state) :=
+let {pub} create : () -> model / (alloc, fail oom) :=
   | () -> (
     let m := mut (empty ());
     copied (str.bytes known.letters) m.letters;
-    listed 0 0 (str.bytes known.notes) m;
+    filled known.names[0..524]  m.names;
+    filled known.places[0..512] m.named;
     zeros (vec.len m.names) m.info;
-    zeros 512 m.named;
-    again 0 m;
     m
   )
-
-let listed : u32 -> u32 -> bytes -> mut model -> () / work :=
-  | i start notes m when i < slice.len notes ∧ 7 < slice.len notes - i -> (
-    let count := digit notes[i];
-    let high  := digits notes[i + 2] notes[i + 3] notes[i + 4];
-    let low   := digits notes[i + 5] notes[i + 6] notes[i + 7];
-    push_four start count (digit notes[i + 1]) ((high << 18) | low) m.names;
-    listed (i + 8) (start + count) notes m
-  )
-  | _ _ _ _ -> ()
-
-let digits : u8 -> u8 -> u8 -> u32 :=
-  | a b c -> ((digit a << 12) | (digit b << 6) | digit c)
-
-let digit : u8 -> u32 :=
-  | c -> (u32 c - 48) & 63
 
 let stirred : u32 -> u32 -> u32 :=
   | hash c -> (hash ^ c) * 0x9e3779b1 + (hash >> 17)
@@ -98,6 +81,11 @@ let sown : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
       | 0 -> set i id table
       | _ -> sown (i + 1) id table
   )
+
+let filled : slice u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | xs out -> match vec.append xs out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let copied : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | word out -> match vec.append word out with

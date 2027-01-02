@@ -22,6 +22,7 @@ let {pub} root := workspace (
     member (name := "smt",                 path := "pkgs/smt"),
     member (name := "ralloy",              path := "pkgs/ralloy"),
     member (name := "rprob",               path := "pkgs/rprob"),
+    member (name := "idealis_semantics",   path := "pkgs/idealis_semantics"),
     member (name := "snap",                path := "pkgs/snap"),
     member (name := "ulid",                path := "pkgs/ulid"),
     member (name := "seahash",             path := "pkgs/seahash"),

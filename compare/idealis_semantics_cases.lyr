@@ -1,0 +1,395 @@
+// The cases of idealis_semantics. They have a program of their own, as those of rprob do, and
+// take their models from there too.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(exit), text, text.builder, vec, text.builder.(builder))
+let env.package.ideal_models
+let env.package.ideal_models.(composed, damaged, one, queued, ranked, source)
+let env.deps.(oracle.dice, oracle.harness, oracle.dice.(dice), oracle.(case, reading))
+
+let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
+  | () -> harness.serve run draw benches
+
+let run : str -> u32 -> str -> reading / clock, alloc, fail oom :=
+  | name runs _ -> harness.wrong runs "idealis_semantics.${name} is in another program"
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+// Questions about the random models. Each has the names c0, c1 and so on for its properties, but
+// not all of them.
+let questions := [
+  "question c0",
+  "question c1",
+  "question c2",
+  "question c0",
+  "question c1",
+  "question Scope",
+  "question Declarations",
+  "deadlock",
+  "deadlock c1",
+  "quiet",
+  "quiet c0",
+  "step b0 some r0",
+  "step b1 before(r1) = after(r1)",
+  "step b0 before(r0) != after(r0)",
+  "step b2 no r2",
+]
+
+// The same model with the question behind its first line.
+let asking : str -> str -> string / work :=
+  | question input -> match text.cut_ascii 10 input with
+    | some (first, rest) -> "${first}\n${question}\n${rest}"
+    | none               -> "${input}"
+
+// A few first states are enough to see how they are made.
+let starting : str -> string / work :=
+  | input -> match text.cut_ascii 10 input with
+    | some (_, rest) -> "40\n${rest}"
+    | none           -> "${input}"
+
+// Runs
+//
+// Two people put things into places, count and turn a light on and off. Nearly all of this can
+// always be done, so that a run that is drawn here is one of the model too.
+
+let desk : str := """
+  model Desk {
+    entity Person
+    enum Place = Table | Shelf | Box
+    data Note = { by: Person, at: Place }
+    sequence Notes = Note, max = 2
+    var place: Person -> lone Place
+    var light: one Bool
+    var count: one Nat
+    var last: lone Note
+    var old: one Notes
+    init {
+      no place
+      light = false
+      count = 0
+      no last
+      old = Notes[]
+    }
+    behavior put(p: Person, x: Place) {
+      update {
+        place[p] = x
+        last = Note { by: p, at: x }
+      }
+    }
+    behavior clear(p: Person) { update { place = place - p -> p.place } }
+    behavior switch() -> was: Bool {
+      update { if { light = true } then { light = false } else { light = true } }
+      return light
+    }
+    behavior up() { update { count = count + 1 } }
+    behavior down(p: Person) {
+      guard { count > 0, p in place.Table }
+      update { count = count - 1 }
+    }
+    behavior forget(note: Note) {
+      guard { last = note }
+      update {
+        last = none
+        old = append(take(old, 1), note)
+      }
+    }
+    invariant OnTable { some place implies some place.Table }
+    invariant Few { count <= 1 }
+    invariant Dark { (light = true) implies no place.Box }
+    reachable Full { all x: Place | some place.x }
+    transition Slow { after(count) <= before(count) + 1 and before(count) <= after(count) }
+    transition Stays on put { some before(place) and (before(light) = after(light)) }
+    fairness weak switch
+    eventually Lit { light = true }
+    eventually always Empty with { strong clear(*) } { no place }
+    leads_to Cleared(p: Person) with { weak clear(*) } { some p.place } { no p.place }
+    leads_to Boxed(p: Person) { p.place = Table } { p.place = Box }
+    until Calm with { weak (up | down) } { light = true } { count <= 1 } { some place }
+    unless Quiet(p: Person) { p in place.Shelf } { count = 0 } { light = false }
+    eventually Counted with { weak up strong down } { count = 2 }
+    scope Person = 2, Int = 0..2, steps = 10
+  }
+  """
+
+let properties := [
+  "Lit",
+  "Empty",
+  "Cleared",
+  "Boxed",
+  "Calm",
+  "Quiet",
+  "Counted",
+  "Full",
+]
+
+// How many conditions and steps a judgement may try.
+let works  := ["100000", "100000", "100000", "9", "40"]
+
+let places := ["Table", "Shelf", "Box"]
+
+// The state of the model behind each step, as one number.
+let progress := (
+  // Where each person has put something: 0 for nowhere, or one more than the place.
+  first  : u32,
+  second : u32,
+  light  : u32,
+  count  : u32,
+  // 0 for none, or one more than three times the person and the place.
+  last  : u32,
+  old   : u32,
+  older : u32,
+  seen  : vec u32,
+)
+
+let note_state : mut progress -> () / work :=
+  | s -> (
+    let now := s.first
+      + s.second * 4
+      + s.light * 16
+      + s.count * 32
+      + s.last * 128
+      + s.older * 1024
+      + s.old * 8192;
+    match vec.push now s.seen with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+
+// The number of the first state that is the same as the last one, or "-".
+let loop_start : u32 -> mut progress -> string / work :=
+  | i s when i + 1 < vec.len s.seen -> (
+    match seen_at i s ^ seen_at (vec.len s.seen - 1) s with
+      | 0 -> "${i}"
+      | _ -> loop_start (i + 1) s
+  )
+  | _ _ -> "-"
+
+let seen_at : u32 -> mut progress -> u32 :=
+  | i s when i < vec.len s.seen -> s.seen[i]
+  | _ _ -> 0
+
+// Takes some steps that the model has. Ends with one that leaves the scope.
+let walk : u32 -> mut dice -> mut progress -> mut builder -> () / work :=
+  | 0 _ _ _   -> ()
+  | n d s out -> (
+    let who  := dice.below 2 d;
+    let goes := match dice.below 10 d with
+      | 0 -> put who d s out
+      | 1 -> put who d s out
+      | 2 -> clear who s out
+      | 3 -> clear who s out
+      | 4 -> up s out
+      | 5 -> down who s out
+      | 6 -> down who s out
+      | 7 -> forget s out
+      | _ -> turn s out;
+    note_state s;
+    match goes with
+      | true  -> walk (n - 1) d s out
+      | false -> ()
+  )
+
+let put : u32 -> mut dice -> mut progress -> mut builder -> bool / work :=
+  | who d s out -> (
+    let x := dice.below 3 d;
+    match who with
+      | 0 -> (
+        s.first := x + 1;
+      )
+      | _ -> (
+        s.second := x + 1;
+      );
+    s.last := who * 3 + x + 1;
+    add "put(p: Person${who}, x: ${word x places[0..3]}):\n" out;
+    true
+  )
+
+let clear : u32 -> mut progress -> mut builder -> bool / work :=
+  | who s out -> (
+    match who with
+      | 0 -> (
+        s.first := 0;
+      )
+      | _ -> (
+        s.second := 0;
+      );
+    add "clear(p: Person${who}):\n" out;
+    true
+  )
+
+let turn : mut progress -> mut builder -> bool / work :=
+  | s out -> (
+    s.light := 1 - s.light;
+    add "switch():\n  light: {" out;
+    match s.light with
+      | 0 -> add "false}\n" out
+      | _ -> add "true}\n"  out;
+    true
+  )
+
+let up : mut progress -> mut builder -> bool / work :=
+  | s out -> (
+    s.count := s.count + 1;
+    add "up():\n  count: {${s.count}}\n" out;
+    s.count < 3
+  )
+
+let down : u32 -> mut progress -> mut builder -> bool / work :=
+  | who s out -> (
+    let at := match who with
+      | 0 -> s.first
+      | _ -> s.second;
+    match (at, s.count) with
+      | (_, 0) -> turn s out
+      | (1, _) -> (
+        s.count := s.count - 1;
+        add "down(p: Person${who}):\n" out;
+        true
+      )
+      | _      -> clear who s out
+  )
+
+let forget : mut progress -> mut builder -> bool / work :=
+  | s out -> match s.last with
+    | 0    -> turn s out
+    | last -> (
+      let who := div (last - 1) 3;
+      let x   := last - 1 - who * 3;
+      add "forget(note: Note{by: Person${who}, at: ${word x places[0..3]}}):\n" out;
+      match s.older with
+        | 0 -> (
+          s.older := last;
+        )
+        | _ -> (
+          s.old := last;
+        );
+      s.last := 0;
+      true
+    )
+
+// A run of the model, and a line for it that asks for a judgement.
+let ran : u32 -> mut dice -> (string, string) / work :=
+  | most d -> (
+    let s := mut (
+      progress (
+        first  := 0,
+        second := 0,
+        light  := 0,
+        count  := 0,
+        last   := 0,
+        old    := 0,
+        older  := 0,
+        seen   := vec.empty (),
+      )
+    );
+    note_state s;
+    let out := mut (empty ());
+    add "Given:\nStart:\n  place: {}\n  light: {false}\n  count: {0}\n" out;
+    add "  last: {}\n  old: {[]}\n" out;
+    walk (1 + dice.below most d) d s out;
+    let name  := one properties[0..8] d;
+    let start := match dice.below 8 d with
+      | 0 -> "-"
+      | 1 -> (
+        let i := dice.below 6 d;
+        "${i}"
+      )
+      | _ -> loop_start 0 s;
+    let run := builder.text out;
+    (run, "${name} ${start}")
+  )
+
+let empty : () -> builder / alloc :=
+  | () -> builder (octets := vec.empty (),)
+
+let add : string -> mut builder -> () / work :=
+  | text out -> builder.add (string.view text) out
+
+let word : u32 -> slice str -> str :=
+  | i words when i < slice.len words -> words[i]
+  | _ _ -> ""
+
+// Some runs are wrong somewhere: a character is missing.
+let damaged_run : str -> mut dice -> string / work :=
+  | run d -> (
+    let i := dice.below (str.len run) d;
+    match (str.slice 0 i run, str.slice (i + 1) (str.len run) run) with
+      | (ok a, ok b) -> "${a}${b}"
+      | _            -> "${run}"
+  )
+
+let draw : u32 -> mut dice -> mut (vec case) -> () / work :=
+  | i d out -> (
+    let plain  := source d;
+    let whole  := composed d;
+    let long   := queued d;
+    let bad    := damaged d;
+    let most   := ideal_models.budget d;
+    let config := ideal_models.config d;
+    let ranks  := ranked d;
+    let ranks  := "${most} ${config}\n${ranks}";
+    harness.add "idealis_semantics.analyze/random" i plain out;
+    // The crate needs 10 ms and more for each of these.
+    match i & 3 with
+      | 0 -> (
+        harness.add "idealis_semantics.analyze/values" i whole out;
+        harness.add "idealis_semantics.analyze/lists"  i long  out
+      )
+      | _ -> ();
+    harness.add "idealis_semantics.analyze/odd"   i bad   out;
+    harness.add "idealis_semantics.analyze/ranks" i ranks out;
+    let model    := source d;
+    let question := one questions[0..15] d;
+    let asked    := asking (string.view question) (string.view model);
+    harness.add "idealis_semantics.witness/random" i asked out;
+    let model    := composed d;
+    let question := one questions[0..15] d;
+    let asked    := asking (string.view question) (string.view model);
+    harness.add "idealis_semantics.witness/values" i asked out;
+    let model := source d;
+    let model := starting (string.view model);
+    harness.add "idealis_semantics.starts/random" i model out;
+    let (run, _) := ran 8 d;
+    let wrong := damaged_run (string.view run) d;
+    harness.add "idealis_semantics.replay/desk" i "1\n${run}\n${desk}"   out;
+    harness.add "idealis_semantics.replay/odd"  i "1\n${wrong}\n${desk}" out;
+    let (run, question) := ran 12 d;
+    let most := one works[0..5] d;
+    harness.add
+      "idealis_semantics.judge/desk" i "${most}\n${question}\n${run}\n${desk}" out
+  )
+
+let benches : mut dice -> mut (vec case) -> () / work :=
+  | _ out -> (
+    let day       := "1000000 day\n${ideal_models.wards}";
+    let desk_case := "1000000\n${ideal_models.counter}";
+    harness.add "idealis_semantics.analyze/parcels" 2 "${ideal_models.parcels}" out;
+    harness.add "idealis_semantics.analyze/grants"  1 "${ideal_models.grants}"  out;
+    harness.add "idealis_semantics.analyze/heap"    5 "${ideal_models.heap}"    out;
+    harness.add "idealis_semantics.analyze/roads"   4 "${ideal_models.roads}"   out;
+    harness.add "idealis_semantics.analyze/shelves" 1 "${ideal_models.shelves}" out;
+    harness.add "idealis_semantics.analyze/trains"  1 "${ideal_models.trains}"  out;
+    harness.add "idealis_semantics.analyze/shop"    1 "${ideal_models.shop}"    out;
+    harness.add "idealis_semantics.analyze/mail"    1 "${ideal_models.mail}"    out;
+    harness.add "idealis_semantics.analyze/wards" 1 day out;
+    harness.add "idealis_semantics.analyze/counter" 1 desk_case out;
+    harness.add "idealis_semantics.analyze/small" 500  "${ideal_models.small}" out;
+    harness.add "idealis_semantics.analyze/names" 2000 "${ideal_models.names}" out;
+    let found := asking "question AllThere" ideal_models.parcels;
+    harness.add "idealis_semantics.witness/parcels" 2 found out;
+    let own := mut (dice.seeded 5);
+    let (run, question) := ran 12 own;
+    harness.add "idealis_semantics.replay/desk" 200 "1\n${run}\n${desk}" out;
+    harness.add
+      "idealis_semantics.judge/desk" 200 "100000\n${question}\n${run}\n${desk}" out
+  )

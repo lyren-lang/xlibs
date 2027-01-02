@@ -1,0 +1,277 @@
+// The always reachables: whether each state has steps that lead to one where a condition holds, for
+// each choice of the parameters. What has no such steps is trapped.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(ask_at, ask_len, at_fault, no_atom, note, nothing, now, world),
+  bindings.(bound, how_many),
+  evaluate.(is_true),
+  found.(failed, loaded, search),
+  trails.(recorded),
+)
+let env.deps.rprob.cells.(
+  at, push, push_four, set, wide, wide_push, wide_set, work, zeros,
+)
+
+// Before the search
+
+// Finds the questions and how many choices each has. As many choices as steps are tried are
+// judged, or none at all.
+let {pub} ask_all :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | ask w s -> match ask < ask_len w with
+    | false -> ()
+    | true  -> (
+      match ask_at (ask + 1) w with
+        | 3 -> (
+          let all   := how_many (ask_at (ask + 4) w) (ask_at (ask + 5) w) w;
+          let count := match is_only (ask >> 3) s with
+            | true  -> 1
+            | false -> all;
+          let fits  := count ≤ s.left ∧ count < 0x40000000;
+          let count := match fits with
+            | true  -> u32 (count & 0xffffffff)
+            | false -> 0;
+          push_four ask (vec.len s.goals) count (flag fits) s.asked;
+          push nothing s.asked;
+          push 0 s.asked;
+          wide_push s.left s.pairs;
+          zeros count s.goals;
+          untrapped count s
+        )
+        | _ -> ();
+      ask_all (ask + 8) w s
+    )
+
+let flag : bool -> u32 :=
+  | true -> 0
+  | _    -> 1
+
+let untrapped : u32 -> mut search -> () / work :=
+  | 0 _ -> ()
+  | n s -> (
+    push nothing s.trapped;
+    push 0 s.trapped;
+    untrapped (n - 1) s
+  )
+
+// Whether a path for one choice alone is looked for.
+let is_only : u32 -> mut search -> bool :=
+  | number s -> match (s.target ^ number, s.only) with
+    | (_, 0xffffffffffffffff) -> false
+    | (0, _) -> true
+    | _      -> false
+
+// The choice that stands in a place of goals.
+let {pub} choice : u32 -> u32 -> mut search -> u64 :=
+  | ask i s -> match is_only (ask >> 3) s with
+    | true  -> s.only
+    | false -> u64 i
+
+// Gives the parameters of a question the values of a choice.
+let given : u32 -> u32 -> mut world -> mut search -> () / work :=
+  | ask i w s -> bound (ask_at (ask + 4) w) (ask_at (ask + 5) w) (choice ask i s) w
+
+// Forgets where conditions held, for the next configuration.
+let {pub} no_goals : mut search -> () / (alloc, fail oom, state) :=
+  | s -> (
+    let count := vec.len s.goals;
+    vec.truncate 0 s.goals;
+    vec.truncate 0 s.links;
+    zeros count s.goals
+  )
+
+// In each state
+
+// Judges the present state, which has a number and a depth, for all choices of each question. A
+// fault counts as if the condition would hold: what does not lead there is trapped either way.
+let {pub} asked_here :
+  u32 -> u32 -> u32 -> mut world -> mut search ->
+    () / (alloc, diverge, fail oom, state) :=
+  | q i depth w s when q < vec.len s.asked -> (
+    let ask   := at q s.asked;
+    let count := at (q + 2) s.asked;
+    match (at (q + 3) s.asked, has_room q ask count w s) with
+      | (0, true)  -> judged 0 count ask (at (q + 1) s.asked) i depth w s
+      | (0, false) -> set (q + 3) 1 s.asked
+      | _          -> ();
+    asked_here (q + 6) i depth w s
+  )
+  | _ _ _ _ _ -> ()
+
+// Without parameters nothing is counted.
+let has_room : u32 -> u32 -> u32 -> mut world -> mut search -> bool / state :=
+  | q ask count w s -> match ask_at (ask + 5) w with
+    | 0 -> true
+    | _ -> (
+      let place := number_of q;
+      let left  := wide place s.pairs;
+      match u64 count ≤ left with
+        | true  -> (
+          wide_set place (left - u64 count) s.pairs;
+          true
+        )
+        | false -> false
+    )
+
+// A question has six numbers.
+let number_of : u32 -> u32 :=
+  | q -> q * 0xaaab >> 18
+
+let judged :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | k count ask goals i depth w s when k < count -> (
+    given ask k w s;
+    let holds := is_true (ask_at (ask + 2) w) w;
+    match failed (ask >> 3) depth w s ∨ holds with
+      | false -> ()
+      | true  -> (
+        push i s.links;
+        push (at (goals + k) s.goals) s.links;
+        set (goals + k) (vec.len s.links >> 1) s.goals
+      );
+    judged (k + 1) count ask goals i depth w s
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// Notes a step between two states, once for steps that follow each other.
+let {pub} link : u32 -> u32 -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | from to s -> (
+    match to < vec.len s.lasts with
+      | true  -> ()
+      | false -> zeros (to + 1 - vec.len s.lasts) s.lasts;
+    let last := at to s.lasts;
+    match (last, at (last * 2 - 2) s.steps ^ from) with
+      | (0, _) -> linked from to 0 s
+      | (_, 0) -> ()
+      | _      -> linked from to last s
+  )
+
+let linked : u32 -> u32 -> u32 -> mut search -> () / work :=
+  | from to last s -> (
+    push from s.steps;
+    push last s.steps;
+    set to (vec.len s.steps >> 1) s.lasts
+  )
+
+// When all states of a configuration are known
+
+let {pub} trapped_all :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | q w s when q < vec.len s.asked -> (
+    match at (q + 3) s.asked with
+      | 0 -> each_choice 0 (at (q + 2) s.asked) q w s
+      | _ -> ();
+    trapped_all (q + 6) w s
+  )
+  | _ _ _ -> ()
+
+let each_choice : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | k count q w s when k < count -> (
+    let goals := at (q + 1) s.asked + k;
+    vec.truncate 0 s.reach;
+    zeros (vec.len s.depths) s.reach;
+    vec.truncate 0 s.pending;
+    each_exit 0 s;
+    each_goal (at goals s.goals) s;
+    spread s;
+    let (first, found) := lost 0 nothing 0 k q w s;
+    match first with
+      | 0xffffffff -> ()
+      | _ -> (
+        let depth := at first s.depths;
+        let place := goals * 2;
+        match depth < at place s.trapped with
+          | true  -> set place depth s.trapped
+          | false -> ();
+        set (place + 1) (at (place + 1) s.trapped + found) s.trapped;
+        nearest first depth k q w s
+      );
+    each_choice (k + 1) count q w s
+  )
+  | _ _ _ _ _ -> ()
+
+let each_exit : u32 -> mut search -> () / work :=
+  | i s when i < vec.len s.exits -> (
+    reaches (at i s.exits) s;
+    each_exit (i + 1) s
+  )
+  | _ _ -> ()
+
+let each_goal : u32 -> mut search -> () / work :=
+  | 0 _ -> ()
+  | x s -> (
+    reaches (at (x * 2 - 2) s.links) s;
+    each_goal (at (x * 2 - 1) s.links) s
+  )
+
+let reaches : u32 -> mut search -> () / work :=
+  | i s -> match at i s.reach with
+    | 0 -> (
+      set i 1 s.reach;
+      push i s.pending
+    )
+    | _ -> ()
+
+// Goes back from all states that are left to look at.
+let spread : mut search -> () / work :=
+  | s -> match vec.len s.pending with
+    | 0 -> ()
+    | n -> (
+      let i := at (n - 1) s.pending;
+      vec.truncate (n - 1) s.pending;
+      each_before (at i s.lasts) s;
+      spread s
+    )
+
+let each_before : u32 -> mut search -> () / work :=
+  | 0 _ -> ()
+  | x s -> (
+    reaches (at (x * 2 - 2) s.steps) s;
+    each_before (at (x * 2 - 1) s.steps) s
+  )
+
+// The first state that is trapped and how many there are, without those that the unless of the
+// question leaves out. Where that has a fault, the state may be one of these.
+let lost :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> (u32, u32) / work :=
+  | i first count k q w s when i < vec.len s.reach -> (
+    let ask  := at q s.asked;
+    let free := match (at i s.reach, ask_at (ask + 3) w) with
+      | (0, 0)  -> false
+      | (0, id) -> (
+        loaded 0 (i * vec.len s.vars) w s;
+        given ask k w s;
+        let free := is_true (id - 1) w;
+        failed (ask >> 3) (at i s.depths) w s ∨ free
+      )
+      | _       -> true;
+    match (free, first) with
+      | (true, _)           -> lost (i + 1) first count k q w s
+      | (false, 0xffffffff) -> lost (i + 1) i     1     k q w s
+      | _                   -> lost (i + 1) first (count + 1) k q w s
+  )
+  | _ first count _ _ _ _ -> (first, count)
+
+// Notes the nearest state of all choices. Of several it is that of the first one.
+let nearest : u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | first depth k q w s -> (
+    let known  := at (q + 4) s.asked;
+    let number := at q s.asked >> 3;
+    match depth < known ∨ (decide_bool (depth = known) ∧ k < at (q + 5) s.asked) with
+      | false -> ()
+      | true  -> (
+        set (q + 4) depth s.asked;
+        set (q + 5) k     s.asked;
+        set number depth s.depth_of;
+        match s.target ^ number with
+          | 0 -> recorded first w s
+          | _ -> ()
+      )
+  )

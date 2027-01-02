@@ -163,9 +163,9 @@ let size : mut model -> () / work :=
       let low := signed m;
       expect 108 m;
       let high := signed m;
-      match (now at_ints m, high - low < 65) with
+      match (now at_ints m, high - low < 0x10000) with
         | (0, true) -> ()
-        | (0, _)    -> fault "unsupported: more than 64 integers" m
+        | (0, _)    -> fault "unsupported: more than 65,536 integers" m
         | _         -> fault "a second scope for Int" m;
       note at_ints   1   m;
       note at_lowest low m;
