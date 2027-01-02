@@ -8,7 +8,7 @@ let env.package.numbers.(root)
 
 let {pub} vec2_fields := (
   x : f64,
-  y : f64
+  y : f64,
 )
 
 let {pub} vec2 := layout c vec2_fields

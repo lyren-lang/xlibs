@@ -15,12 +15,12 @@ let env.package.(
     at_base, at_deepest, at_enums, at_several, at_several_columns, at_work, body_at,
     changes, decl_at, failed, field_at, flag, flag_as, formula_at, info_at, judged_at,
     judged_set, kid_at, local_at, local_len, makes, model, note, now, pred_at, sig_at,
-    sig_len, title
+    sig_len, title,
   ),
   cells.(larger, set, work),
   trees.(
     arity, bind_all, body, domain, first, kid, local, member, second, tag, third,
-    too_high, unbind
+    too_high, unbind,
   ),
   words.(fault, name_of),
 )

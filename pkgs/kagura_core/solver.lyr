@@ -16,7 +16,7 @@ let env.package.(
   joints.(joint, prepare_joints, solve_joints, turn_pins),
   numbers.(clamp, lesser, magnitude, number),
   physics2d.(
-    body, constraint, effective, gather_all, reciprocal, slop, softness, spring
+    body, constraint, effective, gather_all, reciprocal, slop, softness, spring,
   ),
   sleep.(connect, settle, timers),
   vector.(add, cross, dot, perpendicular, scale, sub, vec2),
@@ -25,14 +25,14 @@ let env.package.(
 let {pub} iterations := (
   count    : u32,
   velocity : u32,
-  relax    : u32
+  relax    : u32,
 )
 
 let velocities := (
   va : vec2,
   vb : vec2,
   wa : f64,
-  wb : f64
+  wb : f64,
 )
 
 let speeds : body -> body -> velocities :=
@@ -88,7 +88,7 @@ let impulse : velocities -> body -> body -> constraint -> vec2 -> f64 -> velocit
       va := add v.va (scale p a.inv_mass),
       vb := sub v.vb (scale p b.inv_mass),
       wa := clamp (v.wa + cross c.ra axis * j * a.inv_inertia) (-20.0) 20.0,
-      wb := clamp (v.wb - cross c.rb axis * j * b.inv_inertia) (-20.0) 20.0
+      wb := clamp (v.wb - cross c.rb axis * j * b.inv_inertia) (-20.0) 20.0,
     )
   )
   | v _ _ _ _ _ -> v

@@ -7,7 +7,7 @@ let env.core.(
 )
 let env.tla.(
   action, after, always, angle, behaviour, by_case, either, enabled, eventually,
-  formula, leads_to, left, never, now, right, square, step, strongly_fair, weakly_fair
+  formula, leads_to, left, never, now, right, square, step, strongly_fair, weakly_fair,
 )
 let env.smt_clauses.(absurd)
 

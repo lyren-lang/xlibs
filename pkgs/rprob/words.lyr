@@ -5,7 +5,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u8, u32),
+  num.(u32, u8),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
@@ -14,14 +14,14 @@ let env.package.known
 let env.package.(
   tables.(
     at_place, changes, empty, failed, makes, model, name_at, named_len, note, reads,
-    tells, token_push
+    tells, token_push,
   ),
   cells.(at, mixed, push_four, set, work, zeros),
 )
 
 // A model begins with the words that have a meaning, see known.lyr. Their numbers are 1 to 27
 // for those that are never names, and up to 49 for those that start a declaration.
-let {pub} create : () -> model / work :=
+let {pub} create : () -> model / (alloc, diverge, fail oom, state) :=
   | () -> (
     let m := mut (empty ());
     copied (str.bytes known.letters) m.letters;
@@ -49,13 +49,13 @@ let digit : u8 -> u32 :=
   | c -> (u32 c - 48) & 63
 
 // What is wrong with the source, if anything is.
-let {pub} trouble : mut model -> option string / work :=
+let {pub} trouble : mut model -> option string / (alloc, fail oom) :=
   | m -> match failed m with
     | true  -> some "${m.message}"
     | false -> none
 
 // Notes what is wrong and ends the source here. Only the first fault counts.
-let {pub} fault : string -> changes :=
+let {pub} fault : string -> mut model -> () / state :=
   | text m -> match failed m with
     | true  -> ()
     | false -> (
@@ -66,7 +66,7 @@ let {pub} fault : string -> changes :=
 
 // Names
 
-let {pub} name_of : u32 -> mut model -> string / work :=
+let {pub} name_of : u32 -> mut model -> string / (alloc, diverge, fail oom, state) :=
   | word m -> (
     let start := name_at (word * 4) m;
     let end   := start + name_at (word * 4 + 1) m;
@@ -90,7 +90,7 @@ let letter : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
     | err _ -> fail (oom ())
 
 // Whether the letters of the first word come before those of the second one.
-let {pub} comes_before : u32 -> u32 -> tells :=
+let {pub} comes_before : u32 -> u32 -> mut model -> bool / (diverge, state) :=
   | a b m -> (
     let from_a := name_at (a * 4) m;
     let from_b := name_at (b * 4) m;
@@ -239,7 +239,7 @@ let following : u32 -> u32 -> reads :=
 
 // Tokens
 
-let {pub} scan : str -> changes :=
+let {pub} scan : str -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | input m -> (
     tokens_from 0 (str.bytes input) m;
     token_push 0 m
@@ -358,6 +358,10 @@ let operator : u8 -> u8 -> (u32, u32) :=
     | 15933 -> (84,  2)
     | 11051 -> (85,  2)
     | 11822 -> (108, 2)
+    // A # with a space behind it counts, but is no part of a name.
+    | 8992  -> (114, 1)
+    | 8970  -> (114, 1)
+    | 8969  -> (114, 1)
     | _     -> (single c, 1)
 
 let single : u8 -> u32 :=

@@ -11,7 +11,7 @@ let env.core.(
 let {pub} button := (
   duration : u32,
   released : u32,
-  waiting  : u32
+  waiting  : u32,
 )
 
 let {pub} update_buttons :

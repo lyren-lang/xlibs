@@ -16,9 +16,8 @@ let {pub} sum : whole -> whole -> whole :=
 
 // y is at most w above x: y - x + k = w for some k, without a minus.
 let {pub} within : whole -> whole -> whole -> type 0 := (
-  | spare {
-    x y w : whole
-  } {k : nat} (y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0) : within x y w
+  | spare {x y w : whole} {k : nat} (y.0 + x.1 + w.1 + k = x.0 + y.1 + w.0) :
+    within x y w
 )
 
 let {pub} negative : whole -> type 0 := (
@@ -43,7 +42,7 @@ let {pub} kept : (nat -> whole) -> ∀ {a b : nat} -> chain a b -> type 0 :=
     elim (| (a b : nat) (p : chain a b) -> type 0) (| {a : nat} -> one) (
       | {a b c : nat} (p : (whole, chain b c)) (r : type 0) -> (
         within (x a) (x b) p.0,
-        r
+        r,
       )
     ) p
 

@@ -1,0 +1,177 @@
+// What a name stands for where it is bound, and what a relation holds.
+let env.core.(
+  arith.(mod),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_after, at_atoms, at_base, at_config, at_fixed, at_state, at_start, changes,
+    info_at, kid_at, known_at, local_at, local_len, local_push, model, now, relation_at,
+    sort_at, field_at, stack_len, stack_push,
+  ),
+  cells.(bit, work),
+  trees.(first, kind, listed, made_of, node, second, third),
+  records.(is_wide, use_of, wraps),
+  gates.(constant),
+  numbers.(integer_of, literal),
+  values.(is_integer, new_rows, row_to),
+  slots.(field_value, read),
+  wides.(new_list, put),
+  words.(fault, name_of),
+)
+
+let {pub} found : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i word m -> match now at_base m < i with
+    | false -> 0xffffffff
+    | true  -> (
+      match local_at (i - 5) m ^ word with
+        | 0 -> i - 5
+        | _ -> found (i - 5) word m
+    )
+
+// Only a behavior or a check may have the name as well.
+let {pub} bind :
+  u32 -> (u32, u32, u32, u32) -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | word (what, sort, a, b) m ->
+    match (mod (info_at (word * 4) m) 5, found (local_len m) word m) with
+      | (0, 0xffffffff) -> (
+        local_push word m;
+        local_push what m;
+        local_push sort m;
+        local_push a    m;
+        local_push b    m
+      )
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is declared twice" m
+      )
+
+// An atom of a sort. An integer is a number.
+let {pub} atom_value :
+  u32 -> u32 -> mut model -> (u32, u32, u32, u32) / (alloc, fail oom, state) :=
+  | sort atom m -> match is_integer sort m with
+    | true  -> (1, sort, literal (integer_of atom m) m, 0)
+    | false -> (3, sort, constant (bit atom) m, 0)
+
+// A data whose values depend on the integers of the scope, and a variant, are no set either.
+let {pub} may_name : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | sort m -> match (sort_at (sort + 1) m, use_of sort m) with
+    | (3, _) -> fault "integers are values, not a set to use in an expression" m
+    | (7, _) -> fault "unsupported: a set of all values without atoms"         m
+    | (8, _) -> fault "unsupported: a set of all values without atoms"         m
+    | (_, 1) -> ()
+    | _      -> fault "these values are not a set to use in an expression" m
+
+// A node that stands where a sort is expected. Numbers are values of a data around one.
+let {pub} hoped : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | 0xffff id _ -> id
+  | sort id m   -> match wraps sort m with
+    | false -> id
+    | true  -> around (sort_at sort m) id m
+
+let around : u32 -> u32 -> mut model -> u32 / work :=
+  | word id m -> match kind id m with
+    | 2  -> (
+      let from := stack_len m;
+      stack_push 110 m;
+      stack_push id  m;
+      made_of word from m
+    )
+    | 6  -> (
+      let yes := around word (second id m) m;
+      let no  := around word (third  id m) m;
+      node 6 (first id m) yes no m
+    )
+    | 10 -> (
+      let from := stack_len m;
+      each_around 0 word (first id m) (second id m) m;
+      listed 10 0 from m
+    )
+    | _  -> id
+
+let each_around : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i word start count m when i < count -> (
+    let one := around word (kid_at (start + i) m) m;
+    stack_push one m;
+    each_around (i + 1) word start count m
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} word_at : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i start count word m when i < count -> (
+    match kid_at (start + i) m ^ word with
+      | 0 -> i
+      | _ -> word_at (i + 1) start count word m
+  )
+  | _ _ _ _ _ -> 0xffffffff
+
+let {pub} relation :
+  u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | id m -> (
+    let is_var := relation_at (id + 1) m;
+    let how    := relation_at (id + 3) m;
+    let over   := relation_at (id + 5) m;
+    let field  := relation_at (id + 6) m;
+    may_read is_var m;
+    let fixed := match (known_at id m, is_var, now at_start m) with
+      | (1, 0, _) -> true
+      | (1, _, 1) -> true
+      | _         -> false;
+    let words := match (is_var, now at_after m) with
+      | (0, _) -> 0
+      | (_, 2) -> now at_config m + now at_state m
+      | _      -> 0;
+    match (relation_at (id + 2) m, is_wide over m) with
+      | (0, true) -> (
+        let (one, _) := read over 1 (how >> 1) fixed words field m;
+        one
+      )
+      | (_, true) -> (
+        let list := new_list (now at_atoms m) m;
+        let end  := field + relation_at (id + 7) m * 4;
+        wide_rows field end over (how >> 1) fixed words list m;
+        (8, (relation_at (id + 4) m << 16) | over, list, 0)
+      )
+      | (0, _)    -> (
+        let what := match how with
+          | 1 -> 3
+          | _ -> 2;
+        (what, over, field_value field fixed words m, 0)
+      )
+      | _ -> (
+        let made := new_rows m;
+        let what := match how with
+          | 1 -> 5
+          | _ -> 4;
+        field_rows 0 (relation_at (id + 7) m) field fixed words made m;
+        (what, (relation_at (id + 4) m << 16) | over, made, 0)
+      )
+  )
+
+let wide_rows :
+  u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> mut model -> () / work :=
+  | field end over own fixed words list m when field < end -> (
+    let (one, next) := read over 1 own fixed words field m;
+    put (field_at (field + 3) m) one list m;
+    wide_rows next end over own fixed words list m
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let may_read : u32 -> changes :=
+  | 0 _ -> ()
+  | _ m -> match now at_fixed m with
+    | 0 -> ()
+    | _ -> fault "a fact reads a var" m
+
+let field_rows : u32 -> u32 -> u32 -> bool -> u32 -> u32 -> mut model -> () / work :=
+  | i count id fixed words made m when i < count -> (
+    let set := field_value id fixed words m;
+    row_to made (field_at (id + 3) m) set 0 m;
+    field_rows (i + 1) count (id + 4) fixed words made m
+  )
+  | _ _ _ _ _ _ _ -> ()

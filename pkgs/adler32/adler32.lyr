@@ -17,7 +17,7 @@ let env.deps.adler2
 // Both halves are below 65521.
 let {pub} rolling := (
   a : u32,
-  b : u32
+  b : u32,
 )
 
 let {pub} empty : rolling := rolling (a := 1, b := 0)
@@ -46,7 +46,7 @@ let {pub} remove : u32 -> u8 -> rolling -> rolling :=
     let n := u32 byte;
     rolling (
       a := less (r.a + 65521 - n),
-      b := mod (r.b + 65520 + (65521 - size) * n) 65521
+      b := mod (r.b + 65520 + (65521 - size) * n) 65521,
     )
   )
 

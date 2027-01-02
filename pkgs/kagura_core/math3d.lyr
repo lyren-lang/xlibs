@@ -5,14 +5,14 @@ let env.package.numbers.(root)
 let {pub} vec3 := (
   x : f64,
   y : f64,
-  z : f64
+  z : f64,
 )
 
 let {pub} quat := (
   x : f64,
   y : f64,
   z : f64,
-  w : f64
+  w : f64,
 )
 
 let {pub} add3 : vec3 -> vec3 -> vec3 :=

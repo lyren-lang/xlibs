@@ -16,7 +16,7 @@ let env.core.(
 let env.std.vec
 let env.package.cells.(
   at, big_at, big_push, big_set, big_zeros, gcd, over, plus, push, set, size, tally,
-  times, zeros
+  times, zeros,
 )
 
 let {pub} tableau := (
@@ -35,7 +35,7 @@ let {pub} tableau := (
   reasons : vec u32,
   // What the bounds were before.
   old     : vec i64,
-  changed : vec u32
+  changed : vec u32,
 )
 
 let {pub} create : u32 -> tableau / alloc, fail oom, diverge :=

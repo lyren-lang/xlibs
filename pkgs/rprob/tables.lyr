@@ -9,7 +9,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u8, u32, u64),
+  num.(u32, u64, u8),
   text.(string),
   universe.(type),
 )
@@ -58,10 +58,11 @@ let {pub} model := (
   // What gives relations their first values: a relation, a node, for a value of all keys the
   // node of one row, and 0. Or 1 if the node is made of the rows of all members of an enum.
   givers : vec u32,
-  // The same once it can be computed: 1 for vars, and 2 more for what comes before the others.
-  // Then when the values are right, and a place in kids and how many numbers, which are fields
-  // and their sets.
+  // The same once it can be computed: 1 for vars, when the values are right, and a place in kids
+  // and how many numbers, which are fields and their sets.
   plans : vec u32,
+  // Fields of first values that are constants: 1 for a var, the field and its set.
+  settled : vec u32,
   // For each field that is tried its number, where its atoms are in kids and how many, its
   // multiplicity, the first choice and the one behind the last, and the present one. Then
   // whether it is of a var. The field that changes most often is the first one.
@@ -112,7 +113,7 @@ let {pub} model := (
   wrong   : bool,
   message : string,
   // Single numbers, by the names below.
-  now : vec u32
+  now : vec u32,
 )
 
 // What a function does with a model: it changes it, makes something in it, reads a number,
@@ -177,6 +178,9 @@ let {pub} at_doubt := 17
 // states.
 let {pub} at_late := 21
 
+// 1 behind a scope, since a model has one only.
+let {pub} at_scoped := 22
+
 let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
@@ -197,6 +201,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         firsts    := vec.empty (),
         givers    := vec.empty (),
         plans     := vec.empty (),
+        settled   := vec.empty (),
         digits    := vec.empty (),
         steps     := vec.empty (),
         moves     := vec.empty (),
@@ -221,190 +226,204 @@ let {pub} empty : () -> model / alloc, fail oom :=
         now       := vec.empty (),
       )
     );
-    zeros 22 m.now;
+    zeros 23 m.now;
     m
   )
 
-let {pub} now : u32 -> reads :=
+// The short functions below are written with these names for their types. The compiler cannot
+// see that they stand for functions, so it gives the text of each to the modules that use it,
+// and not only its type. That makes it part of what calls it. See PERFORMANCE.md.
+let {pub} looks : type := mut model -> u32
+
+let {pub} finds : type := mut model -> u64
+
+let {pub} sets : type := mut model -> () / state
+
+let {pub} grows : type := mut model -> () / (alloc, fail oom, state)
+
+let {pub} now : u32 -> looks :=
   | i m -> at i m.now
 
-let {pub} note : u32 -> u32 -> mut model -> () / state :=
+let {pub} note : u32 -> u32 -> sets :=
   | i x m -> set i x m.now
 
 let {pub} failed : mut model -> bool :=
   | m -> m.wrong
 
-let {pub} name_at : u32 -> reads :=
+let {pub} name_at : u32 -> looks :=
   | i m -> at i m.names
 
-let {pub} named_len : reads :=
+let {pub} named_len : looks :=
   | m -> vec.len m.named
 
-let {pub} info_at : u32 -> reads :=
+let {pub} info_at : u32 -> looks :=
   | i m -> at i m.info
 
-let {pub} info_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} info_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.info
 
-let {pub} token_at : u32 -> reads :=
+let {pub} token_at : u32 -> looks :=
   | i m -> at i m.tokens
 
-let {pub} token_push : u32 -> changes :=
+let {pub} token_push : u32 -> grows :=
   | x m -> push x m.tokens
 
-let {pub} node_at : u32 -> reads :=
+let {pub} node_at : u32 -> looks :=
   | i m -> at i m.nodes
 
-let {pub} sort_at : u32 -> reads :=
+let {pub} sort_at : u32 -> looks :=
   | i m -> at i m.sorts
 
-let {pub} sort_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} sort_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.sorts
 
-let {pub} sort_len : reads :=
+let {pub} sort_len : looks :=
   | m -> vec.len m.sorts
 
-let {pub} sort_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} sort_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.sorts
 
-let {pub} mask_of : u32 -> mut model -> u64 :=
+let {pub} mask_of : u32 -> finds :=
   | sort m -> wide (sort >> 3) m.masks
 
-let {pub} kid_at : u32 -> reads :=
+let {pub} kid_at : u32 -> looks :=
   | i m -> at i m.kids
 
-let {pub} kid_push : u32 -> changes :=
+let {pub} kid_push : u32 -> grows :=
   | x m -> push x m.kids
 
-let {pub} kid_len : reads :=
+let {pub} kid_len : looks :=
   | m -> vec.len m.kids
 
-let {pub} relation_at : u32 -> reads :=
+let {pub} relation_at : u32 -> looks :=
   | i m -> at i m.relations
 
-let {pub} relation_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} relation_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.relations
 
-let {pub} relation_len : reads :=
+let {pub} relation_len : looks :=
   | m -> vec.len m.relations
 
-let {pub} relation_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} relation_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.relations
 
-let {pub} field_at : u32 -> reads :=
+let {pub} field_at : u32 -> looks :=
   | i m -> at i m.fields
 
 // The atoms that a field may hold.
-let {pub} span : u32 -> mut model -> u64 :=
+let {pub} span : u32 -> finds :=
   | field m -> wide (field >> 2) m.spans
 
-let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> changes :=
+let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> grows :=
   | word place base key atoms m -> (
     push_four word place base key m.fields;
     wide_push atoms m.spans
   )
 
-let {pub} action_at : u32 -> reads :=
+let {pub} action_at : u32 -> looks :=
   | i m -> at i m.actions
 
-let {pub} action_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} action_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.actions
 
-let {pub} known_at : u32 -> reads :=
+let {pub} known_at : u32 -> looks :=
   | relation m -> at (relation >> 3) m.known
 
-let {pub} known_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} known_set : u32 -> u32 -> sets :=
   | relation x m -> set (relation >> 3) x m.known
 
-let {pub} doubt_at : u32 -> reads :=
+let {pub} doubt_at : u32 -> looks :=
   | i m -> at i m.doubts
 
-let {pub} doubt_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} doubt_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.doubts
 
-let {pub} doubt_len : reads :=
+let {pub} doubt_len : looks :=
   | m -> vec.len m.doubts
 
-let {pub} giver_at : u32 -> reads :=
+let {pub} giver_at : u32 -> looks :=
   | i m -> at i m.givers
 
-let {pub} giver_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} giver_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.givers
 
-let {pub} giver_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} giver_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.givers
 
-let {pub} giver_len : reads :=
+let {pub} giver_len : looks :=
   | m -> vec.len m.givers
 
-let {pub} digit_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} digit_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.digits
 
-let {pub} step_four : u32 -> u32 -> u32 -> u32 -> changes :=
+let {pub} step_four : u32 -> u32 -> u32 -> u32 -> grows :=
   | a b c d m -> push_four a b c d m.steps
 
-let {pub} move_at : u32 -> mut model -> u64 :=
+let {pub} move_at : u32 -> finds :=
   | i m -> wide i m.moves
 
-let {pub} move_push : u64 -> changes :=
+let {pub} move_push : u64 -> grows :=
   | x m -> wide_push x m.moves
 
-let {pub} local_push : u32 -> changes :=
+let {pub} local_push : u32 -> grows :=
   | x m -> push x m.locals
 
-let {pub} check_at : u32 -> reads :=
+let {pub} check_at : u32 -> looks :=
   | i m -> at i m.checks
 
-let {pub} law_at : u32 -> reads :=
+let {pub} law_at : u32 -> looks :=
   | i m -> at i m.laws
 
-let {pub} local_at : u32 -> reads :=
+let {pub} local_at : u32 -> looks :=
   | i m -> at i m.locals
 
-let {pub} local_len : reads :=
+let {pub} local_len : looks :=
   | m -> vec.len m.locals
 
-let {pub} local_cut : u32 -> mut model -> () / state :=
+let {pub} doubt_cut : u32 -> sets :=
+  | n m -> vec.truncate n m.doubts
+
+let {pub} local_cut : u32 -> sets :=
   | n m -> vec.truncate n m.locals
 
-let {pub} stack_at : u32 -> reads :=
+let {pub} stack_at : u32 -> looks :=
   | i m -> at i m.stack
 
-let {pub} stack_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} stack_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.stack
 
-let {pub} stack_push : u32 -> changes :=
+let {pub} stack_push : u32 -> grows :=
   | x m -> push x m.stack
 
-let {pub} stack_len : reads :=
+let {pub} stack_len : looks :=
   | m -> vec.len m.stack
 
-let {pub} stack_cut : u32 -> mut model -> () / state :=
+let {pub} stack_cut : u32 -> sets :=
   | n m -> vec.truncate n m.stack
 
-let {pub} code_at : u32 -> mut model -> u64 :=
+let {pub} code_at : u32 -> finds :=
   | i m -> wide i m.code
 
-let {pub} code_push : u64 -> changes :=
+let {pub} code_push : u64 -> grows :=
   | x m -> wide_push x m.code
 
-let {pub} code_len : reads :=
+let {pub} code_len : looks :=
   | m -> vec.len m.code
 
-let {pub} test_at : u32 -> mut model -> u64 :=
+let {pub} test_at : u32 -> finds :=
   | i m -> wide i m.tests
 
-let {pub} test_push : u64 -> changes :=
+let {pub} test_push : u64 -> grows :=
   | x m -> wide_push x m.tests
 
-let {pub} test_len : reads :=
+let {pub} test_len : looks :=
   | m -> vec.len m.tests
 
-let {pub} row_set : u32 -> u32 -> mut model -> () / state :=
+let {pub} row_set : u32 -> u32 -> sets :=
   | i x m -> set i x m.rows
 
-let {pub} row_len : reads :=
+let {pub} row_len : looks :=
   | m -> vec.len m.rows
 
-let {pub} row_cut : u32 -> mut model -> () / state :=
+let {pub} row_cut : u32 -> sets :=
   | n m -> vec.truncate n m.rows

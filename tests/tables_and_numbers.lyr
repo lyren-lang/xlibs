@@ -13,7 +13,7 @@ let env.core.(
 let env.std.testing.(expect, it, suite)
 let env.deps.(
   content_inspector, csv_core, diff, fast_glob, iban_validate, isbn2, oracle.harness,
-  qoi
+  qoi,
 )
 
 let main :=

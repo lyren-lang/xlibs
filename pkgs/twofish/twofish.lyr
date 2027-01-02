@@ -36,13 +36,13 @@ let made : u32 -> bytes -> vec u32 / alloc, fail oom, state, diverge :=
       a := word 0  key,
       b := word 8  key,
       c := word 16 key,
-      d := word 24 key
+      d := word 24 key,
     );
     let odd := parts (
       a := word 4  key,
       b := word 12 key,
       c := word 20 key,
-      d := word 28 key
+      d := word 28 key,
     );
     rounds_of 0 words even odd q m c;
     let out : vec u32 := mut (vec.empty ());
@@ -56,7 +56,7 @@ let parts := (
   a : u32,
   b : u32,
   c : u32,
-  d : u32
+  d : u32,
 )
 
 let rounds_of :

@@ -39,19 +39,19 @@ let {pub} follow : jugs -> row jugs :=
             more (
               when_true {a := jugs} (up_to (j.0 + j.1) 5) (j.0 + j.1, 0) (
                 5,
-                less (j.0 + j.1) 5
+                less (j.0 + j.1) 5,
               ),
               more (
                 when_true {a := jugs} (up_to (j.0 + j.1) 3) (0, j.0 + j.1) (
                   less (j.0 + j.1) 3,
-                  3
+                  3,
                 ),
-                end
-              )
-            )
-          )
-        )
-      )
+                end,
+              ),
+            ),
+          ),
+        ),
+      ),
     )
 
 let {pub} first_jugs : row jugs := more ((0, 0), end)
@@ -62,17 +62,17 @@ let {pub} fits : jugs -> bool :=
 
 let seen_last : row jugs := more (
   (4, 3),
-  more ((1, 0), more ((4, 0), more ((1, 3), end)))
+  more ((1, 0), more ((4, 0), more ((1, 3), end))),
 )
 
 let seen_more : row jugs := more (
   (2, 0),
-  more ((3, 3), more ((0, 2), more ((5, 1), more ((5, 2), more ((0, 1), seen_last)))))
+  more ((3, 3), more ((0, 2), more ((5, 1), more ((5, 2), more ((0, 1), seen_last))))),
 )
 
 let seen : row jugs := more (
   (0, 0),
-  more ((5, 0), more ((0, 3), more ((5, 3), more ((2, 3), more ((3, 0), seen_more)))))
+  more ((5, 0), more ((0, 3), more ((5, 3), more ((2, 3), more ((3, 0), seen_more))))),
 )
 
 let same_nat : nat -> nat -> bool :=
@@ -157,9 +157,9 @@ let right_states_last : row (certified {s := jugs} looked) := more (
     (x := (1, 0), holds := looked_13),
     more (
       (x := (4, 0), holds := looked_14),
-      more ((x := (1, 3), holds := looked_15), end)
-    )
-  )
+      more ((x := (1, 3), holds := looked_15), end),
+    ),
+  ),
 )
 
 let right_states_more : row (certified {s := jugs} looked) := more (
@@ -172,11 +172,11 @@ let right_states_more : row (certified {s := jugs} looked) := more (
         (x := (5, 1), holds := looked_9),
         more (
           (x := (5, 2), holds := looked_10),
-          more ((x := (0, 1), holds := looked_11), right_states_last)
-        )
-      )
-    )
-  )
+          more ((x := (0, 1), holds := looked_11), right_states_last),
+        ),
+      ),
+    ),
+  ),
 )
 
 let right_states : row (certified {s := jugs} looked) := more (
@@ -189,11 +189,11 @@ let right_states : row (certified {s := jugs} looked) := more (
         (x := (5, 3), holds := looked_3),
         more (
           (x := (2, 3), holds := looked_4),
-          more ((x := (3, 0), holds := looked_5), right_states_more)
-        )
-      )
-    )
-  )
+          more ((x := (3, 0), holds := looked_5), right_states_more),
+        ),
+      ),
+    ),
+  ),
 )
 
 let {pub} proven : certificate {s := jugs} same first_jugs follow fits := opaque (

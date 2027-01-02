@@ -103,7 +103,7 @@ let {pub} spec :=
     : (formula s) -> (
       | (b : behaviour s) -> (
         starts : init (b 0),
-        goes   : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b
+        goes   : always {s := s} (step {s := s} (square {s := s} {t := t} next v)) b,
       )
     )
 
@@ -182,7 +182,9 @@ let {pub} invariant :
 let {pub} stuttering :=
   | (clock : nat -> nat) : type 0 -> (
     starts : clock 0 = 0,
-    goes : ∀ (n : nat) -> either (clock (n + 1) = clock n + 1) (clock (n + 1) = clock n)
+    goes   : ∀ (
+      n : nat
+    ) -> either (clock (n + 1) = clock n + 1) (clock (n + 1) = clock n),
   )
 
 let {pub} stutters :

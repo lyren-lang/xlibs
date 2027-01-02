@@ -26,7 +26,7 @@ let {pub} glyphs := (
   item_indent : str,
   middle_skip : str,
   last_skip   : str,
-  skip_indent : str
+  skip_indent : str,
 )
 
 let {pub} thin : glyphs := (
@@ -35,7 +35,7 @@ let {pub} thin : glyphs := (
   item_indent := "── ",
   middle_skip := "│",
   last_skip   := " ",
-  skip_indent := "   "
+  skip_indent := "   ",
 )
 
 // The drawing ends with a line break.

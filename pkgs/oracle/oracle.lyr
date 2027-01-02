@@ -90,7 +90,7 @@ let {pub} timed :
         reading (
           seen    := broken "a timed run gave another answer",
           elapsed := 0,
-          runs    := runs
+          runs    := runs,
         )
   )
 

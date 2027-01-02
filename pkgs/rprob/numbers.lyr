@@ -4,19 +4,20 @@ let env.core.(
   arith.(div, mod),
   array.(vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
   tables.(
     at_atoms, at_first, at_integers, at_lowest, code_at, code_len, code_push, makes,
-    model, now
+    model, now,
   ),
   cells.(bit, down, lowest, ones, top, up, work),
   gates.(
     and, cell, constant, either, inside, is_constant, kind_at, low, negate, same,
-    set_if, support
+    set_if, support,
   ),
   words.(fault),
 )
@@ -26,7 +27,7 @@ let {pub} wider : u32 -> u64 :=
   | x when x < 0x80000000 -> u64 x
   | x -> (u64 x | 0xffffffff00000000)
 
-let {pub} literal : u64 -> makes :=
+let {pub} literal : u64 -> mut model -> u32 / (alloc, fail oom, state) :=
   | x m -> (
     let id := code_len m;
     code_push 64 m;
@@ -56,11 +57,11 @@ let {pub} below : u64 -> u64 -> bool :=
   | a b -> turned a < turned b
 
 // The lowest integer of the scope.
-let least : mut model -> u64 / state :=
+let least : mut model -> u64 :=
   | m -> wider (now at_lowest m)
 
 // The atom of an integer as its bit, or 0 if it is not in the scope.
-let {pub} atom_of : u64 -> mut model -> u64 / state :=
+let {pub} atom_of : u64 -> mut model -> u64 :=
   | x m -> (
     let place := x - least m;
     match place < u64 (now at_integers m) with
@@ -69,33 +70,33 @@ let {pub} atom_of : u64 -> mut model -> u64 / state :=
   )
 
 // The integer of an atom.
-let {pub} integer_of : u32 -> mut model -> u64 / state :=
+let {pub} integer_of : u32 -> mut model -> u64 :=
   | atom m -> least m + u64 atom - u64 (now at_first m)
 
-let {pub} all_integers : mut model -> u64 / state :=
+let {pub} all_integers : mut model -> u64 :=
   | m -> (
     let count := now at_integers m;
     up (down 0xffffffffffffffff (64 - count)) (now at_first m)
   )
 
-let {pub} every_atom : mut model -> u64 / state :=
+let {pub} every_atom : mut model -> u64 :=
   | m -> down 0xffffffffffffffff (64 - now at_atoms m)
 
 // Numbers
 
 // The integer of a set that has only one.
-let {pub} only : u32 -> makes :=
+let {pub} only : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | set m -> match (kind_at set m, support set m) with
     | (43, _)     -> cell (set + 2) m
     | (32, atoms) -> literal (integer_of (lowest atoms) m) m
     | _           -> node_of 65 (u64 set) (integer_of 0 m) m
 
-let {pub} count : u32 -> makes :=
+let {pub} count : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | set m -> match is_constant set m with
     | true  -> literal (u64 (ones (support set m))) m
     | false -> node_of 66 (u64 set) 0 m
 
-let {pub} greatest : u32 -> makes :=
+let {pub} greatest : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | set m -> match is_constant set m with
     | true  -> (
       let atom := lowest (top (support set m));
@@ -103,7 +104,8 @@ let {pub} greatest : u32 -> makes :=
     )
     | false -> node_of 74 (u64 set) (integer_of 0 m) m
 
-let {pub} number_if : u32 -> u32 -> u32 -> makes :=
+let {pub} number_if :
+  u32 -> u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | 1 a _ _ -> a
   | 0 _ b _ -> b
   | condition a b m -> (
@@ -113,7 +115,8 @@ let {pub} number_if : u32 -> u32 -> u32 -> makes :=
   )
 
 // 67 for +, 68 for -, 69 for *. What is raised by a constant has it as its second number.
-let {pub} arithmetic : u64 -> u32 -> u32 -> mut model -> u32 / work :=
+let {pub} arithmetic :
+  u64 -> u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | kind a b m -> match (is_literal a m, is_literal b m, kind) with
     | (true, true, _)   -> (
       let x := code_at (a + 1) m;
@@ -140,7 +143,8 @@ let computed : u64 -> u64 -> u64 -> u64 :=
   | _ x y  -> x * y
 
 // 70 for / and 71 for %, by a constant that is above 0.
-let {pub} divided : u64 -> u32 -> u32 -> makes :=
+let {pub} divided :
+  u64 -> u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | kind a b m -> match (is_literal b m, is_literal a m) with
     | (false, _) -> (
       fault "unsupported: division by what is not a positive number" m;
@@ -172,7 +176,7 @@ let {pub} parts : u64 -> u64 -> (u64, u64) :=
 // Sets of integers
 
 // The set of an integer, and when it is outside of the scope and so has no atom.
-let {pub} set_of : u32 -> mut model -> (u32, u32) / work :=
+let {pub} set_of : u32 -> mut model -> (u32, u32) / (alloc, diverge, fail oom, state) :=
   | id m -> match kind_at id m with
     | 64 -> (
       let atom := atom_of (code_at (id + 1) m) m;
@@ -265,7 +269,7 @@ let base_of : u32 -> mut model -> (u32, u64) :=
     | (67, true) -> (cell (id + 1) m, code_at (cell (id + 2) m + 1) m)
     | _          -> (id, 0)
 
-let {pub} less : u32 -> u32 -> makes :=
+let {pub} less : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (true, true)  -> truth (below (code_at (a + 1) m) (code_at (b + 1) m))
     | (true, false) -> (
@@ -288,12 +292,13 @@ let truth : bool -> u32 :=
   | true  -> 1
   | false -> 0
 
-let {pub} at_most : u32 -> u32 -> makes :=
+let {pub} at_most :
+  u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (false, false) -> node_of 13 (u64 a) (u64 b) m
     | _              -> negate (less b a m) m
 
-let {pub} equal : u32 -> u32 -> makes :=
+let {pub} equal : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | a b m -> match (is_literal a m, is_literal b m) with
     | (true, true) -> (
       match code_at (a + 1) m ^ code_at (b + 1) m with

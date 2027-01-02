@@ -15,13 +15,13 @@ let {package} frame := (
   p    : vec2,
   half : vec2,
   sin  : f64,
-  cos  : f64
+  cos  : f64,
 )
 
 let {package} touch := (
   normal : vec2,
   point  : vec2,
-  depth  : f64
+  depth  : f64,
 )
 
 let outward : frame -> vec2 -> vec2 :=
@@ -141,7 +141,7 @@ let {package} box_circle : frame -> vec2 -> f64 -> option touch :=
           touch (
             normal := outward box (face d),
             point  := point,
-            depth  := radius - root dd
+            depth  := radius - root dd,
           )
         )
   )

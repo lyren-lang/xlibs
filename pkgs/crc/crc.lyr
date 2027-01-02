@@ -20,7 +20,7 @@ let {pub} algorithm := (
   init   : u32,
   refin  : bool,
   refout : bool,
-  xorout : u32
+  xorout : u32,
 )
 
 let {pub} smbus_8 : algorithm := algorithm (
@@ -29,7 +29,7 @@ let {pub} smbus_8 : algorithm := algorithm (
   init   := 0,
   refin  := false,
   refout := false,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} maxim_dow_8 : algorithm := algorithm (
@@ -38,7 +38,7 @@ let {pub} maxim_dow_8 : algorithm := algorithm (
   init   := 0,
   refin  := true,
   refout := true,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} umts_12 : algorithm := algorithm (
@@ -47,7 +47,7 @@ let {pub} umts_12 : algorithm := algorithm (
   init   := 0,
   refin  := false,
   refout := true,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} arc_16 : algorithm := algorithm (
@@ -56,7 +56,7 @@ let {pub} arc_16 : algorithm := algorithm (
   init   := 0,
   refin  := true,
   refout := true,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} modbus_16 : algorithm := algorithm (
@@ -65,7 +65,7 @@ let {pub} modbus_16 : algorithm := algorithm (
   init   := 0xffff,
   refin  := true,
   refout := true,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} ibm_sdlc_16 : algorithm := algorithm (
@@ -74,7 +74,7 @@ let {pub} ibm_sdlc_16 : algorithm := algorithm (
   init   := 0xffff,
   refin  := true,
   refout := true,
-  xorout := 0xffff
+  xorout := 0xffff,
 )
 
 let {pub} xmodem_16 : algorithm := algorithm (
@@ -83,7 +83,7 @@ let {pub} xmodem_16 : algorithm := algorithm (
   init   := 0,
   refin  := false,
   refout := false,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} openpgp_24 : algorithm := algorithm (
@@ -92,7 +92,7 @@ let {pub} openpgp_24 : algorithm := algorithm (
   init   := 0xb704ce,
   refin  := false,
   refout := false,
-  xorout := 0
+  xorout := 0,
 )
 
 let {pub} iso_hdlc_32 : algorithm := algorithm (
@@ -101,7 +101,7 @@ let {pub} iso_hdlc_32 : algorithm := algorithm (
   init   := 0xffffffff,
   refin  := true,
   refout := true,
-  xorout := 0xffffffff
+  xorout := 0xffffffff,
 )
 
 let {pub} iscsi_32 : algorithm := algorithm (
@@ -110,7 +110,7 @@ let {pub} iscsi_32 : algorithm := algorithm (
   init   := 0xffffffff,
   refin  := true,
   refout := true,
-  xorout := 0xffffffff
+  xorout := 0xffffffff,
 )
 
 let {pub} bzip2_32 : algorithm := algorithm (
@@ -119,7 +119,7 @@ let {pub} bzip2_32 : algorithm := algorithm (
   init   := 0xffffffff,
   refin  := false,
   refout := false,
-  xorout := 0xffffffff
+  xorout := 0xffffffff,
 )
 
 // An algorithm with its 16 tables of 256 numbers, one behind the other. For an algorithm that starts with the

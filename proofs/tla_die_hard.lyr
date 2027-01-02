@@ -8,7 +8,7 @@ let env.core.(
 )
 let env.tla.(always, behaviour, eventually, left, now, spec)
 let env.tla_checked.(
-  certified_law, end, itself, more, moves, row, run, run_law, starts_in
+  certified_law, end, itself, more, moves, row, run, run_law, starts_in,
 )
 let env.tla_die_hard_states.(first_jugs, fits, follow, jugs, proven, same, same_law)
 
@@ -22,7 +22,7 @@ let {pub} never_more :
 
 let pours : row jugs := more (
   (5, 0),
-  more ((2, 3), more ((2, 0), more ((0, 2), more ((5, 2), more ((4, 3), end)))))
+  more ((2, 3), more ((2, 0), more ((0, 2), more ((5, 2), more ((4, 3), end))))),
 )
 
 let {pub} solved :
@@ -31,7 +31,7 @@ let {pub} solved :
     right : spec {s := jugs} {t := jugs} (
       starts_in {s := jugs} first_jugs
     ) (moves {s := jugs} follow) (itself {s := jugs}) way,
-    four : eventually {s := jugs} (now {s := jugs} (| (j : jugs) -> j.0 = 4)) way
+    four : eventually {s := jugs} (now {s := jugs} (| (j : jugs) -> j.0 = 4)) way,
   ) :=
   (
     way   := run {s := jugs} pours (0, 0),

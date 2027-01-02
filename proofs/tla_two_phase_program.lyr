@@ -83,7 +83,7 @@ let follows_two_phase :
       ) (| (n : nat) -> refl) (
         place_law {s := cell} any next (| (x : cell) -> x = empty_cell) p (
           now  := empty_cell,
-          fits := refl
+          fits := refl,
         ) refl
       )
 

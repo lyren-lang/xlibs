@@ -15,7 +15,7 @@ let env.core.(
   universe.(type),
 )
 let env.tla.(
-  action, always, behaviour, either, invariant, left, now, right, spec, square
+  action, always, behaviour, either, invariant, left, now, right, spec, square,
 )
 let env.tla_checked.(itself)
 

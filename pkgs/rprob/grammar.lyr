@@ -2,27 +2,28 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32),
   text.(string),
 )
 let env.package.(
   tables.(
     at_deep, at_place, changes, failed, makes, model, name_at, note, now, reads,
-    stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at
+    stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at,
   ),
   cells.(work),
-  trees.(as_bool, binary, first, kind, listed, name_node, node, second, unary),
+  trees.(as_bool, binary, first, kind, listed, made_of, name_node, node, second, unary),
   words.(fault, name_of, number_of),
 )
 
 // Words
 
-let {pub} peek : reads :=
+let {pub} peek : mut model -> u32 :=
   | m -> token_at (now at_place m) m
 
-let {pub} peek_next : reads :=
+let {pub} peek_next : mut model -> u32 :=
   | m -> token_at (now at_place m + 1) m
 
 let {pub} skip : mut model -> () / state :=
@@ -43,7 +44,7 @@ let {pub} drop : u32 -> mut model -> () / state :=
     let _ := take word m;
   )
 
-let {pub} expect : u32 -> changes :=
+let {pub} expect : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | word m -> match take word m with
     | true  -> ()
     | false -> (
@@ -51,7 +52,7 @@ let {pub} expect : u32 -> changes :=
       unexpected "${wanted}" m
     )
 
-let {pub} unexpected : string -> changes :=
+let {pub} unexpected : string -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | wanted m -> (
     let found := name_of (peek m) m;
     let place := now at_place m;
@@ -67,7 +68,7 @@ let {pub} is_name : u32 -> mut model -> bool / state :=
     | _          -> false
 
 // A name, which may have a # in front.
-let {pub} named : makes :=
+let {pub} named : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> (
     drop 101 m;
     let word := peek m;
@@ -83,7 +84,7 @@ let {pub} named : makes :=
   )
 
 // A number that is not negative and fits into 31 bits.
-let {pub} number : makes :=
+let {pub} number : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> (
     let word := peek m;
     match flags word m with
@@ -101,7 +102,7 @@ let {pub} number : makes :=
       )
   )
 
-let {pub} signed : makes :=
+let {pub} signed : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> match take 96 m with
     | true  -> 0 - number m
     | false -> number m
@@ -178,13 +179,18 @@ let binders_ahead : u32 -> mut model -> bool / state, diverge :=
 // Whether what is next can start a condition but no expression.
 let condition_starts : tells :=
   | m -> match peek m with
-    | 21 -> true
-    | 19 -> true
-    | 16 -> true
-    | 17 -> true
-    | 18 -> true
-    | 20 -> binders_ahead (now at_place m + 1) m
-    | _  -> false
+    | 21  -> true
+    | 19  -> true
+    | 16  -> true
+    | 17  -> true
+    | 18  -> true
+    | 20  -> binders_ahead (now at_place m + 1) m
+    | 112 -> (
+      match peek_next m with
+        | 90 -> true
+        | _  -> false
+    )
+    | _   -> false
 
 // Whether what follows an expression makes it part of a condition.
 let condition_follows : tells :=
@@ -212,7 +218,7 @@ let higher : mut model -> () / state :=
   )
 
 // least is how tight an operator has to bind to be part of the expression.
-let {pub} expression : u32 -> mut model -> u32 / work :=
+let {pub} expression : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | least m -> (
     deeper m;
     let left := operand m;
@@ -243,7 +249,9 @@ let chained : u32 -> u32 -> mut model -> u32 / work :=
 
 let operand : mut model -> u32 / work :=
   | m -> (
-    let word := peek m;
+    let word := match peek m with
+      | 114  -> 101
+      | word -> word;
     match (word, peek_next m) with
       | (55, 86)   -> choice m
       | (72, 86)   -> (
@@ -254,6 +262,7 @@ let operand : mut model -> u32 / work :=
       | (59,  90)  -> bound 8 m
       | (60,  90)  -> bound 9 m
       | (109, 90)  -> unary 10 (bound 10 m) m
+      | (123, 90)  -> bound 31 m
       | (90, _)    -> (
         skip m;
         let inner := value true m;
@@ -276,29 +285,72 @@ let operand : mut model -> u32 / work :=
         match (flags word m, next, is_name word m) with
           | (1, _, _)     -> node 2 (number m) 0 0 m
           | (_, 90, true) -> call word m
-          | _             -> plain word next m
+          | (_, 88, true) -> (
+            skip m;
+            skip m;
+            let from := stack_len m;
+            items 89 m;
+            listed 19 word from m
+          )
+          | (_, 86, true) -> (
+            match is_made m with
+              | true  -> made word m
+              | false -> plain word m
+          )
+          | _             -> plain word m
       )
   )
 
-let plain : u32 -> u32 -> makes :=
-  | 27 _ m -> (
+// Whether braces with a field and a colon follow a name.
+let is_made : tells :=
+  | m -> (
+    let place := now at_place m + 2;
+    match (is_name (token_at place m) m, token_at (place + 1) m) with
+      | (true, 92) -> true
+      | _          -> false
+  )
+
+// A value of a data by its fields.
+let made : u32 -> mut model -> u32 / work :=
+  | word m -> (
+    skip m;
+    skip m;
+    let from := stack_len m;
+    fields m;
+    made_of word from m
+  )
+
+let fields : mut model -> () / work :=
+  | m -> match take 87 m with
+    | true  -> ()
+    | false -> (
+      let word := named m;
+      expect 92 m;
+      let one := value false m;
+      stack_push word m;
+      stack_push one  m;
+      match take 93 m with
+        | true  -> fields m
+        | false -> expect 87 m
+    )
+
+let plain : u32 -> makes :=
+  | 27 m   -> (
     skip m;
     node 3 0 0 0 m
   )
-  | 3 _ m  -> (
+  | 3 m    -> (
     skip m;
     name_node 3 m
   )
-  | 4 _ m  -> (
+  | 4 m    -> (
     skip m;
     name_node 4 m
   )
-  | word next m -> (
-    let bad := next ^ 88;
-    match (is_name word m, bad) with
-      | (true, 0) -> fault "unsupported: a sequence" m
-      | (true, _) -> skip m
-      | _         -> unexpected "an expression" m;
+  | word m -> (
+    match is_name word m with
+      | true  -> skip m
+      | false -> unexpected "an expression" m;
     name_node word m
   )
 
@@ -311,7 +363,7 @@ let negative : u32 -> mut model -> u32 / work :=
     )
 
 // Behind else may stand that it is never read, and why. That is for the reader.
-let {pub} not_expected : changes :=
+let {pub} not_expected : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> match take 53 m with
     | false -> ()
     | true  -> (
@@ -336,8 +388,8 @@ let choice : mut model -> u32 / work :=
     node 6 condition yes no m
   )
 
-// select, sum, map and choose: a name, what it goes over, and what is read for it. Only
-// choose can do without that.
+// select, sum, map, choose and fold: a name, what it goes over, and what is read for it. Only
+// choose can do without that. A fold has another name and its first value in front of it.
 let bound : u32 -> mut model -> u32 / work :=
   | kind m -> (
     skip m;
@@ -349,13 +401,26 @@ let bound : u32 -> mut model -> u32 / work :=
       | (10, 91) -> over
       | _ -> (
         let binder := node 12 word over 0 m;
+        let (carried, start) := match kind with
+          | 31 -> (
+            expect 93 m;
+            let word := named m;
+            match peek m with
+              | 92 -> fault "unsupported: the type of what a fold carries" m
+              | _  -> ();
+            expect 102 m;
+            (word, expression 0 m)
+          )
+          | _  -> (0, 0);
         expect 106 m;
         let body := match kind with
-          | 8 -> expression 0 m
-          | 9 -> expression 0 m
-          | _ -> formula m;
+          | 8  -> expression 0 m
+          | 9  -> expression 0 m
+          | 31 -> value true m
+          | _  -> formula m;
         match kind with
-          | 10 -> node 7    binder body 0 m
+          | 10 -> node 7 binder body 0 m
+          | 31 -> node 31 binder (node 13 carried start body m) 0 m
           | _  -> node kind binder body 0 m
       );
     expect 91 m;
@@ -375,6 +440,11 @@ let items : u32 -> mut model -> () / work :=
     )
 
 let call : u32 -> mut model -> u32 / work :=
+  | 113 m -> (
+    skip m;
+    let (one, word) := of_case m;
+    node 18 one word 0 m
+  )
   | word m when 108 < word -> (
     skip m;
     skip m;
@@ -408,6 +478,17 @@ let call : u32 -> mut model -> u32 / work :=
     made
   )
 
+// A value and the name of a case in parentheses.
+let of_case : mut model -> (u32, u32) / work :=
+  | m -> (
+    expect 90 m;
+    let one := value false m;
+    expect 93 m;
+    let word := named m;
+    expect 91 m;
+    (one, word)
+  )
+
 let another : mut model -> u32 / work :=
   | m -> (
     expect 93 m;
@@ -416,7 +497,7 @@ let another : mut model -> u32 / work :=
 
 // An expression, or a condition that stands for true or false. Outside of parentheses it may
 // not compare with =.
-let {pub} value : bool -> mut model -> u32 / work :=
+let {pub} value : bool -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | grouped m -> match condition_starts m with
     | true  -> judged grouped m
     | false -> (
@@ -470,20 +551,20 @@ let compared : mut model -> u32 / work :=
 
 // Conditions
 
-let {pub} block : mut model -> u32 / work :=
+let {pub} block : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> (
     expect 86 m;
     block_rest m
   )
 
-let {pub} block_rest : mut model -> u32 / work :=
+let {pub} block_rest : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> (
     let from := stack_len m;
     block_parts m;
     listed 20 0 from m
   )
 
-let {pub} block_parts : mut model -> () / work :=
+let {pub} block_parts : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> match peek m with
     | 87 -> skip m
     | 0  -> unexpected "}" m
@@ -494,7 +575,7 @@ let {pub} block_parts : mut model -> () / work :=
       block_parts m
     )
 
-let {pub} formula : mut model -> u32 / work :=
+let {pub} formula : mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | m -> (
     deeper m;
     let left  := implication m;
@@ -581,6 +662,15 @@ let atom : mut model -> u32 / work :=
       | (20, _)   -> quantified 25 m
       | (19, _)   -> many 4 m
       | (17, _)   -> many 1 m
+      | (112, _)  -> (
+        match peek_next m with
+          | 90 -> (
+            skip m;
+            let (one, word) := of_case m;
+            node 30 one word 0 m
+          )
+          | _  -> comparison m
+      )
       | (16, _)   -> many 2 m
       | (18, _)   -> (
         match binders_ahead (place + 1) m with
@@ -693,6 +783,7 @@ let comparison : mut model -> u32 / work :=
 let is_number_ahead : mut model -> u32 / state :=
   | m -> match (peek m, flags (peek m) m) with
     | (101, _) -> 8
+    | (114, _) -> 8
     | (96, _)  -> 8
     | (_, 1)   -> 8
     | _        -> 0

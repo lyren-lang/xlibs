@@ -28,7 +28,7 @@ let part := (
   kind   : u32,
   number : u32,
   from   : u32,
-  end    : u32
+  end    : u32,
 )
 
 let some_number : u32 -> bytes -> bool / diverge :=

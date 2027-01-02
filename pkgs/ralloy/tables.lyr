@@ -80,7 +80,7 @@ let {pub} model := (
   wrong   : bool,
   message : string,
   // Single numbers, by the names below.
-  now : vec u32
+  now : vec u32,
 )
 
 // What a function does with a model: it changes it, makes something in it, reads a number,

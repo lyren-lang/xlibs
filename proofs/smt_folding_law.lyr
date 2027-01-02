@@ -2,12 +2,12 @@
 let env.core.(bool.(bool), num.(nat))
 let env.smt_terms.(
   bind, boolean, context, eval, integer, number, sort, term, truth, values, var,
-  variable
+  variable,
 )
 let env.smt_folding.(fold)
 let env.smt_folding_same.(opened)
 let env.smt_folding_number_cases.(
-  fold_add, fold_less, fold_mul, folded, keeps, kept, same_term
+  fold_add, fold_less, fold_mul, folded, keeps, kept, same_term,
 )
 let env.smt_folding_truth_cases.(fold_both, fold_bound, fold_ite, fold_not)
 let env.smt_induction.(induction)

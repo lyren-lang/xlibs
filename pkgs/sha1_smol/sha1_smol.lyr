@@ -20,7 +20,7 @@ let {pub} sha1 : bytes -> array u32 5 / diverge :=
   | data -> (
     let size  := slice.len data;
     let state := blocks 0 (
-      0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0
+      0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0,
     ) data;
     let last := mut (stack.array u8 128);
     let rest := size & 63;

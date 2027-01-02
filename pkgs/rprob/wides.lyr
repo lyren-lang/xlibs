@@ -1,0 +1,1065 @@
+// Values that have no atoms, and what has them as its rows or members. Each function here takes
+// any value and leaves those that are sets, numbers and relations of atoms to values.lyr and
+// made.lyr. A value is four numbers as there, and these are more that it can be:
+//
+//   6  wide    a value of a sort without atoms, or none: the place of a list of its parts, and
+//              the condition that it is there. The parts are the fields of a data, the payloads
+//              of the cases of a variant, of which one at most is there, and the elements of a
+//              sequence from the front. There can be more of these than its sort allows, or less
+//   7  listed  a set of such values: the place of a list of them. Some may be the same
+//   8  rows    a relation to such values: the place of a list with one for each atom
+//
+// If a value is not there then neither is any of its parts, and no set in it has an atom.
+//
+// A list has how many values it has in front of them, and stands among the rows.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  universe.(type),
+)
+let env.package.(
+  tables.(
+    at_atoms, changes, info_at, kid_at, makes, model, now, row_len, row_set, sort_at,
+    stack_cut, stack_len, stack_push,
+  ),
+  cells.(at, bit, lowest, work, zeros),
+  records.(field_index, is_wide, part_sort),
+  gates.(
+    all_from, and, any_from, both, constant, either, has, is_constant, is_single,
+    missed, negate, or, pairs_node, set_if, some, support,
+  ),
+  numbers.(arithmetic, at_most, equal, less, literal, number_if),
+  values.(
+    agreed, any, as_number, as_set, is_integer, is_part, linked, new_rows, row, row_to,
+  ),
+  words.(fault, name_of),
+)
+let env.package.made
+let env.package.values
+
+let value : type := (u32, u32, u32, u32)
+
+// Lists
+
+let {pub} new_list : u32 -> mut model -> u32 / (alloc, fail oom, state) :=
+  | count m -> (
+    let list := row_len m;
+    zeros (count * 4 + 1) m.rows;
+    row_set list count m;
+    list
+  )
+
+let {pub} length : u32 -> mut model -> u32 :=
+  | list m -> at list m.rows
+
+// What a list has in a place, or none.
+let {pub} item : u32 -> u32 -> mut model -> (u32, u32, u32, u32) :=
+  | i list m -> (
+    let place := list + 1 + i * 4;
+    match (i < at list m.rows, at place m.rows) with
+      | (false, _) -> (0, any, 0, 0)
+      | (_, 0)     -> (0, any, 0, 0)
+      | (_, what)  -> (
+        what,
+        at (place + 1) m.rows,
+        at (place + 2) m.rows,
+        at (place + 3) m.rows,
+      )
+  )
+
+let {pub} put : u32 -> (u32, u32, u32, u32) -> u32 -> mut model -> () / state :=
+  | i (what, sort, a, b) list m -> (
+    let place := list + 1 + i * 4;
+    row_set place what m;
+    row_set (place + 1) sort m;
+    row_set (place + 2) a    m;
+    row_set (place + 3) b    m
+  )
+
+let is_wide_value : value -> bool :=
+  | (what, _, _, _) -> 5 < what
+
+// None as a value of a sort.
+let none_of : u32 -> mut model -> value / work :=
+  | sort m -> match is_wide sort m with
+    | false -> (2, sort, 2, 0)
+    | true  -> (6, sort, new_list 0 m, 0)
+
+// Whether a value is there.
+let {pub} is_there :
+  (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | (0, _, _, _) _       -> 0
+  | (1, _, _, missing) m -> negate missing m
+  | (3, _, _, _) _       -> 1
+  | (6, _, _, there) _   -> there
+  | (7, _, list, _)   m  -> any_there list m
+  | (8, _, list, _)   m  -> any_there list m
+  | (_, _, set,  out) m  -> or (some set m) out m
+
+let any_there : u32 -> mut model -> u32 / work :=
+  | list m -> (
+    let from := stack_len m;
+    each_there 0 list m;
+    any_from from m
+  )
+
+let each_there : u32 -> u32 -> mut model -> () / work :=
+  | i list m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      let one := is_there (item i list m) m;
+      stack_push one m;
+      each_there (i + 1) list m
+    )
+
+// A value that is known to be there from what stands in front of it.
+let {pub} surely :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | (1, sort, id,  _) _ -> (1, sort, id,  0)
+  | (2, sort, set, 0) _ -> (3, sort, set, 0)
+  | (6, sort, list, there) m when 1 < there -> (
+    match sort_at (sort + 1) m with
+      | 7 -> (
+        let made := new_list (length list m) m;
+        all_surely 0 list made m;
+        (6, sort, made, 1)
+      )
+      | _ -> (6, sort, list, 1)
+  )
+  | (what, sort, a, b) _ -> (what, sort, a, b)
+
+let all_surely : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i list made m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      let one := surely (item i list m) m;
+      put i one made m;
+      all_surely (i + 1) list made m
+    )
+
+// A value of a sort where exactly one is needed.
+let {pub} exactly_one :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | over x m -> (
+    let (what, own, set, _) := x;
+    match (is_part own over m, is_integer own m, is_integer over m) with
+      | (true, _, _)    -> ()
+      | (_, true, true) -> ()
+      | _               -> fault "a part has a value of another sort" m;
+    let is_one := match what with
+      | 0 -> false
+      | 2 -> is_single set m
+      | _ -> (what - 4) < 2 ∨ 6 < what;
+    let is_one := match what with
+      | 2 -> is_one
+      | 0 -> false
+      | _ -> (
+        match is_one with
+          | true  -> false
+          | false -> true
+      );
+    match is_one with
+      | true  -> missed (negate (is_there x m) m) m
+      | false -> fault "unsupported: not known to be exactly one value" m;
+    surely x m
+  )
+
+// Choosing
+
+let all_atoms : mut model -> u32 :=
+  | m -> now at_atoms m
+
+// A value if a condition holds, and otherwise none.
+let {pub} guarded :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | 1 x _ -> x
+  | 0 (what, sort, _, _) m -> (
+    match (what, sort) with
+      | (_, 0xffff) -> (0, any, 0, 0)
+      | (8, _)      -> (8, sort, new_list (all_atoms m) m, 0)
+      | (4, _)      -> (4, sort, new_rows m, 0)
+      | (5, _)      -> (4, sort, new_rows m, 0)
+      | _           -> none_of sort m
+  )
+  | condition x m -> match x with
+    | (0, _, _, _) -> x
+    | (1, sort, id, missing) -> (
+      let gone := negate condition m;
+      (1, sort, id, or gone missing m)
+    )
+    | (6, sort, list, there) -> (
+      6,
+      sort,
+      all_guarded condition list m,
+      and condition there m,
+    )
+    | (what, sort, list, _) when is_wide_value x -> (
+      what,
+      sort,
+      all_guarded condition list m,
+      0,
+    )
+    | (4, _, _, _)        -> values.chosen condition x (0, any, 0, 0) m
+    | (5, _, _, _)        -> values.chosen condition x (0, any, 0, 0) m
+    | (_, sort, set, out) -> (2, sort, set_if condition set 2 m, and condition out m)
+
+let all_guarded : u32 -> u32 -> mut model -> u32 / work :=
+  | condition list m -> (
+    let made := new_list (length list m) m;
+    each_guarded 0 condition list made m;
+    made
+  )
+
+let each_guarded : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i condition list made m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      let one := guarded condition (item i list m) m;
+      put i one made m;
+      each_guarded (i + 1) condition list made m
+    )
+
+// The same for two values of one kind, or of which one is none.
+let {pub} chosen :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | condition x y m -> (
+    let (what, sort, a, there) := x;
+    let (other, more, b, beyond) := y;
+    match (is_wide_value x ∨ is_wide_value y, what, other) with
+      | (false, _, _) -> values.chosen condition x y m
+      | (_, 0, _)     -> guarded (negate condition m) y m
+      | (_, _, 0)     -> guarded condition x m
+      | (_, 6, 6)     -> (
+        let over := agreed sort more m;
+        match condition with
+          | 1 -> x
+          | 0 -> y
+          | _ -> (
+            let list := all_picked condition a b m;
+            (6, over, list, either condition there beyond m)
+          )
+      )
+      | (_, 8, _)     -> (
+        let (sort, a, b) := both_rows x y m;
+        (8, sort, all_picked condition a b m, 0)
+      )
+      | (_, _, 8)     -> (
+        let (sort, a, b) := both_rows x y m;
+        (8, sort, all_picked condition a b m, 0)
+      )
+      | _ -> (
+        let a := guarded condition x m;
+        let b := guarded (negate condition m) y m;
+        added a b m
+      )
+  )
+
+let all_picked : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | condition a b m -> (
+    let x     := length a m;
+    let y     := length b m;
+    let count := match x < y with
+      | true  -> y
+      | false -> x;
+    let made := new_list count m;
+    each_picked 0 condition a b made m;
+    made
+  )
+
+let each_picked : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i condition a b made m -> match i < length made m with
+    | false -> ()
+    | true  -> (
+      let one := picked condition (item i a m) (item i b m) m;
+      put i one made m;
+      each_picked (i + 1) condition a b made m
+    )
+
+// The same for parts, which are of one sort.
+let {pub} picked :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | 1 x _ _ -> x
+  | 0 _ y _ -> y
+  | _ (0, _, _, _) (0, _, _, _) _ -> (0, any, 0, 0)
+  | condition x (0, _, _, _) m    -> guarded condition x m
+  | condition (0, _, _, _) y m    -> guarded (negate condition m) y m
+  | condition x y m               -> chosen condition x y m
+
+// The rows of two relations as lists, and the sort that both have.
+let both_rows : value -> value -> mut model -> (u32, u32, u32) / work :=
+  | x y m -> (
+    let (sort, a) := as_rows x m;
+    let (more, b) := as_rows y m;
+    let keys := agreed (sort >> 16) (more >> 16) m;
+    let over := agreed (sort & 0xffff) (more & 0xffff) m;
+    ((keys << 16) | over, a, b)
+  )
+
+let {pub} as_rows :
+  (u32, u32, u32, u32) -> mut model -> (u32, u32) / (alloc, fail oom, state) :=
+  | (8, sort, list, _) _ -> (sort, list)
+  | (0, _, _, _) m       -> (0xffffffff, new_list (all_atoms m) m)
+  | _ m -> (
+    fault "a set stands where a relation is needed" m;
+    (0xffffffff, new_list (all_atoms m) m)
+  )
+
+// Sets
+
+// The members of a set, each of which may be there or not.
+let members : value -> mut model -> (u32, u32) / work :=
+  | (7, sort, list, _) _ -> (sort, list)
+  | (0, _,    _, _) m    -> (any, new_list 0 m)
+  | (6, sort, a, b) m    -> (
+    let list := new_list 1 m;
+    put 0 (6, sort, a, b) list m;
+    (sort, list)
+  )
+  | _ m -> (
+    fault "these do not go together" m;
+    (any, new_list 0 m)
+  )
+
+// All members of two sets.
+let added : value -> value -> mut model -> value / work :=
+  | (0, _, _, _) y _ -> y
+  | x (0, _, _, _) _ -> x
+  | x y m -> (
+    let (sort, a) := members x m;
+    let (more, b) := members y m;
+    let over := agreed sort more m;
+    let made := new_list (length a m + length b m) m;
+    copied 0 a 0 made m;
+    copied 0 b (length a m) made m;
+    (7, over, made, 0)
+  )
+
+let copied : u32 -> u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i list to made m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      put (to + i) (item i list m) made m;
+      copied (i + 1) list to made m
+    )
+
+// Those of the first set that are (1) or are not (0) in the second one.
+let kept : u32 -> value -> value -> mut model -> value / work :=
+  | how x y m -> (
+    let (sort, a) := members x m;
+    let (more, b) := members y m;
+    let over := agreed sort more m;
+    let made := new_list (length a m) m;
+    each_kept 0 how a b made m;
+    (7, over, made, 0)
+  )
+
+let each_kept : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i how a b made m -> match i < length a m with
+    | false -> ()
+    | true  -> (
+      let one   := item i a m;
+      let holds := is_among one b m;
+      let holds := match how with
+        | 1 -> holds
+        | _ -> negate holds m;
+      put i (guarded holds one m) made m;
+      each_kept (i + 1) how a b made m
+    )
+
+let is_among : value -> u32 -> mut model -> u32 / work :=
+  | x list m -> (
+    let from := stack_len m;
+    each_same 0 (length list m) x list m;
+    any_from from m
+  )
+
+let each_same : u32 -> u32 -> value -> u32 -> mut model -> () / work :=
+  | i count x list m when i < count -> (
+    let other := item i list m;
+    let there := is_there other m;
+    let one   := match there with
+      | 0 -> 0
+      | _ -> and there (is_same x other m) m;
+    stack_push one m;
+    each_same (i + 1) count x list m
+  )
+  | _ _ _ _ _ -> ()
+
+// Two values together, as in values.lyr.
+let {pub} together :
+  u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | op condition x y m -> (
+    let (what, _, _, _) := x;
+    let (other, _, _, _) := y;
+    match (is_wide_value x ∨ is_wide_value y, op, what ^ 8, other ^ 8) with
+      | (false, _, _, _) -> values.together op condition x y m
+      | (_, 5, _, _)     -> chosen condition x y m
+      | (_, _, 0, _)     -> rows_together op x y m
+      | (_, _, _, 0)     -> rows_together op x y m
+      | _                -> sets_together op x y m
+  )
+
+let sets_together : u32 -> value -> value -> mut model -> value / work :=
+  | op x y m -> match op with
+    | 1 -> added x y m
+    | 2 -> kept 0 x y m
+    | 3 -> kept 1 x y m
+    | _ -> chosen (is_there y m) y x m
+
+let rows_together : u32 -> value -> value -> mut model -> value / work :=
+  | op x y m -> (
+    let (sort, a, b) := both_rows x y m;
+    let made := new_list (all_atoms m) m;
+    each_together 0 op a b made m;
+    (8, sort, made, 0)
+  )
+
+let each_together : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i op a b made m -> match i < length made m with
+    | false -> ()
+    | true  -> (
+      let x   := item i a m;
+      let y   := item i b m;
+      let one := match (op, x, y) with
+        | (1, (0, _, _, _), _)             -> y
+        | (3, (0, _, _, _), _)             -> x
+        | (3, _, (0, _, _, _))             -> y
+        | (_, (0, _, _, _), _) when op < 4 -> x
+        | (_, _, (0, _, _, _))             -> x
+        | (_, (0, _, _, _), _)             -> y
+        | _                                -> sets_together op x y m;
+      put i one made m;
+      each_together (i + 1) op a b made m
+    )
+
+// Comparing
+
+// Whether two single values are the same, or both are none.
+let {pub} is_same :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | (0, _, _, _) y m -> negate (is_there y m) m
+  | x (0, _, _, _) m -> negate (is_there x m) m
+  | x y m -> match (x, y) with
+    | ((6, sort, a, there), (6, more, b, beyond)) -> (
+      let _     := agreed sort more m;
+      let from  := stack_len m;
+      let count := match length a m < length b m with
+        | true  -> length b m
+        | false -> length a m;
+      let alike := either there beyond (negate beyond m) m;
+      stack_push alike m;
+      parts_same 0 count a b m;
+      all_from from m
+    )
+    | _ when is_wide_value x ∨ is_wide_value y    ->
+      and (inside_value x y m) (inside_value y x m) m
+    | _                                           -> values.equal_values x y m
+
+let parts_same : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count a b m when i < count -> (
+    let one := is_same (item i a m) (item i b m) m;
+    stack_push one m;
+    parts_same (i + 1) count a b m
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} equal_values :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | x y m -> match (is_wide_value x ∨ is_wide_value y, is_rows x ∨ is_rows y) with
+    | (false, _) -> values.equal_values x y m
+    | (_, false) -> is_same x y m
+    | _ -> (
+      let (_, a, b) := both_rows x y m;
+      let from := stack_len m;
+      parts_same 0 (all_atoms m) a b m;
+      all_from from m
+    )
+
+let is_rows : value -> bool :=
+  | (8, _, _, _) -> true
+  | _            -> false
+
+// Whether the first value is inside of the second one.
+let {pub} inside_value :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | x y m -> match (is_wide_value x ∨ is_wide_value y, is_rows x ∨ is_rows y) with
+    | (false, _) -> values.inside_value x y m
+    | (_, false) -> (
+      let (sort, a) := members x m;
+      let (more, b) := members y m;
+      let _    := agreed sort more m;
+      let from := stack_len m;
+      each_inside 0 a b m;
+      all_from from m
+    )
+    | _ -> (
+      let (_, a, b) := both_rows x y m;
+      let from := stack_len m;
+      rows_inside 0 a b m;
+      all_from from m
+    )
+
+let each_inside : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i a b m -> match i < length a m with
+    | false -> ()
+    | true  -> (
+      let x   := item i a m;
+      let one := match is_there x m with
+        | 0     -> 1
+        | there -> or (negate there m) (is_among x b m) m;
+      stack_push one m;
+      each_inside (i + 1) a b m
+    )
+
+let rows_inside : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i a b m -> match i < length a m with
+    | false -> ()
+    | true  -> (
+      let one := match (item i a m, item i b m) with
+        | ((0, _, _, _), _) -> 1
+        | (x, y)            -> inside_value x y m;
+      stack_push one m;
+      rows_inside (i + 1) a b m
+    )
+
+// Counting
+
+// 1 for at most one sequence.
+let {pub} kind_of : (u32, u32, u32, u32) -> mut model -> u32 :=
+  | (what, sort, _, _) m -> match (what, sort_at (sort + 1) m) with
+    | (6, 6) -> 1
+    | _      -> 0
+
+let {pub} size :
+  (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | x m -> match (is_wide_value x, kind_of x m, x) with
+    | (false, _, _) -> values.size x m
+    | (_, 1, _)     -> (
+      fault "# counts the values of a set, and len the elements of a sequence" m;
+      0
+    )
+    | (_, _, (8, _, list, _)) -> all_sizes 0 list (literal 0 m) m
+    | _                       -> set_size x m
+
+let set_size : value -> makes :=
+  | x m -> match x with
+    | (7, _, list, _) -> different 0 list (literal 0 m) m
+    | _ -> (
+      let one := literal 1 m;
+      number_if (is_there x m) one (literal 0 m) m
+    )
+
+let all_sizes : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i list all m -> match i < length list m with
+    | false -> all
+    | true  -> (
+      let all := match item i list m with
+        | (0, _, _, _) -> all
+        | x            -> arithmetic 67 all (set_size x m) m;
+      all_sizes (i + 1) list all m
+    )
+
+// Counts the members that are there and are not the same as one before them.
+let different : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i list all m -> match i < length list m with
+    | false -> all
+    | true  -> (
+      let x    := item i list m;
+      let from := stack_len m;
+      each_same 0 i x list m;
+      let old := any_from from m;
+      let new := and (is_there x m) (negate old m) m;
+      let one := literal 1 m;
+      let one := number_if new one (literal 0 m) m;
+      different (i + 1) list (arithmetic 67 all one m) m
+    )
+
+// Whether a value has one member or pair (1), at most one (2), any (3) or none (4).
+let {pub} many :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | how x m -> match (is_wide_value x, x, how) with
+    | (false, _, _)            -> values.many how x m
+    | (_, _, 3)                -> is_there x m
+    | (_, _, 4)                -> negate (is_there x m) m
+    | (_, (6, _, _, there), 1) -> there
+    | (_, (6, _, _, _),     _) -> 1
+    | _ -> (
+      let count := size x m;
+      let one   := literal 1 m;
+      match how with
+        | 1 -> equal count one m
+        | _ -> at_most count one m
+    )
+
+// Relations
+
+let {pub} product :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x y m -> match is_wide_value y with
+    | false -> values.product x y m
+    | true  -> (
+      let (_, keys, a, out) := as_set x m;
+      no_integers out m;
+      let (_, over, _, _) := y;
+      let made := new_list (all_atoms m) m;
+      each_product (support a m) a y made m;
+      (8, (keys << 16) | over, made, 0)
+    )
+
+let no_integers : u32 -> changes :=
+  | 0 _ -> ()
+  | _ m -> fault "unsupported: integers as keys" m
+
+let each_product : u64 -> u32 -> value -> u32 -> mut model -> () / work :=
+  | 0 _ _ _ _ -> ()
+  | keys a y made m -> (
+    let key := lowest keys;
+    let one := guarded (has (bit key) a m) y m;
+    put key one made m;
+    each_product (keys & (keys - 1)) a y made m
+  )
+
+// A relation to wide values that is not one of atoms from the start.
+let {pub} row_put : u32 -> u32 -> (u32, u32, u32, u32) -> mut model -> () / state :=
+  | list key x m -> put key x list m
+
+let {pub} join :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x y m -> match (is_wide_value x ∨ is_wide_value y, is_rows y) with
+    | (false, _) -> values.join x y m
+    | (_, false) -> (
+      fault "unsupported: this join with values that have no atoms" m;
+      (0, any, 0, 0)
+    )
+    | _ -> (
+      let (what, _, _, _) := x;
+      let (_, sort, list, _) := y;
+      match (what, what - 4 < 2) with
+        | (_, true) -> (
+          let (_, own, a, _) := x;
+          linked (own & 0xffff) (sort >> 16) m;
+          let made := new_list (all_atoms m) m;
+          composed 0 a list (sort & 0xffff) made m;
+          (8, (own & 0xffff0000) | (sort & 0xffff), made, 0)
+        )
+        | _ -> (
+          let (what, own, a, out) := as_set x m;
+          no_integers out m;
+          linked own (sort >> 16) m;
+          let is_one := match what with
+            | 3 -> true
+            | _ -> is_single a m;
+          rows_of (support a m) a is_one list (sort & 0xffff) (0, any, 0, 0) m
+        )
+    )
+
+let composed : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key a list over made m -> match key < all_atoms m with
+    | false -> ()
+    | true  -> (
+      let (set, _) := row a key m;
+      match set with
+        | 2 -> ()
+        | _ -> (
+          let one := rows_of (support set m) set false list over (0, any, 0, 0) m;
+          put key one made m
+        );
+      composed (key + 1) a list over made m
+    )
+
+// The rows of the atoms of a set. If it has one at most, so have they.
+let rows_of : u64 -> u32 -> bool -> u32 -> u32 -> value -> mut model -> value / work :=
+  | 0 _ _ _ over (0, _, _, _) m -> none_of over m
+  | 0 _ _ _ _ all _             -> all
+  | keys set is_one list over all m -> (
+    let key   := lowest keys;
+    let holds := has (bit key) set m;
+    let one   := item key list m;
+    let all   := match (one, is_one) with
+      | ((0, _, _, _), _) -> all
+      | (_, true)         -> picked holds one all m
+      | _                 -> added all (guarded holds one m) m;
+    rows_of (keys & (keys - 1)) set is_one list over all m
+  )
+
+let {pub} keys :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | (8, sort, list, _) m -> (
+    let from := stack_len m;
+    let (sure, most) := each_key 0 list 0 0 m;
+    let set := match stack_len m - from with
+      | 0 -> constant sure m
+      | _ -> pairs_node 40 (sure | most) sure from m;
+    (2, sort >> 16, set, 0)
+  )
+  | x m -> values.keys x m
+
+let each_key : u32 -> u32 -> u64 -> u64 -> mut model -> (u64, u64) / work :=
+  | key list sure most m -> match key < length list m with
+    | false -> (sure, most)
+    | true  -> (
+      match is_there (item key list m) m with
+        | 0     -> each_key (key + 1) list sure most m
+        | 1     -> each_key (key + 1) list (sure | bit key) most m
+        | holds -> (
+          stack_push holds m;
+          stack_push key   m;
+          each_key (key + 1) list sure (most | bit key) m
+        )
+    )
+
+let {pub} without_keys :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | (8, sort, list, _) y m -> (
+    let (_, more, set, out) := as_set y m;
+    no_integers out m;
+    let _    := agreed (sort >> 16) more m;
+    let made := new_list (length list m) m;
+    each_left 0 set list made m;
+    (8, sort, made, 0)
+  )
+  | x y m -> values.without_keys x y m
+
+// A relation in which the rows of some keys are those of another one.
+let {pub} replaced :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x given keys m -> match is_rows x ∨ is_rows given with
+    | false -> values.together 1 0 (values.without_keys x keys m) given m
+    | true  -> (
+      let (sort, old, new) := both_rows x given m;
+      let (_, more, set, out) := as_set keys m;
+      no_integers out m;
+      let _    := agreed (sort >> 16) more m;
+      let made := new_list (all_atoms m) m;
+      each_replaced 0 set old new made m;
+      (8, sort, made, 0)
+    )
+
+let each_replaced : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key set old new made m -> match key < length made m with
+    | false -> ()
+    | true  -> (
+      let taken := has (bit key) set m;
+      put key (picked taken (item key new m) (item key old m) m) made m;
+      each_replaced (key + 1) set old new made m
+    )
+
+let each_left : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key set list made m -> match key < length list m with
+    | false -> ()
+    | true  -> (
+      let gone := has (bit key) set m;
+      put key (guarded (negate gone m) (item key list m) m) made m;
+      each_left (key + 1) set list made m
+    )
+
+// Parts
+
+// The field of values, or the payload that a case of a variant has.
+let {pub} part_of :
+  u32 -> u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | sort i x m -> (
+    let over := part_sort sort i m;
+    match x with
+      | (6, _, list, _)   -> (
+        match item i list m with
+          | (0, _, _, _) -> none_of over m
+          | one          -> one
+      )
+      | (7, _,   list, _) -> parts_of 0 sort i list (none_of over m) m
+      | (8, all, list, _) -> row_parts all sort i over list m
+      | _                 -> made.part_of sort i x m
+  )
+
+let parts_of : u32 -> u32 -> u32 -> u32 -> value -> mut model -> value / work :=
+  | j sort i list all m -> match j < length list m with
+    | false -> all
+    | true  -> (
+      let one := match item j list m with
+        | (0, _, _, _) -> (0, any, 0, 0)
+        | x            -> part_of sort i x m;
+      parts_of (j + 1) sort i list (together 1 0 all one m) m
+    )
+
+let row_parts : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> value / work :=
+  | all sort i over list m -> (
+    let sorts := (all & 0xffff0000) | over;
+    match is_wide over m with
+      | true  -> (
+        let made := new_list (all_atoms m) m;
+        wide_parts 0 sort i list made m;
+        (8, sorts, made, 0)
+      )
+      | false -> (
+        let made := new_rows m;
+        atom_parts 0 sort i list made m;
+        (4, sorts, made, 0)
+      )
+  )
+
+let wide_parts : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key sort i list made m -> match key < length list m with
+    | false -> ()
+    | true  -> (
+      match item key list m with
+        | (0, _, _, _) -> ()
+        | x            -> put key (part_of sort i x m) made m;
+      wide_parts (key + 1) sort i list made m
+    )
+
+let atom_parts : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | key sort i list made m -> match key < length list m with
+    | false -> ()
+    | true  -> (
+      match item key list m with
+        | (0, _, _, _) -> ()
+        | x -> (
+          let (_, _, set, out) := as_set (part_of sort i x m) m;
+          row_to made key set out m
+        );
+      atom_parts (key + 1) sort i list made m
+    )
+
+// Which case of the sort of a value a word is, or 0xffffffff.
+let {pub} case_of :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | word x m -> (
+    let (what, sort, _, _) := x;
+    match (
+      is_wide_value x,
+      what,
+      info_at (word * 4) m,
+      info_at (word * 4 + 1) m ^ sort,
+    ) with
+      | (false, _, _, _) -> made.case_of word x m
+      | (_, 6, 6, 0)     -> info_at (word * 4 + 2) m
+      | _ -> (
+        let name := name_of word m;
+        fault "${name} is no case of this value" m;
+        0xffffffff
+      )
+  )
+
+let {pub} is_case :
+  u32 -> (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | case x m -> match x with
+    | (6, _, list, _) -> is_there (item case list m) m
+    | _               -> made.is_case case x m
+
+let {pub} payload :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | case x m -> match x with
+    | (6, sort, _, _) -> (
+      match part_sort sort case m with
+        | 0 -> (
+          fault "a case without a payload" m;
+          (0, any, 0, 0)
+        )
+        | _ -> part_of sort case x m
+    )
+    | _               -> made.payload case x m
+
+// Sequences
+
+// The list of the elements of one sequence and their sort.
+let {pub} one_sequence :
+  (u32, u32, u32, u32) -> mut model -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | x m -> (
+    let (_, sort, list, there) := x;
+    match kind_of x m with
+      | 1 -> (
+        missed (negate there m) m;
+        (list, part_sort sort 0 m)
+      )
+      | _ -> (
+        fault "unsupported: not known to be exactly one sequence" m;
+        (new_list 0 m, 0)
+      )
+  )
+
+// Gives a list as what comes of a sequence.
+let as_made : value -> u32 -> value :=
+  | (_, sort, _, _) list -> (6, sort, list, 1)
+
+// Puts an element behind the others if a condition holds.
+let pushed : u32 -> value -> u32 -> makes :=
+  | condition x list m -> (
+    let count := length list m;
+    let made  := new_list (count + 1) m;
+    each_pushed 0 (count + 1) condition x list made m;
+    made
+  )
+
+let each_pushed : u32 -> u32 -> u32 -> value -> u32 -> u32 -> mut model -> () / work :=
+  | i count before x list made m when i < count -> (
+    let old   := item i list m;
+    let there := is_there old m;
+    let one   := match (there, before) with
+      | (1, _) -> old
+      | (_, 0) -> old
+      | (0, _) -> guarded before x m
+      | _      -> picked there old (guarded before x m) m;
+    put i one made m;
+    each_pushed (i + 1) count (and before there m) x list made m
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let {pub} append :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | s x m -> (
+    let (list, over) := one_sequence s m;
+    let x := exactly_one over x m;
+    as_made s (pushed 1 x list m)
+  )
+
+let {pub} tail :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | s m -> (
+    let (list, _) := one_sequence s m;
+    let count := length list m;
+    let made  := match count with
+      | 0 -> list
+      | _ -> new_list (count - 1) m;
+    behind_first 1 count list made m;
+    as_made s made
+  )
+
+let behind_first : u32 -> u32 -> u32 -> u32 -> mut model -> () / state, diverge :=
+  | i count list made m when i < count -> (
+    put (i - 1) (item i list m) made m;
+    behind_first (i + 1) count list made m
+  )
+  | _ _ _ _ _ -> ()
+
+// The first elements (0), or all but the one in a place (1).
+let {pub} cut :
+  u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | how s n m -> (
+    let (list, _) := one_sequence s m;
+    let n        := as_number n m;
+    let made     := new_list (length list m) m;
+    let negative := match how with
+      | 0 -> 0
+      | _ -> less n (literal 0 m) m;
+    each_cut 0 how n negative list made m;
+    as_made s made
+  )
+
+let each_cut : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i how n negative list made m -> match i < length list m with
+    | false -> ()
+    | true  -> (
+      let first := or negative (less (literal (u64 i) m) n m) m;
+      let old   := item i list m;
+      let one   := match how with
+        | 0 -> guarded first old m
+        | _ -> picked first old (item (i + 1) list m) m;
+      put i one made m;
+      each_cut (i + 1) how n negative list made m
+    )
+
+// The elements that are not in a set.
+let {pub} remove_all :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | s x m -> (
+    let (list, over) := one_sequence s m;
+    let (_, own, _, _) := x;
+    let _ := agreed over own m;
+    as_made s (each_removed 0 x list (new_list 0 m) m)
+  )
+
+let each_removed : u32 -> value -> u32 -> u32 -> mut model -> u32 / work :=
+  | i x list made m -> match i < length list m with
+    | false -> made
+    | true  -> (
+      let one   := item i list m;
+      let there := is_there one m;
+      let gone  := match there with
+        | 0 -> 1
+        | _ -> inside_value one x m;
+      let made := match and there (negate gone m) m with
+        | 0     -> made
+        | stays -> pushed stays one made m;
+      each_removed (i + 1) x list made m
+    )
+
+let {pub} elements :
+  (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | s m -> (
+    let (list, over) := one_sequence s m;
+    match is_wide over m with
+      | true  -> (7, over, list, 0)
+      | false -> all_elements 0 list (2, over, 2, 0) m
+  )
+
+let all_elements : u32 -> u32 -> value -> mut model -> value / work :=
+  | i list all m -> match i < length list m with
+    | false -> all
+    | true  -> (
+      let all := match item i list m with
+        | (0, _, _, _) -> all
+        | x            -> values.together 1 0 all x m;
+      all_elements (i + 1) list all m
+    )
+
+let {pub} sequence_length :
+  (u32, u32, u32, u32) -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | s m -> (
+    let (list, _) := one_sequence s m;
+    each_length 0 list (literal 0 m) m
+  )
+
+let each_length : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | i list all m -> match i < length list m with
+    | false -> all
+    | true  -> (
+      let there := is_there (item i list m) m;
+      let more  := literal (u64 i + 1) m;
+      each_length (i + 1) list (number_if there more all m) m
+    )
+
+// The element in a place, or none.
+let {pub} element :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | s n m -> (
+    let (list, over) := one_sequence s m;
+    let n := as_number n m;
+    match each_element 0 n list (0, any, 0, 0) m with
+      | (0, _, _, _) -> none_of over m
+      | one          -> one
+  )
+
+let each_element : u32 -> u32 -> u32 -> value -> mut model -> value / work :=
+  | i n list all m -> match i < length list m with
+    | false -> all
+    | true  -> (
+      let here := equal n (literal (u64 i) m) m;
+      let all  := picked here (item i list m) all m;
+      each_element (i + 1) n list all m
+    )

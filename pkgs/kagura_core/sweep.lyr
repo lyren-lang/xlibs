@@ -66,7 +66,7 @@ let {pub} sweep_sphere_aabb : vec3 -> vec3 -> f64 -> vec3 -> vec3 -> option f64 
 // core/collision3d/ray.mbt. For an origin inside the shape report the exit.
 let {pub} hit := (
   distance : f64,
-  point    : vec3
+  point    : vec3,
 )
 
 let ray_hit : vec3 -> vec3 -> (f64, f64) -> option hit :=

@@ -14,7 +14,7 @@ let env.core.(
 )
 let env.std.vec
 let env.package.cells.(
-  at, big_at, big_push, big_set, big_zeros, plus, push, set, tally, zeros
+  at, big_at, big_push, big_set, big_zeros, plus, push, set, tally, zeros,
 )
 
 let {pub} graph := (
@@ -32,7 +32,7 @@ let {pub} graph := (
   weights : vec i64,
   // A heap with the largest fall first.
   queue : vec u32,
-  keys  : vec i64
+  keys  : vec i64,
 )
 
 let {pub} create : u32 -> graph / alloc, fail oom, diverge :=

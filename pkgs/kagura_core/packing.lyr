@@ -13,7 +13,7 @@ let {pub} rect := (
   x      : u32,
   y      : u32,
   right  : u32,
-  bottom : u32
+  bottom : u32,
 )
 
 let overlaps : rect -> rect -> bool :=

@@ -13,14 +13,14 @@ let {pub} secret := (
   a : u64,
   b : u64,
   c : u64,
-  d : u64
+  d : u64,
 )
 
 let {pub} usual : secret := secret (
   a := 0xa0761d6478bd642f,
   b := 0xe7037ed1a0b428db,
   c := 0x8ebc6af09c88c6e3,
-  d := 0x589965cc75374cc3
+  d := 0x589965cc75374cc3,
 )
 
 // The hash for a seed and a secret of four numbers.
@@ -46,7 +46,7 @@ let short : bytes -> (u64, u64) :=
     let step := (slice.len data >> 3) << 2;
     (
       (half 0 data << 32) | half step data,
-      (half last data << 32) | half (last - step) data
+      (half last data << 32) | half (last - step) data,
     )
   )
   | data when 0 < slice.len data -> (
@@ -159,7 +159,7 @@ let odd_part_for : u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> (u64, u64) / diverg
     match (
       half_apart 1 count made a,
       half_apart 2 count made b,
-      half_apart 3 count made c
+      half_apart 3 count made c,
     ) with
       | (true, true, true) -> (made, state)
       | _                  -> part_for count a b c state

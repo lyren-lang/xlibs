@@ -204,7 +204,7 @@ let blank : u32 -> u32 -> mut {r} (vec u8) -> () / state r, diverge :=
 // The 16 bytes from 16 - n on have n ones in front.
 let edge : array u8 32 := [
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
 // The byte at an offset, and 256 behind the end.

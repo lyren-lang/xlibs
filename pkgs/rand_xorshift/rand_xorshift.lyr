@@ -6,7 +6,7 @@ let {pub} xorshift := (
   x : u32,
   y : u32,
   z : u32,
-  w : u32
+  w : u32,
 )
 
 // From zeros only zeros would come, so they stand for a fixed state.

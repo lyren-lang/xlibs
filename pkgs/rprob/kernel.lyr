@@ -3,21 +3,23 @@
 let env.core.(
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, state),
+  effect.(diverge, fail, state),
   failure.(oom),
-  mem.(mut),
+  mem.(alloc, mut),
   num.(u32, u64),
 )
 let env.package.(
   tables.(
-    at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at, span
+    at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at, span,
   ),
   cells.(
     at, bit, lowest, down, push, set, up, wide, wide_push, wide_set, wide_zeros, work,
-    zeros
+    zeros,
   ),
   evaluate.(holds, next_one),
-  gates.(in_word, place_of_field),
+  gates.(in_word, place_of_field, support),
+  patterns.(is_in_word, patterns),
+  slots.(put_field, put_value),
 )
 
 let env.package.evaluate
@@ -28,9 +30,12 @@ let {pub} search := (
   words : vec u64,
   // The steps that the present choice allows, each with what else must hold for it.
   active : vec u32,
-  // For each choice which bits are its own, and where: the word, and in the lowest 8 bits how
-  // far its atoms are shifted, or 255 if they do not follow each other.
+  // For each choice which bits are its own, and where: above the word, and below how far its
+  // atoms are shifted, or 255 if they do not follow each other.
   spots : vec u64,
+  // The bits of all values without atoms that a choice has, if they are in one word. The spot
+  // has the place of the first one below then.
+  values : vec u64,
   // The states that were found, one after the other, and a table of their numbers, each with
   // base added. What is not greater than base is from other choices and counts as free.
   states : vec u64,
@@ -52,18 +57,19 @@ let {pub} search := (
   // Whether there is a first state, and how deep an assignment was wrong or left the scope.
   initial : bool,
   broken  : u32,
-  escaped : u32
+  escaped : u32,
 )
 
 let {pub} none_yet := 0xffffffff
 
-let {pub} explore : mut model -> u64 -> search / work :=
+let {pub} explore : mut model -> u64 -> search / (alloc, diverge, fail oom, state) :=
   | m most -> (
     let s := mut (
       search (
         words    := vec.empty (),
         active   := vec.empty (),
         spots    := vec.empty (),
+        values   := vec.empty (),
         states   := vec.empty (),
         seen     := vec.empty (),
         base     := 0,
@@ -90,6 +96,7 @@ let {pub} explore : mut model -> u64 -> search / work :=
     let count := choices 0 1 m.digits;
     spots 0 m s;
     s.used := used_bits 0 0 m;
+    put_settled 0 0 m s.words;
     first_choices 0 m s;
     match no_choice 0 0 m.digits with
       | true  -> ()
@@ -138,15 +145,43 @@ let spots : u32 -> mut model -> mut search -> () / work :=
     let start := at (i + 1) m.digits;
     let count := at (i + 2) m.digits;
     let place := field_place field m;
-    let mask  := in_word place (span field m);
-    let shift := match follows 1 start count m.kids with
-      | true  -> lowest (in_word place (bit (at start m.kids)))
-      | false -> 255;
+    let (mask, shift) := match at (i + 3) m.digits with
+      | 4 -> listed i m s
+      | _ -> (
+        let shift := match follows 1 start count m.kids with
+          | true  -> lowest (in_word place (bit (at start m.kids)))
+          | false -> 255;
+        (in_word place (span field m), shift)
+      );
     wide_push mask s.spots;
-    wide_push ((u64 (at field m.fields) << 8) | u64 shift) s.spots;
+    wide_push ((u64 (at field m.fields) << 32) | u64 shift) s.spots;
     spots (i + 8) m s
   )
   | _ _ _ -> ()
+
+// Lists the bits of all values of a choice, unless they are too many or in several words. Gives
+// the bits that any of them has, and where the list starts, or 0 and 0.
+let listed : u32 -> mut model -> mut search -> (u64, u32) / work :=
+  | i m s -> (
+    let field := at i m.digits;
+    let sort  := at (i + 1) m.digits;
+    let own   := at (i + 2) m.digits;
+    let count := at (i + 5) m.digits;
+    match count < 0x10000 ∧ u64 count ≤ s.left ∧ is_in_word sort own field m with
+      | false -> (0, 0)
+      | true  -> (
+        let start := vec.len s.values;
+        match own with
+          | 0 -> ()
+          | _ -> wide_push 0 s.values;
+        let _ := patterns sort own field m s.values;
+        (all_bits start 0 s.values, start)
+      )
+  )
+
+let all_bits : u32 -> u64 -> mut {r} (vec u64) -> u64 / state r, diverge :=
+  | i bits xs when i < vec.len xs -> all_bits (i + 1) (bits | wide i xs) xs
+  | _ bits _ -> bits
 
 let field_place : u32 -> mut model -> u64 :=
   | field m ->
@@ -183,20 +218,37 @@ let same_choices : u32 -> mut model -> mut search -> () / state, diverge :=
 let put_choice : u32 -> mut model -> mut search -> () / state, diverge :=
   | i m s -> (
     let choice := at (i + 6) m.digits;
-    let how    := at (i + 3) m.digits;
     let mask   := wide (i >> 2) s.spots;
     let spot   := wide ((i >> 2) + 1) s.spots;
-    let word   := u32 ((spot >> 8) & 0xffffff);
-    let shift  := u32 (spot & 255);
-    let bits   := match shift < 64 with
-      | true  -> up (single how choice) shift
-      | false -> (
-        let start := at (i + 1) m.digits;
-        let atoms := subset 0 (single how choice) start 0 m.kids;
-        in_word (field_place (at i m.digits) m) atoms
-      );
-    let kept := wide word s.words & (mask ^ 0xffffffffffffffff);
-    wide_set word (kept | bits) s.words
+    let low    := u32 (spot & 0xffffffff);
+    match at (i + 3) m.digits with
+      | 4   -> (
+        match mask with
+          | 0 -> wide_choice i choice m s
+          | _ -> put_bits (u32 (spot >> 32)) mask (wide (low + choice) s.values) s
+      )
+      | how -> (
+        let bits := match low < 64 with
+          | true  -> up (single how choice) low
+          | false -> (
+            let start := at (i + 1) m.digits;
+            let atoms := subset 0 (single how choice) start 0 m.kids;
+            in_word (field_place (at i m.digits) m) atoms
+          );
+        put_bits (u32 (spot >> 32)) mask bits s
+      )
+  )
+
+let put_bits : u32 -> u64 -> u64 -> mut search -> () / state :=
+  | word mask bits s ->
+    wide_set word ((wide word s.words & (mask ^ 0xffffffffffffffff)) | bits) s.words
+
+// A value that has no atoms, or none if the digit allows that.
+let wide_choice : u32 -> u32 -> mut model -> mut search -> () / state, diverge :=
+  | i choice m s -> (
+    let sort := at (i + 1) m.digits;
+    let own  := at (i + 2) m.digits;
+    let _    := put_value sort own (choice - own) (at i m.digits) m s.words;
   )
 
 // Which atoms a choice has, as bits. One of them, one or none, or any.
@@ -259,10 +311,10 @@ let configurations : u64 -> mut model -> mut search -> () / work :=
 // Computes what depends on the present choice. Tells whether the condition holds then.
 let first_words : u32 -> u32 -> mut model -> mut search -> bool / work :=
   | is_var condition m s -> (
-    let _ := computed_words 0 (is_var + 2) m s.words;
     match computed_words 0 is_var m s.words with
       | true  -> (
-        doubt (now (at_doubt + is_var) m) m s;
+        let missing := now (at_doubt + is_var) m;
+        doubt missing m s;
         holds (vec.view m.code) (vec.view s.words) condition
       )
       | false -> false
@@ -287,14 +339,6 @@ let subset : u32 -> u64 -> u32 -> u64 -> mut {r} (vec u32) -> u64 / state r, div
     subset (i + 1) (choice >> 1) start atoms kids
   )
 
-let put_field : u32 -> u64 -> mut model -> mut (vec u64) -> () / state :=
-  | field atoms m words -> (
-    let word  := at field m.fields;
-    let place := field_place field m;
-    let kept  := wide word words & (in_word place (span field m) ^ 0xffffffffffffffff);
-    wide_set word (kept | in_word place atoms) words
-  )
-
 let computed_words : u32 -> u32 -> mut model -> mut (vec u64) -> bool / work :=
   | i is_var m words when i < vec.len m.plans -> (
     let right := match at i m.plans ^ is_var with
@@ -310,6 +354,19 @@ let computed_words : u32 -> u32 -> mut model -> mut (vec u64) -> bool / work :=
       | _          -> computed_words (i + 4) is_var m words
   )
   | _ _ _ _ -> true
+
+// The constants of the relations that are vars or not.
+let put_settled : u32 -> u32 -> mut model -> mut (vec u64) -> () / work :=
+  | i is_var m words when i < vec.len m.settled -> (
+    match at i m.settled ^ is_var with
+      | 0 -> (
+        let atoms := support (at (i + 2) m.settled) m;
+        put_field (at (i + 1) m.settled) atoms m words
+      )
+      | _ -> ();
+    put_settled (i + 3) is_var m words
+  )
+  | _ _ _ _ -> ()
 
 let put_sets : u32 -> u32 -> mut model -> mut (vec u64) -> () / work :=
   | i end m words when i < end -> (
@@ -331,6 +388,7 @@ let configuration : u64 -> mut model -> mut search -> bool / work :=
       let found  := match no_choice 0 1 m.digits with
         | true  -> 0
         | false -> (
+          put_settled 0 1 m s.words;
           same_choices 0 m s;
           fill_slots 0 (vec.view m.once) (vec.view m.code) s.words;
           first_states config width 0 m s
@@ -628,7 +686,7 @@ let moved_word : u32 -> u32 -> mut model -> mut search -> u32 / work :=
   | move count m s -> noted_word (moved_to move m s) count s
 
 // The state after a move where it is only one word.
-let moved_to : u32 -> mut model -> mut search -> u64 / state :=
+let moved_to : u32 -> mut model -> mut search -> u64 :=
   | move m s -> (
     let state := wide (now at_config m) s.words & wide (move + 1) m.moves;
     (state | wide (move + 2) m.moves)

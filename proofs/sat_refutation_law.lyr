@@ -11,7 +11,7 @@ let env.sat_refutation.(
   all_hold, also, among, at, clause, clauses, conflict, covers, done, empty, even,
   follows, holds, is_empty, is_even, is_last, is_odd, last, literal, name, newest, next,
   none, nothing, odd, older, one_holds, opposite, reasons, refuted, rest, same,
-  same_name, same_value, step, steps, with_
+  same_name, same_value, step, steps, with_,
 )
 
 // Truth values
@@ -344,19 +344,14 @@ let {pub} fit : (name -> bool) -> all_of -> bool :=
     ) g
 
 let {pub} entails : all_of -> clause -> type 0 := (
-  | whenever {
-    given : all_of
-  } {
-    c : clause
-  } (
-    ∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true
-  ) : entails given c
+  | whenever {given : all_of} {c : clause}
+    (∀ (v : name -> bool) -> fit v given = true -> one_holds v c = true) :
+    entails given c
 )
 
 let {pub} within : all_of -> all_of -> type 0 := (
-  | all_whenever {
-    given d : all_of
-  } (∀ (v : name -> bool) -> fit v given = true -> fit v d = true) : within given d
+  | all_whenever {given d : all_of}
+    (∀ (v : name -> bool) -> fit v given = true -> fit v d = true) : within given d
 )
 
 let use :
@@ -448,11 +443,7 @@ let {pub} grown : links -> clause -> clause :=
     ) r
 
 let {pub} backed : all_of -> links -> type 0 := (
-  | leading {
-    given : all_of
-  } {
-    r : links
-  } (
+  | leading {given : all_of} {r : links} (
     ∀ (v : name -> bool) (f : clause) ->
       fit v given = true -> leads r f = true -> one_holds v (grown r f) = true ->
       one_holds v f = true

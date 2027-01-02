@@ -7,7 +7,7 @@ let env.core.(
 let env.smt_clauses.(or)
 let env.tla.(behaviour, spec)
 let env.tla_commit.(
-  aborted, committed, except, is_working, prepared, starts_working, status
+  aborted, committed, except, is_working, prepared, starts_working, status,
 )
 
 // The set msgs of TLA+ is three parts here, one for each kind of message. A message stays

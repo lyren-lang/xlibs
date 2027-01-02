@@ -31,7 +31,7 @@ ci: lint test check soundness
 
 # Check layout, style and types
 lint:
-    . tools/env.sh && lyr fmt --check && lyr lint && lyr check
+    . tools/env.sh && lyr fmt --check && lyr lint && tools/check.sh pkgs/*/*.lyr compare/*.lyr
 
 # Run the tests that need no crate
 test:

@@ -91,7 +91,7 @@ let {pub} read_unsigned : u32 -> bytes -> (u64, u32) / fail problem :=
       | _ when word & 0x80000000000000 = 0 -> (joined (word & 0x7fffffffffffff), at + 7)
       | _ when word & 0x8000000000000000 = 0 -> (
         joined (word & 0x7fffffffffffffff),
-        at + 8
+        at + 8,
       )
       | _                                    -> rest 3 56 (joined word) 1 (at + 8) data
   )

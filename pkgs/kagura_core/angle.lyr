@@ -54,12 +54,12 @@ let reduce : f64 -> (u32, f64, f64) :=
       | _ when n < 32 ∧ ¬decide_bool (high x = high (k * 1.5707963267948966)) -> (
         n,
         y,
-        r - y - w
+        r - y - w,
       )
       | _ when high x < (high (magnitude y) & 0x7ff00000) + 0x1100000 -> (
         n,
         y,
-        r - y - w
+        r - y - w,
       )
       | _ -> reduce_closer x n k r
   )
@@ -75,7 +75,7 @@ let reduce_closer : f64 -> u32 -> f64 -> f64 -> (u32, f64, f64) :=
       | _ when high x < (high (magnitude y) & 0x7ff00000) + 0x3200000 -> (
         n,
         y,
-        r - y - v
+        r - y - v,
       )
       | _ -> (
         let w := k * 2.02226624871116645580e-21;

@@ -90,7 +90,7 @@ let {pub} big_zeros :
 let {pub} tally := (
   over  : bool,
   steps : u32,
-  most  : u32
+  most  : u32,
 )
 
 let {pub} plus : i64 -> i64 -> mut tally -> i64 / state :=

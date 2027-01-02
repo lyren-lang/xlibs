@@ -8,7 +8,7 @@ let env.core.(
 let {pub} hash : bytes -> u64 :=
   | data ->
     hash_seeded (
-      0x16f11fe89b0d677c, 0xb480a793d8e6c86c, 0x6fe2e5aaf078ebc9, 0x14f994a4c5259381
+      0x16f11fe89b0d677c, 0xb480a793d8e6c86c, 0x6fe2e5aaf078ebc9, 0x14f994a4c5259381,
     ) data
 
 let {pub} hash_seeded : (u64, u64, u64, u64) -> bytes -> u64 :=

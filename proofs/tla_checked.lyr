@@ -9,7 +9,7 @@ let env.core.(
 )
 let env.tla.(
   action, always, back, behaviour, by_case, carry, either, invariant, left, never, now,
-  right, spec, square
+  right, spec, square,
 )
 let env.smt_clauses.(absurd, and, first, or, second, together)
 

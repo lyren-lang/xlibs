@@ -18,9 +18,13 @@
 //   11  rows        the word of a relation and a list of pairs, a key and its new row
 //   12  binder      a word and the node of a set
 //   13  let         a word, its value, and where it is read
-//   14  call        the word of a derive and a list
+//   14  call        the word of a derive, or of something that is built in, and a list
 //   15  parameters  a list of words and the body of a derive
 //   16  range       two nodes, the lowest integer and the highest one
+//   17  made        the word of a data, and a list of the values of its fields. Behind them
+//                   are the words of the fields
+//   18  payload     a node and the word of a case
+//   19  sequence    the word of its sort, and a list
 //
 //   20  and         a list
 //   21  or          two nodes, as the next two have
@@ -34,24 +38,31 @@
 //                   in. There is 4 more if and, or or implies stands beside it, and 8 more if
 //                   a number is written in front
 //   29  less        1 for <= and 0 for <, and two nodes
+//   30  is          a node and the word of a case
+//
+//   31  fold        a binder, and a let: the name for what is carried along, its first value and
+//                   the next one
 //
 // A list is its first place in kids and how many nodes it has.
 let env.core.(
   array.(vec),
   bool.(false, true),
-  effect.(state),
-  mem.(mut),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u32),
 )
 let env.package.(
   tables.(
-    info_at, kid_len, kid_push, makes, model, node_at, stack_at, stack_cut, stack_len
+    info_at, kid_at, kid_len, kid_push, makes, model, node_at, stack_at, stack_cut,
+    stack_len,
   ),
   cells.(push_four, work),
   words.(fault),
 )
 
-let {pub} node : u32 -> u32 -> u32 -> u32 -> makes :=
+let {pub} node :
+  u32 -> u32 -> u32 -> u32 -> mut model -> u32 / (alloc, fail oom, state) :=
   | kind a b c m -> (
     let id := vec.len m.nodes;
     push_four kind a b c m.nodes;
@@ -61,29 +72,29 @@ let {pub} node : u32 -> u32 -> u32 -> u32 -> makes :=
     id
   )
 
-let {pub} kind : u32 -> mut model -> u32 / state :=
+let {pub} kind : u32 -> mut model -> u32 :=
   | id m -> node_at id m
 
-let {pub} first : u32 -> mut model -> u32 / state :=
+let {pub} first : u32 -> mut model -> u32 :=
   | id m -> node_at (id + 1) m
 
-let {pub} second : u32 -> mut model -> u32 / state :=
+let {pub} second : u32 -> mut model -> u32 :=
   | id m -> node_at (id + 2) m
 
-let {pub} third : u32 -> mut model -> u32 / state :=
+let {pub} third : u32 -> mut model -> u32 :=
   | id m -> node_at (id + 3) m
 
-let {pub} name_node : u32 -> makes :=
+let {pub} name_node : u32 -> mut model -> u32 / (alloc, fail oom, state) :=
   | word m -> node 1 word 0 0 m
 
-let {pub} binary : u32 -> u32 -> u32 -> makes :=
+let {pub} binary : u32 -> u32 -> u32 -> mut model -> u32 / (alloc, fail oom, state) :=
   | op a b m -> node 4 op a b m
 
-let {pub} unary : u32 -> u32 -> makes :=
+let {pub} unary : u32 -> u32 -> mut model -> u32 / (alloc, fail oom, state) :=
   | op a m -> node 5 op a 0 m
 
 // What the stack has from a place on goes to kids. Gives its place there.
-let {pub} moved : u32 -> makes :=
+let {pub} moved : u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | from m -> (
     let start := kid_len m;
     moving from m;
@@ -99,17 +110,19 @@ let moving : u32 -> mut model -> () / work :=
   | _ _ -> ()
 
 // A list of what the stack has from a place on.
-let {pub} listed : u32 -> u32 -> u32 -> makes :=
+let {pub} listed :
+  u32 -> u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | kind word from m -> (
     let count := stack_len m - from;
     let start := moved from m;
     match kind with
       | 11 -> node 11   word  start count m
+      | 19 -> node 19   word  start count m
       | _  -> node kind start count 0     m
   )
 
 // A condition as a value: true or false.
-let {pub} as_bool : u32 -> makes :=
+let {pub} as_bool : u32 -> mut model -> u32 / (alloc, fail oom, state) :=
   | condition m -> (
     let yes := name_node 3 m;
     let no  := name_node 4 m;
@@ -117,7 +130,7 @@ let {pub} as_bool : u32 -> makes :=
   )
 
 // The nodes inside of a node that has no list, with 0 for none.
-let {pub} inner : u32 -> mut model -> (u32, u32, u32) / state :=
+let {pub} inner : u32 -> mut model -> (u32, u32, u32) :=
   | id m -> (
     let a := first id m;
     let b := second id m;
@@ -130,10 +143,13 @@ let {pub} inner : u32 -> mut model -> (u32, u32, u32) / state :=
       | 12 -> (b, 0, 0)
       | 13 -> (b, c, 0)
       | 15 -> (c, 0, 0)
+      | 18 -> (a, 0, 0)
+      | 19 -> (0, 0, 0)
       | 24 -> (a, 0, 0)
       | 27 -> (b, 0, 0)
       | 28 -> (b, c, 0)
       | 29 -> (b, c, 0)
+      | 30 -> (a, 0, 0)
       | k  -> (
         match k < 4 with
           | true  -> (0, 0, 0)
@@ -141,14 +157,36 @@ let {pub} inner : u32 -> mut model -> (u32, u32, u32) / state :=
       )
   )
 
+// A value of a data by its fields, which are pairs of a word and a node on the stack from a
+// place on.
+let {pub} made_of :
+  u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | word from m -> (
+    let count := (stack_len m - from) >> 1;
+    let pairs := moved from m;
+    let start := kid_len m;
+    every_other 0 count (pairs + 1) m;
+    every_other 0 count pairs m;
+    node 17 word start count m
+  )
+
+let every_other : u32 -> u32 -> u32 -> mut model -> () / work :=
+  | i count start m when i < count -> (
+    kid_push (kid_at (start + i * 2) m) m;
+    every_other (i + 1) count start m
+  )
+  | _ _ _ _ -> ()
+
 // Where the nodes of a list, or what is given to a derive, start in kids and how many they are.
-let {pub} list_of : u32 -> mut model -> (u32, u32) / state :=
+let {pub} list_of : u32 -> mut model -> (u32, u32) :=
   | id m -> match node_at id m with
     | 14 -> (second id m, third  id m)
+    | 17 -> (second id m, third  id m)
+    | 19 -> (second id m, third  id m)
     | _  -> (first  id m, second id m)
 
 // The parameters and body of a derive that is called, or 0.
-let {pub} called_body : u32 -> mut model -> u32 / state :=
+let {pub} called_body : u32 -> mut model -> u32 :=
   | id m -> (
     let word := first id m;
     match info_at (word * 4) m with

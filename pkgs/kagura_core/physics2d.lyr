@@ -80,7 +80,7 @@ let {package} effective : body -> body -> vec2 -> vec2 -> vec2 -> f64 :=
 
 let {package} softness := (
   gamma : f64,
-  beta  : f64
+  beta  : f64,
 )
 
 let {package} spring : f64 -> f64 -> f64 -> softness :=
@@ -203,7 +203,7 @@ let box_circle : body -> body -> option touch :=
           touch (
             normal := n,
             point  := add p (scale n depth),
-            depth  := ball.radius + depth
+            depth  := ball.radius + depth,
           )
         )
       )
@@ -280,7 +280,7 @@ let {package} cells := (
   x     : f64,
   y     : f64,
   right : f64,
-  top   : f64
+  top   : f64,
 )
 
 let {package} occupied : body -> cells / diverge :=
