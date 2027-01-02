@@ -20,9 +20,6 @@ let work : effect := (alloc, fail oom, state, diverge)
 // configuration if there is one. For most operations a line about the question is next, and for
 // those about a run or an example also that, up to an empty line. Then comes the source of a
 // model. Each operation has its own first letter.
-//
-// A function that has a model, a world or a search gives all their parts back wherever a call can
-// fail. With more than one of them, and many calls, it is too large for the compiler.
 let {pub} run : str -> str -> string / (alloc, fail oom, state, diverge) :=
   | op input -> (
     let op := letter (str.bytes op);

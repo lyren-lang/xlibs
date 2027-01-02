@@ -46,7 +46,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
 | [iban_validate](pkgs/iban_validate) | [iban_validate](https://crates.io/crates/iban_validate) 5.0.1 | international bank account numbers | 1.64 to 2.11 |
 | [idea](pkgs/idea) | [idea](https://crates.io/crates/idea) 0.6.0 | the block cipher IDEA, for data that has it already | 0.99 to 1.14 |
-| [idealis_semantics](pkgs/idealis_semantics) | [idealis-semantics](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/idealis-semantics) at `2a0d17f` | what a model in the language of Idealis means, as an evaluator that works on its values, finds paths to what it is asked for and takes the steps of a run again | 0.93 to 22.55 |
+| [idealis_semantics](pkgs/idealis_semantics) | [idealis-semantics](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/idealis-semantics) at `2a0d17f` | what a model in the language of Idealis means, as an evaluator that works on its values, finds paths to what it is asked for and takes the steps of a run again | 0.86 to 82.49 |
 | [integer_encoding](pkgs/integer_encoding) | [integer-encoding](https://crates.io/crates/integer-encoding) 4.1.0 | integers with a variable or a fixed number of bytes | 0.64 to 1.09 |
 | [isbn2](pkgs/isbn2) | [isbn2](https://crates.io/crates/isbn2) 0.4.0 | International Standard Book Numbers | 0.72 to 0.91 |
 | [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
