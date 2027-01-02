@@ -18,7 +18,7 @@ let env.package.(
   cells.(work),
   trees.(first, inner, kind, list_of, node, only_rows, second, seen, third),
   gates.(and, behind),
-  lower.(judge, lower),
+  lower.(judge, lower, lower_parts),
   rows.(lower_for, rows_in),
   pieces.(may_join, no_rows),
   names.(bind, hoped, relation),
@@ -36,7 +36,7 @@ let {pub} bound :
   u32 -> u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | i start count m when i < count -> (
     let place := start + i * 2;
-    let x     := lower (kid_at (place + 1) m) m;
+    let x     := lower_parts (kid_at (place + 1) m) m;
     bind (kid_at place m) x m;
     bound (i + 1) start count m
   )
@@ -168,7 +168,7 @@ let each_argument : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
     let hope := match (kind over m, info_at (word * 4) m) with
       | (1, 1) -> info_at (word * 4 + 1) m
       | _      -> 0xffff;
-    let (what, sort, a, b) := lower (hoped hope (kid_at (start + i) m) m) m;
+    let (what, sort, a, b) := lower_parts (hoped hope (kid_at (start + i) m) m) m;
     stack_push what m;
     stack_push sort m;
     stack_push a    m;
@@ -272,6 +272,8 @@ let returned : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
       | (_, 1, 0) -> kid_at (more + 8) m
       | _         -> 0;
     match (count, back) with
+      // A name that is bound may be that of a behavior too.
+      | (0, _) -> prepared stage b part reader m
       | (1, 0) -> (
         let name := name_of word m;
         fault "${name} does not return this" m

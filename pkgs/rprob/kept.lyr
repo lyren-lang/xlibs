@@ -14,7 +14,7 @@ let env.package.(
   tables.(model, sort_at),
   cells.(work),
   records.(is_data, is_wide),
-  gates.(and, both, or, set_if),
+  gates.(and, both, is_single, or, set_if),
   made.(with_part),
   wides.(is_there, item, new_list, part_of, put),
 )
@@ -26,6 +26,26 @@ let {pub} kept :
     (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x true m -> opened x m
   | x _    m -> shut x m
+
+// Whether one of two values comes with its parts and the other one can have them too. What may
+// be several values cannot.
+let {pub} by_parts :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    bool / (diverge, state) :=
+  | x y m -> match (in_parts x, in_parts y) with
+    | (false, false) -> false
+    | (true, true)   -> true
+    | (true, _)      -> is_one y m
+    | _              -> is_one x m
+
+let in_parts : value -> bool :=
+  | (6, _, _, _) -> true
+  | _            -> false
+
+let is_one : value -> mut model -> bool / state, diverge :=
+  | (3, _, _, _) _   -> true
+  | (2, _, set, _) m -> is_single set m
+  | _ _              -> false
 
 let {pub} opened :
   (u32, u32, u32, u32) -> mut model ->

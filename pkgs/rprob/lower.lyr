@@ -36,7 +36,7 @@ let env.package.(
     new_rows, number_to, reached_from, row_to
   ),
   made.(with_part),
-  kept.(kept, opened, shut),
+  kept.(by_parts, kept, opened, shut),
   names.(atom_value, bind, found, hoped, may_name, relation, word_at),
   parts.(next_value, none, noted, returned_by),
   pieces.(
@@ -62,7 +62,12 @@ let env.package.(
 
 let {pub} named :
   u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
-  | word m -> (
+  | word m -> shut (meant word false m) m
+
+// What a name stands for, with its parts or with its atom. What is bound keeps the parts that it
+// has, since one of them can be known where the whole is not.
+let meant : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | word in_parts m -> (
     let place := found (local_len m) word m;
     let a     := info_at (word * 4 + 1) m;
     let b     := info_at (word * 4 + 2) m;
@@ -73,7 +78,7 @@ let {pub} named :
       )
       | (0xffffffff, 2) -> (3, b, constant (bit a) m, 0)
       | (0xffffffff, 3) -> relation a m
-      | (0xffffffff, 4) -> derived word a b m
+      | (0xffffffff, 4) -> derived word a b in_parts m
       | (0xffffffff, _) -> (
         let name := name_of word m;
         fault "${name} is not known here" m;
@@ -87,13 +92,13 @@ let {pub} named :
   )
 
 // A derive does not see the names that are bound where it is used.
-let derived : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
-  | word node open m -> match open with
+let derived : u32 -> u32 -> u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | word node open in_parts m -> match open with
     | 0 -> (
       let base := now at_base m;
       note at_base (local_len m) m;
       info_set (word * 4 + 2) 1 m;
-      let (what, sort, a, b) := lower node m;
+      let (what, sort, a, b) := valued node in_parts m;
       info_set (word * 4 + 2) 0 m;
       note at_base base m;
       (what, sort, a, b)
@@ -260,24 +265,30 @@ let built :
         (6, sort, list, 1)
       )
       | (0, 0, _)    -> (
-        let (set, out) := fields_built 0 sort start count words 0 0 m;
-        (3, sort, sole set m, out)
+        let list := new_list count m;
+        let (set, out) := fields_built 0 sort start count words list 0 0 m;
+        match out with
+          | 0 -> (3, sort, sole set m, 0)
+          | _ -> (6, sort, list, 1)
       )
       | _            -> not_given (sort_at sort m) m
   )
 
-// What the values that have each of the fields have together.
+// What the values that have each of the fields have together. The fields go into a list too, for
+// a value that may have no atom.
 let fields_built :
-  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / work :=
-  | i sort start count words set out m when i < count -> (
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model ->
+    (u32, u32) / work :=
+  | i sort start count words list set out m when i < count -> (
     let one := field_built i sort start count words m;
     let (more, beyond) := with_part sort i one m;
+    put i one list m;
     let set := match i with
       | 0 -> more
       | _ -> both set more m;
-    fields_built (i + 1) sort start count words set (or out beyond m) m
+    fields_built (i + 1) sort start count words list set (or out beyond m) m
   )
-  | _ _ _ _ _ set out _ -> (set, out)
+  | _ _ _ _ _ _ set out _ -> (set, out)
 
 let parts_built : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
   | i sort start count words list m when i < count -> (
@@ -306,7 +317,7 @@ let field_built :
 // Binds no name yet, since the values that follow may not see it.
 let given : u32 -> u32 -> u32 -> mut model -> () / work :=
   | i count start m when i < count -> (
-    let (what, sort, a, b) := lower (kid_at (start + i) m) m;
+    let (what, sort, a, b) := valued (kid_at (start + i) m) false m;
     local_push 0    m;
     local_push what m;
     local_push sort m;
@@ -322,24 +333,35 @@ let {pub} lower :
   u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | id m -> shut (valued id false m) m
 
+// What is to be bound. See meant.
+let {pub} lower_parts :
+  u32 -> mut model -> (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | id m -> valued id false m
+
 // A value with its parts or with its atom, as it comes. A fold carries the parts along,
 // see kept.lyr.
 let valued : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
   | id in_parts m -> match (failed m, kind id m) with
     | (true, _) -> (0, any, 0, 0)
-    | (_, 1)    -> named (first id m) m
+    | (_, 1)    -> meant (first id m) in_parts m
     | (_, 2)    -> (1, now at_numbers m, literal (signed (first id m)) m, 0)
     | (_, 3)    -> (0, any, 0, 0)
     | (_, 4)    -> binary (first id m) (second id m) (third id m) m
     | (_, 5)    -> unary (first id m) (second id m) m
     | (_, 6)    -> (
       let condition := judge (first id m) m;
+      let other     := negate condition m;
       let from      := doubt_len m;
-      let yes       := kept (valued (second id m) in_parts m) in_parts m;
+      let yes       := valued (second id m) in_parts m;
       behind from condition m;
       let from := doubt_len m;
-      let no   := kept (valued (third id m) in_parts m) in_parts m;
-      behind from (negate condition m) m;
+      let no   := valued (third id m) in_parts m;
+      behind from other m;
+      let in_parts := match in_parts with
+        | true  -> true
+        | false -> by_parts yes no m;
+      let yes := kept_if condition yes in_parts m;
+      let no  := kept_if other     no  in_parts m;
       chosen condition yes no m
     )
     | (_, 7)    -> selected (first id m) (second id m) m
@@ -377,13 +399,22 @@ let valued : u32 -> bool -> mut model -> (u32, u32, u32, u32) / work :=
       (0, any, 0, 0)
     )
 
+let kept_if :
+  u32 -> (u32, u32, u32, u32) -> bool -> mut model -> (u32, u32, u32, u32) / work :=
+  | condition x in_parts m -> (
+    let from := doubt_len m;
+    let x    := kept x in_parts m;
+    behind from condition m;
+    x
+  )
+
 // Binds the name of a let. What no one reads may not be known yet in an update. See
 // includes.lyr.
 let {pub} let_in : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
   | id m -> match (now at_step m, seen (third id m) (first id m) 0 m) with
     | (2, 0) -> ()
     | _ -> (
-      let one := lower (second id m) m;
+      let one := valued (second id m) false m;
       bind (first id m) one m
     )
 
@@ -917,17 +948,23 @@ let {pub} next_part :
 
 let compared : u32 -> u32 -> u32 -> mut model -> u32 / work :=
   | op a b m -> (
-    let x := lower a m;
+    let x := valued a false m;
     let (_, sort, _, _) := x;
-    let y := lower (hoped (sort & 0xffff) b m) m;
+    let y := valued (hoped (sort & 0xffff) b m) false m;
     let (_, more, _, _) := y;
     match (op & 4, is_bool sort m, is_bool more m) with
       | (4, true, true) -> fault "= between values of Bool needs parentheses" m
       | _               -> ();
     match op & 3 with
-      | 0 -> equal_values x y m
-      | 1 -> negate (equal_values x y m) m
-      | _ -> inside_value x y m
+      | 0 -> alike x y m
+      | 1 -> negate (alike x y m) m
+      | _ -> inside_value (shut x m) (shut y m) m
+  )
+
+let alike : (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+  | x y m -> (
+    let in_parts := by_parts x y m;
+    equal_values (kept x in_parts m) (kept y in_parts m) m
   )
 
 // Whether integers are in a range, which may go beyond the scope.
