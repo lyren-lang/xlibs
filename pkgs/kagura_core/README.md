@@ -17,12 +17,13 @@ Each module is a library of its own, such as `external (package := "kagura_core"
 | [timestep](timestep.lyr) | updates at a fixed rate for frames of any length |
 | [input](input.lyr) | pressed, held and released buttons |
 | [grid](grid.lyr), [pathfind](pathfind.lyr) | distances and lines on a board, A*, and reach with a cost for each cell |
+| [walls](walls.lyr) | walls on a board: contact, line of sight, sliding along them |
 | [packing](packing.lyr) | rectangles in a larger one, by MaxRects |
 | [vector](vector.lyr), [polygon](polygon.lyr), [math3d](math3d.lyr) | vectors in two and three dimensions, polygons, quaternions |
 | [sweep](sweep.lyr) | when moving circles and spheres hit something, and rays |
-| [physics2d](physics2d.lyr), [broadphase](broadphase.lyr), [solver](solver.lyr), [sleep](sleep.lyr) | circles and boxes that do not turn, contacts, friction, bodies at rest |
+| [physics2d](physics2d.lyr), [obb](obb.lyr), [broadphase](broadphase.lyr), [solver](solver.lyr), [sleep](sleep.lyr) | circles, boxes with and without rotation, contacts, friction, bodies at rest |
 | [joints](joints.lyr) | two bodies held at a distance or on one point, rigid or as a spring |
-| [forces](forces.lyr), [ccd](ccd.lyr) | forces and impulses, and fast circles that do not pass through walls |
+| [forces](forces.lyr), [ccd](ccd.lyr) | forces, impulses and moving platforms, and fast circles that do not pass through walls |
 | [ecs](ecs.lyr) | entities with optional parts. This one is not from MoonBit |
 | [angle](angle.lyr) | sine and cosine, with the same bits as MoonBit on Wasm up to 2^19 quarter turns |
 | [numbers](numbers.lyr) | what the others share |

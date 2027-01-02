@@ -28,6 +28,10 @@ let {pub} dot : vec2 -> vec2 -> f64 :=
 let {pub} cross : vec2 -> vec2 -> f64 :=
   | a b -> a.x * b.y - a.y * b.x
 
+// Turn counterclockwise by the angle with this sine and cosine.
+let {pub} rotate : vec2 -> f64 -> f64 -> vec2 :=
+  | v sin cos -> vec2 (x := v.x * cos - v.y * sin, y := v.x * sin + v.y * cos)
+
 let {pub} length_squared : vec2 -> f64 :=
   | a -> dot a a
 
@@ -68,3 +72,9 @@ let {pub} segment_intersection : vec2 -> vec2 -> vec2 -> vec2 -> option vec2 :=
   )
 
 let {pub} zero2 := vec2 (x := 0.0, y := 0.0)
+
+// A unit vector, or up if the vector is too short to have a direction.
+let {package} face : vec2 -> vec2 :=
+  | v -> match length v with
+    | d when d < 1e-12 -> vec2 (x := 0.0, y := 1.0)
+    | d                -> scale v (1.0 / d)

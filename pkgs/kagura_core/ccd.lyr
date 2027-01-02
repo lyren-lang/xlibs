@@ -10,7 +10,8 @@ let env.core.(
 )
 let env.package.(
   numbers.(clamp, lesser),
-  physics2d.(body, slop),
+  obb.(inward),
+  physics2d.(body, heading, slop),
   vector.(add, dot, length, scale, sub, vec2, zero2),
 )
 
@@ -58,11 +59,12 @@ let first_hit :
       | _                         -> other.half;
     // Place the bullet slightly inside, so the next step generates a contact.
     let reach := radius + other.radius - lesser (radius * 0.25) (4.0 * slop);
-    let hit   := match () with
+    let (s, c) := heading other;
+    let hit := match () with
       | _ when i = id -> none
       | _ ->
-        sweep_point_box (sub p target) (
-          sub motion (scale carried left)
+        sweep_point_box (inward s c (sub p target)) (
+          inward s c (sub motion (scale carried left))
         ) half reach 0.0 32;
     let next := match hit with
       | some t when t ≤ best.t -> sweep_hit (t := t, carried := carried)
