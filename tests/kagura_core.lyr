@@ -12,7 +12,7 @@ let env.core.(
 let env.std.testing.(expect, it, suite)
 let env.deps.(
   kagura_core.angle, kagura_core.joints, kagura_core.pathfind, kagura_core.physics2d,
-  kagura_core.random, kagura_core.solver, kagura_core.timestep,
+  kagura_core.random, kagura_core.solver, kagura_core.timestep, kagura_core.walls,
   kagura_core.grid.(nowhere),
   kagura_core.joints.(joint),
   kagura_core.physics2d.(body, constraint),
@@ -149,6 +149,20 @@ let main :=
       expect "${s.updates} ${s.next.tick} ${bits.u64 s.alpha}" "1 1 4602678819172646910"
     with it "pathfind"
       expect (way ()) "5 5: 0 3 4 5 2"
+    with it "walls"
+      let map   := mut [u32 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]
+      let b     := walls.board (width := 4, height := 3, tile := 16.0)
+      let start := at 8.0 8.0
+      let above := walls.segment_hits_wall b map[0..12] start (at 56.0 8.0)  2.0
+      let below := walls.segment_hits_wall b map[0..12] start (at 56.0 40.0) 2.0
+      expect "${above} ${below}" "false true"
+      let p := walls.slide_move b map[0..12] (at 24.0 20.0) (at 6.0 5.0) 8.0
+      expect "${p.x} ${p.y}" "24 25"
+      let others := [at 56.0 40.0, at 40.0 40.0, at 24.0 40.0]
+      let seen   := walls.nearest_visible b map[0..12] start 2.0 64.0 others
+      expect "${seen}" "2"
+      walls.block_circle b (mut map[0..12]) (at 8.0 24.0) 8.0
+      expect "${map[0]} ${map[1]} ${map[4]} ${map[5]} ${map[8]}" "0 1 0 0 0"
     with it "physics2d"
       expect "${height 30}" "4605082679124715327"
       expect "${height 60}" "4602559630032847242"
