@@ -15,29 +15,29 @@ let env.package.(
     at_state, at_step, changes, doubt_len, failed, field_at, info_at, info_set, kid_at,
     known_at, local_at, local_cut, local_len, local_push, makes, mask_of, model, note,
     now, relation_at, row_cut, row_len, sort_at, stack_at, stack_cut, stack_len,
-    stack_push
+    stack_push,
   ),
   cells.(set, bit, lowest, work),
   trees.(first, kind, listed, made_of, node, second, third),
   records.(
-    case_mask, field_index, is_data, is_wide, part_sort, part_word, use_of, wraps
+    case_mask, field_index, is_data, is_wide, part_sort, part_word, use_of, wraps,
   ),
   gates.(
     all_from, and, any_from, behind, behind_all, both, constant, doubted, either, empty,
-    has, lowest_of, negate, or, pairs_node, set_if, sole, support
+    has, lowest_of, negate, or, pairs_node, set_if, sole, support,
   ),
   numbers.(
-    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
+    arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only,
   ),
   values.(
     agreed, any, as_number, as_relation, as_set, closure, is_integer, new_rows,
-    reached_from, row_to
+    reached_from, row_to,
   ),
   made.(with_part),
   names.(atom_value, bind, found, hoped, may_name, relation, word_at),
   amounts.(
     calculated, extreme, integers, is_between, leaves, lowest_in_order, shared_out,
-    signed
+    signed,
   ),
   shapes.(mark),
   slots.(field_value, read),
@@ -45,7 +45,7 @@ let env.package.(
     append, case_of, chosen, cut, element, elements, equal_values, exactly_one, guarded,
     inside_value, is_case, is_there, item, join, keys, kind_of, length, many, new_list,
     one_sequence, part_of, payload, product, put, remove_all, replaced, sequence_length,
-    size, surely, tail, together, without_keys
+    size, surely, tail, together, without_keys,
   ),
   words.(fault, name_of),
 )

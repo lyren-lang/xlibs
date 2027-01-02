@@ -220,7 +220,7 @@ let single :
     x12,
     x13,
     x14,
-    x15
+    x15,
   )
 
 // The stream of the blocks from one on. Lane k of vector i has word i of the k-th.
@@ -283,7 +283,7 @@ let rounds :
       simd u32 4,
       simd u32 4,
       simd u32 4,
-      simd u32 4
+      simd u32 4,
     ) :=
   | left x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 when 0 < left -> (
     let x4  := turned 7  x4  (x0  + x12);
@@ -336,7 +336,7 @@ let rounds :
     x12,
     x13,
     x14,
-    x15
+    x15,
   )
 
 let turned : u32 -> simd u32 4 -> simd u32 4 -> simd u32 4 :=

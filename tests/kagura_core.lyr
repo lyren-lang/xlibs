@@ -40,7 +40,7 @@ let blank : () -> constraint :=
       jn     := 0.0,
       jt     := 0.0,
       gamma  := 0.0,
-      beta   := 0.0
+      beta   := 0.0,
     )
 
 // A ball of radius 0.5 falls from a height of 2 onto a floor. The contacts of a frame
@@ -96,7 +96,7 @@ let way :
       width      := 3,
       goal       := 2,
       budget     := nowhere,
-      directions := 4
+      directions := 4,
     );
     let steps := pathfind.search_grid rules board[0..6] 0 (mut seen[0..6]) (
       mut heap[0..12]

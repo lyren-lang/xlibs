@@ -79,7 +79,7 @@ let big_end : u32 -> u32 -> u64 -> mut {r} (vec u8) -> () / alloc, fail oom, sta
 let {pub} item := (
   list : bool,
   from : u32,
-  end  : u32
+  end  : u32,
 )
 
 // Read the item at a place. Those of a list are read from its from to its end.

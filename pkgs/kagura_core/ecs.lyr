@@ -65,7 +65,7 @@ let {pub} ecs_spawn :
       previous := p,
       v        := v,
       age      := 0,
-      value    := 0
+      value    := 0,
     );
     id
   )

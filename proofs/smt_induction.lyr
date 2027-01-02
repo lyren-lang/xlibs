@@ -8,7 +8,7 @@ let env.core.(
 )
 let env.smt_terms.(
   add, bind, boolean, both, bound, context, integer, ite, less, mul, not, number, sort,
-  term, truth, var, variable
+  term, truth, var, variable,
 )
 
 let {pub} induction :

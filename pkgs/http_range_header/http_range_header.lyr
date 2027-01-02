@@ -14,7 +14,7 @@ let env.std.vec
 // The first and the last byte, both of them in the range.
 let {pub} range := (
   first : u64,
-  last  : u64
+  last  : u64,
 )
 
 // The header does not follow the grammar.
@@ -40,7 +40,7 @@ let {pub} parse :
       lower 2 data,
       lower 3 data,
       lower 4 data,
-      byte 5 data
+      byte 5 data,
     ) with
       | (98, 121, 116, 101, 115, 61) -> ()
       | _                            -> fail (malformed ());
@@ -110,7 +110,7 @@ let piece := (
   kind : u32,
   a    : u64,
   b    : u64,
-  at   : u32
+  at   : u32,
 )
 
 let no_piece : () -> piece :=

@@ -25,7 +25,7 @@ let env.core.(
 let env.package.(
   tables.(
     at_atoms, changes, failed, info_at, kid_at, kid_len, kid_push, makes, mask_of,
-    model, note, now, reads, row_len, row_set, sort_at, sort_len, sort_set, tells
+    model, note, now, reads, row_len, row_set, sort_at, sort_len, sort_set, tells,
   ),
   cells.(set, zeros, bit, up, work),
   trees.(first, kind, second),

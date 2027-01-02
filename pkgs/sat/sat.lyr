@@ -40,7 +40,7 @@ let env.std.(cmp.(equal, greater, less, ordering), vec)
 let {pub} solver := (
   now : book,
   mem : vec u32,
-  act : vec f64
+  act : vec f64,
 )
 
 let {pub} book := (
@@ -70,7 +70,7 @@ let {pub} book := (
   adjust   : u32,
   adjusted : u32,
   broken   : bool,
-  use_step : f32
+  use_step : f32,
 )
 
 // Memory
@@ -92,7 +92,7 @@ let score : u32 -> mut (slice f64) -> f64 :=
 let blank := [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0
+  0, 0, 0, 0, 0, 0,
 ]
 
 let {package} room :

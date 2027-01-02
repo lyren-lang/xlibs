@@ -14,18 +14,18 @@ let env.std.(num.i32, text.builder, text.builder.(builder))
 let {pub} ymd := (
   year  : i32,
   month : u32,
-  day   : u32
+  day   : u32,
 )
 
 let {pub} week_day := (
   year : i32,
   week : u32,
-  day  : u32
+  day  : u32,
 )
 
 let {pub} year_day := (
   year : i32,
-  day  : u32
+  day  : u32,
 )
 
 let {pub} date := (
@@ -41,12 +41,12 @@ let {pub} time := (
   second      : u32,
   millisecond : u32,
   zone_hour   : i32,
-  zone_minute : i32
+  zone_minute : i32,
 )
 
 let {pub} datetime := (
   date : date,
-  time : time
+  time : time,
 )
 
 let {pub} parts := (
@@ -56,7 +56,7 @@ let {pub} parts := (
   hours        : u32,
   minutes      : u32,
   seconds      : u32,
-  milliseconds : u32
+  milliseconds : u32,
 )
 
 let {pub} duration := (
@@ -164,7 +164,7 @@ let time_at : u32 -> bytes -> option time / diverge :=
             second      := second,
             millisecond := part,
             zone_hour   := zone_hour,
-            zone_minute := zone_minute
+            zone_minute := zone_minute,
           )
         )
       )
@@ -226,7 +226,7 @@ let {pub} read_duration : str -> option duration / diverge :=
                   hours        := hours,
                   minutes      := minutes,
                   seconds      := seconds,
-                  milliseconds := milliseconds
+                  milliseconds := milliseconds,
                 )
               )
             )
@@ -243,7 +243,7 @@ let {pub} read_duration : str -> option duration / diverge :=
                     hours        := 0,
                     minutes      := 0,
                     seconds      := 0,
-                    milliseconds := 0
+                    milliseconds := 0,
                   )
                 )
               )
@@ -279,7 +279,7 @@ let written_as_date : bytes -> option duration / diverge :=
                 hours        := t.hour,
                 minutes      := t.minute,
                 seconds      := t.second,
-                milliseconds := t.millisecond
+                milliseconds := t.millisecond,
               )
             )
           )

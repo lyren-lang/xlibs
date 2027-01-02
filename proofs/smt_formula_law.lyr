@@ -12,14 +12,14 @@ let env.smt_clauses.(absurd, and, first, inverse, or, second, together)
 let env.smt_cycles.(spare, whole)
 let env.smt_formula.(
   also, apart, back, core, core_law, deny, formula, is_kept, join, meaning, one_same,
-  source, sure, twice, up_to, value
+  source, sure, twice, up_to, value,
 )
 let env.sat_refutation.(
-  clause, empty, even, holds, last, literal, name, odd, one_holds, opposite, with_
+  clause, empty, even, holds, last, literal, name, odd, one_holds, opposite, with_,
 )
 let env.sat_refutation_law.(all_of, both, entails, fit, no_values, single)
 let env.smt_refutation_law.(
-  agrees, always, keeps, limit, limits, more, says, use_always
+  agrees, always, keeps, limit, limits, more, says, use_always,
 )
 
 // What the variables of the clauses stand for, by the digits of their names.
@@ -44,15 +44,10 @@ let {pub} given_by : (nat -> whole) -> (nat -> bool) -> table -> name -> bool :=
 
 // A literal has the value of a formula.
 let {pub} stands : table -> literal -> formula -> type 0 := (
-  | standing {
-    t : table
-  } {
-    l : literal
-  } {
-    f : formula
-  } (
-    ∀ (x : nat -> whole) (p : nat -> bool) -> holds (given_by x p t) l = meaning x p f
-  ) : stands t l f
+  | standing {t : table} {l : literal} {f : formula}
+    (∀ (x : nat -> whole) (p : nat -> bool) -> holds (given_by
+      x p t) l = meaning x p f) :
+    stands t l f
 )
 
 let use_stands :
@@ -75,11 +70,7 @@ let use_stands :
 
 // If the first formula holds, so does the second one.
 let {pub} part : formula -> formula -> type 0 := (
-  | leads {
-    f : formula
-  } {
-    g : formula
-  } (
+  | leads {f : formula} {g : formula} (
     ∀ (x : nat -> whole) (p : nat -> bool) ->
       meaning x p f = true -> meaning x p g = true
   ) : part f g
@@ -105,13 +96,7 @@ let use_part :
 
 // The formula holds or the clause does.
 let {pub} backs : table -> formula -> clause -> type 0 := (
-  | backed {
-    t : table
-  } {
-    f : formula
-  } {
-    c : clause
-  } (
+  | backed {t : table} {f : formula} {c : clause} (
     ∀ (x : nat -> whole) (p : nat -> bool) ->
       or (meaning x p f) (one_holds (given_by x p t) c) = true
   ) : backs t f c
@@ -137,13 +122,7 @@ let use_backs :
 
 // If the formula holds, so do these clauses.
 let {pub} held : formula -> table -> all_of -> type 0 := (
-  | whenever_ {
-    f : formula
-  } {
-    t : table
-  } {
-    g : all_of
-  } (
+  | whenever_ {f : formula} {t : table} {g : all_of} (
     ∀ (x : nat -> whole) (p : nat -> bool) ->
       meaning x p f = true -> fit (given_by x p t) g = true
   ) : held f t g
@@ -169,11 +148,8 @@ let use_held :
 
 // The variables have the values that the numbers give them.
 let {pub} fits : table -> limits -> type 0 := (
-  | fitting {
-    t : table
-  } {
-    g : limits
-  } (∀ (x : nat -> whole) (p : nat -> bool) -> agrees x (given_by x p t) g) : fits t g
+  | fitting {t : table} {g : limits}
+    (∀ (x : nat -> whole) (p : nat -> bool) -> agrees x (given_by x p t) g) : fits t g
 )
 
 let use_fits :
@@ -192,11 +168,8 @@ let use_fits :
 
 // A formula as it is written has the value of the other one.
 let {pub} copies : source -> formula -> type 0 := (
-  | copied {
-    s : source
-  } {
-    f : formula
-  } (∀ (x : nat -> whole) (p : nat -> bool) -> value x p s = meaning x p f) : copies s f
+  | copied {s : source} {f : formula}
+    (∀ (x : nat -> whole) (p : nat -> bool) -> value x p s = meaning x p f) : copies s f
 )
 
 let use_copies :
@@ -613,7 +586,7 @@ let {pub} limit_fits :
                   spare {x := x l.0.1} {y := x l.0.0} {
                     w := (l.1.1, l.1.0 + 1)
                   } {k := k} e
-              )
+              ),
           )
         )
 

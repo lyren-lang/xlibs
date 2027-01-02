@@ -20,7 +20,7 @@ let {pub} sm3 : bytes -> array u32 8 / diverge :=
     let size  := slice.len data;
     let state := blocks 0 (
       0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600, 0xa96f30bc, 0x163138aa,
-      0xe38dee4d, 0xb0fb0e4e
+      0xe38dee4d, 0xb0fb0e4e,
     ) data;
     let last := mut (stack.array u8 128);
     let rest := size & 63;

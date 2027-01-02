@@ -115,7 +115,7 @@ let {package} face : vec2 -> vec2 :=
 let {package} touch := (
   normal : vec2,
   point  : vec2,
-  depth  : f64
+  depth  : f64,
 )
 
 let box_circle : body -> body -> option touch :=
@@ -143,7 +143,7 @@ let box_circle : body -> body -> option touch :=
           touch (
             normal := n,
             point  := add p (scale n depth),
-            depth  := ball.radius + depth
+            depth  := ball.radius + depth,
           )
         )
       )
@@ -214,7 +214,7 @@ let {package} cells := (
   x     : f64,
   y     : f64,
   right : f64,
-  top   : f64
+  top   : f64,
 )
 
 let {package} occupied : body -> cells :=

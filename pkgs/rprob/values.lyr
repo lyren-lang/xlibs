@@ -21,16 +21,16 @@ let env.core.(
 let env.package.(
   tables.(
     at_atoms, changes, makes, model, now, row_len, row_set, sort_at, stack_cut,
-    stack_len, stack_push
+    stack_len, stack_push,
   ),
   cells.(zeros, at, bit, lowest, work),
   gates.(
     all_from, and, any_from, both, constant, doubted, either, few, has, inside,
     is_constant, is_single, minus, missed, negate, or, pairs_node, same, set_if, some,
-    support, union
+    support, union,
   ),
   numbers.(
-    arithmetic, at_most, count, equal, every_atom, literal, number_if, only, set_of
+    arithmetic, at_most, count, equal, every_atom, literal, number_if, only, set_of,
   ),
   words.(fault, name_of),
 )

@@ -18,7 +18,7 @@ let env.package.(
   numbers.(number),
   physics2d.(
     body, cell_bias, cells, constraint, contact, gather_all, make_contact, occupied,
-    warm_contact
+    warm_contact,
   ),
 )
 
@@ -27,7 +27,7 @@ let {pub} cell_node_fields := (
   y    : f64,
   id   : u32,
   next : u32,
-  tail : u32
+  tail : u32,
 )
 
 let {pub} cell_node := layout c cell_node_fields

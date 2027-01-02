@@ -10,7 +10,7 @@ let env.package.(
   cells.(moved, smaller, work),
   gates.(
     both, circuit, differ, either, row_at, row_cut, row_len, row_push, row_set, tally,
-    tuple, wires
+    tuple, wires,
   ),
 )
 

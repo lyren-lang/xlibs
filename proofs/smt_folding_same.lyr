@@ -3,7 +3,7 @@
 let env.core.(proof.(elim), universe.(type))
 let env.smt_terms.(
   add, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not, sort,
-  term, values
+  term, values,
 )
 let env.smt_folding.(add_up, choose, compare, deny, join, multiply)
 let env.smt_folding_number_steps.(add_up_step, compare_step, multiply_step)
@@ -11,9 +11,8 @@ let env.smt_folding_truth_steps.(deny_step, join_step)
 let env.smt_folding_branch_steps.(bound_step, choose_step)
 
 let {pub} same : ∀ (g : context) (s : sort) -> term g s -> term g s -> type 0 := (
-  | by {
-    g : context
-  } {s : sort} {t u : term g s} (∀ (e : values g) -> eval t e = eval u e) : same g s t u
+  | by {g : context} {s : sort} {t u : term g s}
+    (∀ (e : values g) -> eval t e = eval u e) : same g s t u
 )
 
 let {pub} opened :

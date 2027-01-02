@@ -19,21 +19,21 @@ let {pub} options := (
   least_labels : u32,
   literal      : bool,
   display      : bool,
-  long         : bool
+  long         : bool,
 )
 
 let {pub} usual : options := options (
   least_labels := 0,
   literal      := true,
   display      := true,
-  long         := false
+  long         := false,
 )
 
 // The parts of an address. display is empty where there is no name in front.
 let {pub} address := (
   local   : str,
   domain  : str,
-  display : str
+  display : str,
 )
 
 let {pub} problem := (
@@ -68,7 +68,7 @@ let {pub} parse : options -> str -> address / fail problem, diverge :=
     address (
       local   := part place.from place.at text,
       domain  := part (place.at + 1) place.end text,
-      display := part place.name place.name_end text
+      display := part place.name place.name_end text,
     )
   )
 
@@ -83,7 +83,7 @@ let place := (
   name_end : u32,
   from     : u32,
   at       : u32,
-  end      : u32
+  end      : u32,
 )
 
 let checked : options -> bytes -> place / fail problem, diverge :=
@@ -127,7 +127,7 @@ let split : (u32, bool) -> bytes -> place / fail problem, diverge :=
           name_end := trimmed_back name cut data,
           from     := from,
           at       := last_at from (end - 1) data,
-          end      := end - 1
+          end      := end - 1,
         )
       )
       | _                   -> whole last data
@@ -342,7 +342,7 @@ let literal : u32 -> u32 -> bytes -> () / fail problem, diverge :=
       byte (from + 1) data | 32,
       byte (from + 2) data | 32,
       byte (from + 3) data,
-      byte (from + 4) data
+      byte (from + 4) data,
     ) with
       | (105, 112, 118, 54, 58) -> from + 5 ≤ end
       | _                       -> false;

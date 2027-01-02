@@ -36,7 +36,7 @@ let main :=
       let hello   := termtree.lines ("hello\nworld", nil)
       let goodbye := termtree.lines (
         "goodbye\nworld",
-        cons (termtree.node ("end", nil), nil)
+        cons (termtree.node ("end", nil), nil),
       )
       let whole := termtree.node ("foo", cons (hello, cons (goodbye, nil)))
       expect (

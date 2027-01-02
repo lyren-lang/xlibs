@@ -8,17 +8,17 @@ let env.core.(
 )
 let env.smt_clauses.(absurd)
 let env.tla.(
-  always, back, behaviour, by_case, chain, either, implements, left, now, right
+  always, back, behaviour, by_case, chain, either, implements, left, now, right,
 )
 let env.tla_commit.(
   abort, aborted, commit, commit_spec, commit_step, committed, consistent, except,
   is_aborted, is_committed, is_prepared, is_working, prepare, prepared, ready,
-  same_state, starts_working, status, unchanged, undecided
+  same_state, starts_working, status, unchanged, undecided,
 )
 let env.tla_commit_law.(always_consistent)
 let env.tla_two_phase.(
   deciding, hearing, preparing, rm_aborts, rm_commits, rm_gives_up, rm_prepares, starts,
-  state, stopping, telling, tm_aborts, tm_commits, tm_hears, two_spec, two_step, whole
+  state, stopping, telling, tm_aborts, tm_commits, tm_hears, two_spec, two_step, whole,
 )
 let env.tla_two_phase_invariant.(always_sound, not_ready, sound)
 
@@ -82,7 +82,7 @@ let by_preparing :
           prepare (
             r   := p.r,
             may := p.may,
-            so  := managers_of {rm := rm} y (preparing {rm := rm} same x p.r) p.so
+            so  := managers_of {rm := rm} y (preparing {rm := rm} same x p.r) p.so,
           )
         )
 

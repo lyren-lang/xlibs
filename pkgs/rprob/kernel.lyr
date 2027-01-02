@@ -10,11 +10,11 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at, span
+    at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at, span,
   ),
   cells.(
     at, bit, lowest, down, push, set, up, wide, wide_push, wide_set, wide_zeros, work,
-    zeros
+    zeros,
   ),
   evaluate.(holds, next_one),
   gates.(in_word, place_of_field, support),
@@ -57,7 +57,7 @@ let {pub} search := (
   // Whether there is a first state, and how deep an assignment was wrong or left the scope.
   initial : bool,
   broken  : u32,
-  escaped : u32
+  escaped : u32,
 )
 
 let {pub} none_yet := 0xffffffff

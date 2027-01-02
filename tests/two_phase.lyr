@@ -38,7 +38,7 @@ let transaction := refine (
   flag,
   flag,
   flag,
-  flag
+  flag,
 ) (| (a, b, d, h, i, s, t, c, x) -> true) (
   | (a, b, d, h, i, s, t, c, x) (a2, b2, d2, h2, i2, s2, t2, c2, x2) ->
     (

@@ -11,13 +11,13 @@ let env.package.(
   tables.(
     at_added, at_choosy, at_deep, at_place, at_swapped, changes, flag_as, kid_len,
     kid_push, makes, model, name_at, note, now, reads, stack_at, stack_cut, stack_len,
-    stack_pop, stack_push, stack_set, tells, token_at
+    stack_pop, stack_push, stack_set, tells, token_at,
   ),
   cells.(at, push_two, work),
   trees.(
     arity, binary, binary_with, body, boxed, check_height, choice, declaration, domain,
     first, kid, laid, listed, member, name, number, part, quantified, redeclared,
-    remade, tag, third, too_high, unary, width
+    remade, tag, third, too_high, unary, width,
   ),
   words.(fault, name_of, number_of),
 )

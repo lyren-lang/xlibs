@@ -13,7 +13,8 @@ let env.std.vec
 let env.package.(
   cells.(at, big_at, big_push, tally, less, over, plus, push, set, times, zeros),
   source.(
-    behind, closed, fault, fault_in, intern, kind, letter_at, name, problem, scan, words
+    behind, closed, fault, fault_in, intern, kind, letter_at, name, problem, scan,
+    words,
   ),
   gates.(alike, all_of, at_most, both, gate, merged, one_of, scaled, sum, term_of),
 )

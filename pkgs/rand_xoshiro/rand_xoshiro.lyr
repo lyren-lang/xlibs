@@ -11,7 +11,7 @@ let {pub} xoshiro256 := (
   a : u64,
   b : u64,
   c : u64,
-  d : u64
+  d : u64,
 )
 
 // Spread a number over the state with SplitMix64.
@@ -56,7 +56,7 @@ let step : xoshiro256 -> xoshiro256 :=
       a := g.a ^ d,
       b := g.b ^ c,
       c := c ^ (g.b << 17),
-      d := u64.rotate_left 45 d
+      d := u64.rotate_left 45 d,
     )
   )
 
@@ -90,7 +90,7 @@ let bits : u32 -> u64 -> xoshiro256 -> xoshiro256 -> (xoshiro256, xoshiro256) :=
       a := sum.a ^ (g.a & mask),
       b := sum.b ^ (g.b & mask),
       c := sum.c ^ (g.c & mask),
-      d := sum.d ^ (g.d & mask)
+      d := sum.d ^ (g.d & mask),
     );
     bits (left - 1) (j >> 1) sum (step g)
   )

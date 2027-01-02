@@ -12,7 +12,7 @@ let env.core.(
 let env.package.(
   tables.(
     at_config, at_doubt, at_late, at_state, changes, code_at, code_len, code_push,
-    kid_at, makes, model, note, now, stack_len, stack_push
+    kid_at, makes, model, note, now, stack_len, stack_push,
   ),
   cells.(at, mixed, push, set, wide_set, work, zeros),
   packs.(closure_of, pack, read_closure),
@@ -32,7 +32,7 @@ let survey := (
   // What the words of computed values depend on.
   levels : vec u32,
   // Whether uses count. A reachable is not looked for any more once it is found.
-  counts : bool
+  counts : bool,
 )
 
 let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
@@ -43,7 +43,7 @@ let {pub} settle : mut model -> () / (alloc, diverge, fail oom, state) :=
         table  := vec.empty (),
         heavy  := vec.empty (),
         levels := vec.empty (),
-        counts := true
+        counts := true,
       )
     );
     zeros (code_len m * 3) v.seen;

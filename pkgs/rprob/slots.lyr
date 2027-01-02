@@ -17,7 +17,7 @@ let env.package.(
   shapes.(case_at, length_at, mark, values_of),
   gates.(
     all_from, and, constant, field, in_word, inside, negate, or, place_of_field, set_if,
-    some
+    some,
   ),
   values.(any, as_set, is_integer, is_near, is_part),
   wides.(is_there, item, length, new_list, picked, put, is_same),

@@ -11,12 +11,12 @@ let env.core.(
 let env.package.(
   tables.(
     at_atoms, changes, info_at, kid_at, makes, model, now, stack_cut, stack_len,
-    stack_push
+    stack_push,
   ),
   cells.(bit, work),
   records.(all_atoms, case_mask, part_rows, part_sort, whole_mask),
   gates.(
-    both, constant, doubted, inside, is_single, negate, or, pairs_node, some, support
+    both, constant, doubted, inside, is_single, negate, or, pairs_node, some, support,
   ),
   values.(any, as_set, is_integer, is_part, new_rows, row, row_to, rows_of),
   words.(fault, name_of),

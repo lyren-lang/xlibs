@@ -909,7 +909,7 @@ let parts := [
   " not ",
   " before ",
   " scope ",
-  " Int "
+  " Int ",
 ]
 
 let damaged : mut dice -> string / work :=

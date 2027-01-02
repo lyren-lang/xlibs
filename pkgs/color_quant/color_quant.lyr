@@ -192,7 +192,7 @@ let contest :
     let most     : f64          := 0x1.fffffffffffffp1023;
     let far := simd.splat 4 most;
     let first : array f64 4 := [
-      0x1p52, 0x1.0000000000001p52, 0x1.0000000000002p52, 0x1.0000000000003p52
+      0x1p52, 0x1.0000000000001p52, 0x1.0000000000002p52, 0x1.0000000000003p52,
     ];
     let i := simd.load first[0..4];
     let (best, won) := compared 0 0 i (

@@ -18,12 +18,12 @@ let env.package.(
   tables.(
     at_fresh, changes, failed, field_at, field_len, field_set, finds, info_at, kid_at,
     kid_len, kid_push, local_at, local_len, makes, model, note, now, reads, sig_at,
-    stack_at, stack_cut, stack_len, stack_push, stack_set
+    stack_at, stack_cut, stack_len, stack_push, stack_set,
   ),
   cells.(at, push, push_two, work),
   trees.(
     binary, bind_all, body, declaration, domain, first, kids_laid, laid, local, name,
-    part, quantified, remade, second, tag, third, unary, unbind, width
+    part, quantified, remade, second, tag, third, unary, unbind, width,
   ),
   words.(fault, intern, name_of),
 )
@@ -210,7 +210,7 @@ let direct : u32 -> mut model -> () / work :=
       plain,
       count - 1,
       explicit,
-      count < 3 ∨ ¬(has_arrow range m)
+      count < 3 ∨ ¬(has_arrow range m),
     ) with
       | (false, _, _, _) -> false
       | (_, 0, _, _)     -> true

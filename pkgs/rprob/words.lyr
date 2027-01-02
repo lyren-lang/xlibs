@@ -14,7 +14,7 @@ let env.package.known
 let env.package.(
   tables.(
     at_place, changes, empty, failed, makes, model, name_at, named_len, note, reads,
-    tells, token_push
+    tells, token_push,
   ),
   cells.(at, mixed, push_four, set, work, zeros),
 )

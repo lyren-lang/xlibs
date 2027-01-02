@@ -31,29 +31,21 @@ let {pub} agrees : (nat -> whole) -> (name -> bool) -> limits -> type 0 :=
     elim (| (g : limits) -> type 0) (
       | (p : (name, (limit, limit))) -> (
         v p.0 = true  -> keeps x p.1.0,
-        v p.0 = false -> keeps x p.1.1
+        v p.0 = false -> keeps x p.1.1,
       )
     ) (| (p : (limits, limits)) (a b : type 0) -> (a, b)) g
 
 // The next ones are sums, so that nobody unfolds what they say.
 
 let {pub} inside : limits -> limits -> type 0 := (
-  | inner {
-    all g : limits
-  } (
-    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g
-  ) : inside all g
+  | inner {all g : limits}
+    (∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> agrees x v g) :
+    inside all g
 )
 
 // If the literal holds, the second number is at most so much above the first one.
 let {pub} tells : limits -> literal -> limit -> type 0 := (
-  | told {
-    all : limits
-  } {
-    l : literal
-  } {
-    k : limit
-  } (
+  | told {all : limits} {l : literal} {k : limit} (
     ∀ (x : nat -> whole) (v : name -> bool) ->
       agrees x v all -> holds v l = true -> keeps x k
   ) : tells all l k
@@ -61,13 +53,7 @@ let {pub} tells : limits -> literal -> limit -> type 0 := (
 
 // The same if no literal of the clause holds.
 let {pub} walk : limits -> clause -> limit -> type 1 := (
-  | walked {
-    all : limits
-  } {
-    f : clause
-  } {
-    k : limit
-  } (
+  | walked {all : limits} {f : clause} {k : limit} (
     ∀ (x : nat -> whole) (v : name -> bool) (claim : type 0) ->
       agrees x v all -> (one_holds v f = true -> claim) -> (keeps x k -> claim) -> claim
   ) : walk all f k
@@ -75,13 +61,9 @@ let {pub} walk : limits -> clause -> limit -> type 1 := (
 
 // Clauses that hold for all numbers.
 let {pub} always : limits -> all_of -> type 0 := (
-  | ever {
-    all : limits
-  } {
-    g : all_of
-  } (
-    ∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true
-  ) : always all g
+  | ever {all : limits} {g : all_of}
+    (∀ (x : nat -> whole) (v : name -> bool) -> agrees x v all -> fit v g = true) :
+    always all g
 )
 
 let use_inside :

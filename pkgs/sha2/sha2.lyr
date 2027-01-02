@@ -16,7 +16,7 @@ let {pub} sha256 : bytes -> array u32 8 :=
     let size  := slice.len data;
     let state := blocks 0 (
       0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-      0x1f83d9ab, 0x5be0cd19
+      0x1f83d9ab, 0x5be0cd19,
     ) data;
     let last := mut (stack.array u8 128);
     let rest := size & 63;

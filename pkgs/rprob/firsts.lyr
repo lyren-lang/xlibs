@@ -13,12 +13,12 @@ let env.package.(
     at_doubt, at_facts, at_fixed, at_init, at_start, changes, digit_four, giver_at,
     giver_four, giver_len, giver_set, info_at, kid_at, known_at, known_set, local_cut,
     local_len, model, note, relation_at, relation_len, row_cut, row_len, sort_at, span,
-    stack_at, stack_cut, stack_len, stack_set, tells
+    stack_at, stack_cut, stack_len, stack_set, tells,
   ),
   cells.(at, push_four, wide_set, wide_push, push, bit, small_bit, work),
   trees.(
     binary, called_body, first, inner, kind, list_of, moved, name_node, node, second,
-    third
+    third,
   ),
   gates.(all_doubts, all_from, and, is_constant, negate, or, support),
   lower.(lower_for, next_part),

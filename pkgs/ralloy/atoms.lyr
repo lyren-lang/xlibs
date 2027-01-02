@@ -16,7 +16,7 @@ let env.package.(
   cells.(at, set, work, zeros),
   gates.(
     both, circuit, constant, count, differ, input, less, require, row_at, row_cut,
-    row_len, row_push, tally, tuple, unequal, wires
+    row_len, row_push, tally, tuple, unequal, wires,
   ),
   relations.(gate_of, up),
   tables.(bound_at, column_at, field_at, info_at, model, order_at, sig_at, sig_len),
@@ -57,7 +57,7 @@ let known : u32 -> u32 -> mut model -> mut (vec u32) -> () / state, diverge :=
       kind ^ 2,
       bound_at (row + id * 2 + 1) m,
       has_all,
-      at (slot + 3) counts
+      at (slot + 3) counts,
     ) with
       | (0, _, _, _) -> 0
       | (_, 0, 0, _) -> 0

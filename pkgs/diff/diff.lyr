@@ -333,7 +333,7 @@ let line := (
   hash : u32,
   from : u32,
   end  : u32,
-  side : u32
+  side : u32,
 )
 
 // Give each line the number of its kind.

@@ -461,7 +461,7 @@ let given : array str 400 := [
   "9783872832276",
   "9994449990",
   "9789987879991",
-  "9994992392"
+  "9994992392",
 ]
 
 let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=

@@ -21,7 +21,7 @@ let {pub} variant := (
 // A prefix for people and the data.
 let {pub} decoded := (
   prefix : string,
-  data   : vec u8
+  data   : vec u8,
 )
 
 // The text is no Bech32 of either kind, or a prefix or the length is not allowed.
