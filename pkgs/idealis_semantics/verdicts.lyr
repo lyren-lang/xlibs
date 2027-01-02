@@ -1,0 +1,123 @@
+// What a search says of the properties of a model.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(none, option, some),
+)
+let env.package.(
+  worlds.(ask_at, ask_len, law_at, law_len, nothing, world),
+  found.(search),
+)
+let env.deps.rprob.cells.(at)
+
+// What is found of a property. The numbers are how many steps lead there, at least.
+let {pub} outcome := (
+  | holds
+  | violated  u32
+  | reachable u32
+  | unreachable
+  // No configuration has a first state.
+  | empty
+  | unknown
+)
+
+// What is known of a property that nothing was found for.
+let coverage : mut search -> outcome :=
+  | s -> match (s.stop, s.escaped, s.initial) with
+    | (0, 0xffffffff, true)  -> holds
+    | (0, 0xffffffff, false) -> empty
+    | _                      -> unknown
+
+// Whether the search did not even begin.
+let refused : mut search -> bool :=
+  | s -> 3 < s.stop
+
+// Whether no assignment leaves the scope of the integers.
+let {pub} scope : mut search -> outcome :=
+  | s -> match (refused s, s.escaped) with
+    | (true, _)       -> unknown
+    | (_, 0xffffffff) -> coverage s
+    | (_, depth)      -> violated depth
+
+// Whether all assignments keep the multiplicities and what data and entities declare.
+let {pub} declared : mut search -> outcome :=
+  | s -> match (refused s, s.broken) with
+    | (true, _)       -> unknown
+    | (_, 0xffffffff) -> coverage s
+    | (_, depth)      -> violated depth
+
+// The properties, and the transitions behind them.
+let {pub} count : mut world -> u32 :=
+  | w -> (ask_len w >> 3) + (law_len w >> 2)
+
+let {pub} word_of : u32 -> mut world -> u32 :=
+  | i w -> (
+    let asks := ask_len w >> 3;
+    match i < asks with
+      | true  -> ask_at (i * 8) w
+      | false -> law_at ((i - asks) * 4) w
+  )
+
+// 0 for an invariant, 1 for a reachable, 2 for a deadlock, 3 for an always reachable and 4 for a
+// transition.
+let {pub} kind_of : u32 -> mut world -> u32 :=
+  | i w -> match i < ask_len w >> 3 with
+    | true  -> ask_at (i * 8 + 1) w
+    | false -> 4
+
+// The place of an always reachable in asked, or nothing.
+let {pub} place_in_asked : u32 -> u32 -> mut search -> u32 / (diverge, state) :=
+  | i q s -> match q < vec.len s.asked with
+    | false -> nothing
+    | true  -> match at q s.asked ^ (i * 8) with
+      | 0 -> q
+      | _ -> place_in_asked i (q + 6) s
+
+// Whether an always reachable has too many choices of its parameters and states to judge them all.
+let {pub} is_unjudged : u32 -> mut search -> bool / (diverge, state) :=
+  | i s -> match (refused s, place_in_asked i 0 s) with
+    | (true, _)       -> false
+    | (_, 0xffffffff) -> false
+    | (_, q)          -> decide_bool (at (q + 3) s.asked = 1)
+
+let {pub} verdict : u32 -> mut world -> mut search -> outcome / (diverge, state) :=
+  | i w s -> match refused s with
+    | true  -> unknown
+    | false -> (
+      let depth := at i s.depth_of;
+      let kind  := kind_of i w;
+      match (depth, kind) with
+        | (0xffffffff, _) -> missed i kind s
+        | (_, 1)          -> reachable depth
+        | _               -> violated depth
+    )
+
+// A fault in a condition leaves its property without an answer.
+let missed : u32 -> u32 -> mut search -> outcome / state, diverge :=
+  | i kind s -> match (at (i * 3) s.faults, coverage s, kind) with
+    | (0xffffffff, empty, _) -> empty
+    | (0xffffffff, holds, 1) -> unreachable
+    | (0xffffffff, holds, _) -> match is_unjudged i s with
+      | true  -> unknown
+      | false -> holds
+    | _                      -> unknown
+
+// The kind of the fault and what it is about, if that is why there is no answer.
+let {pub} trouble : u32 -> mut search -> option (u32, u32) :=
+  | i s -> match (refused s, at i s.depth_of, at (i * 3) s.faults) with
+    | (true, _, _)       -> none
+    | (_, _, 0xffffffff) -> none
+    | (_, 0xffffffff, _) -> some (at (i * 3 + 1) s.faults, at (i * 3 + 2) s.faults)
+    | _                  -> none
+
+// Whether an action can take place, if that is known.
+let {pub} enabled : u32 -> mut search -> option bool :=
+  | i s -> match (refused s, at i s.enabled, coverage s) with
+    | (true, _, _)  -> none
+    | (_, 1, _)     -> some true
+    | (_, _, holds) -> some false
+    | _             -> none

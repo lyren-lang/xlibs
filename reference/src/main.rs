@@ -2136,6 +2136,19 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), rprob_report),
             )
         }
+        "idealis_semantics.analyze" => {
+            let (asked, source) = input.split_once('\n').ok_or("no budget")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            timed(
+                runs,
+                || {
+                    let model = rprob_model(black_box(source), config)?;
+                    Some(idealis_semantics::reference::analyze(&model, most))
+                },
+                |answer| answer.map_or("refused\n".into(), semantics_report),
+            )
+        }
         "rprob.analyze" => {
             let (asked, source) = input.split_once('\n').ok_or("no budget")?;
             let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
@@ -2463,6 +2476,68 @@ fn rprob_report(report: idealis_semantics::reference::Report) -> String {
         text += &format!("action {action}: {enabled:?}\n");
     }
     text
+}
+
+/// All that the reference semantics finds, as the port of idealis-semantics prints it.
+fn semantics_report(report: idealis_semantics::reference::Report) -> String {
+    use idealis_semantics::reference::StopReason;
+    let mut text = match &report.stop {
+        None => String::new(),
+        Some(StopReason::Budget) => "Stop: more states than asked for\n".into(),
+        Some(StopReason::ArgumentBudget) => "Stop: more steps than asked for\n".into(),
+        Some(StopReason::Evaluation { message }) => format!("Stop: {message}\n"),
+        Some(StopReason::ArgumentEnumerationLimit { action, sort }) => {
+            format!("Stop: {action} has a parameter with too many values of {sort}\n")
+        }
+        Some(StopReason::ConditionLimit { formula, conditions }) => {
+            format!("Stop: {formula} tests {conditions} conditions\n")
+        }
+        Some(StopReason::EnumerationLimit { relation }) => {
+            format!("Stop: {relation} has too many first values\n")
+        }
+    };
+    text += &format!("Scope: {:?}\nDeclarations: {:?}\n", report.scope, report.declarations);
+    for verdict in &report.verdicts {
+        let name = &verdict.check;
+        text += &format!("{name}: {:?}\n", verdict.outcome);
+        if let Some(message) = report.errors.get(name) {
+            text += &format!("  error: {message}\n");
+        }
+        if report.unjudged.contains(name) {
+            text += "  unjudged\n";
+        }
+        if let Some(trapped) = report.trapped.get(name) {
+            text += &format!("  trapped for {} of {}\n", trapped.values, trapped.asked);
+            for lacking in &trapped.lacking {
+                let args = semantics_arguments(&lacking.args);
+                text += &format!("  ({args}): {} from depth {}\n", lacking.states, lacking.depth);
+            }
+        }
+    }
+    for (action, enabled) in &report.enabled {
+        text += &format!("action {action}: {enabled:?}\n");
+    }
+    text
+}
+
+fn semantics_arguments(args: &[(String, idealis_semantics::reference::Data)]) -> String {
+    let all: Vec<_> = args.iter().map(|(name, value)| format!("{name}: {}", semantics_data(value))).collect();
+    all.join(", ")
+}
+
+fn semantics_data(value: &idealis_semantics::reference::Data) -> String {
+    use idealis_semantics::reference::Data;
+    match value {
+        Data::Atom(name) => name.clone(),
+        Data::Int(number) => number.to_string(),
+        Data::Record(name, fields) => format!("{name}{{{}}}", semantics_arguments(fields)),
+        Data::Sequence(items) => {
+            let items: Vec<_> = items.iter().map(|item| semantics_data(item)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Data::Variant(tag, None) => tag.clone(),
+        Data::Variant(tag, Some(payload)) => format!("{tag}({})", semantics_data(payload)),
+    }
 }
 
 fn ralloy_status(status: ralloy::Status) -> &'static str {

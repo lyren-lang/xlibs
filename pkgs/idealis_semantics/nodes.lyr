@@ -1,0 +1,212 @@
+// Expressions and conditions with their types, as they are evaluated. A node is four numbers: its
+// kind and three more. An expression that is used in several places can be one node.
+//
+// What gives a set of atoms or of pairs:
+//
+//    1  none
+//    2  relation    its place, in the present state
+//    3  behind      its place, in the state behind a step
+//    4  fixed       where it starts and ends in the pool. For a binder over a sort this has the
+//                   values in the order that the sort lists them
+//    5  union       two sets, as all up to 12 have
+//    6  minus
+//    7  meet
+//    8  override
+//    9  product
+//   10  join
+//   11  without     pairs, and the keys that are left out
+//   12  reached     a set, and the pairs that lead on
+//   13  keys        a set, as the next one has
+//   14  closure
+//   15  range       the lowest integer and the highest one
+//   16  max         a set, as the next one has
+//   17  min
+//   18  if          a condition and two expressions
+//   19  select      a slot, a set and a condition
+//   20  map         a slot, a set and an expression
+//   21  carried     the number of what a fold carries
+//   22  fold        a place in kids: 0 for integers and 1 for a sequence, the integers or the
+//                   sequence, the slot of an element, the number of what is carried, its first
+//                   value and the next one
+//   23  elements    a sequence
+//   24  field       a set and which field
+//
+// What gives one atom, or sometimes none:
+//
+//   32  atom        its lower half and its upper half
+//   33  slot        its number
+//   34  count       a set
+//   35  arithmetic  two integers, and how: 0 for +, 1 for -, 2 for *, 3 for / and 4 for %
+//   37  sum         a slot, a set and an integer
+//   38  choose      a set and its sort
+//   39  payload     a value and what it is made by if it is of the case
+//   40  made        its parts as a place in kids, how many they are and what makes them
+//   41  append      a sequence and an element
+//   42  tail        a sequence
+//   43  take        a sequence and how many
+//   44  remove at   a sequence and a place
+//   45  remove all  a sequence and a set
+//   46  length      a sequence
+//   47  at          a sequence and a place
+//   48  fold        as above, but what is carried is a slot
+//   49  field       a value and which field
+//
+// Conditions:
+//
+//   64  and         a place in kids and how many they are
+//   65  or          two conditions, as the next one has
+//   66  implies
+//   67  not         a condition
+//   68  all         a slot, a set and a condition, as the next one has
+//   69  some
+//   70  integers    two integers, and how they compare: 0 for <, 1 for <=, 2 for = and 3 for !=
+//   71  sets        two sets, and how: 0 for in, 2 for = and 3 for !=
+//   72  is          a value and what it is made by if it is of the case
+//   73  many        a set, and 1 for one, 2 for lone, 3 for some and 4 for no
+//   74  true
+//   75  false
+//   76  members     two members of an enum with an order, and 0 for < and 1 for <=
+//
+// The type of an expression is two sorts. The second one is nothing for a set of atoms. The first
+// one is nothing too if the sort is not known, as for none.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.worlds.(
+  at_int, code_at, code_four, code_len, kid_at, kid_push, kid_len, looks, nothing, now,
+  relation_at, sort_at, stack_at, stack_cut, stack_len, type_at, type_push, world,
+)
+let env.deps.rprob.cells.(work)
+
+let {pub} op : u32 -> looks :=
+  | id w -> code_at id w
+
+let {pub} first : u32 -> looks :=
+  | id w -> code_at (id + 1) w
+
+let {pub} second : u32 -> looks :=
+  | id w -> code_at (id + 2) w
+
+let {pub} third : u32 -> looks :=
+  | id w -> code_at (id + 3) w
+
+// The sort of a set, or that of the keys of pairs.
+let {pub} from_sort : u32 -> looks :=
+  | id w -> type_at (id >> 1) w
+
+// The other sort of pairs, or nothing.
+let {pub} to_sort : u32 -> looks :=
+  | id w -> type_at ((id >> 1) + 1) w
+
+// The sort of the last atom of each row.
+let {pub} last_sort : u32 -> looks :=
+  | id w -> match to_sort id w with
+    | 0xffffffff -> from_sort id w
+    | sort       -> sort
+
+// How many atoms each row has.
+let {pub} step_of : u32 -> looks :=
+  | id w -> match to_sort id w with
+    | 0xffffffff -> 1
+    | _          -> 2
+
+let {pub} node :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world ->
+    u32 / (alloc, fail oom, state) :=
+  | kind a b c from to w -> (
+    let id := code_len w;
+    code_four kind a b c w;
+    type_push from w;
+    type_push to   w;
+    id
+  )
+
+let {pub} condition :
+  u32 -> u32 -> u32 -> u32 -> mut world -> u32 / (alloc, fail oom, state) :=
+  | kind a b c w -> node kind a b c nothing nothing w
+
+// One atom of a sort.
+let {pub} atom_node : u64 -> u32 -> mut world -> u32 / (alloc, fail oom, state) :=
+  | atom sort w -> node 32 (u32 (atom & 0xffffffff)) (u32 (atom >> 32)) 0 sort nothing w
+
+let {pub} atom_in : u32 -> mut world -> u64 :=
+  | id w -> (u64 (first id w) | (u64 (second id w) << 32))
+
+// Whether it gives one atom or none, whatever it reads.
+let {pub} is_one : u32 -> mut world -> bool :=
+  | id w -> op id w - 32 < 32
+
+// What the stack has from a place on goes to kids. Gives its place there.
+let {pub} moved : u32 -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | from w -> (
+    let start := kid_len w;
+    moving from (stack_len w) w;
+    stack_cut from w;
+    start
+  )
+
+let moving : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    kid_push (stack_at i w) w;
+    moving (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// All conditions that the stack has from a place on.
+let {pub} all_of : u32 -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | from w -> match stack_len w - from with
+    | 1     -> (
+      let id := stack_at from w;
+      stack_cut from w;
+      id
+    )
+    | count -> (
+      let start := moved from w;
+      condition 64 start count 0 w
+    )
+
+let {pub} all_two : u32 -> u32 -> mut world -> u32 / (alloc, fail oom, state) :=
+  | a b w -> (
+    let start := kid_len w;
+    kid_push a w;
+    kid_push b w;
+    condition 64 start 2 0 w
+  )
+
+// A set of two with the same type.
+let {pub} both :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> u32 / (alloc, fail oom, state) :=
+  | kind a b from to w -> node kind a b 0 from to w
+
+// Whether a set has one atom at most, for what is not hard to see.
+let {pub} is_few : u32 -> mut world -> bool / (diverge, state) :=
+  | id w -> match (is_one id w, op id w) with
+    | (true, _) -> true
+    | (_, 2)    -> is_single (first id w) w
+    | (_, 3)    -> is_single (first id w) w
+    | (_, 10)   -> is_few (first id w) w ∧ has_one_each (second id w) w
+    | (_, 16)   -> true
+    | (_, 17)   -> true
+    | (_, 18)   -> is_few (second id w) w ∧ is_few (third id w) w
+    | (_, 24)   -> is_few (first id w) w
+    | _         -> false
+
+// Whether a relation that is a set is one or lone.
+let is_single : u32 -> mut world -> bool :=
+  | relation w ->
+    match (relation_at (relation + 3) w, relation_at (relation + 2) w - 1 < 2) with
+      | (0xffffffff, true) -> true
+      | _                  -> false
+
+// Whether no key has two values.
+let has_one_each : u32 -> mut world -> bool / state, diverge :=
+  | id w -> match op id w with
+    | 2  -> relation_at (first id w + 2) w - 1 < 2
+    | 3  -> relation_at (first id w + 2) w - 1 < 2
+    | 20 -> is_few (third id w) w
+    | 24 -> has_one_each (first id w) w
+    | _  -> false

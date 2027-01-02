@@ -1,0 +1,555 @@
+// The search over all states that can be reached from the first ones, the nearest ones first, for
+// each choice of the relations that do not change.
+//
+// What goes on tells how by a number: 0 for going on, 1 if a fault was found, after which the
+// states that are known are still looked at but not their steps, and 2 if nothing else is done.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    action_at, action_len, ask_at, ask_len, at_about, at_fault, at_floor, fact_at,
+    fact_len, init_at, init_len, kid_at, law_len, next_at, next_set, note, nothing, now,
+    pool_cut, pool_len, relation_len, value_at, slot_set, world,
+  ),
+  evaluate.(all_true, is_true, set_of),
+  values.(admits_new, in_scope, kept),
+  estimates.(too_long),
+  bindings.(given, how_many, members, too_wide),
+  found.(
+    failed, loaded, find_vars, forgotten, noted, search, to_declarations, to_scope,
+  ),
+  starts.(choices, computed, first_choice, next_choice),
+  questions.(ask_all, asked_here, link, no_goals, trapped_all),
+  trails.(recorded, way),
+  sorts.(nth, size),
+)
+let env.deps.rprob.cells.(at, push, set, wide, work, zeros)
+
+// Looks for the states and for what they break. What stops it at once is the same as in the
+// crate: a parameter, a condition or a relation with too many values.
+let {pub} explore : mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | w s -> (
+    find_vars 0 w s;
+    let count := (ask_len w >> 3) + (law_len w >> 2);
+    nones count s;
+    zeros (action_len w >> 4) s.enabled;
+    zeros 128 s.seen;
+    ask_all 0 w s;
+    wide_steps 0 w s;
+    match s.stop with
+      | 0 -> (
+        let (kind, word, conditions) := too_long w;
+        match kind with
+          | 0 -> ()
+          | _ -> (
+            s.stop := 5;
+            s.where := kind;
+            s.what := word;
+            s.amount := conditions;
+          )
+      )
+      | _ -> ();
+    choices 0 0 w s;
+    let statics := vec.len s.choices;
+    choices 0 1 w s;
+    match (s.stop, first_choice 0 statics w s) with
+      | (0, true) -> configurations statics w s
+      | _         -> ();
+    // A fault that nobody asked for, as in a fixed value that leaves no choice.
+    match (s.stop, now at_fault w) with
+      | (_, 0) -> ()
+      | (0, _) -> stopped w s
+      | _      -> ();
+    note at_fault 0 w
+  )
+
+let nones : u32 -> mut search -> () / work :=
+  | 0 _ -> ()
+  | n s -> (
+    push nothing s.depth_of;
+    push nothing s.faults;
+    push 0       s.faults;
+    push 0       s.faults;
+    nones (n - 1) s
+  )
+
+let wide_steps : u32 -> mut world -> mut search -> () / state, diverge :=
+  | action w s -> match action < action_len w with
+    | false -> ()
+    | true  -> (
+      let (is_wide, sort) := too_wide (action_at (action + 1) w) (
+        action_at (action + 2) w
+      ) w;
+      match is_wide with
+        | 0 -> wide_steps (action + 16) w s
+        | _ -> (
+          s.stop := 4;
+          s.where := action;
+          s.what := sort;
+        )
+    )
+
+// Notes that a fault ends the search.
+let stopped : mut world -> mut search -> () / state :=
+  | w s -> (
+    s.stop := 3;
+    s.where := now at_fault w;
+    s.what := now at_about w;
+    note at_fault 0 w
+  )
+
+// Whether one more may be looked at.
+let counts : mut search -> bool / state :=
+  | s -> match s.explored < s.most with
+    | true  -> (
+      s.explored := s.explored + 1;
+      true
+    )
+    | false -> (
+      s.stop := 1;
+      false
+    )
+
+let configurations : u32 -> mut world -> mut search -> () / work :=
+  | statics w s -> match counts s with
+    | false -> ()
+    | true  -> match configuration statics w s with
+      | 0 -> match next_choice 0 statics w s with
+        | true  -> configurations statics w s
+        | false -> ()
+      | _ -> ()
+
+let configuration : u32 -> mut world -> mut search -> u32 / work :=
+  | statics w s -> match computed 0 w s with
+    | false -> 0
+    | true  -> (
+      let holds := each_fact 0 w;
+      match (now at_fault w, holds) with
+        | (0, false) -> 0
+        | (0, true)  -> (
+          forgotten s;
+          no_goals s;
+          let how := match first_choice statics (vec.len s.choices) w s with
+            | true  -> first_states statics w s
+            | false -> 0;
+          match how with
+            | 2 -> 2
+            | _ -> (
+              all_nexts 0 w;
+              match states 0 how w s with
+                | 0   -> (
+                  trapped_all 0 w s;
+                  0
+                )
+                | how -> how
+            )
+        )
+        | _ -> (
+          stopped w s;
+          2
+        )
+    )
+
+let each_fact : u32 -> mut world -> bool / work :=
+  | i w -> match i < fact_len w with
+    | false -> true
+    | true  -> match is_true (fact_at i w) w with
+      | true  -> each_fact (i + 1) w
+      | false -> false
+
+let each_init : u32 -> mut world -> bool / work :=
+  | i w -> match i < init_len w with
+    | false -> true
+    | true  -> match is_true (init_at i w) w with
+      | true  -> each_init (i + 1) w
+      | false -> false
+
+// States
+
+let first_states : u32 -> mut world -> mut search -> u32 / work :=
+  | statics w s -> match counts s with
+    | false -> 2
+    | true  -> (
+      // A fault of a choice without defined values counts for the next one.
+      let how := match computed 1 w s with
+        | false -> 0
+        | true  -> (
+          let holds := each_init 0 w;
+          match (now at_fault w, holds) with
+            | (0, false) -> 0
+            | (0, true)  -> (
+              put_state 0 w s;
+              let _ := noted 0 s;
+              s.initial := true;
+              0
+            )
+            | _ -> (
+              stopped w s;
+              1
+            )
+        );
+      match how with
+        | 0 -> match next_choice statics (vec.len s.choices) w s with
+          | true  -> first_states statics w s
+          | false -> 0
+        | _ -> how
+    )
+
+// Puts the values of the vars behind all states.
+let put_state : u32 -> mut world -> mut search -> () / work :=
+  | v w s when v < vec.len s.vars -> (
+    push (value_at (at v s.vars) w) s.states;
+    put_state (v + 1) w s
+  )
+  | _ _ _ -> ()
+
+let all_nexts : u32 -> mut world -> () / state, diverge :=
+  | r w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      next_set (r >> 3) (value_at (r >> 3) w) w;
+      all_nexts (r + 8) w
+    )
+
+let states : u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | i how w s when i < vec.len s.depths -> (
+    let goes_on := match how with
+      | 0 -> counts s
+      | _ -> true;
+    match goes_on with
+      | false -> 2
+      | true  -> (
+        loaded 0 (i * vec.len s.vars) w s;
+        let depth := at i s.depths;
+        asked_here 0 i depth w s;
+        judged 0 i depth w s;
+        let how := match how with
+          | 0 -> steps i depth w s
+          | _ -> how;
+        match how with
+          | 2 -> 2
+          | _ -> states (i + 1) how w s
+      )
+  )
+  | _ how _ _ -> how
+
+let judged : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | ask i depth w s -> match ask < ask_len w with
+    | false -> ()
+    | true  -> (
+      let number := ask >> 3;
+      let kind   := ask_at (ask + 1) w;
+      match (at (number * 3) s.faults, kind < 2) with
+        | (0xffffffff, true) -> (
+          let holds := is_true (ask_at (ask + 2) w) w;
+          match (failed number depth w s, decide_bool (kind = 0), holds) with
+            | (true, _, _)      -> ()
+            | (_, true, true)   -> ()
+            | (_, false, false) -> ()
+            | _ -> match depth < at number s.depth_of with
+              | true  -> found number depth i w s
+              | false -> ()
+        )
+        | _                  -> ();
+      judged (ask + 8) i depth w s
+    )
+
+// Notes that a property is broken or reached in a state.
+let found : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | number depth i w s -> (
+    set number depth s.depth_of;
+    match s.target ^ number with
+      | 0 -> recorded i w s
+      | _ -> ()
+  )
+
+// Steps
+
+let steps : u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | i depth w s -> (
+    s.has_exit := false;
+    match each_action 0 i depth w s with
+      | 0   -> (
+        match s.has_exit with
+          | true  -> ()
+          | false -> deadlocks 0 i depth w s;
+        0
+      )
+      | how -> how
+  )
+
+let deadlocks : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | ask i depth w s -> match ask < ask_len w with
+    | false -> ()
+    | true  -> (
+      let number := ask >> 3;
+      match (
+        ask_at (ask + 1) w,
+        at (number * 3) s.faults,
+        depth < at number s.depth_of,
+      ) with
+        | (2, 0xffffffff, true) -> (
+          let free := is_true (ask_at (ask + 2) w) w;
+          match failed number depth w s ∨ free with
+            | true  -> ()
+            | false -> found number depth i w s
+        )
+        | _                     -> ();
+      deadlocks (ask + 8) i depth w s
+    )
+
+// What goes on after a fault in an action.
+let faulty : mut world -> mut search -> u32 / state :=
+  | w s -> match now at_fault w with
+    | 0 -> 0
+    | _ -> (
+      stopped w s;
+      1
+    )
+
+let each_action : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | action i depth w s -> match action < action_len w with
+    | false -> 0
+    | true  -> (
+      let place   := action_at (action + 3) w;
+      let enabled := all_true place (place + action_at (action + 4) w) w;
+      let how     := match (faulty w s, enabled) with
+        | (0, true) -> calls action i depth w s
+        | (how, _)  -> how;
+      match how with
+        | 0   -> each_action (action + 16) i depth w s
+        | how -> how
+    )
+
+let calls : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | action i depth w s -> (
+    let place := action_at (action + 1) w;
+    let n     := action_at (action + 2) w;
+    let none  := match action_at (action + 9) w with
+      | 0 -> how_many place n w < 1
+      | _ -> false;
+    match none with
+      | true  -> 0
+      | false -> (
+        let how := over place n true action i depth w s;
+        vec.truncate 0 s.members;
+        match how with
+          | 0   -> faulty w s
+          | how -> how
+      )
+  )
+
+// Goes over all values of the parameters from a place on, and takes the step with each. A fault
+// in the set that the first parameter is from ends it. That of another set is found with the
+// next choice.
+let over :
+  u32 -> u32 -> bool -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    u32 / alloc, fail oom, state, diverge :=
+  | _ 0 _ action i depth w s -> one_step action i depth w s
+  | place n is_first action i depth w s -> match kid_at (place + 3) w with
+    | 0 -> each_value 0 (size (kid_at (place + 2) w) w) place n action i depth w s
+    | _ -> (
+      let start := vec.len s.members;
+      members place w s;
+      let how := match is_first with
+        | true  -> faulty w s
+        | false -> 0;
+      let how := match how with
+        | 0   -> each_member start (vec.len s.members) place n action i depth w s
+        | how -> how;
+      vec.truncate start s.members;
+      how
+    )
+
+let each_value :
+  u64 -> u64 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    u32 / alloc, fail oom, state, diverge :=
+  | k count place n action i depth w s when k < count -> (
+    slot_set (kid_at (place + 1) w) (nth (kid_at (place + 2) w) k w) w;
+    match over (place + 4) (n - 1) false action i depth w s with
+      | 0   -> each_value (k + 1) count place n action i depth w s
+      | how -> how
+  )
+  | _ _ _ _ _ _ _ _ _ -> 0
+
+let each_member :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search ->
+    u32 / alloc, fail oom, state, diverge :=
+  | k end place n action i depth w s when k < end -> (
+    slot_set (kid_at (place + 1) w) (wide k s.members) w;
+    match over (place + 4) (n - 1) false action i depth w s with
+      | 0   -> each_member (k + 1) end place n action i depth w s
+      | how -> how
+  )
+  | _ _ _ _ _ _ _ _ _ -> 0
+
+// The step with the values that the parameters have now.
+let one_step : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
+  | action i depth w s -> match s.left with
+    | 0 -> (
+      s.stop := 2;
+      2
+    )
+    | _ -> (
+      s.left := s.left - 1;
+      let place   := action_at (action + 5) w;
+      let enabled := all_true place (place + action_at (action + 6) w) w;
+      match (faulty w s, enabled) with
+        | (0, true) -> (
+          let first := action_at (action + 7) w;
+          let end   := first + action_at (action + 8) w * 2;
+          s.inside := true;
+          s.valid := true;
+          assigned first end w s;
+          let how := match faulty w s with
+            | 0   -> (
+              taken action i depth w s;
+              0
+            )
+            | how -> how;
+          as_before first end w;
+          how
+        )
+        | (how, _)  -> how
+    )
+
+// Gives relations their next values. A value that is wrong is noted and still counts as the next
+// one.
+let assigned : u32 -> u32 -> mut world -> mut search -> () / work :=
+  | place end w s when place < end -> (
+    let r := kid_at place w;
+    let (i, last) := set_of (kid_at (place + 1) w) w;
+    match in_scope r i last w with
+      | true  -> ()
+      | false -> (
+        s.inside := false;
+      );
+    match admits_new r i last w with
+      | true  -> ()
+      | false -> (
+        s.valid := false;
+      );
+    let id := kept i last w;
+    pool_cut (now at_floor w) w;
+    next_set (r >> 3) id w;
+    assigned (place + 2) end w s
+  )
+  | _ _ _ _ -> ()
+
+let as_before : u32 -> u32 -> mut world -> () / state, diverge :=
+  | place end w when place < end -> (
+    let r := kid_at place w >> 3;
+    next_set r (value_at r w) w;
+    as_before (place + 2) end w
+  )
+  | _ _ _ -> ()
+
+let changes : u32 -> u32 -> mut world -> bool / state, diverge :=
+  | place end w when place < end -> (
+    let r := kid_at place w >> 3;
+    match next_at r w ^ value_at r w with
+      | 0 -> changes (place + 2) end w
+      | _ -> true
+  )
+  | _ _ _ -> false
+
+// What a step leads to. A state that is not right is looked at no further.
+let taken : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | action i depth w s -> (
+    let first  := action_at (action + 7) w;
+    let end    := first + action_at (action + 8) w * 2;
+    let right  := s.inside ∧ s.valid;
+    let counts := match (s.ignores_stutter, right) with
+      | (1, true) -> changes first end w
+      | _         -> true;
+    match counts with
+      | true  -> (
+        s.has_exit := true;
+      )
+      | false -> ();
+    set (action >> 4) 1 s.enabled;
+    match (right, s.inside) with
+      | (true, _) -> followed action i depth w s
+      | (false, false) -> (
+        leaves i s;
+        match depth + 1 < s.escaped with
+          | false -> ()
+          | true  -> (
+            s.escaped := depth + 1;
+            broken to_scope action i w s
+          )
+      )
+      | _ -> (
+        leaves i s;
+        match depth + 1 < s.broken with
+          | false -> ()
+          | true  -> (
+            s.broken := depth + 1;
+            broken to_declarations action i w s
+          )
+      )
+  )
+
+// What is asked for may hold behind a step that is not followed.
+let leaves : u32 -> mut search -> () / work :=
+  | i s -> match vec.len s.asked with
+    | 0 -> ()
+    | _ -> push i s.exits
+
+let broken : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | target action i w s -> match s.target ^ target with
+    | 0 -> way action i w s
+    | _ -> ()
+
+let followed : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | action i depth w s -> (
+    let place := action_at (action + 10) w;
+    each_law place (place + action_at (action + 11) w * 2) action i (depth + 1) w s;
+    put_next 0 w s;
+    let count  := vec.len s.depths;
+    let number := noted (depth + 1) s;
+    match decide_bool (number = count) ∧ s.target < nothing with
+      | false -> ()
+      | true  -> (
+        push i s.ways;
+        push action s.ways;
+        push (vec.len s.args) s.ways;
+        push 0 s.ways;
+        given (action_at (action + 1) w) (action_at (action + 2) w) w s.args
+      );
+    match vec.len s.asked with
+      | 0 -> ()
+      | _ -> link i number s
+  )
+
+let put_next : u32 -> mut world -> mut search -> () / work :=
+  | v w s when v < vec.len s.vars -> (
+    push (next_at (at v s.vars) w) s.states;
+    put_next (v + 1) w s
+  )
+  | _ _ _ -> ()
+
+let each_law :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | place end action i depth w s when place < end -> (
+    let number := (ask_len w >> 3) + kid_at place w;
+    match (at (number * 3) s.faults, depth < at number s.depth_of) with
+      | (0xffffffff, true) -> (
+        let holds := is_true (kid_at (place + 1) w) w;
+        match failed number depth w s ∨ holds with
+          | true  -> ()
+          | false -> (
+            set number depth s.depth_of;
+            broken number action i w s
+          )
+      )
+      | _                  -> ();
+    each_law (place + 2) end action i depth w s
+  )
+  | _ _ _ _ _ _ _ -> ()

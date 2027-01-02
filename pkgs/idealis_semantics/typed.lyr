@@ -1,0 +1,1073 @@
+// Turns what the front end read into nodes with types. What a derive or a let stands for is
+// put in the place of its name.
+//
+// A name that is bound is five numbers in the locals of the front end: its word, what it is, and
+// three numbers. 1 is a slot, with its sort. 2 is a node. 3 is what a fold carries, with its
+// two sorts.
+//
+// An expression is read with the type that is expected, or with nothing. A number stands for a
+// value of a data around one number where such a value is expected.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.worlds
+let env.package.nodes
+let env.package.(
+  worlds.(
+    at_carries, at_int, at_phase, at_primes, at_slots, derived_at, derived_set, note,
+    nothing, now, relation_at, sort_at, stack_len, stack_push, world, result_len,
+    result_at,
+  ),
+  atoms.(integer, is_integer, zero),
+  sorts.(
+    has_numbers, is_listed, is_range, part_count, part_maker, part_named, part_sort,
+    part_word, sequence_maker,
+  ),
+  nodes.(
+    all_of, all_two, atom_in, atom_node, both, condition, from_sort, is_few, is_one,
+    last_sort, node, op, to_sort, moved,
+  ),
+)
+let env.deps.(
+  rprob.tables.(
+    at_base, info_at, kid_at, local_at, local_cut, local_len, local_push, model,
+  ),
+  rprob.tables,
+  rprob.cells.(work),
+  rprob.numbers.(wider),
+  rprob.trees.(first, kind, list_of, second, third),
+  rprob.words.(fault, name_of),
+)
+
+// Names
+
+// Where a name is bound, or nothing.
+let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i word m -> match tables.now at_base m < i with
+    | false -> nothing
+    | true  -> (
+      match local_at (i - 5) m ^ word with
+        | 0 -> i - 5
+        | _ -> found (i - 5) word m
+    )
+
+let {pub} bind :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / (alloc, fail oom, state) :=
+  | word what a b c m -> (
+    local_push word m;
+    local_push what m;
+    local_push a    m;
+    local_push b    m;
+    local_push c    m
+  )
+
+let {pub} new_slot : mut world -> u32 / state :=
+  | w -> (
+    let slot := now at_slots w;
+    note at_slots (slot + 1) w;
+    slot
+  )
+
+// The sort that a word is, or nothing.
+let {pub} sort_named : u32 -> mut model -> u32 :=
+  | word m -> match info_at (word * 4) m with
+    | 1 -> info_at (word * 4 + 1) m
+    | _ -> nothing
+
+let none : mut world -> u32 / alloc, fail oom, state :=
+  | w -> node 1 0 0 0 nothing nothing w
+
+let unknown : u32 -> mut model -> mut world -> u32 / work :=
+  | word m w -> (
+    let name := name_of word m;
+    fault "${name} is not known here" m;
+    none w
+  )
+
+let named : u32 -> mut model -> mut world -> u32 / work :=
+  | word m w -> (
+    let place := found (local_len m) word m;
+    let a     := info_at (word * 4 + 1) m;
+    let b     := info_at (word * 4 + 2) m;
+    match (place, info_at (word * 4) m) with
+      | (0xffffffff, 1) -> all_values a m w
+      | (0xffffffff, 2) -> atom_node (u64 a) b w
+      | (0xffffffff, 3) -> relation a m w
+      | (0xffffffff, 4) -> derive word a m w
+      | (0xffffffff, 6) -> case_of word 0 0 m w
+      | (0xffffffff, _) -> (
+        match result_of 0 0 word w with
+          | 0xffffffff -> unknown word m w
+          | id         -> id
+      )
+      | _ -> (
+        let x := local_at (place + 2) m;
+        let y := local_at (place + 3) m;
+        match local_at (place + 1) m with
+          | 1 -> node 33 x 0 0 y nothing w
+          | 2 -> x
+          | _ -> node 21 x 0 0 y (local_at (place + 4) m) w
+      )
+  )
+
+// All values of a sort, in the order of atoms.
+let all_values : u32 -> mut model -> mut world -> u32 / work :=
+  | sort m w -> (
+    listed sort m w;
+    let start := sort_at (sort + 3) w;
+    node 4 start (start + sort_at (sort + 2) w) 0 sort nothing w
+  )
+
+let listed : u32 -> mut model -> mut world -> () / work :=
+  | sort m w -> match is_listed sort w with
+    | true  -> ()
+    | false -> (
+      let name := name_of (tables.sort_at sort m) m;
+      fault "unsupported: ${name} has too many values to look at each" m
+    )
+
+let relation : u32 -> mut model -> mut world -> u32 / work :=
+  | r m w -> (
+    let from := relation_at (r + 3) w;
+    let over := relation_at (r + 4) w;
+    let (from, to) := match from with
+      | 0xffffffff -> (over, nothing)
+      | _          -> (from, over);
+    let given := relation_at (r + 5) w;
+    match (relation_at (r + 1) w, now at_phase w, now at_primes w) with
+      | (0, _, _)                -> node 2 r 0 0 from to w
+      | (_, 0, _)                -> node 2 r 0 0 from to w
+      | (_, 1, _)                -> node 3 r 0 0 from to w
+      | (_, _, 3) when given < 1 -> node 2 r 0 0 from to w
+      | _ -> (
+        match given with
+          | 0 -> (
+            let name := name_of (relation_at r w) m;
+            fault "${name}' is used, but no included behavior assigns it" m
+          )
+          | _ -> ();
+        given - 1
+      )
+  )
+
+// A derive does not see the names that are bound where it is used. Its nodes are made once for
+// each state that they can be about.
+let derive : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word id m w -> (
+    let phase := now at_phase w;
+    let place := word * 2 + phase;
+    let known := match phase < 2 with
+      | true  -> derived_at place w
+      | false -> 0;
+    match known with
+      | 0 -> (
+        opened word m;
+        let base := tables.now at_base m;
+        tables.note at_base (local_len m) m;
+        let made := expression id m w;
+        tables.note at_base base m;
+        tables.info_set (word * 4 + 2) 0 m;
+        match phase < 2 with
+          | true  -> derived_set place (made + 1) w
+          | false -> ();
+        made
+      )
+      | x -> x - 1
+  )
+
+// Notes that a derive is read, to see when it is part of itself.
+let opened : u32 -> mut model -> () / work :=
+  | word m -> match info_at (word * 4 + 2) m with
+    | 0 -> tables.info_set (word * 4 + 2) 1 m
+    | _ -> (
+      let name := name_of word m;
+      fault "${name} is derived from itself" m
+    )
+
+// A derive with parameters. What is given for them is read where it is used.
+let called : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w -> (
+    let id := info_at (word * 4 + 1) m;
+    match (info_at (word * 4) m, kind id m, second id m ^ count) with
+      | (4, 15, 0) -> (
+        let here := local_len m;
+        given 0 count (first id m) start m w;
+        let base := tables.now at_base m;
+        tables.note at_base here m;
+        opened word m;
+        let made := match tables.failed m with
+          | true  -> none w
+          | false -> expression (third id m) m w;
+        tables.info_set (word * 4 + 2) 0 m;
+        tables.note at_base base m;
+        local_cut here m;
+        made
+      )
+      | _          -> not_given word m w
+  )
+
+let not_given : u32 -> mut model -> mut world -> u32 / work :=
+  | word m w -> (
+    let name := name_of word m;
+    fault "${name} is given what it does not have" m;
+    none w
+  )
+
+// The names are only seen from the body, as what is bound goes on from there.
+let given : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count words start m w when i < count -> (
+    let one := expression (kid_at (start + i) m) m w;
+    bind 0 2 one 0 0 m;
+    given (i + 1) count words start m w;
+    tables.local_set (local_len m - (count - i) * 5) (kid_at (words + i) m) m
+  )
+  | _ _ _ _ _ _ -> ()
+
+// What a behavior returns as a word, or nothing.
+let result_of : u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i behavior word w -> match i < result_len w with
+    | false -> nothing
+    | true  -> (
+      match (result_at i w ^ behavior, result_at (i + 1) w ^ word) with
+        | (0, 0) -> result_at (i + 2) w
+        | _      -> result_of (i + 3) behavior word w
+    )
+
+// Expressions
+
+let {pub} expression :
+  u32 -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | id m w -> expected id nothing nothing m w
+
+// Whether a sort is a data around one integer.
+let wraps : u32 -> mut world -> bool :=
+  | 0xffffffff _ -> false
+  | sort w -> match (sort_at sort w, part_count sort w, part_word sort 0 w) with
+    | (4, 1, 110) -> has_numbers (part_sort sort 0 w) w
+    | _           -> false
+
+let {pub} expected :
+  u32 -> u32 -> u32 -> mut model -> mut world ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | id hope hope_to m w -> match tables.failed m with
+    | true  -> none w
+    | false -> (
+      let a := first id m;
+      let b := second id m;
+      let c := third id m;
+      match kind id m with
+        | 1  -> named a m w
+        | 2  -> number a hope hope_to m w
+        | 3  -> none w
+        | 4  -> binary a b c hope hope_to m w
+        | 5  -> unary a b m w
+        | 6  -> (
+          let test := judged a m w;
+          let yes  := expected b hope hope_to m w;
+          let no   := expected c hope hope_to m w;
+          same_type 18 test yes no m w
+        )
+        | 7  -> with_binder 19 a b m w
+        | 8  -> with_binder 37 a b m w
+        | 9  -> with_binder 20 a b m w
+        | 10 -> (
+          match b with
+            | 0 -> none w
+            | _ ->
+              items (a + 1) (b - 1) (
+                expected (kid_at a m) hope hope_to m w
+              ) hope hope_to m w
+        )
+        | 11 -> new_rows id m w
+        | 13 -> (
+          let one  := expression b m w;
+          let here := local_len m;
+          bind a 2 one 0 0 m;
+          let made := expected c hope hope_to m w;
+          local_cut here m;
+          made
+        )
+        | 14 -> applied a b c m w
+        | 16 -> (
+          let low  := integer_in a m w;
+          let high := integer_in b m w;
+          node 15 low high 0 (now at_int w) nothing w
+        )
+        | 17 -> with_fields a b c m w
+        | 18 -> payload a b m w
+        | 19 -> sequence a b c m w
+        | 31 -> fold id m w
+        | 35 -> new_rows id m w
+        | k  -> (
+          match k < 20 with
+            | true  -> unknown 0 m w
+            | false -> truth (judged id m w) m w
+        )
+    )
+
+// A condition as true or false.
+let truth : u32 -> mut model -> mut world -> u32 / work :=
+  | test m w -> (
+    let yes := named 3 m w;
+    let no  := named 4 m w;
+    node 18 test yes no (from_sort yes w) nothing w
+  )
+
+let number : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | x hope hope_to m w -> (
+    let one := atom_node (integer (wider x)) (now at_int w) w;
+    match (hope_to, wraps hope w) with
+      | (0xffffffff, true) -> around one hope w
+      | _                  -> one
+  )
+
+let around : u32 -> u32 -> mut world -> u32 / alloc, fail oom, state :=
+  | one sort w -> (
+    let place := worlds.kid_len w;
+    worlds.kid_push one w;
+    node 40 place 1 (part_maker sort 0 w) sort nothing w
+  )
+
+// An integer as one atom.
+let integer_in : u32 -> mut model -> mut world -> u32 / work :=
+  | id m w -> numeric (expression id m w) m w
+
+let numeric : u32 -> mut model -> mut world -> u32 / work :=
+  | one m w -> (
+    match is_numeric one w with
+      | true  -> ()
+      | false -> fault "an integer is expected" m;
+    one
+  )
+
+let is_numeric : u32 -> mut world -> bool :=
+  | one w -> match to_sort one w with
+    | 0xffffffff -> has_numbers (from_sort one w) w
+    | _          -> false
+
+// The sort that holds both, as the front end knows the sum of each.
+let joined : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | a b m w -> match (a ^ b, a, b) with
+    | (0, _, _)          -> a
+    | (_, 0xffffffff, _) -> b
+    | (_, _, 0xffffffff) -> a
+    | _ -> match has_numbers a w ∧ has_numbers b w with
+      | true  -> now at_int w
+      | false -> (
+        let x := tables.sort_at (a + 4) m;
+        let y := tables.sort_at (b + 4) m;
+        match (x ^ (b + 1), y ^ (a + 1), x ^ y, x) with
+          | (0, _, _, _)            -> b
+          | (_, 0, _, _)            -> a
+          | (_, _, 0, 0)            -> different m
+          | (_, _, 0, _)            -> x - 1
+          | (_, _, _, 0) when 0 < y -> joined a (y - 1) m w
+          | (_, _, _, 0)            -> different m
+          | _                       -> joined (x - 1) b m w
+      )
+
+let different : mut model -> u32 / work :=
+  | m -> (
+    fault "values of different sorts stand together" m;
+    nothing
+  )
+
+// A node of two with the type that holds both, and a number in front of them or behind.
+let same_type : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | kind test a b m w -> (
+    let (from, to) := types_together a b m w;
+    match kind with
+      | 18 -> node 18   test a b from to w
+      | _  -> node kind a    b 0 from to w
+  )
+
+let types_together : u32 -> u32 -> mut model -> mut world -> (u32, u32) / work :=
+  | a b m w -> (
+    let from := joined (from_sort a w) (from_sort b w) m w;
+    let x    := to_sort a w;
+    let y    := to_sort b w;
+    // What has no type at all goes with both.
+    match (from_sort a w, from_sort b w, x, y) with
+      | (0xffffffff, _, 0xffffffff, _) -> (from, y)
+      | (_, 0xffffffff, _, 0xffffffff) -> (from, x)
+      | (_, _, 0xffffffff, 0xffffffff) -> (from, nothing)
+      | (_, _, 0xffffffff, _)          -> (different m, nothing)
+      | (_, _, _, 0xffffffff)          -> (different m, nothing)
+      | _ -> (
+        let to := joined x y m w;
+        (from, to)
+      )
+  )
+
+let items : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | _ 0 all _ _ _ _ -> all
+  | place n all hope hope_to m w -> (
+    let one := expected (kid_at place m) hope hope_to m w;
+    items (place + 1) (n - 1) (same_type 5 0 all one m w) hope hope_to m w
+  )
+
+// Operators
+
+let binary : u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | 6 a b _ _ m w -> dotted a b m w
+  | 5 a b hope hope_to m w   -> (
+    let x := expected a hope    nothing m w;
+    let y := expected b hope_to nothing m w;
+    match (to_sort x w, to_sort y w) with
+      | (0xffffffff, 0xffffffff) -> node 9 x y 0 (from_sort x w) (from_sort y w) w
+      | _ -> (
+        fault "a product of pairs" m;
+        none w
+      )
+  )
+  | how a b hope hope_to m w -> (
+    let x := expected a hope hope_to m w;
+    let (from, to) := match how with
+      | 10 -> (from_sort x w, nothing)
+      | 11 -> (nothing, nothing)
+      | _  -> (from_sort x w, to_sort x w);
+    let y       := expected b from to m w;
+    let counted := is_numeric x w
+      ∧ is_numeric y w
+      ∧ ¬is_range_node x w
+      ∧ ¬is_range_node y w;
+    match (how, counted) with
+      | (1, true) -> arithmetic 0 x y w
+      | (2, true) -> arithmetic 1 x y w
+      | (7, true) -> arithmetic 2 x y w
+      | (8, true) -> arithmetic 3 x y w
+      | (9, true) -> arithmetic 4 x y w
+      | (1, _)    -> same_type 5 0 x y m w
+      | (2, _)    -> same_type 6 0 x y m w
+      | (3, _)    -> same_type 7 0 x y m w
+      | (4, _)    -> same_type 8 0 x y m w
+      | (10, _)   -> node 11 x y 0 (from_sort x w) (to_sort x w) w
+      | (11, _)   -> (
+        let sort := joined (from_sort x w) (to_sort y w) m w;
+        node 12 x y 0 sort nothing w
+      )
+      | (12, _)   -> same_type 5 0 x y m w
+      | (13, _)   -> same_type 6 0 x y m w
+      | _ -> (
+        fault "an operator needs integers" m;
+        none w
+      )
+  )
+
+let is_range_node : u32 -> mut world -> bool :=
+  | id w -> match op id w with
+    | 15 -> true
+    | _  -> false
+
+let arithmetic : u32 -> u32 -> u32 -> mut world -> u32 / alloc, fail oom, state :=
+  | how x y w -> node 35 x y how (now at_int w) nothing w
+
+// What an included behavior returns, a field of a data, or what a relation gives.
+let dotted : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | a b m w -> match (kind a m, result_of 0 (first a m) (first b m) w) with
+    | (1, 0xfffffffe) -> (
+      let name := name_of (first a m) m;
+      fault "what ${name} returns is read, but it is included more than once" m;
+      none w
+    )
+    | (1, id) when id < nothing -> id
+    | _ -> (
+      let x     := expression a m w;
+      let sort  := last_sort x w;
+      let field := match (kind b m, sort, sort_at sort w) with
+        | (_, 0xffffffff, _) -> nothing
+        | (1, _, 4)          -> part_named 0 sort (first b m) w
+        | _                  -> nothing;
+      match field with
+        | 0xffffffff -> (
+          let y := expected b sort nothing m w;
+          join x y m w
+        )
+        | _ -> (
+          let over := part_sort sort field w;
+          let kind := match is_one x w with
+            | true  -> 49
+            | false -> 24;
+          match to_sort x w with
+            | 0xffffffff -> node kind x field 0 over nothing w
+            | _          -> node kind x field 0 (from_sort x w) over w
+        )
+    )
+
+let join : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | x y m w -> (
+    let one   := to_sort x w;
+    let other := to_sort y w;
+    match (one, other, from_sort x w, from_sort y w) with
+      | (_, _, 0xffffffff, _) -> none w
+      | (_, _, _, 0xffffffff) -> none w
+      | (0xffffffff, 0xffffffff, _, _) -> (
+        fault "a dot needs a relation or a field" m;
+        none w
+      )
+      | (0xffffffff, _, _, _)    -> node 10 x y 0 other nothing w
+      | (_, 0xffffffff, from, _) -> node 10 x y 0 from  nothing w
+      | (_, _, from, _)          -> node 10 x y 0 from  other   w
+  )
+
+let unary : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | how a m w -> match how with
+    | 7  -> in_phase 0 a m w
+    | 8  -> (
+      match now at_primes w with
+        | 0 -> (
+          fault "after belongs into a transition" m;
+          none w
+        )
+        | 1 -> in_phase 1 a m w
+        | _ -> in_phase 2 a m w
+    )
+    | 2  -> (
+      let zero := atom_node zero (now at_int w) w;
+      let x    := integer_in a m w;
+      arithmetic 1 zero x w
+    )
+    | 10 -> (
+      let (x, sort) := choice a m w;
+      node 38 x sort 0 sort nothing w
+    )
+    | _  -> (
+      let x    := expression a m w;
+      let from := from_sort x w;
+      match how with
+        | 1 -> node 34 x 0 0 (now at_int w) nothing w
+        | 3 -> node 13 x 0 0 from nothing w
+        | 4 -> node 14 x 0 0 from (to_sort x w) w
+        | 5 -> node 16 x 0 0 from nothing w
+        | 6 -> node 17 x 0 0 from nothing w
+        | _ -> (
+          fault "unchanged is a condition" m;
+          none w
+        )
+    )
+
+let in_phase : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | phase id m w -> (
+    let outer := now at_phase w;
+    note at_phase phase w;
+    let made := expression id m w;
+    note at_phase outer w;
+    made
+  )
+
+// What choose takes one of, and its sort. That is the one that the binder goes over.
+let choice : u32 -> mut model -> mut world -> (u32, u32) / work :=
+  | id m w -> match kind id m with
+    | 7 -> (
+      let x := with_binder 19 (first id m) (second id m) m w;
+      (x, from_sort x w)
+    )
+    | _ -> (
+      let (over, sort) := domain id m w;
+      (over, sort)
+    )
+
+// Binders
+
+// What a name goes over, and its sort. For a sort that are its values in the order of its list.
+let {pub} domain :
+  u32 -> mut model -> mut world -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | over m w -> (
+    let word  := first over m;
+    let local := found (local_len m) word m;
+    match (kind over m, info_at (word * 4) m, local) with
+      | (1, 1, 0xffffffff) -> (
+        let sort := info_at (word * 4 + 1) m;
+        listed sort m w;
+        let start := sort_at (sort + 1) w;
+        let all   := node 4 start (start + sort_at (sort + 2) w) 1 sort nothing w;
+        (all, sort)
+      )
+      | _ -> (
+        let x := expression over m w;
+        match to_sort x w with
+          | 0xffffffff -> ()
+          | _          -> fault "a name goes over pairs" m;
+        (x, from_sort x w)
+      )
+  )
+
+// An expression with a binder, in the order of nodes.lyr.
+let with_binder : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | kind binder body m w -> (
+    let word := first binder m;
+    let (over, sort) := domain (second binder m) m w;
+    let here := local_len m;
+    let slot := new_slot w;
+    bind word 1 slot sort 0 m;
+    let made := match kind with
+      | 19 -> (
+        let test := judged body m w;
+        node 19 slot over test sort nothing w
+      )
+      | 37 -> (
+        let one := integer_in body m w;
+        node 37 slot over one (now at_int w) nothing w
+      )
+      | 20 -> (
+        let one := expression body m w;
+        node 20 slot over one sort (from_sort one w) w
+      )
+      | _  -> (
+        let test := judged body m w;
+        condition kind slot over test w
+      );
+    local_cut here m;
+    made
+  )
+
+// A fold carries a set or a relation if its type says so, or if its first value is a relation.
+let fold : u32 -> mut model -> mut world -> u32 / work :=
+  | id m w -> (
+    let binder := first id m;
+    let inner  := second id     m;
+    let over   := second binder m;
+    let (kind, low, high, sort) := visited over m w;
+    let start    := expression (second inner m) m w;
+    let has_rows := match (third id m, to_sort start w) with
+      | (0, 0xffffffff) -> false
+      | _               -> true;
+    let place := match has_rows with
+      | true  -> (
+        let i := now at_carries w;
+        note at_carries (i + 1) w;
+        i
+      )
+      | false -> new_slot w;
+    let here := local_len m;
+    let slot := new_slot w;
+    bind (first binder m) 1 slot sort 0 m;
+    let from := match (from_sort start w, has_numbers (from_sort start w) w) with
+      | (_, true)  -> now at_int w
+      | (x, false) -> x;
+    let to := to_sort start w;
+    match has_rows with
+      | true  -> bind (first inner m) 3 place from to m
+      | false -> bind (first inner m) 1 place from 0  m;
+    let next := expected (third inner m) from to m w;
+    local_cut here m;
+    let (from, to) := types_together start next m w;
+    let at_all := worlds.kid_len w;
+    worlds.kid_push kind  w;
+    worlds.kid_push low   w;
+    worlds.kid_push high  w;
+    worlds.kid_push slot  w;
+    worlds.kid_push place w;
+    worlds.kid_push start w;
+    worlds.kid_push next  w;
+    match has_rows with
+      | true  -> node 22 at_all 0 0 from to w
+      | false -> node 48 at_all 0 0 from to w
+  )
+
+// The ends of the integers that a fold goes over, with 0 in front, or 1 and a sequence. Then the
+// sort of an element.
+let visited : u32 -> mut model -> mut world -> (u32, u32, u32, u32) / work :=
+  | over m w -> (
+    let (x, sort) := match (
+      kind over m,
+      sort_named (first over m) m,
+      found (local_len m) (first over m) m,
+    ) with
+      | (1, sort, 0xffffffff) when sort < nothing -> (nothing, sort)
+      | _                                         -> (expression over m w, nothing);
+    match (x, sort, op x w, sort_at (from_sort x w) w) with
+      | (0xffffffff, _, _, _) -> (
+        let start := sort_at (sort + 1) w;
+        let count := sort_at (sort + 2) w;
+        match is_range sort w ∧ 0 < count with
+          | true  -> ()
+          | false -> fault "a fold goes over a sequence or over integers" m;
+        let low  := atom_node (worlds.pool_at start w) sort w;
+        let high := atom_node (worlds.pool_at start w + u64 count - 1) sort w;
+        (0, low, high, sort)
+      )
+      | (_, _, 15, _) -> (0, nodes.first x w, nodes.second x w, now at_int w)
+      | (_, _, _, 6)  -> (1, x, 0, part_sort (from_sort x w) 0 w)
+      | _ -> (
+        fault "a fold goes over a sequence or over integers" m;
+        (0, x, x, nothing)
+      )
+  )
+
+// Relations by their rows
+
+// A new value of a relation that has other rows for some keys. An if may stand around rows, and
+// several behaviors can each give some.
+let new_rows : u32 -> mut model -> mut world -> u32 / work :=
+  | id m w -> (
+    let word := first id m;
+    let all  := named word m w;
+    let from := from_sort all w;
+    let over := to_sort all w;
+    let keys := rows_of 0 from over id m w;
+    match op keys w with
+      | 1 -> all
+      | _ -> (
+        let rows := rows_of 1 from over id m w;
+        let rest := node 11 all keys 0 from over w;
+        node 5 rest rows 0 from over w
+      )
+  )
+
+// The keys of all rows for 0, and the rows for 1.
+let {pub} rows_of :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut world ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | what from over id m w -> match kind id m with
+    | 6  -> (
+      let yes := rows_of what from over (second id m) m w;
+      let no  := rows_of what from over (third  id m) m w;
+      match (op yes w, op no w) with
+        | (1, 1) -> yes
+        | _ -> (
+          let test := judged (first id m) m w;
+          same_type 18 test yes no m w
+        )
+    )
+    | 11 -> each_row what from over (second id m) (third id m) (none w) m w
+    | 13 -> (
+      let one  := expression (second id m) m w;
+      let here := local_len m;
+      bind (first id m) 2 one 0 0 m;
+      let made := rows_of what from over (third id m) m w;
+      local_cut here m;
+      made
+    )
+    | 35 -> (
+      let a := rows_of what from over (second id m) m w;
+      let b := rows_of what from over (third  id m) m w;
+      added a b m w
+    )
+    | _  -> none w
+
+let {pub} added :
+  u32 -> u32 -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | a b m w -> match (op a w, op b w) with
+    | (1, _) -> b
+    | (_, 1) -> a
+    | _      -> same_type 5 0 a b m w
+
+let each_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | what from over place n all m w -> match 1 < n with
+    | false -> all
+    | true  -> (
+      let key := expected (kid_at place m) from nothing m w;
+      let one := match what with
+        | 0 -> key
+        | _ -> (
+          let row := expected (kid_at (place + 1) m) over nothing m w;
+          node 9 key row 0 from over w
+        );
+      each_row what from over (place + 2) (n - 2) (added all one m w) m w
+    )
+
+// Values with parts
+
+// What stands in front of parentheses: a data around one value, a case, a derive, or what is
+// built in for sequences.
+let applied : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w ->
+    match (info_at (word * 4) m, is_always word, word - 115 < 8) with
+      | (4, _, _)    -> called word start count m w
+      | (1, _, _)    -> (
+        let sort := info_at (word * 4 + 1) m;
+        match (sort_at sort w, part_count sort w ^ count, part_word sort 0 w) with
+          | (4, 0, 110) -> (
+            let one := expected (kid_at start m) (part_sort sort 0 w) nothing m w;
+            around one sort w
+          )
+          | _           -> not_given word m w
+      )
+      | (_, true, _) -> operation word start count m w
+      | (6, _, _)    -> case_of word start count m w
+      | (_, _, true) -> operation word start count m w
+      | _            -> not_given word m w
+
+// append, len and at are never the case of a variant.
+let is_always : u32 -> bool :=
+  | 115 -> true
+  | 120 -> true
+  | 121 -> true
+  | _   -> false
+
+let case_of : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w -> (
+    let sort  := info_at (word * 4 + 1) m;
+    let case  := info_at (word * 4 + 2) m;
+    let over  := part_sort  sort case w;
+    let by    := part_maker sort case w;
+    let place := worlds.kid_len w;
+    match (over, count) with
+      | (0xffffffff, 0) -> node 40 place 0 by sort nothing w
+      | (0xffffffff, _) -> not_given word m w
+      | (_, 1) -> (
+        let one   := expected (kid_at start m) over nothing m w;
+        let place := worlds.kid_len w;
+        worlds.kid_push one w;
+        node 40 place 1 by sort nothing w
+      )
+      | _      -> not_given word m w
+  )
+
+let operation : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w -> match count ^ needed word with
+    | 0 -> (
+      let s    := expression (kid_at start m) m w;
+      let sort := from_sort s w;
+      let over := match (sort, sort_at sort w) with
+        | (0xffffffff, _) -> nothing
+        | (_, 6)          -> part_sort sort 0 w
+        | _               -> nothing;
+      match over with
+        | 0xffffffff -> not_given word m w
+        | _ -> (
+          let hope := match word with
+            | 115 -> over
+            | 119 -> over
+            | _   -> nothing;
+          let other := match count with
+            | 2 -> expected (kid_at (start + 1) m) hope nothing m w
+            | _ -> 0;
+          match word with
+            | 115 -> node 41 s other 0 sort nothing w
+            | 116 -> node 42 s 0     0 sort nothing w
+            | 117 -> node 43 s other 0 sort nothing w
+            | 118 -> node 44 s other 0 sort nothing w
+            | 119 -> node 45 s other 0 sort nothing w
+            | 120 -> node 46 s 0 0 (now at_int w) nothing w
+            | 121 -> node 47 s other 0 over nothing w
+            | _   -> node 23 s 0     0 over nothing w
+        )
+    )
+    | _ -> not_given word m w
+
+// How many values tail, len and elements are given, and the others.
+let needed : u32 -> u32 :=
+  | 116 -> 1
+  | 120 -> 1
+  | 122 -> 1
+  | _   -> 2
+
+let sequence : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w -> (
+    let sort := info_at (word * 4 + 1) m;
+    match (info_at (word * 4) m, sort_at sort w, count ≤ sort_at (sort + 6) w) with
+      | (1, 6, true) -> (
+        let from := stack_len w;
+        each_given 0 count start (part_sort sort 0 w) m w;
+        let place := moved from w;
+        node 40 place count sequence_maker sort nothing w
+      )
+      | _            -> not_given word m w
+  )
+
+let each_given : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count start over m w when i < count -> (
+    let one := expected (kid_at (start + i) m) over nothing m w;
+    stack_push one w;
+    each_given (i + 1) count start over m w
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The words of the fields stand behind their values.
+let with_fields : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | word start count m w -> (
+    let sort := info_at (word * 4 + 1) m;
+    match (info_at (word * 4) m, sort_at sort w, part_count sort w ^ count) with
+      | (1, 4, 0) -> (
+        let from := stack_len w;
+        each_field 0 count start sort m w;
+        let place := moved from w;
+        node 40 place count (part_maker sort 0 w) sort nothing w
+      )
+      | _         -> not_given word m w
+  )
+
+let each_field : u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i count start sort m w when i < count -> (
+    let place := place_of 0 count (start + count) (part_word sort i w) m;
+    match place < count with
+      | true  -> (
+        let one := expected (kid_at (start + place) m) (part_sort sort i w) nothing m w;
+        stack_push one w
+      )
+      | false -> (
+        let name := name_of (part_word sort i w) m;
+        fault "the field ${name} is missing" m
+      );
+    each_field (i + 1) count start sort m w
+  )
+  | _ _ _ _ _ _ -> ()
+
+let place_of : u32 -> u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
+  | i count words word m when i < count -> (
+    match kid_at (words + i) m ^ word with
+      | 0 -> i
+      | _ -> place_of (i + 1) count words word m
+  )
+  | _ count _ _ _ -> count
+
+let payload : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | one word m w -> (
+    let x    := expression one m w;
+    let sort := info_at (word * 4 + 1) m;
+    let case := info_at (word * 4 + 2) m;
+    match info_at (word * 4) m with
+      | 6 -> node 39 x (part_maker sort case w) 0 (part_sort sort case w) nothing w
+      | _ -> unknown word m w
+  )
+
+// Conditions
+
+let {pub} judged :
+  u32 -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | id m w -> match tables.failed m with
+    | true  -> condition 74 0 0 0 w
+    | false -> (
+      let a := first id m;
+      let b := second id m;
+      let c := third id m;
+      match (kind id m, a) with
+        | (20, _) -> (
+          let from := stack_len w;
+          each_judged a b m w;
+          all_of from w
+        )
+        | (21, 0) -> condition 75 0 0 0 w
+        | (21, _) -> two_judged 65 a b m w
+        | (22, _) -> two_judged 66 a b m w
+        | (23, _) -> (
+          let x     := judged a m w;
+          let y     := judged b m w;
+          let there := condition 66 x y 0 w;
+          let back  := condition 66 y x 0 w;
+          all_two there back w
+        )
+        | (24, _) -> (
+          let x := judged a m w;
+          condition 67 x 0 0 w
+        )
+        | (25, _) -> with_binder 68 a b m w
+        | (26, _) -> with_binder 69 a b m w
+        | (27, _) -> (
+          let x := expression b m w;
+          condition 73 x a 0 w
+        )
+        | (28, _) -> compared a b c m w
+        | (29, _) -> ordered a b c m w
+        | (30, _) -> is_case a b m w
+        | (32, _) -> (
+          match info_at (b * 4) m with
+            | 6 -> is_case a b m w
+            | _ -> (
+              let x := expression a m w;
+              let y := named b m w;
+              condition 71 x y 2 w
+            )
+        )
+        | (5, 9)  -> (
+          let before := in_phase 0 b m w;
+          let after  := in_phase 1 b m w;
+          condition 71 before after 2 w
+        )
+        | (13, _) -> (
+          let one  := expression b m w;
+          let here := local_len m;
+          bind a 2 one 0 0 m;
+          let made := judged c m w;
+          local_cut here m;
+          made
+        )
+        | _ -> (
+          let x   := expression id m w;
+          let yes := named 3 m w;
+          condition 71 x yes 2 w
+        )
+    )
+
+let each_judged : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _     -> ()
+  | place n m w -> (
+    let one := judged (kid_at place m) m w;
+    stack_push one w;
+    each_judged (place + 1) (n - 1) m w
+  )
+
+let two_judged : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | kind a b m w -> (
+    let x := judged a m w;
+    let y := judged b m w;
+    condition kind x y 0 w
+  )
+
+let is_case : u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | one word m w -> (
+    let x    := expression one m w;
+    let sort := info_at (word * 4 + 1) m;
+    let case := info_at (word * 4 + 2) m;
+    match info_at (word * 4) m with
+      | 6 -> condition 72 x (part_maker sort case w) 0 w
+      | _ -> unknown word m w
+  )
+
+// Integers are compared as numbers, and then each side needs one, if a number or a count stands
+// in front. All else are sets, which may be empty.
+let compared : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | how a b m w -> (
+    let x        := expression a m w;
+    let y        := expected b (from_sort x w) (to_sort x w) m w;
+    let _        := types_together x y m w;
+    let in_front := match (how & 8, kind a m, info_at (first a m * 4) m, op x w) with
+      | (8, _, _, _)  -> true
+      | (_, 1, 3, _)  -> false
+      | (_, 1, _, 34) -> true
+      | (_, 1, _, 32) -> is_integer (atom_in x w)
+      | _             -> false;
+    let counted := in_front ∧ is_numeric x w ∧ is_numeric y w;
+    let few     := is_few x w ∧ is_few y w;
+    match (how & 3, counted ∧ few) with
+      | (2, _)    -> condition 71 x y 0 w
+      | (0, true) -> condition 70 x y 2 w
+      | (_, true) -> condition 70 x y 3 w
+      | (0, _)    -> condition 71 x y 2 w
+      | _         -> condition 71 x y 3 w
+  )
+
+// Two integers, or two members of an enum with an order.
+let ordered : u32 -> u32 -> u32 -> mut model -> mut world -> u32 / work :=
+  | or_same a b m w -> (
+    let x    := expression a m w;
+    let y    := expected b (from_sort x w) nothing m w;
+    let sort := from_sort x w;
+    let flag := match sort with
+      | 0xffffffff -> 0
+      | _          -> sort_at (sort + 7) w & 2;
+    match (flag, sort ^ from_sort y w) with
+      | (2, 0) -> condition 76 x y or_same w
+      | _ -> (
+        let _ := numeric x m w;
+        let _ := numeric y m w;
+        condition 70 x y or_same w
+      )
+  )
+
+// A condition about the states around a step.
+let {pub} on_step :
+  u32 -> mut model -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | id m w -> (
+    note at_primes 1 w;
+    let holds := judged id m w;
+    note at_primes 0 w;
+    holds
+  )

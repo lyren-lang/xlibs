@@ -10,17 +10,28 @@ let words   := lib (name := "words",   deps := [cells, tables, known])
 
 let trees   := lib (name := "trees",   deps := [cells, tables, words])
 
-let grammar := lib (name := "grammar", deps := [cells, tables, words, trees])
+let scanner := lib (name := "scanner", deps := [cells, tables, words])
 
-let declarations := lib (name := "declarations", deps := [cells, tables, words, trees, grammar])
+let arms    := lib (name := "arms",    deps := [cells, tables, words, trees])
+
+let orders  := lib (name := "orders",  deps := [cells, tables, words, trees])
+
+let grammar := lib (name := "grammar", deps := [cells, tables, words, trees, scanner])
+
+let declarations := lib (
+  name := "declarations",
+  deps := [cells, tables, words, trees, scanner, grammar],
+)
 
 let gates   := lib (name := "gates",   deps := [cells, tables])
 
 let numbers := lib (name := "numbers", deps := [cells, tables, words, gates])
 
+let ranges  := lib (name := "ranges",  deps := [cells, tables, trees, numbers])
+
 let records := lib (name := "records", deps := [cells, tables, words, trees, gates, numbers])
 
-let layout := lib (name := "layout", deps := [cells, tables, words, declarations, records])
+let layout := lib (name := "layout", deps := [cells, tables, words, arms, numbers, ranges, declarations, records])
 
 let values := lib (name := "values", deps := [cells, tables, words, gates, numbers])
 
@@ -32,7 +43,7 @@ let storing := lib (name := "storing", deps := [cells, tables, words, records, g
 
 let firsts := lib (name := "firsts", deps := [cells, tables, words, trees, gates, lower, storing])
 
-let steps := lib (name := "steps", deps := [cells, tables, words, trees, records, gates, values, lower, storing])
+let steps := lib (name := "steps", deps := [cells, tables, words, trees, orders, records, gates, values, lower, storing])
 
 let short    := lib (name := "short",    deps := [cells, tables, gates])
 
@@ -46,7 +57,7 @@ let kernel   := lib (name := "kernel",   deps := [cells, tables, evaluate, gates
 
 let {pub} rprob := package (
   targets := [
-    cells, tables, known, words, trees, grammar, declarations, gates, numbers, records, layout, values, made, lower, storing, firsts, steps, short, packs, once, evaluate, kernel,
+    cells, tables, known, words, trees, scanner, arms, orders, grammar, declarations, gates, numbers, ranges, records, layout, values, made, lower, storing, firsts, steps, short, packs, once, evaluate, kernel,
     lib (
       name := "rprob",
       deps := [cells, tables, words, declarations, gates, layout, firsts, steps, short, once, kernel],

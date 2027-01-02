@@ -1,0 +1,232 @@
+// The values that relations have. Each one that was seen has a number and stays in the pool, so
+// that states are only numbers and two values are the same if their numbers are.
+//
+// What has to be looked at in a new value of a relation are bits: 1 if its keys and 2 if its
+// other atoms can leave the scope, and 4 if its atoms can be none of their sorts.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_floor, at_ranges, at_wheres, note, nothing, now, pool_at, pool_cut, pool_len,
+    relation_at, relation_len, relation_set, shelf_at, shelf_len, shelf_set,
+    shelves_new, sort_at, span_at, span_len, span_push, tells, world,
+  ),
+  atoms.(hashed, power, before),
+  sets.(moved_down),
+  sorts.(contains, is_range, is_value, part_count, part_sort),
+)
+let env.deps.rprob.cells.(work)
+
+// Numbers
+
+// The number of a set that the pool has. If it is new and not in the part that stays, it moves
+// there. Then all else behind that part is gone.
+let {pub} kept : u32 -> u32 -> mut world -> u32 / (alloc, diverge, fail oom, state) :=
+  | i end w -> (
+    let hash := hashed i end (end - i) w;
+    match shelf_len w < span_len w with
+      | true  -> more_shelves w
+      | false -> ();
+    let mask  := shelf_len w - 1;
+    let place := look (hash & mask) mask i (end - i) w;
+    match shelf_at place w with
+      | 0 -> (
+        let id    := span_len w >> 1;
+        let floor := now at_floor w;
+        shelf_set place (id + 1) w;
+        match i < floor with
+          | true  -> (
+            span_push i   w;
+            span_push end w
+          )
+          | false -> (
+            let last := moved_down i end floor w;
+            pool_cut last w;
+            note at_floor last w;
+            span_push floor w;
+            span_push last  w
+          );
+        id
+      )
+      | x -> x - 1
+  )
+
+// The shelf that has one more than the number of a set, or that is free for it.
+let look : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | place mask i count w -> match shelf_at place w with
+    | 0 -> place
+    | x -> (
+      let start := span_at (x * 2 - 2) w;
+      let same  := match span_at (x * 2 - 1) w - start ^ count with
+        | 0 -> equal start i count w
+        | _ -> false;
+      match same with
+        | true  -> place
+        | false -> look ((place + 1) & mask) mask i count w
+    )
+
+let equal : u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | _ _ 0 _ -> true
+  | i j n w -> match pool_at i w ^ pool_at j w with
+    | 0 -> equal (i + 1) (j + 1) (n - 1) w
+    | _ -> false
+
+let more_shelves : mut world -> () / work :=
+  | w -> (
+    shelves_new (power 64 (span_len w * 2)) w;
+    again 0 w
+  )
+
+let again : u32 -> mut world -> () / work :=
+  | id w -> match id * 2 < span_len w with
+    | false -> ()
+    | true  -> (
+      let start := span_at (id * 2) w;
+      let end   := span_at (id * 2 + 1) w;
+      let hash  := hashed start end (end - start) w;
+      let mask  := shelf_len w - 1;
+      shelf_set (free (hash & mask) mask w) (id + 1) w;
+      again (id + 1) w
+    )
+
+let free : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | place mask w -> match shelf_at place w with
+    | 0 -> place
+    | _ -> free ((place + 1) & mask) mask w
+
+// What is right
+
+// Notes for each relation what has to be looked at.
+let {pub} looked_at : u32 -> mut world -> () / (state, diverge) :=
+  | r w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      let from := relation_at (r + 3) w;
+      let over := relation_at (r + 4) w;
+      let keys := match from with
+        | 0xffffffff -> 0
+        | _          -> flag 1 (is_value from w);
+      let others   := flag 2 (is_value over w);
+      let in_range := match (now at_ranges w, from) with
+        | (0, _)          -> false
+        | (_, 0xffffffff) -> has_range over w
+        | _               -> has_range from w ∨ has_range over w;
+      let in_sorts := flag 4 (0 < now at_wheres w ∨ in_range);
+      relation_set (r + 6) (keys + others + in_sorts) w;
+      looked_at (r + 8) w
+    )
+
+let flag : u32 -> bool -> u32 :=
+  | bit true -> bit
+  | _ false  -> 0
+
+// Whether the values of a sort have those of an entity of numbers inside.
+let has_range : u32 -> mut world -> bool / state, diverge :=
+  | sort w -> match (sort, is_range sort w, 3 < sort_at sort w) with
+    | (0xffffffff, _, _) -> false
+    | (_, true, _)       -> true
+    | (_, _, false)      -> false
+    | _                  -> any_range 0 sort w
+
+let any_range : u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i sort w -> match i < part_count sort w with
+    | false -> false
+    | true  -> match has_range (part_sort sort i w) w with
+      | true  -> true
+      | false -> any_range (i + 1) sort w
+
+// Whether no integer of a value is outside of the scope.
+let {pub} in_scope : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :=
+  | r i end w -> match relation_at (r + 6) w & 3 with
+    | 0    -> true
+    | bits -> (
+      let from := relation_at (r + 3) w;
+      let over := relation_at (r + 4) w;
+      match from with
+        | 0xffffffff -> every i end 1 over false w
+        | _ -> (
+          let first := match bits & 1 with
+            | 0 -> true
+            | _ -> every i end 2 from false w;
+          first ∧ ((bits & 2) < 2 ∨ every (i + 1) end 2 over false w)
+        )
+    )
+
+let every : u32 -> u32 -> u32 -> u32 -> bool -> mut world -> bool / state, diverge :=
+  | i end step sort strict w when i < end -> (
+    match contains sort (pool_at i w) strict w with
+      | true  -> every (i + step) end step sort strict w
+      | false -> false
+  )
+  | _ _ _ _ _ _ -> true
+
+// Whether all atoms of a value are of their sorts.
+let {pub} in_sorts : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :=
+  | r i end w -> (
+    let from := relation_at (r + 3) w;
+    let over := relation_at (r + 4) w;
+    match from with
+      | 0xffffffff -> every i end 1 over true w
+      | _          -> every i end 2 from true w ∧ every (i + 1) end 2 over true w
+  )
+
+// Whether a value has as many atoms, for each key, as the multiplicity of its relation says.
+let {pub} admits : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :=
+  | r i end w -> (
+    let many := relation_at (r + 2) w;
+    let from := relation_at (r + 3) w;
+    match (many, from) with
+      | (0, _)          -> true
+      | (_, 0xffffffff) -> fits many (end - i)
+      | _ -> (
+        let start := sort_at (from + 3) w;
+        each_key start (start + sort_at (from + 2) w) i end many w
+      )
+  )
+
+let fits : u32 -> u32 -> bool :=
+  | 1 n -> decide_bool (n = 1)
+  | 2 n -> n < 2
+  | 3 n -> 0 < n
+  | _ _ -> true
+
+// Both have the order of atoms. What has a key that is not of the sort does not count.
+let each_key : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | key last i end many w when key < last -> (
+    let atom := pool_at key w;
+    let i    := passed atom i end w;
+    let n    := rows_of atom i end 0 w;
+    match fits many n with
+      | true  -> each_key (key + 1) last (i + n * 2) end many w
+      | false -> false
+  )
+  | _ _ _ _ _ _ -> true
+
+let passed : u64 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | atom i end w when i < end -> (
+    match before (pool_at i w) atom w with
+      | true  -> passed atom (i + 2) end w
+      | false -> i
+  )
+  | _ i _ _ -> i
+
+let rows_of : u64 -> u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | atom i end n w when i < end -> (
+    match pool_at i w ^ atom with
+      | 0 -> rows_of atom (i + 2) end (n + 1) w
+      | _ -> n
+  )
+  | _ _ _ n _ -> n
+
+// The same for a new value that a step gives.
+let {pub} admits_new : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :=
+  | r i end w -> match admits r i end w with
+    | false -> false
+    | true  -> match relation_at (r + 6) w & 4 with
+      | 0 -> true
+      | _ -> in_sorts r i end w

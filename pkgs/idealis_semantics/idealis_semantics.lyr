@@ -1,0 +1,93 @@
+// Port of https://github.com/mizchi/idealis, crates/idealis-semantics: what the expressions,
+// conditions and behaviors of a model of Idealis mean. It looks at each state that can be reached
+// one after the other, and evaluates all conditions as they are written.
+//
+// rprob does the same much faster, by turning conditions into operations on bits. This package
+// is what its answers are measured by.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  option.(option),
+  text.(str, string),
+  bool.(true),
+)
+let env.package.(
+  layout.(lay),
+  build.(read),
+  moves.(actions),
+  firsts.(find),
+  search.(explore),
+)
+let env.package.findings
+
+let env.package.found
+let env.package.worlds
+let env.deps.(
+  rprob.arms.(all_covered),
+  rprob.orders.(sort_out),
+  rprob.declarations, rprob.tables,
+  rprob.tables.(failed),
+  rprob.words,
+)
+
+// A model as it was read, with its names.
+let {pub} model := tables.model
+
+// What it means: its sorts, its relations, and its behaviors as steps.
+let {pub} world  := worlds.world
+
+let {pub} search := found.search
+
+// Reads a model in the configuration of a name, or in none for "".
+let {pub} parse : str -> str -> model / (alloc, diverge, fail oom, state) :=
+  | source name -> declarations.read source name
+
+// Gives what was read its meaning. What is wrong with the model is in trouble then.
+let {pub} build : mut model -> world / (alloc, diverge, fail oom, state) :=
+  | m -> (
+    let w := mut (worlds.empty ());
+    passes 0 m w;
+    w
+  )
+
+// Nothing goes on after a fault.
+let passes : u32 -> mut model -> mut world -> () / alloc, fail oom, state, diverge :=
+  | i m w -> match (failed m, i) with
+    | (true, _) -> ()
+    | (_, 9)    -> ()
+    | _ -> (
+      match i with
+        | 0 -> lay m w
+        | 1 -> all_covered m
+        | 2 -> sort_out m
+        | 3 -> read 0 m w
+        | 4 -> read 1 m w
+        | 5 -> read 2 m w
+        | 6 -> actions m w
+        | 7 -> (
+          read 3 m w;
+          read 4 m w
+        )
+        | _ -> find m w;
+      passes (i + 1) m w
+    )
+
+// What is wrong with the model, if anything is.
+let {pub} trouble : mut model -> option string / (alloc, fail oom) :=
+  | m -> words.trouble m
+
+// Explores a model without a fault. Looks at no more configurations, first states and states
+// than the number says, and tries 2,000,000 choices of parameters.
+let {pub} analyze : mut world -> u64 -> search / (alloc, diverge, fail oom, state) :=
+  | w most -> (
+    let s := mut (found.empty most 2000000);
+    explore w s;
+    s
+  )
+
+// A line for each finding.
+let {pub} report :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> findings.report m w s

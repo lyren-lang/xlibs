@@ -1,0 +1,460 @@
+// Sets of atoms and of pairs of atoms, as parts of the pool: where they start and where they
+// end. The step of a set is 1 if it has atoms and 2 if it has pairs. All are in their order and
+// have nothing twice. New ones go to the end of the pool.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+  universe.(type),
+)
+let env.package.(
+  worlds.(pool_at, pool_cut, pool_len, pool_push, pool_set, world),
+  atoms.(before, order),
+  sorts.(holds),
+)
+let env.deps.rprob.cells.(work)
+
+// What makes a new set.
+let {pub} gives : type := mut world -> (u32, u32) / (alloc, fail oom, state, diverge)
+
+// The end of the pool as the end of a set that starts somewhere.
+let {pub} up_to_here : u32 -> mut world -> (u32, u32) :=
+  | start w -> (start, pool_len w)
+
+// Puts a part of the pool behind its end.
+let {pub} copied : u32 -> u32 -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | i end w when i < end -> (
+    pool_push (pool_at i w) w;
+    copied (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+// Moves a part of the pool down, and gives where it ends then.
+let {pub} moved_down : u32 -> u32 -> u32 -> mut world -> u32 / (diverge, state) :=
+  | i end to w when i < end -> (
+    pool_set to (pool_at i w) w;
+    moved_down (i + 1) end (to + 1) w
+  )
+  | _ _ to _ -> to
+
+// Two rows: 0 if they are the same, 1 if the first one comes first, and otherwise 2.
+let rows : u32 -> u32 -> u32 -> mut world -> u32 / (state, diverge) :=
+  | i j step w -> match (order (pool_at i w) (pool_at j w) w, step) with
+    | (0, 2) -> order (pool_at (i + 1) w) (pool_at (j + 1) w) w
+    | (x, _) -> x
+
+let row : u32 -> u32 -> mut world -> () / alloc, fail oom, state :=
+  | i 1 w -> pool_push (pool_at i w) w
+  | i _ w -> (
+    pool_push (pool_at i w) w;
+    pool_push (pool_at (i + 1) w) w
+  )
+
+// Order
+
+// Brings what the pool has from a place on into its order and takes out what is there twice.
+let {pub} tidy : u32 -> u32 -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | start step w -> match is_tidy start (pool_len w) step w with
+    | true  -> ()
+    | false -> (
+      sorted start (pool_len w) step w;
+      let end := single (start + step) (pool_len w) start step w;
+      pool_cut end w
+    )
+
+let {pub} is_tidy : u32 -> u32 -> u32 -> mut world -> bool / (state, diverge) :=
+  | i end step w when i + step < end -> (
+    match rows i (i + step) step w with
+      | 1 -> is_tidy (i + step) end step w
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+// Keeps one of those that are the same. They stand beside each other.
+let single : u32 -> u32 -> u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | i end last step w when i < end -> (
+    match rows last i step w with
+      | 0 -> single (i + step) end last step w
+      | _ -> (
+        let last := last + step;
+        pool_set last (pool_at i w) w;
+        match step with
+          | 1 -> ()
+          | _ -> pool_set (last + 1) (pool_at (i + 1) w) w;
+        single (i + step) end last step w
+      )
+  )
+  | _ _ last step _ -> last + step
+
+// Each half by itself, and then both together behind the end, from where they move back.
+let sorted : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | start end step w -> match end - start ≤ step with
+    | true  -> ()
+    | false -> (
+      let half := match step with
+        | 1 -> (end - start) >> 1
+        | _ -> ((end - start) >> 2) * 2;
+      let middle := start + half;
+      sorted start  middle step w;
+      sorted middle end    step w;
+      let top := pool_len w;
+      merged start middle middle end step w;
+      let _ := moved_down top (pool_len w) start w;
+      pool_cut top w
+    )
+
+let merged : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last step w -> match (i < end, j < last) with
+    | (true, true) -> (
+      match rows i j step w with
+        | 2 -> (
+          row j step w;
+          merged i end (j + step) last step w
+        )
+        | _ -> (
+          row i step w;
+          merged (i + step) end j last step w
+        )
+    )
+    | (true, _)    -> copied i end  w
+    | _            -> copied j last w
+
+// Two sets
+
+let {pub} union :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last step w -> match (i < end, j < last) with
+    | (_, false) -> (i, end)
+    | (false, _) -> (j, last)
+    | _ -> (
+      let start := pool_len w;
+      both i end j last step w;
+      up_to_here start w
+    )
+
+let both : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last step w -> match (i < end, j < last) with
+    | (true, true) -> (
+      match rows i j step w with
+        | 0 -> (
+          row i step w;
+          both (i + step) end (j + step) last step w
+        )
+        | 1 -> (
+          row i step w;
+          both (i + step) end j last step w
+        )
+        | _ -> (
+          row j step w;
+          both i end (j + step) last step w
+        )
+    )
+    | (true, _)    -> copied i end  w
+    | _            -> copied j last w
+
+// What is in the first set and in the second one too, or is not.
+let {pub} meet :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last step w -> (
+    let start := pool_len w;
+    picked i end j last step true w;
+    up_to_here start w
+  )
+
+let {pub} minus :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last step w -> match (i < end, j < last) with
+    | (true, true) -> (
+      let start := pool_len w;
+      picked i end j last step false w;
+      up_to_here start w
+    )
+    | _            -> (i, end)
+
+let picked : u32 -> u32 -> u32 -> u32 -> u32 -> bool -> mut world -> () / work :=
+  | i end j last step is_common w -> match (i < end, j < last, is_common) with
+    | (true, true, _)  -> (
+      match (rows i j step w, is_common) with
+        | (0, true)  -> (
+          row i step w;
+          picked (i + step) end (j + step) last step is_common w
+        )
+        | (0, _)     -> picked (i + step) end (j + step) last step is_common w
+        | (1, false) -> (
+          row i step w;
+          picked (i + step) end j last step is_common w
+        )
+        | (1, _)     -> picked (i + step) end j last step is_common w
+        | _          -> picked i end (j + step) last step is_common w
+    )
+    | (true, _, false) -> copied i end w
+    | _                -> ()
+
+// Whether all of the first set is in the second one.
+let {pub} is_within :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> bool / (diverge, state) :=
+  | i end j last step w -> match (i < end, j < last) with
+    | (false, _) -> true
+    | (_, false) -> false
+    | _ -> (
+      match rows i j step w with
+        | 0 -> is_within (i + step) end (j + step) last step w
+        | 1 -> false
+        | _ -> is_within i end (j + step) last step w
+    )
+
+let {pub} is_same : u32 -> u32 -> u32 -> u32 -> mut world -> bool / (diverge, state) :=
+  | i end j last w -> match end - i ^ (last - j) with
+    | 0 -> equal i end j w
+    | _ -> false
+
+let equal : u32 -> u32 -> u32 -> mut world -> bool / state, diverge :=
+  | i end j w when i < end -> (
+    match pool_at i w ^ pool_at j w with
+      | 0 -> equal (i + 1) end (j + 1) w
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+// Each of the first set with each of the second one.
+let {pub} product :
+  u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last w -> (
+    let start := pool_len w;
+    beside i end j last w;
+    up_to_here start w
+  )
+
+let beside : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last w when i < end -> (
+    with_each (pool_at i w) j last w;
+    beside (i + 1) end j last w
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} with_each :
+  u64 -> u32 -> u32 -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | a j last w when j < last -> (
+    pool_push a w;
+    pool_push (pool_at j w) w;
+    with_each a (j + 1) last w
+  )
+  | _ _ _ _ -> ()
+
+// Pairs
+
+let {pub} keys :
+  u32 -> u32 -> mut world -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end w -> (
+    let start := pool_len w;
+    each_key i end w;
+    up_to_here start w
+  )
+
+let each_key : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    let key := pool_at i w;
+    pool_push key w;
+    each_key (behind_key i end key w) end w
+  )
+  | _ _ _ -> ()
+
+// The first pair behind those with a key.
+let behind_key : u32 -> u32 -> u64 -> mut world -> u32 / state, diverge :=
+  | i end key w when i < end -> (
+    match pool_at i w ^ key with
+      | 0 -> behind_key (i + 2) end key w
+      | _ -> i
+  )
+  | _ end _ _ -> end
+
+// The first pair whose key is not before an atom.
+let {pub} first_of : u32 -> u32 -> u64 -> mut world -> u32 / (state, diverge) :=
+  | i end key w when i < end -> (
+    let middle := i + ((end - i) >> 2) * 2;
+    match before (pool_at middle w) key w with
+      | true  -> first_of (middle + 2) end key w
+      | false -> first_of i middle key w
+  )
+  | i _ _ _ -> i
+
+// The pairs whose key is not in a set.
+let {pub} without_keys :
+  u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last w -> (
+    let start := pool_len w;
+    without i end j last 1 w;
+    up_to_here start w
+  )
+
+// The pairs of the first set whose key no pair of the second one has, and the second one.
+let {pub} override :
+  u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last w -> (
+    let from := pool_len w;
+    without i end j last 2 w;
+    union from (pool_len w) j last 2 w
+  )
+
+// The keys stand apart by a number.
+let without : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last apart w -> match (i < end, j < last) with
+    | (true, true) -> (
+      match order (pool_at i w) (pool_at j w) w with
+        | 0 -> without (i + 2) end j last apart w
+        | 1 -> (
+          row i 2 w;
+          without (i + 2) end j last apart w
+        )
+        | _ -> without i end (j + apart) last apart w
+    )
+    | (true, _)    -> copied i end w
+    | _            -> ()
+
+// What leads from the last atoms of the first set over the second one, by their steps.
+let {pub} join :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end step j last other w -> (
+    let start := pool_len w;
+    match (step, other) with
+      | (1, _) -> (
+        from_each i end j last w;
+        tidy start 1 w
+      )
+      | (_, 1) -> ends_in i end j last w
+      | _ -> (
+        over_each i end j last w;
+        tidy start 2 w
+      );
+    up_to_here start w
+  )
+
+let from_each : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last w when i < end -> (
+    let key := pool_at i w;
+    values_of (first_of j last key w) last key w;
+    from_each (i + 1) end j last w
+  )
+  | _ _ _ _ _ -> ()
+
+let values_of : u32 -> u32 -> u64 -> mut world -> () / work :=
+  | i end key w when i < end -> (
+    match pool_at i w ^ key with
+      | 0 -> (
+        pool_push (pool_at (i + 1) w) w;
+        values_of (i + 2) end key w
+      )
+      | _ -> ()
+  )
+  | _ _ _ _ -> ()
+
+let ends_in : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last w when i < end -> (
+    let key := pool_at i w;
+    match holds j last (pool_at (i + 1) w) w with
+      | true  -> (
+        pool_push key w;
+        ends_in (behind_key i end key w) end j last w
+      )
+      | false -> ends_in (i + 2) end j last w
+  )
+  | _ _ _ _ _ -> ()
+
+let over_each : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end j last w when i < end -> (
+    let over := pool_at (i + 1) w;
+    pairs_of (pool_at i w) (first_of j last over w) last over w;
+    over_each (i + 2) end j last w
+  )
+  | _ _ _ _ _ -> ()
+
+let pairs_of : u64 -> u32 -> u32 -> u64 -> mut world -> () / work :=
+  | a i end key w when i < end -> (
+    match pool_at i w ^ key with
+      | 0 -> (
+        pool_push a w;
+        pool_push (pool_at (i + 1) w) w;
+        pairs_of a (i + 2) end key w
+      )
+      | _ -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+// What can be reached from a set over pairs, with the set itself.
+let {pub} reached :
+  u32 -> u32 -> u32 -> u32 -> mut world ->
+    (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end j last w -> (
+    let start := pool_len w;
+    copied i end w;
+    spread start start j last w;
+    tidy start 1 w;
+    up_to_here start w
+  )
+
+// The atoms from a place on were not gone on from so far.
+let spread : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i start j last w -> match i < pool_len w with
+    | false -> ()
+    | true  -> (
+      let key := pool_at i w;
+      add_new (first_of j last key w) last key start w;
+      spread (i + 1) start j last w
+    )
+
+let add_new : u32 -> u32 -> u64 -> u32 -> mut world -> () / work :=
+  | i end key start w when i < end -> (
+    match pool_at i w ^ key with
+      | 0 -> (
+        let atom := pool_at (i + 1) w;
+        match is_there start (pool_len w) atom w with
+          | true  -> ()
+          | false -> pool_push atom w;
+        add_new (i + 2) end key start w
+      )
+      | _ -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+let is_there : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
+  | i end atom w when i < end -> (
+    match pool_at i w ^ atom with
+      | 0 -> true
+      | _ -> is_there (i + 1) end atom w
+  )
+  | _ _ _ _ -> false
+
+// The pairs of each key with all that it leads to over one pair or more. What a key reaches is
+// found behind the pairs, and then moves up to them.
+let {pub} closure :
+  u32 -> u32 -> mut world -> (u32, u32) / (alloc, diverge, fail oom, state) :=
+  | i end w -> (
+    let start := pool_len w;
+    from_keys i end i w;
+    up_to_here start w
+  )
+
+let from_keys : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end all w when i < end -> (
+    let key  := pool_at i w;
+    let next := behind_key i end key w;
+    let top  := pool_len w;
+    values_of i next key w;
+    spread top top all end w;
+    tidy top 1 w;
+    let count := pool_len w - top;
+    with_each key top (top + count) w;
+    let end_of := moved_down (top + count) (pool_len w) top w;
+    pool_cut end_of w;
+    from_keys next end all w
+  )
+  | _ _ _ _ -> ()

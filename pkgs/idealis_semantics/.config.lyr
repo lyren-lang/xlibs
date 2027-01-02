@@ -1,0 +1,19 @@
+let env.std.build.(external, lib, package)
+
+// The front end of rprob reads the models.
+let front := [
+  external (package := "rprob", name := "cells"),
+  external (package := "rprob", name := "tables"),
+  external (package := "rprob", name := "words"),
+  external (package := "rprob", name := "trees"),
+  external (package := "rprob", name := "scanner"),
+  external (package := "rprob", name := "numbers"),
+  external (package := "rprob", name := "ranges"),
+  external (package := "rprob", name := "arms"),
+  external (package := "rprob", name := "orders"),
+  external (package := "rprob", name := "declarations"),
+]
+
+let {pub} idealis_semantics := package (
+  targets := [lib (name := "idealis_semantics", deps := front)],
+)

@@ -1,0 +1,614 @@
+// What facts and init say of the first value of a relation, so that not all of its values have to
+// be tried.
+//
+// A value is fixed if an equation gives it that reads nothing else that is not fixed. It is
+// defined if the equation reads other relations. Both can also be given for each key: for the
+// atoms of an enum one by one, or for all of a sort at once.
+//
+// In kids there are two numbers for each relation: one more than the node of its fixed value, or
+// 0, and the number of the value, with the highest bit if it is at fault, and the one below it if an integer is too
+// large. A definition is four numbers: its relation, the node, and the
+// place of the conditions that have to hold first and how many they are. The rows for members are
+// two numbers for each: one more than the node, and the place of the equation.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_defined, at_fault, at_fixed, at_pinned, fact_at, fact_len, init_at, init_len,
+    kid_at, kid_len, kid_push, kid_set, note, nothing, now, pool_at, relation_at,
+    relation_len, relation_set, sort_at, stack_at, stack_cut, stack_len, stack_push,
+    stack_set, value_set, world,
+  ),
+  evaluate.(set_of),
+  nodes.(atom_in, first, from_sort, node, op, second, third),
+  sorts.(is_listed),
+  values.(kept),
+  walks.(has),
+)
+let env.deps.(
+  rprob.cells.(work),
+  rprob.tables.(model),
+  rprob.words.(comes_before),
+)
+
+let {pub} find : mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | m w -> (
+    note at_fixed (kid_len w) w;
+    empty (relation_len w >> 2) w;
+    rows_new w;
+    rounds 0 w;
+    rounds 1 w;
+    rows_new w;
+    defined 0 m w;
+    defined 1 m w
+  )
+
+let empty : u32 -> mut world -> () / work :=
+  | 0 _ -> ()
+  | n w -> (
+    kid_push 0 w;
+    empty (n - 1) w
+  )
+
+// For each relation the place of the rows for the members of an enum, or 0. Then these.
+let rows_new : mut world -> () / work :=
+  | w -> (
+    let place := kid_len w;
+    note at_pinned place w;
+    empty (relation_len w >> 3) w;
+    each_new 0 w
+  )
+
+let each_new : u32 -> mut world -> () / work :=
+  | r w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      let from := relation_at (r + 3) w;
+      match (from, is_enum from w) with
+        | (0xffffffff, _) -> ()
+        | (_, false)      -> ()
+        | _ -> (
+          kid_set (now at_pinned w + (r >> 3)) (kid_len w) w;
+          empty (sort_at (from + 2) w * 2) w
+        );
+      each_new (r + 8) w
+    )
+
+// A sort whose members are written in the model. layout.lyr says so in the last flag.
+let is_enum : u32 -> mut world -> bool :=
+  | 0xffffffff _ -> false
+  | sort w -> match sort_at (sort + 7) w & 8 with
+    | 0 -> false
+    | _ -> true
+
+let {pub} fixed_at : u32 -> mut world -> u32 :=
+  | r w -> kid_at (now at_fixed w + (r >> 2)) w
+
+// Fixed values
+
+// What is found in one round can be read in the next one. Ends with one that finds nothing.
+let rounds : u32 -> mut world -> () / work :=
+  | vars w -> (
+    let from := stack_len w;
+    each_formula 0 vars w;
+    each_covered 0 w;
+    let found := stack_len w - from;
+    known_now from w;
+    stack_cut from w;
+    match found with
+      | 0 -> ()
+      | _ -> rounds vars w
+  )
+
+let each_formula : u32 -> u32 -> mut world -> () / work :=
+  | i 0 w -> match i < fact_len w with
+    | false -> ()
+    | true  -> (
+      collected (fact_at i w) 0 w;
+      each_formula (i + 1) 0 w
+    )
+  | i _ w -> match i < init_len w with
+    | false -> ()
+    | true  -> (
+      collected (init_at i w) 1 w;
+      each_formula (i + 1) 1 w
+    )
+
+// The relations that were found in this round are on the stack.
+let known_now : u32 -> mut world -> () / state, diverge :=
+  | i w -> match i < stack_len w with
+    | false -> ()
+    | true  -> (
+      let r := stack_at i w;
+      match relation_at (r + 7) w with
+        | 0 -> relation_set (r + 7) 1 w
+        | _ -> ();
+      known_now (i + 1) w
+    )
+
+let collected : u32 -> u32 -> mut world -> () / work :=
+  | id vars w -> (
+    let a := first id w;
+    let b := second id w;
+    let c := third id w;
+    match (op id w, c, b) with
+      | (64, _, _) -> each_collected a (a + b) vars w
+      | (71, 2, _) -> (
+        bound a b vars w;
+        bound b a vars w;
+        match pinned a b vars w with
+          | true  -> ()
+          | false -> (
+            let _ := pinned b a vars w;
+            ()
+          )
+      )
+      | (73, _, 4) -> (
+        let none := node 1 0 0 0 nothing nothing w;
+        bound a none vars w
+      )
+      | (68, _, _) -> (
+        let d := first c w;
+        let e := second c w;
+        match (is_whole b w, op c w, third c w) with
+          | (true, 71, 2) -> match for_all a b d e vars w with
+            | true  -> ()
+            | false -> (
+              let _ := for_all a b e d vars w;
+              ()
+            )
+          | _             -> ()
+      )
+      | _          -> ()
+  )
+
+let each_collected : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i end vars w when i < end -> (
+    collected (kid_at i w) vars w;
+    each_collected (i + 1) end vars w
+  )
+  | _ _ _ _ -> ()
+
+let is_closed : u32 -> mut world -> bool / work :=
+  | id w -> ¬has 3 id 0 0 w
+
+let bound : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | target value vars w -> (
+    let r := first target w;
+    match op target w with
+      | 2 -> match is_free r vars w with
+        | false -> ()
+        | true  -> match is_closed value w with
+          | true  -> fixed r value w
+          | false -> ()
+      | _ -> ()
+  )
+
+let is_free : u32 -> u32 -> mut world -> bool :=
+  | r vars w -> match (relation_at (r + 1) w ^ vars, fixed_at r w) with
+    | (0, 0) -> true
+    | _      -> false
+
+// The value is found at once. What is wrong with it only counts where the value is used, or what
+// reads it.
+let fixed : u32 -> u32 -> mut world -> () / work :=
+  | r value w -> (
+    let (i, end) := set_of value w;
+    let id    := kept i end w;
+    let place := now at_fixed w + (r >> 2);
+    kid_set place (value + 1) w;
+    kid_set (place + 1) id w;
+    value_set (r >> 3) id w;
+    let what := match (now at_fault w, has 5 value 0 0 w) with
+      | (0, false) -> 0
+      | (4, _)     -> 0xc0000000
+      | _          -> 0x80000000;
+    match what with
+      | 0 -> ()
+      | _ -> (
+        relation_set (r + 7) 2 w;
+        kid_set (place + 1) (id | what) w
+      );
+    note at_fault 0 w;
+    stack_push r w
+  )
+
+// The relation of a row, which is a relation by a key, and the node of the key.
+let row : u32 -> mut world -> (u32, u32) :=
+  | id w -> match (op id w, op (second id w) w) with
+    | (10, 2) -> (
+      let r := first (second id w) w;
+      match relation_at (r + 3) w with
+        | 0xffffffff -> (nothing, 0)
+        | _          -> (r, first id w)
+    )
+    | _       -> (nothing, 0)
+
+let pinned : u32 -> u32 -> u32 -> mut world -> bool / work :=
+  | target value vars w -> (
+    let (r, key) := row target w;
+    let place := pin_of r key w;
+    match place with
+      | 0 -> false
+      | _ -> match decide_bool (relation_at (r + 1) w = vars) ∧ is_closed value w with
+        | false -> false
+        | true  -> (
+          pin place value 0 w;
+          true
+        )
+  )
+
+// Where the row of a member goes, or 0 if the key is none.
+let pin_of : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | 0xffffffff _ _ -> 0
+  | r key w -> (
+    let from  := relation_at (r + 3) w;
+    let place := kid_at (now at_pinned w + (r >> 3)) w;
+    match (place, op key w, from_sort key w ^ from) with
+      | (0, _, _)  -> 0
+      | (_, 32, 0) -> (
+        let start := sort_at (from + 1) w;
+        place + member start (atom_in key w) w * 2
+      )
+      | _          -> 0
+  )
+
+let member : u32 -> u64 -> mut world -> u32 / state, diverge :=
+  | start atom w -> place_from start atom w - start
+
+let place_from : u32 -> u64 -> mut world -> u32 / state, diverge :=
+  | i atom w -> match pool_at i w ^ atom with
+    | 0 -> i
+    | _ -> place_from (i + 1) atom w
+
+// The first one counts.
+let pin : u32 -> u32 -> u32 -> mut world -> () / state :=
+  | place value at w -> match kid_at place w with
+    | 0 -> (
+      kid_set place (value + 1) w;
+      kid_set (place + 1) at w
+    )
+    | _ -> ()
+
+// Whether a set is all of a sort, for a binder.
+let is_whole : u32 -> mut world -> bool :=
+  | id w -> match (op id w, third id w) with
+    | (4, 1) -> true
+    | _      -> false
+
+let for_all : u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> bool / work :=
+  | slot over target value vars w -> match is_for_all slot over target w with
+    | 0xffffffff -> false
+    | r -> match decide_bool (relation_at (r + 1) w = vars) ∧ is_closed value w with
+      | false -> false
+      | true  -> (
+        match fixed_at r w with
+          | 0 -> (
+            let all := node 9 (sorted over w) value 0 (from_sort over w) (
+              from_sort value w
+            ) w;
+            fixed r all w
+          )
+          | _ -> ();
+        true
+      )
+
+// The relation if a row is that of the atom in a slot which goes over all its keys.
+let is_for_all : u32 -> u32 -> u32 -> mut world -> u32 :=
+  | slot over target w -> (
+    let (r, key) := row target w;
+    match (r, op key w, first key w ^ slot) with
+      | (0xffffffff, _, _) -> nothing
+      | (_, 33, 0) -> match relation_at (r + 3) w ^ from_sort over w with
+        | 0 -> r
+        | _ -> nothing
+      | _          -> nothing
+  )
+
+// The values of a sort as a set.
+let sorted : u32 -> mut world -> u32 / alloc, fail oom, state :=
+  | over w -> (
+    let sort  := from_sort over w;
+    let start := sort_at (sort + 3) w;
+    node 4 start (start + sort_at (sort + 2) w) 0 sort nothing w
+  )
+
+// Relations that have a row for each member are fixed by these.
+let each_covered : u32 -> mut world -> () / work :=
+  | r w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      match fixed_at r w with
+        | 0 -> (
+          let (rows, _) := all_rows r w;
+          match rows with
+            | 0xffffffff -> ()
+            | _          -> fixed r rows w
+        )
+        | _ -> ();
+      each_covered (r + 8) w
+    )
+
+// The union of the rows of all members, and the last place of them, or nothing if one is missing.
+let all_rows : u32 -> mut world -> (u32, u32) / work :=
+  | r w -> match kid_at (now at_pinned w + (r >> 3)) w with
+    | 0     -> (nothing, 0)
+    | place -> (
+      let from  := relation_at (r + 3) w;
+      let count := sort_at (from + 2) w;
+      match is_covered place count w with
+        | false -> (nothing, 0)
+        | true  -> each_row 0 count place r nothing 0 w
+    )
+
+let is_covered : u32 -> u32 -> mut world -> bool / state, diverge :=
+  | _ 0 _     -> true
+  | place n w -> match kid_at place w with
+    | 0 -> false
+    | _ -> is_covered (place + 2) (n - 1) w
+
+let each_row :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> (u32, u32) / work :=
+  | i count place r all last w when i < count -> (
+    let from  := relation_at (r + 3) w;
+    let over  := relation_at (r + 4) w;
+    let start := sort_at (from + 1) w + i;
+    let key   := node 4 start (start + 1) 0 from nothing w;
+    let one   := node 9 key (kid_at (place + i * 2) w - 1) 0 from over w;
+    let all   := match all with
+      | 0xffffffff -> one
+      | _          -> node 5 all one 0 from over w;
+    let at   := kid_at (place + i * 2 + 1) w;
+    let last := match last < at with
+      | true  -> at
+      | false -> last;
+    each_row (i + 1) count place r all last w
+  )
+  | _ _ _ _ all last _ -> (all, last)
+
+// Defined values
+
+// Finds the definitions of the relations that do not change, or of the vars. The parts of all
+// formulas and the equations are on the stack. An equation is the relation, the node, the place
+// of the last part that it is made from, and 0.
+let defined : u32 -> mut model -> mut world -> () / work :=
+  | vars m w -> (
+    let from := stack_len w;
+    each_part 0 vars w;
+    let parts := kid_len w;
+    each_kept from w;
+    let count := kid_len w - parts;
+    stack_cut from w;
+    equations 0 count parts vars w;
+    covered vars m w;
+    unknown 0 vars from w;
+    let place := kid_len w;
+    // Nothing else may go to kids while definitions do.
+    let top := stack_len w;
+    in_turn from top parts w;
+    let found := (stack_len w - top) >> 2;
+    let start := guarded top parts w;
+    note (at_defined + vars * 2) start w;
+    note (at_defined + vars * 2 + 1) found w;
+    stack_cut from w
+  )
+
+let each_part : u32 -> u32 -> mut world -> () / work :=
+  | i 0 w -> match i < fact_len w with
+    | false -> ()
+    | true  -> (
+      flat (fact_at i w) w;
+      each_part (i + 1) 0 w
+    )
+  | i _ w -> match i < init_len w with
+    | false -> ()
+    | true  -> (
+      flat (init_at i w) w;
+      each_part (i + 1) 1 w
+    )
+
+let flat : u32 -> mut world -> () / work :=
+  | id w -> match op id w with
+    | 64 -> each_flat (first id w) (first id w + second id w) w
+    | _  -> stack_push id w
+
+let each_flat : u32 -> u32 -> mut world -> () / work :=
+  | i end w when i < end -> (
+    flat (kid_at i w) w;
+    each_flat (i + 1) end w
+  )
+  | _ _ _ -> ()
+
+let each_kept : u32 -> mut world -> () / work :=
+  | i w -> match i < stack_len w with
+    | false -> ()
+    | true  -> (
+      kid_push (stack_at i w) w;
+      each_kept (i + 1) w
+    )
+
+let equations : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | at count parts vars w when at < count -> (
+    let id := kid_at (parts + at) w;
+    let a  := first id w;
+    let b  := second id w;
+    let c  := third id w;
+    match (op id w, c) with
+      | (71, 2) -> (
+        equation a b at vars w;
+        equation b a at vars w
+      )
+      | (68, _) -> match (is_whole b w, op c w, third c w) with
+        | (true, 71, 2) -> (
+          for_each a b (first  c w) (second c w) at vars w;
+          for_each a b (second c w) (first  c w) at vars w
+        )
+        | _             -> ()
+      | _       -> ();
+    equations (at + 1) count parts vars w
+  )
+  | _ _ _ _ _ -> ()
+
+let equation : u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | target value at vars w -> match op target w with
+    | 2 -> match is_free (first target w) vars w with
+      | true  -> gives (first target w) value at w
+      | false -> ()
+    | _ -> (
+      let (r, key) := row target w;
+      match pin_of r key w with
+        | 0     -> ()
+        | place -> match is_free r vars w with
+          | true  -> pin place value at w
+          | false -> ()
+    )
+
+let for_each : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut world -> () / work :=
+  | slot over target value at vars w -> match is_for_all slot over target w with
+    | 0xffffffff -> ()
+    | r -> match is_free r vars w with
+      | false -> ()
+      | true  -> (
+        let rows := node 20 slot over value (from_sort over w) (from_sort value w) w;
+        gives r rows at w
+      )
+
+// A value that reads its own relation or that may be wrong defines nothing.
+let gives : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | r value at w -> match has 4 value 0 0 w ∨ has 1 value r 0 w with
+    | true  -> ()
+    | false -> (
+      stack_push r     w;
+      stack_push value w;
+      stack_push at    w;
+      stack_push 0     w
+    )
+
+// The relations with rows for all members, in the order of their letters.
+let covered : u32 -> mut model -> mut world -> () / work :=
+  | vars m w -> each_next nothing vars m w
+
+let each_next : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | last vars m w -> match next_after last 0 nothing vars m w with
+    | 0xffffffff -> ()
+    | r -> (
+      let (rows, at) := all_rows r w;
+      match rows with
+        | 0xffffffff -> ()
+        | _          -> gives r rows at w;
+      each_next r vars m w
+    )
+
+// The relation whose name comes next behind another one.
+let next_after :
+  u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> u32 / state, diverge :=
+  | last r best vars m w -> match r < relation_len w with
+    | false -> best
+    | true  -> (
+      let word   := relation_at r w;
+      let is_one := match (is_free r vars w, kid_at (now at_pinned w + (r >> 3)) w) with
+        | (false, _) -> false
+        | (_, 0)     -> false
+        | _          -> true;
+      let behind := match last with
+        | 0xffffffff -> true
+        | _          -> comes_before (relation_at last w) word m;
+      let nearer := match best with
+        | 0xffffffff -> true
+        | _          -> comes_before word (relation_at best w) m;
+      match is_one ∧ behind ∧ nearer with
+        | true  -> next_after last (r + 8) r    vars m w
+        | false -> next_after last (r + 8) best vars m w
+    )
+
+// All relations are known but for those with an equation.
+let unknown : u32 -> u32 -> u32 -> mut world -> () / state, diverge :=
+  | r vars from w -> match r < relation_len w with
+    | false -> ()
+    | true  -> (
+      let known := match relation_at (r + 1) w ^ vars with
+        | 0 -> match equation_of r from w with
+          | 0xffffffff -> 1
+          | _          -> 0
+        | _ -> 1;
+      relation_set (r + 7) known w;
+      unknown (r + 8) vars from w
+    )
+
+let equation_of : u32 -> u32 -> mut world -> u32 / state, diverge :=
+  | r i w -> match i < stack_len w with
+    | false -> nothing
+    | true  -> match stack_at i w ^ r with
+      | 0 -> i
+      | _ -> equation_of r (i + 4) w
+
+// Takes one equation after the other that reads only what is known. If there is none, the first
+// relation without a value has to be tried. Leaves the definitions behind all equations, with the
+// place of the last part and the number of ones on the stack for their conditions.
+let in_turn : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | from end parts w -> (
+    let (open, ready) := next_ready from end nothing w;
+    match (open, ready) with
+      | (0xffffffff, _) -> ()
+      | (_, 0xffffffff) -> (
+        relation_set (stack_at open w + 7) 1 w;
+        in_turn from end parts w
+      )
+      | _ -> (
+        let r     := stack_at ready w;
+        let value := stack_at (ready + 1) w;
+        let last  := stack_at (ready + 2) w;
+        let place := kid_len w;
+        guards 0 last parts w;
+        stack_push r     w;
+        stack_push value w;
+        stack_push place w;
+        stack_push (kid_len w - place) w;
+        relation_set (r + 7) 1 w;
+        // The last equation takes its place.
+        stack_set ready (stack_at (end - 4) w) w;
+        stack_set (ready + 1) (stack_at (end - 3) w) w;
+        stack_set (ready + 2) (stack_at (end - 2) w) w;
+        in_turn from (end - 4) parts w
+      )
+  )
+
+// The first equation whose relation is not known, and the first one of these that is ready.
+let next_ready : u32 -> u32 -> u32 -> mut world -> (u32, u32) / work :=
+  | i end open w when i < end -> (
+    let r := stack_at i w;
+    match relation_at (r + 7) w with
+      | 0 -> (
+        let open := match open with
+          | 0xffffffff -> i
+          | _          -> open;
+        match has 2 (stack_at (i + 1) w) 0 0 w with
+          | false -> (open, i)
+          | true  -> next_ready (i + 4) end open w
+      )
+      | _ -> next_ready (i + 4) end open w
+  )
+  | _ _ open _ -> (open, nothing)
+
+let guards : u32 -> u32 -> u32 -> mut world -> () / work :=
+  | i last parts w when i < last -> (
+    let id := kid_at (parts + i) w;
+    match has 4 id 0 0 w ∨ has 2 id 0 0 w with
+      | true  -> ()
+      | false -> kid_push id w;
+    guards (i + 1) last parts w
+  )
+  | _ _ _ _ -> ()
+
+// Moves the definitions from the stack to kids.
+let guarded : u32 -> u32 -> mut world -> u32 / work :=
+  | top _ w -> (
+    let place := kid_len w;
+    each_kept top w;
+    place
+  )

@@ -1,0 +1,147 @@
+// The operations of idealis_semantics. Its cases are in idealis_semantics_cases.lyr.
+//
+// As in rprob.lyr this has nothing of oracle and of std only what it cannot do without, so that
+// the checker takes it, and answers the requests itself. wire.lyr of oracle says how they look.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host, host.(exit, failure, success), text)
+let env.deps.idealis_semantics
+
+let work : effect := (alloc, fail oom, state, diverge)
+
+let main : () -> exit / work, clock, io :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty ());
+    let out  : vec u8 := mut (vec.empty ());
+    let read := gathered data;
+    match (read, str.from_utf8 (vec.view data)) with
+      | (true, ok lines) -> (
+        each_request lines out;
+        match host.write_output (vec.view out) with
+          | ok _  -> success
+          | err _ -> failure 1
+      )
+      | _                -> failure 1
+  )
+
+// host.gather_input does the same, but takes a tenth of what the checker has.
+let gathered : mut (vec u8) -> bool / work, io :=
+  | data -> match host.read_input_into 65536 data with
+    | ok 0  -> true
+    | ok _  -> gathered data
+    | err _ -> false
+
+// A request is the operation, how often to run it and the digits of the input.
+let each_request : str -> mut (vec u8) -> () / work, clock :=
+  | left out -> match text.cut_ascii 10 left with
+    | none -> ()
+    | some (line, more) -> (
+      let (op, rest) := cut line;
+      let (runs, digits) := cut rest;
+      let input : vec u8 := mut (vec.empty ());
+      plain 0 (str.bytes digits) input;
+      match str.from_utf8 (vec.view input) with
+        | ok input ->
+          answer op input (u32 (number 0 (str.bytes runs) 0 & 0xffffffff)) out
+        | err _    -> add "0\terror\t\n" out;
+      each_request more out
+    )
+
+let cut : str -> (str, str) :=
+  | line -> match text.cut_ascii 9 line with
+    | some parts -> parts
+    | none       -> (line, "")
+
+let plain : u32 -> bytes -> mut (vec u8) -> () / work :=
+  | i digits out when i < slice.len digits ∧ i + 1 < slice.len digits -> (
+    put (half digits[i] * 16 + half digits[i + 1]) out;
+    plain (i + 2) digits out
+  )
+  | _ _ _ -> ()
+
+let number : u32 -> bytes -> u64 -> u64 / diverge :=
+  | i digits sum when i < slice.len digits ->
+    number (i + 1) digits (sum * 10 + u64 (half digits[i]))
+  | _ _ sum -> sum
+
+let half : u8 -> u32 :=
+  | digit when digit < 58 -> u32 digit - 48
+  | digit                 -> u32 digit - 87
+
+let digits : u32 -> bytes -> mut (vec u8) -> () / work :=
+  | i data out when i < slice.len data -> (
+    digit (u32 data[i] >> 4) out;
+    digit (u32 data[i] & 15) out;
+    digits (i + 1) data out
+  )
+  | _ _ _ -> ()
+
+let digit : u32 -> mut (vec u8) -> () / work :=
+  | n out when n < 10 -> put (n + 48) out
+  | n out             -> put (n + 87) out
+
+let put : u32 -> mut (vec u8) -> () / work :=
+  | x out -> match vec.push (u8 (x & 255)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The first answer is the one to compare. The others take the time.
+let answer : str -> str -> u32 -> mut (vec u8) -> () / work, clock :=
+  | op input runs out -> (
+    let first := run op input;
+    let size  := str.len (string.view first);
+    let start := host.now ();
+    let total := repeated op input runs 0;
+    let end   := host.now ();
+    let kind  := match decide_bool (total = u64 size * u64 runs) with
+      | true  -> "value"
+      | false -> "error";
+    add "${end - start}\t${kind}\t" out;
+    digits 0 (str.bytes (string.view first)) out;
+    add "\n" out
+  )
+
+let repeated : str -> str -> u32 -> u64 -> u64 / work :=
+  | _ _ 0 sum -> sum
+  | op input runs sum -> (
+    let made := run op input;
+    repeated op input (runs - 1) (sum + u64 (str.len (string.view made)))
+  )
+
+// The first line of the input is how many states may be looked at, and then the name of a
+// configuration if there is one.
+let run : str -> str -> string / work :=
+  | _ input -> (
+    let (asked, source) := match text.cut_ascii 10 input with
+      | some parts -> parts
+      | none       -> (input, "");
+    let (most, config) := word asked;
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | none -> (
+        let s := mut (idealis_semantics.analyze w (number 0 (str.bytes most) 0));
+        idealis_semantics.report m w s
+      )
+      | some why -> "refused: ${why}\n"
+  )
+
+// The first word of a line and what is behind it.
+let word : str -> (str, str) :=
+  | line -> match text.cut_ascii 32 line with
+    | some parts -> parts
+    | none       -> (line, "")
+
+let add : string -> mut (vec u8) -> () / work :=
+  | text out -> match vec.append (str.bytes (string.view text)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

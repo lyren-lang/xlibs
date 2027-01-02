@@ -539,17 +539,17 @@ let bound : u32 -> mut model -> u32 / work :=
       | (10, 91) -> over
       | _ -> (
         let binder := node 12 word over 0 m;
-        let (carried, start) := match kind with
+        let (carried, start, has_rows) := match kind with
           | 31 -> (
             expect 93 m;
-            let word := named m;
-            match take 92 m with
+            let word     := named m;
+            let has_rows := match take 92 m with
               | true  -> shape m
-              | false -> ();
+              | false -> 0;
             expect 102 m;
-            (word, expression 0 m)
+            (word, expression 0 m, has_rows)
           )
-          | _  -> (0, 0);
+          | _  -> (0, 0, 0);
         expect 106 m;
         let body := match kind with
           | 8  -> expression 0 m
@@ -558,23 +558,26 @@ let bound : u32 -> mut model -> u32 / work :=
           | _  -> formula m;
         match kind with
           | 10 -> node 7 binder body 0 m
-          | 31 -> node 31 binder (node 13 carried start body m) 0 m
+          | 31 -> node 31 binder (node 13 carried start body m) has_rows m
           | _  -> node kind binder body 0 m
       );
     expect 91 m;
     made
   )
 
-// The type of what a fold carries: a sort, a set of one, or a relation. It is not checked.
-let shape : mut model -> () / work :=
+// The type of what a fold carries: a sort, a set of one, or a relation. It is not checked. Gives
+// 1 if it is no single value.
+let shape : mut model -> u32 / work :=
   | m -> (
-    drop 15 m;
-    let _ := named m;
-    match take 81 m with
-      | false -> ()
-      | true  -> (
+    let is_set := take 15 m;
+    let _      := named m;
+    match (take 81 m, is_set) with
+      | (false, false) -> 0
+      | (false, true)  -> 1
+      | _              -> (
         skip m;
         let _ := named m;
+        1
       )
   )
 

@@ -1,0 +1,190 @@
+// Turns a model that the front end read into a world: its sorts with their values, its relations,
+// and its conditions and behaviors as nodes.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.package.(
+  worlds.(
+    ask_four, carries_new, derived_new, relation_len, fact_push, init_push, kid_at,
+    law_four, nothing, note, now, relation_four, slots_new, stack_len, stack_push,
+    values_new, world, at_carries, at_slots,
+  ),
+  typed.(bind, judged, new_slot, on_step, sort_named),
+  nodes.(moved),
+  values.(looked_at),
+)
+let env.deps.(
+  rprob.tables.(
+    at_base, check_at, failed, info_at, law_at, local_cut, local_len, model,
+    question_at,
+  ),
+  rprob.tables,
+  rprob.cells.(work, set, at),
+  rprob.trees.(first, kind),
+  rprob.words.(fault, name_of),
+)
+
+// Reads one part after the other. Nothing goes on after a fault.
+let {pub} read :
+  u32 -> mut model -> mut world -> () / (alloc, diverge, fail oom, state) :=
+  | i m w -> match (failed m, i) with
+    | (true, _) -> ()
+    | (_, 0)    -> (
+      relations 0 m w;
+      looked_at 0 w;
+      derived_new (vec.len m.info >> 1) w
+    )
+    | (_, 1)    -> (
+      facts 0 m w;
+      inits 0 m w
+    )
+    | (_, 2)    -> laws 0 m w
+    | (_, 3)    -> asks 0 0 m w
+    | _ -> (
+      slots_new (now at_slots w + 1) w;
+      carries_new (now at_carries w * 2 + 2) w;
+      values_new (relation_len w >> 3) w
+    )
+
+// Relations
+
+let relations : u32 -> mut model -> mut world -> () / work :=
+  | r m w -> match r < vec.len m.relations with
+    | false -> ()
+    | true  -> (
+      let from := match tables.relation_at (r + 2) m with
+        | 0 -> nothing
+        | _ -> sort_of (tables.relation_at (r + 4) m) m;
+      let over := sort_of (tables.relation_at (r + 5) m) m;
+      relation_four (tables.relation_at r m) (tables.relation_at (r + 1) m) (
+        tables.relation_at (r + 3) m
+      ) from w;
+      relation_four over 0 0 0 w;
+      relations (r + 8) m w
+    )
+
+let sort_of : u32 -> mut model -> u32 / work :=
+  | word m -> (
+    let sort := sort_named word m;
+    match sort with
+      | 0xffffffff -> (
+        let name := name_of word m;
+        fault "${name} is not a sort" m;
+        0
+      )
+      | _          -> sort
+  )
+
+// Conditions
+
+let facts : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> match i < vec.len m.facts with
+    | false -> ()
+    | true  -> (
+      let id := judged (at i m.facts) m w;
+      fact_push id w;
+      facts (i + 1) m w
+    )
+
+let inits : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> match i < vec.len m.inits with
+    | false -> ()
+    | true  -> (
+      let id := judged (at i m.inits) m w;
+      init_push id w;
+      inits (i + 1) m w
+    )
+
+// Those without a behavior judge all steps. They are read once, and moves.lyr finds them in place
+// of the last number.
+let laws : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> match i < vec.len m.laws with
+    | false -> ()
+    | true  -> (
+      let on := law_at (i + 1) m;
+      law_four (law_at i m) on 0 0 w;
+      match (on, info_at (on * 4) m, info_at (on * 4 + 2) m) with
+        | (0, _, _) -> (
+          let id := on_step (law_at (i + 2) m) m w;
+          set (i + 3) id m.laws
+        )
+        | (_, 5, 1) -> ()
+        | _ -> (
+          let name := name_of on m;
+          fault "${name} is not a behavior" m
+        );
+      laws (i + 4) m w
+    )
+
+// The properties in the order of the model, which is that of the nodes of their conditions. Each
+// has eight numbers: its word, its kind, which is 3 for an always reachable and otherwise as in
+// rprob, its condition, one more than that of its unless or 0, where its parameters are in kids
+// as for an action, and how many these are, and two numbers that are not used.
+let asks : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | i j m w -> (
+    let has_check    := i < vec.len m.checks;
+    let has_question := j < vec.len m.questions;
+    let check_first  := check_at (i + 2) m < question_at (j + 1) m;
+    match (has_check, has_question, check_first) with
+      | (false, false, _)  -> ()
+      | (true, true, true) -> (
+        check i m w;
+        asks (i + 4) j m w
+      )
+      | (true, false, _)   -> (
+        check i m w;
+        asks (i + 4) j m w
+      )
+      | _ -> (
+        question j m w;
+        asks i (j + 5) m w
+      )
+  )
+
+let check : u32 -> mut model -> mut world -> () / work :=
+  | i m w -> (
+    let id := judged (check_at (i + 2) m) m w;
+    ask_four (check_at i m) (check_at (i + 1) m) id 0 w;
+    ask_four 0 0 0 0 w
+  )
+
+let question : u32 -> mut model -> mut world -> () / work :=
+  | j m w -> (
+    let count := question_at (j + 4) m;
+    let base  := local_len m;
+    let from  := stack_len w;
+    parameters (question_at (j + 3) m) count m w;
+    let start := moved from w;
+    let id    := judged (question_at (j + 1) m) m w;
+    let free  := match question_at (j + 2) m with
+      | 0    -> 0
+      | free -> judged free m w + 1;
+    local_cut base m;
+    ask_four (question_at j m) 3 id free w;
+    ask_four start count 0 0 w
+  )
+
+let parameters : u32 -> u32 -> mut model -> mut world -> () / work :=
+  | _ 0 _ _     -> ()
+  | place n m w -> (
+    let word := tables.kid_at place m;
+    let over := tables.kid_at (place + 1) m;
+    let sort := match kind over m with
+      | 1 -> sort_of (first over m) m
+      | _ -> (
+        fault "a question goes over all values of a sort" m;
+        0
+      );
+    let slot := new_slot w;
+    bind word 1 slot sort 0 m;
+    stack_push word w;
+    stack_push slot w;
+    stack_push sort w;
+    stack_push 0    w;
+    parameters (place + 2) (n - 1) m w
+  )

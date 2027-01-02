@@ -1,0 +1,397 @@
+// The sorts of a model and their values.
+//
+// A sort has eight numbers: its kind, where its values start in the pool and how many there
+// are, or nothing if there are too many to list them, where the same values are in the order of
+// atoms, where its parts start in kids and how many they are, the max of a sequence or the place
+// of the where of a data, and its flags: 1 for an entity of numbers, 2 for an enum with an order,
+// 4 for a data with a where and 8 for an enum.
+//
+// The kinds are 0 for entities, enums and what joins them, 3 for integers, 4 for a data, 5 for a
+// variant and 6 for a sequence. A part is three numbers: the word of a field or a case, its sort
+// or nothing, and what such an atom is made by.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  worlds.(
+    at_int, at_nat, at_ints, finds, kid_at, looks, no_atom, nothing, now, pool_at,
+    pool_len, pool_push, size_at, sort_at, tells, world,
+  ),
+  atoms.(
+    before, below, integer, is_integer, is_made, is_negative, made, maker, number, part,
+    parts_count,
+  ),
+)
+let env.deps.rprob.cells.(work)
+
+let {pub} kind_of : u32 -> looks :=
+  | sort w -> sort_at sort w
+
+// Whether the values of a sort are integers.
+let {pub} has_numbers : u32 -> mut world -> bool :=
+  | sort w -> match (sort < nothing - 1, sort_at sort w) with
+    | (true, 3) -> true
+    | _         -> false
+
+let {pub} is_range : u32 -> mut world -> bool :=
+  | sort w -> match (sort < nothing - 1, sort_at (sort + 7) w & 1) with
+    | (true, 1) -> true
+    | _         -> false
+
+// Whether its values are integers or have parts.
+let {pub} is_value : u32 -> mut world -> bool :=
+  | sort w -> 2 < sort_at sort w
+
+// How many values a sort has, or a very high number.
+let {pub} size : u32 -> finds :=
+  | sort w -> size_at (sort >> 2) w
+
+// How many parts one of its values has at most.
+let {pub} weight : u32 -> finds :=
+  | sort w -> size_at ((sort >> 2) + 1) w
+
+let most : u64 := 0x4000
+
+// Whether the values can be numbered, and whether they can be listed.
+let {pub} can_index : u32 -> mut world -> bool :=
+  | sort w -> weight sort w ≤ most
+
+let {pub} is_listed : u32 -> mut world -> bool :=
+  | sort w -> match sort_at (sort + 2) w with
+    | 0xffffffff -> false
+    | _          -> true
+
+let highest : u64 := 0x3fffffffffffffff
+
+// What is higher than that stays there.
+let {pub} plus : u64 -> u64 -> u64 :=
+  | a b -> match a + b < highest with
+    | true  -> a + b
+    | false -> highest
+
+let {pub} times : u64 -> u64 -> u64 :=
+  | a b when 0 < a -> (
+    match div highest a < b with
+      | true  -> highest
+      | false -> a * b
+  )
+  | _ _ -> 0
+
+// A digit of a number, by the value of its place and how many digits there are.
+let digit : u64 -> u64 -> u64 -> u64 :=
+  | n place base when 0 < place ∧ 0 < base -> mod (div n place) base
+  | _ _ _ -> 0
+
+let {pub} powered : u64 -> u32 -> u64 / diverge :=
+  | _ 0 -> 1
+  | a n -> times a (powered a (n - 1))
+
+let {pub} can_list : u32 -> mut world -> bool :=
+  | sort w -> match is_value sort w ∧ 3 < sort_at sort w with
+    | false -> true
+    | true  -> times (size sort w) (weight sort w) ≤ most
+
+// Parts
+
+let {pub} part_word : u32 -> u32 -> looks :=
+  | sort i w -> kid_at (sort_at (sort + 4) w + i * 3) w
+
+let {pub} part_sort : u32 -> u32 -> looks :=
+  | sort i w -> kid_at (sort_at (sort + 4) w + i * 3 + 1) w
+
+let {pub} part_maker : u32 -> u32 -> looks :=
+  | sort i w -> kid_at (sort_at (sort + 4) w + i * 3 + 2) w
+
+let {pub} part_count : u32 -> looks :=
+  | sort w -> sort_at (sort + 5) w
+
+// Which part has a word, or nothing.
+let {pub} part_named : u32 -> u32 -> u32 -> mut world -> u32 / (state, diverge) :=
+  | i sort word w -> match i < part_count sort w with
+    | false -> nothing
+    | true  -> (
+      match part_word sort i w ^ word with
+        | 0 -> i
+        | _ -> part_named (i + 1) sort word w
+    )
+
+// The case that an atom is of, or nothing.
+let {pub} case_of : u32 -> u32 -> u64 -> mut world -> u32 / (state, diverge) :=
+  | i sort atom w -> match i < part_count sort w with
+    | false -> nothing
+    | true  -> (
+      match part_maker sort i w ^ maker atom w with
+        | 0 -> i
+        | _ -> case_of (i + 1) sort atom w
+    )
+
+// What a sequence is made by.
+let {pub} sequence_maker := 0x2000000
+
+// The value of a sort that has a number.
+let {pub} nth : u32 -> u64 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | sort i w -> match is_listed sort w with
+    | true  -> pool_at (sort_at (sort + 1) w + u32 (i & 0xffffffff)) w
+    | false -> computed sort i w
+
+// The same when the values are not listed, or not yet.
+let {pub} computed :
+  u32 -> u64 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | sort i w -> (
+    let from := pool_len w;
+    match kind_of sort w with
+      | 4 -> (
+        fields 0 (part_count sort w) sort i w;
+        made (part_maker sort 0 w) from w
+      )
+      | 5 -> by_case 0 sort i w
+      | 6 -> (
+        let over := part_sort sort 0 w;
+        let (long, i) := by_length 0 (size over w) i;
+        elements long over i w;
+        made sequence_maker from w
+      )
+      | _ -> nth sort i w
+  )
+
+// The value of the last field changes with each number.
+let fields : u32 -> u32 -> u32 -> u64 -> mut world -> () / work :=
+  | i count sort n w when i < count -> (
+    let behind := values_behind (i + 1) count sort 1 w;
+    let over   := part_sort sort i w;
+    let atom   := nth over (digit n behind (size over w)) w;
+    pool_push atom w;
+    fields (i + 1) count sort n w
+  )
+  | _ _ _ _ _ -> ()
+
+let values_behind : u32 -> u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | i count sort n w when i < count ->
+    values_behind (i + 1) count sort (times n (size (part_sort sort i w) w)) w
+  | _ _ _ n _ -> n
+
+let by_length : u32 -> u64 -> u64 -> (u32, u64) / diverge :=
+  | long size i -> (
+    let count := powered size long;
+    match i < count with
+      | true  -> (long, i)
+      | false -> by_length (long + 1) size (i - count)
+  )
+
+let elements : u32 -> u32 -> u64 -> mut world -> () / work :=
+  | 0 _ _ _    -> ()
+  | n over i w -> (
+    let behind := powered (size over w) (n - 1);
+    pool_push (nth over (digit i behind (size over w)) w) w;
+    elements (n - 1) over i w
+  )
+
+let by_case : u32 -> u32 -> u64 -> mut world -> u64 / work :=
+  | case sort i w -> (
+    let over  := part_sort sort case w;
+    let count := match over with
+      | 0xffffffff -> 1
+      | _          -> size over w;
+    match (i < count, over) with
+      | (false, _)         -> by_case (case + 1) sort (i - count) w
+      | (true, 0xffffffff) -> made (part_maker sort case w) (pool_len w) w
+      | _ -> (
+        let from := pool_len w;
+        let atom := nth over i w;
+        pool_push atom w;
+        made (part_maker sort case w) from w
+      )
+  )
+
+// The number that a value has in its sort.
+let {pub} index_of :
+  u32 -> u64 -> mut world -> u64 / (alloc, diverge, fail oom, state) :=
+  | sort atom w -> match is_listed sort w with
+    | true  -> (
+      let start := sort_at (sort + 1) w;
+      u64 (place_of start (start + sort_at (sort + 2) w) atom w - start)
+    )
+    | false -> tried 0 sort atom w
+
+let tried : u64 -> u32 -> u64 -> mut world -> u64 / work :=
+  | i sort atom w -> match computed sort i w ^ atom with
+    | 0 -> i
+    | _ -> tried (i + 1) sort atom w
+
+// Where an atom stands in a part of the pool, or the end of it.
+let {pub} place_of : u32 -> u32 -> u64 -> mut world -> u32 / (state, diverge) :=
+  | i end atom w when i < end -> (
+    match pool_at i w ^ atom with
+      | 0 -> i
+      | _ -> place_of (i + 1) end atom w
+  )
+  | _ end _ _ -> end
+
+// Whether an atom is in a part of the pool that has the order of atoms.
+let {pub} holds : u32 -> u32 -> u64 -> mut world -> bool / (state, diverge) :=
+  | i end atom w -> match end - i < 8 with
+    | true  -> place_of i end atom w < end
+    | false -> (
+      let middle := i + ((end - i) >> 1);
+      match before atom (pool_at middle w) w with
+        | true  -> holds i middle atom w
+        | false -> holds middle end atom w
+    )
+
+// Whether a value is one of a sort. Otherwise also those of an entity of numbers that are
+// beyond its ends, and those of a data that break its where.
+let {pub} contains : u32 -> u64 -> bool -> mut world -> bool / (state, diverge) :=
+  | sort atom strict w -> match (kind_of sort w, strict) with
+    | (0, _) -> (
+      let start := sort_at (sort + 3) w;
+      holds start (start + sort_at (sort + 2) w) atom w
+    )
+    | (3, _) -> (
+      let start := sort_at (sort + 1) w;
+      let count := sort_at (sort + 2) w;
+      let is_in := atom - pool_at start w < u64 count;
+      let any   := is_range sort w;
+      is_integer atom ∧ (is_in ∨ (any ∧ ¬strict))
+    )
+    | (4, _) -> (
+      match maker atom w ^ part_maker sort 0 w with
+        | 0 -> parts_inside 0 sort atom strict w ∧ (¬strict ∨ keeps sort atom w)
+        | _ -> false
+    )
+    | (5, _) -> (
+      let case := case_of 0 sort atom w;
+      match (case, part_sort sort case w) with
+        | (0xffffffff, _) -> false
+        | (_, 0xffffffff) -> true
+        | (_, over)       -> contains over (part atom 0 w) strict w
+    )
+    | _ -> (
+      let count := parts_count atom w;
+      count ≤ sort_at (sort + 6) w
+        ∧ elements_inside 0 count (part_sort sort 0 w) atom strict w
+    )
+
+let parts_inside : u32 -> u32 -> u64 -> bool -> mut world -> bool / state, diverge :=
+  | i sort atom strict w -> match i < part_count sort w with
+    | false -> true
+    | true  -> (
+      match contains (part_sort sort i w) (part atom i w) strict w with
+        | true  -> parts_inside (i + 1) sort atom strict w
+        | false -> false
+    )
+
+let elements_inside :
+  u32 -> u32 -> u32 -> u64 -> bool -> mut world -> bool / state, diverge :=
+  | i count over atom strict w when i < count -> (
+    match contains over (part atom i w) strict w with
+      | true  -> elements_inside (i + 1) count over atom strict w
+      | false -> false
+  )
+  | _ _ _ _ _ _ -> true
+
+// Whether the value of a data holds its where. In kids there is how many comparisons it has,
+// and for each what it compares by and two places in kids, of its sides.
+let {pub} keeps : u32 -> u64 -> mut world -> bool / (state, diverge) :=
+  | sort atom w -> match sort_at (sort + 7) w & 4 with
+    | 0 -> true
+    | _ -> (
+      let place := sort_at (sort + 6) w;
+      compared (place + 1) (kid_at place w) atom w
+    )
+
+let compared : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
+  | _ 0 _ _ -> true
+  | place n atom w -> (
+    let a        := side (kid_at (place + 1) w) atom w;
+    let b        := side (kid_at (place + 2) w) atom w;
+    let is_right := match kid_at place w with
+      | 102 -> decide_bool (a = b)
+      | 82  -> ¬decide_bool (a = b)
+      | 103 -> below a b
+      | 83  -> ¬below b a
+      | 104 -> below b a
+      | _   -> ¬below a b;
+    match is_right with
+      | true  -> compared (place + 3) (n - 1) atom w
+      | false -> false
+  )
+
+// A side is how many fields lead to its number, and the place of each among those of its data.
+// Or it is nothing and the number.
+let side : u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | place atom w -> match kid_at place w with
+    | 0xffffffff -> (
+      let x := u64 (kid_at (place + 1) w);
+      (x ^ 0x80000000) - 0x80000000
+    )
+    | count -> followed (place + 1) count atom w
+
+let followed : u32 -> u32 -> u64 -> mut world -> u64 / state, diverge :=
+  | _ 0 atom _     -> number atom
+  | place n atom w -> followed (place + 1) (n - 1) (part atom (kid_at place w) w) w
+
+// Whether a value has an integer that the scope has not, and nothing else is wrong with it.
+let {pub} leaves : u32 -> u64 -> mut world -> bool / (state, diverge) :=
+  | sort atom w -> match now at_ints w with
+    | 0 -> false
+    | _ -> natural sort atom w ∧ is_right atom w ∧ is_outside atom w
+
+// Whether it is no negative integer where there should be none.
+let natural : u32 -> u64 -> mut world -> bool :=
+  | sort atom w -> match sort ^ now at_nat w with
+    | 0 -> ¬(is_integer atom ∧ is_negative (number atom))
+    | _ -> true
+
+let is_right : u64 -> mut world -> bool / state, diverge :=
+  | atom w -> match is_made atom with
+    | false -> true
+    | true  -> (
+      let by    := maker atom w;
+      let count := parts_count atom w;
+      match by >> 24 with
+        | 1 -> (
+          let sort := by & 0xffffff;
+          keeps sort atom w ∧ fields_right 0 count sort atom w
+        )
+        | _ -> all_right 0 count atom w
+    )
+
+let fields_right : u32 -> u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
+  | i count sort atom w when i < count -> (
+    let over  := part_sort sort i w;
+    let one   := part atom i w;
+    let is_in := match is_range over w with
+      | true  -> contains over one true w
+      | false -> natural over one w;
+    match is_in ∧ is_right one w with
+      | true  -> fields_right (i + 1) count sort atom w
+      | false -> false
+  )
+  | _ _ _ _ _ -> true
+
+let all_right : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
+  | i count atom w when i < count -> (
+    match is_right (part atom i w) w with
+      | true  -> all_right (i + 1) count atom w
+      | false -> false
+  )
+  | _ _ _ _ -> true
+
+let is_outside : u64 -> mut world -> bool / state, diverge :=
+  | atom w -> match (is_made atom, is_integer atom) with
+    | (true, _) -> some_outside 0 (parts_count atom w) atom w
+    | (_, true) -> ¬contains (now at_int w) atom true w
+    | _         -> false
+
+let some_outside : u32 -> u32 -> u64 -> mut world -> bool / state, diverge :=
+  | i count atom w when i < count -> (
+    match is_outside (part atom i w) w with
+      | true  -> true
+      | false -> some_outside (i + 1) count atom w
+  )
+  | _ _ _ _ -> false
