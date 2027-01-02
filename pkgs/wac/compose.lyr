@@ -361,9 +361,15 @@ let import_type : u32 -> wit.here -> mut book.book -> (sort, u32, u32) / work :=
           | some k -> in_package k name w
           | none   -> (
             let decl := wit.resolved one.text name w;
-            (an_instance, wit.interface_at decl one w, wit.decl_name decl w)
+            (an_instance, wit.interface_at decl one w, own_name name decl w)
           )
       )
+
+// A path names the import as it is written, also without the version.
+let own_name : u32 -> u32 -> mut book.book -> u32 / work :=
+  | name decl w -> match names.is_path name w.names with
+    | true  -> name
+    | false -> wit.decl_name decl w
 
 // An interface from a package that is a component with types and nothing else.
 let in_package : u32 -> u32 -> mut book.book -> (sort, u32, u32) / work :=

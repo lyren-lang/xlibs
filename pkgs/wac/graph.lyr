@@ -292,6 +292,10 @@ let all_made : u32 -> mut book.book -> () / work :=
         let _ := place i w;
         ()
       )
+      | given  -> (
+        let _ := place i w;
+        ()
+      )
       | _      -> ();
     all_made (i + 1) w
   )
