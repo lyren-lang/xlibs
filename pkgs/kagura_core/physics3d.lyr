@@ -2,7 +2,7 @@
 // world and resists every turn, a crate turns. A body's index is its stable id.
 let env.core.(
   array.(slice),
-  bool.(bool, decide_bool),
+  bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(bounds),
   mem.(mem, mut),
@@ -16,8 +16,10 @@ let env.package.(
 
 // A ball has the same half size along all axes. A box has no radius, and only the shape of
 // a crate tilts. turned is how far a crate has turned since its contacts were found, around
-// the axes of the world. offset puts the shape beside p, and turns with a crate alone. A
-// bullet is a ball that is swept against all bodies.
+// the axes of the world. offset puts the shape beside p, and turns with a crate alone.
+// flags has 1 for a bullet, which is a ball that is swept against all bodies, and 2 for a
+// body without mass that the host moves. They share a field as the direct compiler takes
+// no record of more than 40 words, which this one has.
 let {pub} body3_fields := (
   p           : vec3,
   v           : vec3,
@@ -37,7 +39,9 @@ let {pub} body3_fields := (
   torque      : vec3,
   turned      : vec3,
   offset      : vec3,
-  bullet      : u32,
+  flags       : u32,
+  drag        : f64,
+  spin_drag   : f64,
 )
 
 let {pub} body3 := layout c body3_fields
@@ -104,7 +108,9 @@ let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body
       torque      := zero3,
       turned      := zero3,
       offset      := zero3,
-      bullet      := 0,
+      flags       := 0,
+      drag        := 0.01,
+      spin_drag   := 0.05,
     )
 
 let cube : f64 -> vec3 :=
@@ -146,7 +152,9 @@ let tilted : body3 -> quat -> f64 -> body3 :=
       torque      := zero3,
       turned      := zero3,
       offset      := zero3,
-      bullet      := 0,
+      flags       := 0,
+      drag        := 0.01,
+      spin_drag   := 0.05,
     )
 
 // A single inertia for all axes, as in MoonBit.
@@ -196,6 +204,12 @@ let {package} extent_of : body3 -> extent3 :=
       | _ -> reach_of b.rotation b.half;
     extent3 (low := sub3 centre reach, high := add3 centre reach, start := b.p)
   )
+
+let {package} is_bullet : body3 -> bool :=
+  | b -> (b.flags & 1) > 0
+
+let {package} is_driven : body3 -> bool :=
+  | b -> (b.flags & 2) > 0
 
 let {package} active : body3 -> bool :=
   | b -> b.inv_mass > 0.0 ∧ decide_bool (b.sleeping = 0)
@@ -266,7 +280,39 @@ let {pub} set_offset3 : mut (slice body3) -> u32 -> vec3 -> () / state, fail bou
     bs[i].offset := offset;
   )
 
-let {pub} set_bullet3 : mut (slice body3) -> u32 -> u32 -> () / state, fail bounds :=
-  | bs i flag -> (
-    bs[i].bullet := flag;
+let {pub} set_bullet3 : mut (slice body3) -> u32 -> bool -> () / state, fail bounds :=
+  | bs i true  -> (
+    bs[i].flags := bs[i].flags | 1;
+  )
+  | bs i false -> (
+    bs[i].flags := bs[i].flags & 2;
+  )
+
+// A fast body is not swept against a box that the host moves, only a bullet is. This does
+// nothing to a body with mass.
+let {pub} set_kinematic3 :
+  mut (slice body3) -> u32 -> bool -> () / state, fail bounds :=
+  | bs i true  -> (
+    bs[i].flags := bs[i].flags | 2;
+  )
+  | bs i false -> (
+    bs[i].flags := bs[i].flags & 1;
+  )
+
+// Put the body somewhere else. A step leaves a body without mass where it is, so this is
+// how a platform moves. Set its velocity too, which contacts see.
+let {pub} set_pose3 :
+  mut (slice body3) -> u32 -> vec3 -> quat -> () / state, fail bounds :=
+  | bs i p q -> (
+    wake3 bs i;
+    bs[i].p := p;
+    bs[i].rotation := q;
+  )
+
+// How fast the velocity and the spin of a body fade, as rates per second.
+let {pub} set_damping3 :
+  mut (slice body3) -> u32 -> f64 -> f64 -> () / state, fail bounds :=
+  | bs i drag spin_drag -> (
+    bs[i].drag := drag;
+    bs[i].spin_drag := spin_drag;
   )

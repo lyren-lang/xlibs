@@ -1,4 +1,4 @@
-// core/physics3d/ccd.mbt. A fast body does not get past a box that stands still. The box
+// core/physics3d/ccd.mbt. A fast body does not get past a static box. The box
 // takes away the motion into it, and the body goes on along its surface. A bullet does not
 // get past any other body either, and stays with what it hits.
 let env.core.(
@@ -17,7 +17,7 @@ let env.package.(
   ),
   numbers.(clamp, greater, lesser, magnitude, root),
   physics2d.(slop),
-  physics3d.(active, arm_of, body3, centre_of, extent3),
+  physics3d.(active, arm_of, body3, centre_of, extent3, is_bullet, is_driven),
 )
 
 let wall := (
@@ -149,7 +149,7 @@ let first_wall :
   | bs id p motion i best when i < slice.len bs -> (
     let box : body3 := bs[i];
     let next := match () with
-      | _ when box.inv_mass > 0.0 ∨ box.radius > 0.0 -> best
+      | _ when box.inv_mass > 0.0 ∨ box.radius > 0.0 ∨ is_driven box -> best
       | _ -> (
         let s := match box.tilts + bs[id].tilts with
           | 0 -> crossing bs[id] p motion box
@@ -209,7 +209,7 @@ let first_body :
     let other : body3 := bs[i];
     let next := match () with
       | _ when i = id -> best
-      | _ when other.inv_mass ≤ 0.0 ∧ other.radius ≤ 0.0 -> best
+      | _ when other.inv_mass ≤ 0.0 ∧ other.radius ≤ 0.0 ∧ ¬(is_driven other) -> best
       | _ -> (
         let (from, go) := match active other with
           | true when i < id -> (es[i].start, sub3 other.p es[i].start)
@@ -243,7 +243,7 @@ let follow :
     let at    := add3 p arm;
     let hit   := first_wall bs[0..slice.len bs] i at motion 0 miss;
     let clear := strike (t := 1.0, go := zero3, hits := false);
-    let blow  := match bs[i].bullet > 0 ∧ bs[i].radius > 0.0 with
+    let blow  := match is_bullet bs[i] ∧ bs[i].radius > 0.0 with
       | true  -> first_body bs[0..slice.len bs] es i at motion (left / dt) dt 0 clear
       | false -> clear;
     match () with
