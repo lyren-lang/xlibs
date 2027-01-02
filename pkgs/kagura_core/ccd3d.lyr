@@ -9,7 +9,10 @@ let env.core.(
   num.(f64, u32),
 )
 let env.package.(
-  math3d.(add3, dot3, scale3, sub3, vec3, zero3),
+  math3d.(
+    add3, axes3, cross3, dot3, normalize3, scale3, sub3, turned_axes, unit_axes, vec3,
+    zero3,
+  ),
   numbers.(greater, lesser, magnitude),
   physics2d.(slop),
   physics3d.(body3),
@@ -68,6 +71,77 @@ let crossing : body3 -> vec3 -> vec3 -> body3 -> span :=
     along sy ez at.z motion.z reach.z skim
   )
 
+let sides : body3 -> axes3 :=
+  | b when b.tilts > 0 -> turned_axes b.rotation
+  | _                  -> unit_axes ()
+
+// Half the width of the shadow that a box casts on an axis.
+let shadow : axes3 -> vec3 -> vec3 -> f64 :=
+  | e half n ->
+    magnitude (dot3 e.x n) * half.x
+      + magnitude (dot3 e.y n) * half.y
+      + magnitude (dot3 e.z n) * half.z
+
+// A moving body and a box, seen from the centre of the box.
+let passage := (
+  own    : axes3,
+  half   : vec3,
+  radius : f64,
+  box    : axes3,
+  size   : vec3,
+  at     : vec3,
+  motion : vec3,
+  skim   : f64,
+)
+
+let against : span -> passage -> vec3 -> span :=
+  | s _ _ when s.apart -> s
+  | s w n -> (
+    let own := match w.radius > 0.0 with
+      | true  -> w.radius
+      | false -> shadow w.own w.half n;
+    along s n (dot3 w.at n) (dot3 w.motion n) (shadow w.box w.size n + own) w.skim
+  )
+
+let against_all : span -> passage -> axes3 -> span :=
+  | s w e -> against (against (against s w e.x) w e.y) w e.z
+
+let against_cross : span -> passage -> vec3 -> vec3 -> span :=
+  | s w a b -> (
+    let n := cross3 a b;
+    match dot3 n n > 1e-12 with
+      | true  -> against s w (normalize3 n)
+      | false -> s
+  )
+
+let against_edges : span -> passage -> vec3 -> span :=
+  | s _ _ when s.apart -> s
+  | s w a ->
+    against_cross (against_cross (against_cross s w a w.box.x) w a w.box.y) w a w.box.z
+
+// The body keeps its turn on the way.
+let crossing_tilted : body3 -> vec3 -> vec3 -> body3 -> span :=
+  | b p motion box -> (
+    let w := passage (
+      own    := sides b,
+      half   := b.half,
+      radius := b.radius,
+      box    := sides box,
+      size   := box.half,
+      at     := sub3 p box.p,
+      motion := motion,
+      skim   := lesser (slow_limit b) (4.0 * slop),
+    );
+    let all := span (enter := -1e30, leave := 1.0, normal := zero3, apart := false);
+    let s   := against_all all w w.box;
+    match s.apart ∨ b.radius > 0.0 with
+      | true  -> s
+      | false -> (
+        let s := against_all s w w.own;
+        against_edges (against_edges (against_edges s w w.own.x) w w.own.y) w w.own.z
+      )
+  )
+
 let first_wall :
   slice body3 -> u32 -> vec3 -> vec3 -> u32 -> wall -> wall / diverge, fail bounds :=
   | bs id p motion i best when i < slice.len bs -> (
@@ -75,7 +149,9 @@ let first_wall :
     let next := match () with
       | _ when box.inv_mass > 0.0 ∨ box.radius > 0.0 -> best
       | _ -> (
-        let s     := crossing bs[id] p motion box;
+        let s := match box.tilts + bs[id].tilts with
+          | 0 -> crossing bs[id] p motion box
+          | _ -> crossing_tilted bs[id] p motion box;
         let fresh := s.enter ≥ -1e-9 ∧ s.leave > 0.0 ∧ ¬s.apart;
         match fresh ∧ s.enter ≤ lesser best.t 1.0 with
           | true  ->

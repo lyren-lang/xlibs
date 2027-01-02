@@ -129,8 +129,8 @@ let fill :
     u32 / state, diverge, fail bounds :=
   | bs table nodes per_unit i n when i < slice.len bs -> (
     let b : body3 := bs[i];
-    let lo    := cell_of (sub3 b.p b.half) per_unit;
-    let hi    := cell_of (add3 b.p b.half) per_unit;
+    let lo    := cell_of (sub3 b.p b.reach) per_unit;
+    let hi    := cell_of (add3 b.p b.reach) per_unit;
     let sides := add3 (sub3 hi lo) (vec3 (x := 1.0, y := 1.0, z := 1.0));
     match sides.x * sides.y * sides.z ≤ number (slice.len nodes - n) with
       | true  -> (
@@ -143,10 +143,10 @@ let fill :
 
 let overlap : body3 -> body3 -> bool :=
   | a b -> (
-    let a0 := sub3 a.p a.half;
-    let a1 := add3 a.p a.half;
-    let b0 := sub3 b.p b.half;
-    let b1 := add3 b.p b.half;
+    let a0 := sub3 a.p a.reach;
+    let a1 := add3 a.p a.reach;
+    let b0 := sub3 b.p b.reach;
+    let b1 := add3 b.p b.reach;
     let x  := a0.x ≤ b1.x ∧ a1.x ≥ b0.x;
     let y  := a0.y ≤ b1.y ∧ a1.y ≥ b0.y;
     x ∧ y ∧ a0.z ≤ b1.z ∧ a1.z ≥ b0.z

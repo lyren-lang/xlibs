@@ -1,19 +1,15 @@
 // core/physics3d/contact.mbt. A normal points from the first body to the second.
 let env.core.(
   arith.(ieee),
+  bool.(bool, false, true),
   num.(f64),
   option.(none, option, some),
 )
 let env.package.(
-  math3d.(add3, dot3, scale3, sub3, vec3),
+  boxes3d.(least_overlap3, middle_touch, pair_of, touch3),
+  math3d.(add3, dot3, quat, rotate_vec3, scale3, sub3, vec3, zero3),
   numbers.(clamp, greater, lesser, magnitude, root),
   physics3d.(body3),
-)
-
-let {package} touch3 := (
-  normal : vec3,
-  point  : vec3,
-  depth  : f64,
 )
 
 // The direction of a vector of this length, or up if it is too short to have one.
@@ -55,11 +51,10 @@ let way_out : vec3 -> vec3 -> vec3 -> f64 -> touch3 :=
     touch3 (normal := n, point := add3 p (scale3 n depth), depth := depth + radius)
   )
 
-let box_ball : body3 -> body3 -> option touch3 :=
-  | box ball -> (
-    let p  := ball.p;
-    let lo := sub3 box.p box.half;
-    let hi := add3 box.p box.half;
+let box_point : vec3 -> vec3 -> vec3 -> f64 -> option touch3 :=
+  | centre half p radius -> (
+    let lo := sub3 centre half;
+    let hi := add3 centre half;
     let q  := vec3 (
       x := clamp p.x lo.x hi.x,
       y := clamp p.y lo.y hi.y,
@@ -67,20 +62,48 @@ let box_ball : body3 -> body3 -> option touch3 :=
     );
     let d := sub3 p q;
     match dot3 d d with
-      | dd when dd ≥ ball.radius * ball.radius -> none
+      | dd when dd ≥ radius * radius -> none
       | _ when ieee.equal p.x q.x ∧ ieee.equal p.y q.y ∧ ieee.equal p.z q.z ->
-        some (way_out p lo hi ball.radius)
+        some (way_out p lo hi radius)
       | dd -> (
         let far := root dd;
-        some (touch3 (normal := face3 d far, point := q, depth := ball.radius - far))
+        some (touch3 (normal := face3 d far, point := q, depth := radius - far))
       )
   )
+
+let opposite : quat -> quat :=
+  | q -> quat (x := -0.0 - q.x, y := -0.0 - q.y, z := -0.0 - q.z, w := q.w)
+
+// A tilted box looks straight from where it stands.
+let box_ball : body3 -> body3 -> bool -> option touch3 :=
+  | box ball swap when box.tilts > 0 -> (
+    let q := box.rotation;
+    let p := rotate_vec3 (opposite q) (sub3 ball.p box.p);
+    match turned_to swap (box_point zero3 box.half p ball.radius) with
+      | none   -> none
+      | some t ->
+        some (
+          touch3 (
+            normal := rotate_vec3 q t.normal,
+            point  := add3 box.p (rotate_vec3 q t.point),
+            depth  := t.depth,
+          )
+        )
+  )
+  | box ball swap -> turned_to swap (box_point box.p box.half ball.p ball.radius)
 
 let direction : f64 -> f64 :=
   | x when x < 0.0 -> -1.0
   | _              -> 1.0
 
 let box_box : body3 -> body3 -> option touch3 :=
+  | a b when a.tilts > 0 ∨ b.tilts > 0 -> (
+    let pair  := pair_of a b;
+    let least := least_overlap3 pair;
+    match least.apart with
+      | true  -> none
+      | false -> some (middle_touch pair least)
+  )
   | a b -> (
     let d := sub3 b.p a.p;
     let x := a.half.x + b.half.x - magnitude d.x;
@@ -118,13 +141,14 @@ let shared_centre : body3 -> body3 -> vec3 :=
     )
   )
 
-let flipped : option touch3 -> option touch3 :=
-  | none   -> none
-  | some t ->
+let turned_to : bool -> option touch3 -> option touch3 :=
+  | false touch   -> touch
+  | true none     -> none
+  | true (some t) ->
     some (touch3 (normal := scale3 t.normal (-1.0), point := t.point, depth := t.depth))
 
 let {package} contact3 : body3 -> body3 -> option touch3 :=
   | a b when a.radius > 0.0 ∧ b.radius > 0.0 -> ball_ball a b
-  | a b when b.radius > 0.0 -> box_ball a b
-  | a b when a.radius > 0.0 -> flipped (box_ball b a)
+  | a b when b.radius > 0.0 -> box_ball a b false
+  | a b when a.radius > 0.0 -> box_ball b a true
   | a b -> box_box a b

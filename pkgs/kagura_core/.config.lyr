@@ -42,9 +42,11 @@ let joints     := lib (name := "joints", deps := [angle, numbers, vector, physic
 
 let solver := lib (name := "solver", deps := [numbers, vector, physics2d, broadphase, ccd, forces, joints, sleep])
 
-let physics3d := lib (name := "physics3d", deps := [math3d, physics2d])
+let physics3d := lib (name := "physics3d", deps := [math3d, numbers, physics2d])
 
-let contact3d := lib (name := "contact3d", deps := [math3d, numbers, physics3d])
+let boxes3d   := lib (name := "boxes3d",   deps := [math3d, numbers, physics3d])
+
+let contact3d := lib (name := "contact3d", deps := [boxes3d, math3d, numbers, physics3d])
 
 let grid3d := lib (name := "grid3d", deps := [grid, math3d, numbers, physics2d, physics3d])
 
@@ -52,12 +54,12 @@ let ccd3d   := lib (name := "ccd3d",   deps := [math3d, numbers, physics2d, phys
 
 let sleep3d := lib (name := "sleep3d", deps := [math3d, physics3d])
 
-let solver3d := lib (name := "solver3d", deps := [angle, ccd3d, contact3d, grid, grid3d, math3d, numbers, physics2d, physics3d, sleep3d, solver])
+let solver3d := lib (name := "solver3d", deps := [angle, boxes3d, ccd3d, contact3d, grid, grid3d, math3d, numbers, physics2d, physics3d, sleep3d, solver])
 
 let ecs := lib (name := "ecs", deps := [vector])
 
 let {pub} kagura_core := package (
   targets := [
-    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, walls, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, physics3d, contact3d, grid3d, ccd3d, sleep3d, solver3d, ecs,
+    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, walls, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, physics3d, boxes3d, contact3d, grid3d, ccd3d, sleep3d, solver3d, ecs,
   ],
 )

@@ -1,5 +1,5 @@
-// core/physics3d. Balls and boxes, all centred on the body. The boxes keep the axes of
-// the world and resist every turn. A body's index is its stable id.
+// core/physics3d. Balls and boxes, all centred on the body. A block keeps the axes of the
+// world and resists every turn, a crate turns. A body's index is its stable id.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool),
@@ -8,9 +8,15 @@ let env.core.(
   mem.(mem, mut),
   num.(f64, u32, u64),
 )
-let env.package.(math3d.(add3, dot3, quat, scale3, vec3, zero3), physics2d.(reciprocal))
+let env.package.(
+  math3d.(add3, dot3, quat, scale3, turned_axes, vec3, zero3),
+  numbers.(magnitude),
+  physics2d.(reciprocal),
+)
 
-// A ball has the same half size along all axes. A box has no radius.
+// A ball has the same half size along all axes. A box has no radius, and only the shape of
+// a crate tilts. reach is half the size of the bounds. turned is how far a crate has turned
+// since its contacts were found, around the axes of the world.
 let {pub} body3_fields := (
   p           : vec3,
   v           : vec3,
@@ -18,6 +24,7 @@ let {pub} body3_fields := (
   spin        : vec3,
   radius      : f64,
   half        : vec3,
+  reach       : vec3,
   inv_mass    : f64,
   inv_inertia : f64,
   friction    : f64,
@@ -25,18 +32,21 @@ let {pub} body3_fields := (
   idle        : f64,
   sleeping    : u32,
   island      : u32,
+  tilts       : u32,
   force       : vec3,
   torque      : vec3,
+  turned      : vec3,
 )
 
 let {pub} body3 := layout c body3_fields
 
-// The broadphase only sets a and b. The impulses jn and jt start the next step.
+// The broadphase only sets a and b. Two crates can touch at up to four points. The impulses jn and jt start the next step.
 let {pub} constraint3_fields := (
   a         : u32,
   b         : u32,
   next      : u32,
   levers    : u32,
+  point     : u32,
   normal    : vec3,
   tangent   : vec3,
   ra        : vec3,
@@ -60,15 +70,18 @@ let {pub} constraint3 := layout c constraint3_fields
 let {pub} world3_strides : () -> (u64, u64) :=
   | () -> (mem.size_of body3, mem.size_of constraint3)
 
+let upright : quat := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0)
+
 let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body3 :=
   | p v r half inv_mass inv_inertia friction spin ->
     body3 (
       p           := p,
       v           := v,
-      rotation    := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0),
+      rotation    := upright,
       spin        := spin,
       radius      := r,
       half        := half,
+      reach       := half,
       inv_mass    := inv_mass,
       inv_inertia := inv_inertia,
       friction    := friction,
@@ -76,8 +89,10 @@ let make_body : vec3 -> vec3 -> f64 -> vec3 -> f64 -> f64 -> f64 -> vec3 -> body
       idle        := 0.0,
       sleeping    := 0,
       island      := 0,
+      tilts       := 0,
       force       := zero3,
       torque      := zero3,
+      turned      := zero3,
     )
 
 let cube : f64 -> vec3 :=
@@ -97,6 +112,55 @@ let {pub} block : vec3 -> vec3 -> vec3 -> f64 -> f64 -> body3 :=
 
 let {pub} static_block : vec3 -> vec3 -> body3 :=
   | p half -> make_body p zero3 0.0 half 0.0 0.0 0.3 zero3
+
+let {package} reach_of : quat -> vec3 -> vec3 :=
+  | q half -> (
+    let e := turned_axes q;
+    vec3 (
+      x := magnitude e.x.x * half.x
+        + magnitude e.y.x * half.y
+        + magnitude e.z.x * half.z,
+      y := magnitude e.x.y * half.x
+        + magnitude e.y.y * half.y
+        + magnitude e.z.y * half.z,
+      z := magnitude e.x.z * half.x
+        + magnitude e.y.z * half.y
+        + magnitude e.z.z * half.z,
+    )
+  )
+
+let tilted : body3 -> quat -> f64 -> body3 :=
+  | b q inv_inertia ->
+    body3 (
+      p           := b.p,
+      v           := b.v,
+      rotation    := q,
+      spin        := b.spin,
+      radius      := 0.0,
+      half        := b.half,
+      reach       := reach_of q b.half,
+      inv_mass    := b.inv_mass,
+      inv_inertia := inv_inertia,
+      friction    := b.friction,
+      restitution := b.restitution,
+      idle        := 0.0,
+      sleeping    := 0,
+      island      := 0,
+      tilts       := 1,
+      force       := zero3,
+      torque      := zero3,
+      turned      := zero3,
+    )
+
+// A single inertia for all axes, as in MoonBit.
+let {pub} crate : vec3 -> vec3 -> vec3 -> f64 -> f64 -> quat -> vec3 -> body3 :=
+  | p v half mass friction q spin ->
+    tilted (
+      make_body p v 0.0 half (1.0 / mass) 0.0 friction spin
+    ) q (reciprocal (mass / 3.0 * dot3 half half))
+
+let {pub} static_crate : vec3 -> vec3 -> quat -> body3 :=
+  | p half q -> tilted (static_block p half) q 0.0
 
 let {package} active : body3 -> bool :=
   | b -> b.inv_mass > 0.0 ∧ decide_bool (b.sleeping = 0)

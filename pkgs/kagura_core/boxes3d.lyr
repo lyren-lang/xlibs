@@ -1,0 +1,464 @@
+// core/physics3d/box_pair.mbt. Two boxes, of which at least one is turned: the axis along
+// which they overlap least, and up to four points where they touch.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f64, u32),
+)
+let env.package.(
+  math3d.(add3, axes3, cross3, dot3, normalize3, quat, scale3, sub3, vec3, zero3),
+  numbers.(clamp, greater, lesser, magnitude, root),
+  physics3d.(body3),
+)
+
+// A normal points from the first body to the second.
+let {package} touch3 := (
+  normal : vec3,
+  point  : vec3,
+  depth  : f64,
+)
+
+let {package} box3 := (
+  p    : vec3,
+  half : vec3,
+  axes : axes3,
+)
+
+// Row i of turn is axis i of a, seen along the axes of b. da and db go from a to b, along
+// the axes of each.
+let {package} box_pair := (
+  a    : box3,
+  b    : box3,
+  turn : axes3,
+  da   : vec3,
+  db   : vec3,
+)
+
+// Axes 0 to 2 are the normals of a, 3 to 5 those of b. 6 + 4 i + j is edge i of a crossed
+// with edge j of b.
+let {package} overlap3 := (
+  axis  : u32,
+  depth : f64,
+  apart : bool,
+)
+
+let axes_of : quat -> axes3 :=
+  | q -> (
+    let x2 := q.x + q.x;
+    let y2 := q.y + q.y;
+    let z2 := q.z + q.z;
+    axes3 (
+      x := vec3 (
+        x := 1.0 - (q.y * y2 + q.z * z2),
+        y := q.x * y2 + q.w * z2,
+        z := q.x * z2 - q.w * y2,
+      ),
+      y := vec3 (
+        x := q.x * y2 - q.w * z2,
+        y := 1.0 - (q.x * x2 + q.z * z2),
+        z := q.y * z2 + q.w * x2,
+      ),
+      z := vec3 (
+        x := q.x * z2 + q.w * y2,
+        y := q.y * z2 - q.w * x2,
+        z := 1.0 - (q.x * x2 + q.y * y2),
+      ),
+    )
+  )
+
+let box_of : body3 -> box3 :=
+  | b -> (
+    let still := quat (x := 0.0, y := 0.0, z := 0.0, w := 1.0);
+    let q     := match b.tilts with
+      | 0 -> still
+      | _ -> b.rotation;
+    box3 (p := b.p, half := b.half, axes := axes_of q)
+  )
+
+let seen : axes3 -> vec3 -> vec3 :=
+  | axes v -> vec3 (x := dot3 v axes.x, y := dot3 v axes.y, z := dot3 v axes.z)
+
+let {package} pair_of : body3 -> body3 -> box_pair :=
+  | a b -> (
+    let a    := box_of a;
+    let b    := box_of b;
+    let d    := sub3 b.p a.p;
+    let turn := axes3 (
+      x := seen b.axes a.axes.x,
+      y := seen b.axes a.axes.y,
+      z := seen b.axes a.axes.z,
+    );
+    box_pair (a := a, b := b, turn := turn, da := seen a.axes d, db := seen b.axes d)
+  )
+
+let transposed : axes3 -> axes3 :=
+  | t ->
+    axes3 (
+      x := vec3 (x := t.x.x, y := t.y.x, z := t.z.x),
+      y := vec3 (x := t.x.y, y := t.y.y, z := t.z.y),
+      z := vec3 (x := t.x.z, y := t.y.z, z := t.z.z),
+    )
+
+// Faces that lie on each other and the edges around them overlap by the same amount.
+// Rounding would choose between them anew every step, so a later axis has to be clearly
+// better.
+let preference : f64 := 0.95
+
+let better : overlap3 -> u32 -> f64 -> f64 -> overlap3 :=
+  | best axis depth share when depth < best.depth * share ->
+    overlap3 (axis := axis, depth := depth, apart := false)
+  | best _ _ _ -> best
+
+let separated : overlap3 -> overlap3 :=
+  | best -> overlap3 (axis := best.axis, depth := best.depth, apart := true)
+
+// How far the two boxes reach along a normal of the first, less their distance.
+let face : overlap3 -> u32 -> f64 -> f64 -> vec3 -> vec3 -> f64 -> overlap3 :=
+  | best _ _ _ _ _ _ when best.apart -> best
+  | best axis at own half row share  -> (
+    let reach := own
+      + half.x * magnitude row.x
+      + half.y * magnitude row.y
+      + half.z * magnitude row.z;
+    let depth := reach - magnitude at;
+    match () with
+      | _ when depth ≤ 0.0 -> separated best
+      | _                  -> better best axis depth share
+  )
+
+// Edges that run the same way span no axis that the faces lack. If they almost do, the
+// axis can still have long boxes apart, but the least turn would swing it around.
+let edge : overlap3 -> u32 -> f64 -> f64 -> f64 -> overlap3 :=
+  | best _ _ _ _ when best.apart -> best
+  | best axis c reach at -> (
+    let square := 1.0 - c * c;
+    let room   := reach - magnitude at;
+    match () with
+      | _ when square < 1e-12 -> best
+      | _ when room ≤ 0.0     -> separated best
+      | _ when square < 1e-6  -> best
+      | _                     -> better best axis (room / root square) preference
+  )
+
+// One edge of a with all three of b. r is the row of the edge, r1 and r2 are the next two.
+let edges :
+  overlap3 -> u32 -> vec3 -> vec3 -> vec3 -> f64 -> f64 -> f64 -> f64 -> vec3 ->
+    overlap3 :=
+  | best _ _ _ _ _ _ _ _ _ when best.apart -> best
+  | best axis r r1 r2 h1 h2 d1 d2 half     -> (
+    let x    := magnitude r.x;
+    let y    := magnitude r.y;
+    let z    := magnitude r.z;
+    let to_x := h1 * magnitude r2.x + h2 * magnitude r1.x + half.y * z + half.z * y;
+    let to_y := h1 * magnitude r2.y + h2 * magnitude r1.y + half.z * x + half.x * z;
+    let to_z := h1 * magnitude r2.z + h2 * magnitude r1.z + half.x * y + half.y * x;
+    let best := edge best axis r.x to_x (d2 * r1.x - d1 * r2.x);
+    let best := edge best (axis + 1) r.y to_y (d2 * r1.y - d1 * r2.y);
+    edge best (axis + 2) r.z to_z (d2 * r1.z - d1 * r2.z)
+  )
+
+// The normals of the faces and the crossed edges are the only axes that can have two
+// boxes apart.
+let {package} least_overlap3 : box_pair -> overlap3 :=
+  | pair -> (
+    let t  := pair.turn;
+    let u  := transposed t;
+    let d  := pair.da;
+    let ha := pair.a.half;
+    let hb := pair.b.half;
+    let s  := overlap3 (axis := 0, depth := 1e30, apart := false);
+    let s  := face s 0 d.x ha.x hb t.x 1.0;
+    let s  := face s 1 d.y ha.y hb t.y 1.0;
+    let s  := face s 2 d.z ha.z hb t.z 1.0;
+    let s  := face s 3 pair.db.x hb.x ha u.x preference;
+    let s  := face s 4 pair.db.y hb.y ha u.y preference;
+    let s  := face s 5 pair.db.z hb.z ha u.z preference;
+    let s  := edges s 6  t.x t.y t.z ha.y ha.z d.y d.z hb;
+    let s  := edges s 10 t.y t.z t.x ha.z ha.x d.z d.x hb;
+    edges s 14 t.z t.x t.y ha.x ha.y d.x d.y hb
+  )
+
+let row : axes3 -> u32 -> vec3 :=
+  | axes 0 -> axes.x
+  | axes 1 -> axes.y
+  | axes _ -> axes.z
+
+let part : vec3 -> u32 -> f64 :=
+  | v 0 -> v.x
+  | v 1 -> v.y
+  | v _ -> v.z
+
+let after : u32 -> u32 :=
+  | 2 -> 0
+  | i -> i + 1
+
+let reversed : vec3 -> vec3 :=
+  | v -> scale3 v (-1.0)
+
+let edge_a : u32 -> u32 :=
+  | axis -> (axis - 6) >> 2
+
+let edge_b : u32 -> u32 :=
+  | axis -> (axis - 6) & 3
+
+let {package} normal_of : box_pair -> u32 -> vec3 :=
+  | pair axis -> (
+    let n := match () with
+      | _ when axis < 3 -> row pair.a.axes axis
+      | _ when axis < 6 -> row pair.b.axes (axis - 3)
+      | _ ->
+        normalize3 (
+          cross3 (row pair.a.axes (edge_a axis)) (row pair.b.axes (edge_b axis))
+        );
+    match dot3 (sub3 pair.b.p pair.a.p) n ≥ 0.0 with
+      | true  -> n
+      | false -> reversed n
+  )
+
+// One point for the whole pair: on the larger box, next to the centre of the smaller one.
+let {package} middle_touch : box_pair -> overlap3 -> touch3 :=
+  | pair s -> (
+    let on_a := dot3 pair.a.half pair.a.half > dot3 pair.b.half pair.b.half;
+    let (box, to) := match on_a with
+      | true  -> (pair.a, pair.da)
+      | false -> (pair.b, reversed pair.db);
+    let h := box.half;
+    let p := add3 box.p (scale3 box.axes.x (clamp to.x (-0.0 - h.x) h.x));
+    let p := add3 p (scale3 box.axes.y (clamp to.y (-0.0 - h.y) h.y));
+    let p := add3 p (scale3 box.axes.z (clamp to.z (-0.0 - h.z) h.z));
+    touch3 (normal := normal_of pair s.axis, point := p, depth := s.depth)
+  )
+
+// The middle of the edge along axis i that lies farthest along the normal, or against it
+// if the sign is -1.
+let edge_middle : box3 -> u32 -> vec3 -> f64 -> vec3 :=
+  | box i n sign -> (
+    let p := to_side box.p box.axes.x box.half.x i 0 n sign;
+    let p := to_side p box.axes.y box.half.y i 1 n sign;
+    to_side p box.axes.z box.half.z i 2 n sign
+  )
+
+let to_side : vec3 -> vec3 -> f64 -> u32 -> u32 -> vec3 -> f64 -> vec3 :=
+  | p _ _ i k _ _ when i = k -> p
+  | p axis half _ _ n sign when dot3 axis n ≥ 0.0 -> add3 p (scale3 axis (half * sign))
+  | p axis half _ _ _ sign -> add3 p (scale3 axis (-0.0 - half * sign))
+
+// Two edges that cross touch between the nearest points of the two. Edges that run almost
+// the same way can be nearest far beyond their ends.
+let {package} edge_touch : box_pair -> overlap3 -> touch3 :=
+  | pair s -> (
+    let i       := edge_a s.axis;
+    let j       := edge_b s.axis;
+    let n       := normal_of pair s.axis;
+    let pa      := edge_middle pair.a i n 1.0;
+    let pb      := edge_middle pair.b j n (-1.0);
+    let u       := row pair.a.axes i;
+    let v       := row pair.b.axes j;
+    let c       := dot3 u v;
+    let between := sub3 pb pa;
+    let du      := dot3 between u;
+    let dv      := dot3 between v;
+    let la      := part pair.a.half i;
+    let lb      := part pair.b.half j;
+    let along   := clamp ((du - c * dv) / (1.0 - c * c)) (-0.0 - la) la;
+    let on_b    := clamp (c * along - dv) (-0.0 - lb) lb;
+    let on_a    := clamp (c * on_b + du) (-0.0 - la) la;
+    let sum     := add3 (add3 pa (scale3 u on_a)) (add3 pb (scale3 v on_b));
+    touch3 (normal := n, point := scale3 sum 0.5, depth := s.depth)
+  )
+
+// The box with the chosen face, axis k of it, and the other box as it sees it. Corners
+// have x and y along the two axes after k, and z above the face.
+let {package} face3 := (
+  box    : box3,
+  other  : vec3,
+  turn   : axes3,
+  at     : vec3,
+  k      : u32,
+  normal : vec3,
+  out    : vec3,
+)
+
+let {package} face_of : box_pair -> overlap3 -> face3 :=
+  | pair s -> (
+    let n := normal_of pair s.axis;
+    match s.axis < 3 with
+      | true  ->
+        face3 (
+          box    := pair.a,
+          other  := pair.b.half,
+          turn   := pair.turn,
+          at     := pair.da,
+          k      := s.axis,
+          normal := n,
+          out    := n,
+        )
+      | false ->
+        face3 (
+          box    := pair.b,
+          other  := pair.a.half,
+          turn   := transposed pair.turn,
+          at     := reversed pair.db,
+          k      := s.axis - 3,
+          normal := n,
+          out    := reversed n,
+        )
+  )
+
+// The axis of the other box that looks against the face most.
+let steepest : vec3 -> u32 :=
+  | r -> (
+    let (m, most) := match magnitude r.y > magnitude r.x with
+      | true  -> (1, magnitude r.y)
+      | false -> (0, magnitude r.x);
+    match magnitude r.z > most with
+      | true  -> 2
+      | false -> m
+  )
+
+// Cut away what lies beyond the limit.
+let cut :
+  slice vec3 -> mut (slice vec3) -> f64 -> f64 -> f64 -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | from to nx ny limit i n when i < slice.len from -> (
+    let next := match i + 1 < slice.len from with
+      | true  -> i + 1
+      | false -> 0;
+    let p : vec3 := from[i];
+    let q : vec3 := from[next];
+    let room   := limit - (p.x * nx + p.y * ny);
+    let beyond := limit - (q.x * nx + q.y * ny);
+    let n      := match room ≥ 0.0 with
+      | true  -> (
+        to[n] := p;
+        n + 1
+      )
+      | false -> n;
+    let crosses := (room ≥ 0.0 ∧ ¬(beyond ≥ 0.0)) ∨ (beyond ≥ 0.0 ∧ ¬(room ≥ 0.0));
+    let n       := match crosses with
+      | true  -> (
+        let share := room / (room - beyond);
+        to[n] := add3 p (scale3 (sub3 q p) share);
+        n + 1
+      )
+      | false -> n;
+    cut from to nx ny limit (i + 1) n
+  )
+  | _ _ _ _ _ _ n -> n
+
+let keep_below : mut (slice vec3) -> u32 -> u32 -> u32 / state, diverge, fail bounds :=
+  | ps i n when i < slice.len ps -> (
+    let z := ps[i].z + 0.0;
+    match z < 0.0 with
+      | true  -> (
+        ps[n] := ps[i];
+        keep_below ps (i + 1) (n + 1)
+      )
+      | false -> keep_below ps (i + 1) n
+  )
+  | _ _ n -> n
+
+// Twice the area of a triangle, negative if it turns clockwise.
+let area : vec3 -> vec3 -> vec3 -> f64 :=
+  | a b c -> (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+
+let score : u32 -> vec3 -> vec3 -> vec3 -> f64 -> vec3 -> f64 :=
+  | 0 _ _ _ _ p    -> -0.0 - p.z
+  | 1 a _ _ _ p    -> (
+    let dx := p.x - a.x;
+    let dy := p.y - a.y;
+    dx * dx + dy * dy
+  )
+  | 2 a b _ _ p    -> magnitude (area a b p)
+  | _ a b c side p ->
+    greater (greater (area a b p * side) (area b c p * side)) (area c a p * side)
+
+let pick :
+  slice vec3 -> u32 -> vec3 -> vec3 -> vec3 -> f64 -> u32 -> vec3 ->
+    vec3 / diverge, fail bounds :=
+  | ps mode a b c side i best when i < slice.len ps -> (
+    let p : vec3 := ps[i];
+    let next := match score mode a b c side p > score mode a b c side best with
+      | true  -> p
+      | false -> best;
+    pick ps mode a b c side (i + 1) next
+  )
+  | _ _ _ _ _ _ _ best -> best
+
+// Four corners hold the box as well as more would: the deepest, the one farthest from it,
+// and the two that span the widest area with them, in the order around the face.
+let widest : mut (slice vec3) -> u32 -> u32 / state, diverge, fail bounds :=
+  | _ n when n ≤ 4 -> n
+  | ps n -> (
+    let all := ps[0..n];
+    let o : vec3 := ps[0];
+    let a    := pick all 0 o o o 0.0 1 o;
+    let b    := pick all 1 a o o 0.0 1 o;
+    let c    := pick all 2 a b o 0.0 1 o;
+    let side := match area a b c ≥ 0.0 with
+      | true  -> -1.0
+      | false -> 1.0;
+    let d := pick all 3 a b c side 1 o;
+    ps[0] := a;
+    ps[1] := c;
+    ps[2] := b;
+    ps[3] := d;
+    4
+  )
+
+// Cut the facing side of the other box to the face, and leave up to four corners that
+// are below it. Four cuts give a square eight corners at most. Where rounding dents it,
+// a cut can add half as many as there are: 4, 6, 9, 13, 19.
+let {package} face_corners :
+  face3 -> mut (slice vec3) -> mut (slice vec3) -> u32 / state, diverge, fail bounds :=
+  | f ps spare -> (
+    let k      := f.k;
+    let u      := after k;
+    let v      := after u;
+    let facing := row f.turn k;
+    let m      := steepest facing;
+    let p      := after m;
+    let q      := after p;
+    let up     := match dot3 (row f.box.axes k) f.out > 0.0 with
+      | true  -> 1.0
+      | false -> -1.0;
+    let hm := match part facing m * up < 0.0 with
+      | true  -> part f.other m
+      | false -> -0.0 - part f.other m;
+    let hp := part f.other p;
+    let hq := part f.other q;
+    let hk := part f.box.half k;
+    let along : u32 -> f64 -> f64 -> f64 :=
+      | i sp sq -> (
+        let r := row f.turn i;
+        part f.at i + part r m * hm + part r p * sp + part r q * sq
+      );
+    let corner : f64 -> f64 -> vec3 :=
+      | sp sq ->
+        vec3 (x := along u sp sq, y := along v sp sq, z := along k sp sq * up - hk);
+    ps[0] := corner hp hq;
+    ps[1] := corner (-0.0 - hp) hq;
+    ps[2] := corner (-0.0 - hp) (-0.0 - hq);
+    ps[3] := corner hp (-0.0 - hq);
+    let hu := part f.box.half u;
+    let hv := part f.box.half v;
+    let n  := cut ps[0..4]    spare 1.0 0.0 hu 0 0;
+    let n  := cut spare[0..n] ps    0.0 1.0 hv 0 0;
+    let n  := cut ps[0..n] spare (-1.0) 0.0 hu 0 0;
+    let n  := cut spare[0..n] ps 0.0 (-1.0) hv 0 0;
+    let n  := keep_below (mut ps[0..n]) 0 0;
+    widest ps n
+  )
+
+// Halfway between the corner and the face.
+let {package} corner_touch : face3 -> vec3 -> touch3 :=
+  | f c -> (
+    let u := after f.k;
+    let p := add3 f.box.p (scale3 (row f.box.axes u) c.x);
+    let p := add3 p (scale3 (row f.box.axes (after u)) c.y);
+    let p := add3 p (scale3 f.out (part f.box.half f.k + c.z * 0.5));
+    touch3 (normal := f.normal, point := p, depth := -0.0 - c.z)
+  )
