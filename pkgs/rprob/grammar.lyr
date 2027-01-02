@@ -574,7 +574,7 @@ let shape : mut model -> u32 / work :=
     match (take 81 m, is_set) with
       | (false, false) -> 0
       | (false, true)  -> 1
-      | _              -> (
+      | _ -> (
         skip m;
         let _ := named m;
         1
