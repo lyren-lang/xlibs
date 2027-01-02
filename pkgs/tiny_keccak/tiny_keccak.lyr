@@ -52,21 +52,30 @@ let made : u32 -> u8 -> u32 -> bytes -> vec u8 / alloc, fail oom, state, diverge
   | rate mark n data -> (
     let a    := mut (stack.array u64 25);
     let from := taken 0 rate data a;
-    let last := mut (stack.array u8 200);
-    let rest := kept 0 from data last;
-    match rest < 200 ∧ 1 ≤ rate ∧ rate ≤ 200 with
-      | true  -> (
-        last[rest] := mark;
-        last[rate - 1] := last[rate - 1] | 128;
-      )
-      | false -> ();
-    entered 0 (rate >> 3) 0 last[0..200] a;
+    let left := slice.len data - from;
+    entered 0 (left >> 3) from data a;
+    let end := tail (left & 7) from left data (u64 mark);
+    flip (left >> 3) end a;
+    flip ((rate >> 3) - 1) 0x8000000000000000 a;
     let out := mut (vec.empty ());
     room n out;
     permuted a;
     given n rate a out;
     out
   )
+
+// The last bytes, fewer than eight, below the mark that ends the data.
+let tail : u32 -> u32 -> u32 -> bytes -> u64 -> u64 / diverge :=
+  | n from left data x
+    when 0 < n ∧ 1 ≤ left ∧ left ≤ slice.len data ∧ from ≤ slice.len data - left ->
+      tail (n - 1) from (left - 1) data (x << 8 | u64 data[from + left - 1])
+  | _ _ _ _ x -> x
+
+let flip : u32 -> u64 -> mut {r} (array u64 25) -> () / state r :=
+  | i x a when i < 25 -> (
+    a[i] := a[i] ^ x;
+  )
+  | _ _ _ -> ()
 
 // All whole blocks, and where the rest begins.
 let taken : u32 -> u32 -> bytes -> mut {r} (array u64 25) -> u32 / state r, diverge :=
@@ -76,13 +85,6 @@ let taken : u32 -> u32 -> bytes -> mut {r} (array u64 25) -> u32 / state r, dive
     taken (at + rate) rate data a
   )
   | at _ _ _ -> at
-
-let kept : u32 -> u32 -> bytes -> mut {r} (array u8 200) -> u32 / state r, diverge :=
-  | i at data out when i < 200 ∧ at < slice.len data -> (
-    out[i] := data[at];
-    kept (i + 1) (at + 1) data out
-  )
-  | i _ _ _ -> i
 
 let entered :
   u32 -> u32 -> u32 -> bytes -> mut {r} (array u64 25) -> () / state r, diverge :=
@@ -100,7 +102,7 @@ let given :
     () / alloc, fail oom, state r, state s, diverge :=
   | left rate a out -> (
     let row := mut (stack.array u8 200);
-    spelled 0 a row;
+    spelled 0 (left + 7 >> 3) a row;
     match left ≤ rate ∧ left ≤ 200 with
       | true  -> append row[0..left] out
       | false -> match rate ≤ 200 with
@@ -113,8 +115,8 @@ let given :
   )
 
 let spelled :
-  u32 -> ref (array u64 25) -> mut {r} (array u8 200) -> () / state r, diverge :=
-  | i a row when i < 25 -> (
+  u32 -> u32 -> ref (array u64 25) -> mut {r} (array u8 200) -> () / state r, diverge :=
+  | i end a row when i < end ∧ i < 25 -> (
     let n := a[i];
     row[8 * i] := u8 (n & 255);
     row[8 * i + 1] := u8 (n >> 8 & 255);
@@ -124,201 +126,200 @@ let spelled :
     row[8 * i + 5] := u8 (n >> 40 & 255);
     row[8 * i + 6] := u8 (n >> 48 & 255);
     row[8 * i + 7] := u8 (n >> 56);
-    spelled (i + 1) a row
+    spelled (i + 1) end a row
+  )
+  | _ _ _ _ -> ()
+
+// The 25 words stand in names over all rounds, in five rows of five. That spares most loads
+// and stores.
+let row := (u64, u64, u64, u64, u64)
+
+let permuted : mut {r} (array u64 25) -> () / state r, diverge :=
+  | a -> (
+    let (p, q, r, s, t) := rounds 0 (row_at 0 a) (row_at 5 a) (row_at 10 a) (
+      row_at 15 a
+    ) (row_at 20 a);
+    put 0  p a;
+    put 5  q a;
+    put 10 r a;
+    put 15 s a;
+    put 20 t a;
+  )
+
+let row_at : u32 -> ref (array u64 25) -> row :=
+  | i a when i ≤ 20 -> (a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4])
+  | _ _             -> (0, 0, 0, 0, 0)
+
+let put : u32 -> row -> mut {r} (array u64 25) -> () / state r :=
+  | i (v, w, x, y, z) a when i ≤ 20 -> (
+    a[i] := v;
+    a[i + 1] := w;
+    a[i + 2] := x;
+    a[i + 3] := y;
+    a[i + 4] := z;
   )
   | _ _ _ -> ()
 
-// The 25 words stand in names over all rounds, which spares most loads and stores.
-let permuted : mut {r} (array u64 25) -> () / state r, diverge :=
-  | a -> (
-    let (
-      a0,
-      a1,
-      a2,
-      a3,
-      a4,
-      a5,
-      a6,
-      a7,
-      a8,
-      a9,
-      a10,
-      a11,
-      a12,
-      a13,
-      a14,
-      a15,
-      a16,
-      a17,
-      a18,
-      a19,
-      a20,
-      a21,
-      a22,
-      a23,
-      a24
-    ) := rounds
-      0 a[0] a[1] a[2] a[3] a[4] a[5] a[6] a[7] a[8] a[9] a[10] a[11] a[12] a[13] a[14]
-      a[15] a[16] a[17] a[18] a[19] a[20] a[21] a[22] a[23] a[24];
-    a[0] := a0;
-    a[1] := a1;
-    a[2] := a2;
-    a[3] := a3;
-    a[4] := a4;
-    a[5] := a5;
-    a[6] := a6;
-    a[7] := a7;
-    a[8] := a8;
-    a[9] := a9;
-    a[10] := a10;
-    a[11] := a11;
-    a[12] := a12;
-    a[13] := a13;
-    a[14] := a14;
-    a[15] := a15;
-    a[16] := a16;
-    a[17] := a17;
-    a[18] := a18;
-    a[19] := a19;
-    a[20] := a20;
-    a[21] := a21;
-    a[22] := a22;
-    a[23] := a23;
-    a[24] := a24;
-  )
-
+// Four rounds at a time, since the compiler copies the words that it keeps in memory back to
+// their places before each new turn. Each row is mixed as soon as its five words are known,
+// so that they need not wait in memory. A function for one round is not put in the place of
+// its calls, which takes half as long again, so the rounds are written out.
 let rounds :
-  u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 ->
-    u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 ->
-    u64 -> u64 ->
-    (
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64,
-      u64
-    ) / diverge :=
-  | i a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22
-    a23 a24 when i < 24 -> (
-      let c0  := a0 ^ a5 ^ a10 ^ a15 ^ a20;
-      let c1  := a1 ^ a6 ^ a11 ^ a16 ^ a21;
-      let c2  := a2 ^ a7 ^ a12 ^ a17 ^ a22;
-      let c3  := a3 ^ a8 ^ a13 ^ a18 ^ a23;
-      let c4  := a4 ^ a9 ^ a14 ^ a19 ^ a24;
-      let d0  := c4 ^ u64.rotate_left 1 c1;
-      let d1  := c0 ^ u64.rotate_left 1 c2;
-      let d2  := c1 ^ u64.rotate_left 1 c3;
-      let d3  := c2 ^ u64.rotate_left 1 c4;
-      let d4  := c3 ^ u64.rotate_left 1 c0;
-      let b0  := a0 ^ d0;
-      let b1  := u64.rotate_left 44 (a6  ^ d1);
-      let b2  := u64.rotate_left 43 (a12 ^ d2);
-      let b3  := u64.rotate_left 21 (a18 ^ d3);
-      let b4  := u64.rotate_left 14 (a24 ^ d4);
-      let b5  := u64.rotate_left 28 (a3  ^ d3);
-      let b6  := u64.rotate_left 20 (a9  ^ d4);
-      let b7  := u64.rotate_left 3  (a10 ^ d0);
-      let b8  := u64.rotate_left 45 (a16 ^ d1);
-      let b9  := u64.rotate_left 61 (a22 ^ d2);
-      let b10 := u64.rotate_left 1  (a1  ^ d1);
-      let b11 := u64.rotate_left 6  (a7  ^ d2);
-      let b12 := u64.rotate_left 25 (a13 ^ d3);
-      let b13 := u64.rotate_left 8  (a19 ^ d4);
-      let b14 := u64.rotate_left 18 (a20 ^ d0);
-      let b15 := u64.rotate_left 27 (a4  ^ d4);
-      let b16 := u64.rotate_left 36 (a5  ^ d0);
-      let b17 := u64.rotate_left 10 (a11 ^ d1);
-      let b18 := u64.rotate_left 15 (a17 ^ d2);
-      let b19 := u64.rotate_left 56 (a23 ^ d3);
-      let b20 := u64.rotate_left 62 (a2  ^ d2);
-      let b21 := u64.rotate_left 55 (a8  ^ d3);
-      let b22 := u64.rotate_left 39 (a14 ^ d4);
-      let b23 := u64.rotate_left 41 (a15 ^ d0);
-      let b24 := u64.rotate_left 2  (a21 ^ d1);
-      let a0  := b0 ^ (~b1 & b2) ^ keys[i];
-      let a1  := b1 ^ (~b2 & b3);
-      let a2  := b2 ^ (~b3 & b4);
-      let a3  := b3 ^ (~b4 & b0);
-      let a4  := b4 ^ (~b0 & b1);
-      let a5  := b5 ^ (~b6 & b7);
-      let a6  := b6 ^ (~b7 & b8);
-      let a7  := b7 ^ (~b8 & b9);
-      let a8  := b8 ^ (~b9 & b5);
-      let a9  := b9 ^ (~b5 & b6);
-      let a10 := b10 ^ (~b11 & b12);
-      let a11 := b11 ^ (~b12 & b13);
-      let a12 := b12 ^ (~b13 & b14);
-      let a13 := b13 ^ (~b14 & b10);
-      let a14 := b14 ^ (~b10 & b11);
-      let a15 := b15 ^ (~b16 & b17);
-      let a16 := b16 ^ (~b17 & b18);
-      let a17 := b17 ^ (~b18 & b19);
-      let a18 := b18 ^ (~b19 & b15);
-      let a19 := b19 ^ (~b15 & b16);
-      let a20 := b20 ^ (~b21 & b22);
-      let a21 := b21 ^ (~b22 & b23);
-      let a22 := b22 ^ (~b23 & b24);
-      let a23 := b23 ^ (~b24 & b20);
-      let a24 := b24 ^ (~b20 & b21);
-      rounds (
-        i + 1
-      ) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24
+  u32 -> row -> row -> row -> row -> row -> (row, row, row, row, row) / diverge :=
+  | i (a0, a1, a2, a3, a4) (a5, a6, a7, a8, a9) (a10, a11, a12, a13, a14)
+    (a15, a16, a17, a18, a19) (a20, a21, a22, a23, a24) when i ≤ 20 -> (
+      let c0 := a0 ^ a5 ^ a10 ^ a15 ^ a20;
+      let c1 := a1 ^ a6 ^ a11 ^ a16 ^ a21;
+      let c2 := a2 ^ a7 ^ a12 ^ a17 ^ a22;
+      let c3 := a3 ^ a8 ^ a13 ^ a18 ^ a23;
+      let c4 := a4 ^ a9 ^ a14 ^ a19 ^ a24;
+      let d0 := c4 ^ turned 1 c1;
+      let d1 := c0 ^ turned 1 c2;
+      let d2 := c1 ^ turned 1 c3;
+      let d3 := c2 ^ turned 1 c4;
+      let d4 := c3 ^ turned 1 c0;
+      let p  := mixed keys[i] (a0 ^ d0) (turned 44 (a6 ^ d1)) (turned 43 (a12 ^ d2)) (
+        turned 21 (a18 ^ d3)
+      ) (turned 14 (a24 ^ d4));
+      let q := mixed 0 (turned 28 (a3 ^ d3)) (turned 20 (a9 ^ d4)) (
+        turned 3 (a10 ^ d0)
+      ) (turned 45 (a16 ^ d1)) (turned 61 (a22 ^ d2));
+      let r := mixed 0 (turned 1 (a1 ^ d1)) (turned 6 (a7 ^ d2)) (
+        turned 25 (a13 ^ d3)
+      ) (turned 8 (a19 ^ d4)) (turned 18 (a20 ^ d0));
+      let s := mixed 0 (turned 27 (a4 ^ d4)) (turned 36 (a5 ^ d0)) (
+        turned 10 (a11 ^ d1)
+      ) (turned 15 (a17 ^ d2)) (turned 56 (a23 ^ d3));
+      let t := mixed 0 (turned 62 (a2 ^ d2)) (turned 55 (a8 ^ d3)) (
+        turned 39 (a14 ^ d4)
+      ) (turned 41 (a15 ^ d0)) (turned 2 (a21 ^ d1));
+      let (a0, a1, a2, a3, a4) := p;
+      let (a5, a6, a7, a8, a9) := q;
+      let (a10, a11, a12, a13, a14) := r;
+      let (a15, a16, a17, a18, a19) := s;
+      let (a20, a21, a22, a23, a24) := t;
+
+      let c0 := a0 ^ a5 ^ a10 ^ a15 ^ a20;
+      let c1 := a1 ^ a6 ^ a11 ^ a16 ^ a21;
+      let c2 := a2 ^ a7 ^ a12 ^ a17 ^ a22;
+      let c3 := a3 ^ a8 ^ a13 ^ a18 ^ a23;
+      let c4 := a4 ^ a9 ^ a14 ^ a19 ^ a24;
+      let d0 := c4 ^ turned 1 c1;
+      let d1 := c0 ^ turned 1 c2;
+      let d2 := c1 ^ turned 1 c3;
+      let d3 := c2 ^ turned 1 c4;
+      let d4 := c3 ^ turned 1 c0;
+      let p  := mixed keys[i + 1] (a0 ^ d0) (turned 44 (a6 ^ d1)) (
+        turned 43 (a12 ^ d2)
+      ) (turned 21 (a18 ^ d3)) (turned 14 (a24 ^ d4));
+      let q := mixed 0 (turned 28 (a3 ^ d3)) (turned 20 (a9 ^ d4)) (
+        turned 3 (a10 ^ d0)
+      ) (turned 45 (a16 ^ d1)) (turned 61 (a22 ^ d2));
+      let r := mixed 0 (turned 1 (a1 ^ d1)) (turned 6 (a7 ^ d2)) (
+        turned 25 (a13 ^ d3)
+      ) (turned 8 (a19 ^ d4)) (turned 18 (a20 ^ d0));
+      let s := mixed 0 (turned 27 (a4 ^ d4)) (turned 36 (a5 ^ d0)) (
+        turned 10 (a11 ^ d1)
+      ) (turned 15 (a17 ^ d2)) (turned 56 (a23 ^ d3));
+      let t := mixed 0 (turned 62 (a2 ^ d2)) (turned 55 (a8 ^ d3)) (
+        turned 39 (a14 ^ d4)
+      ) (turned 41 (a15 ^ d0)) (turned 2 (a21 ^ d1));
+      let (a0, a1, a2, a3, a4) := p;
+      let (a5, a6, a7, a8, a9) := q;
+      let (a10, a11, a12, a13, a14) := r;
+      let (a15, a16, a17, a18, a19) := s;
+      let (a20, a21, a22, a23, a24) := t;
+
+      let c0 := a0 ^ a5 ^ a10 ^ a15 ^ a20;
+      let c1 := a1 ^ a6 ^ a11 ^ a16 ^ a21;
+      let c2 := a2 ^ a7 ^ a12 ^ a17 ^ a22;
+      let c3 := a3 ^ a8 ^ a13 ^ a18 ^ a23;
+      let c4 := a4 ^ a9 ^ a14 ^ a19 ^ a24;
+      let d0 := c4 ^ turned 1 c1;
+      let d1 := c0 ^ turned 1 c2;
+      let d2 := c1 ^ turned 1 c3;
+      let d3 := c2 ^ turned 1 c4;
+      let d4 := c3 ^ turned 1 c0;
+      let p  := mixed keys[i + 2] (a0 ^ d0) (turned 44 (a6 ^ d1)) (
+        turned 43 (a12 ^ d2)
+      ) (turned 21 (a18 ^ d3)) (turned 14 (a24 ^ d4));
+      let q := mixed 0 (turned 28 (a3 ^ d3)) (turned 20 (a9 ^ d4)) (
+        turned 3 (a10 ^ d0)
+      ) (turned 45 (a16 ^ d1)) (turned 61 (a22 ^ d2));
+      let r := mixed 0 (turned 1 (a1 ^ d1)) (turned 6 (a7 ^ d2)) (
+        turned 25 (a13 ^ d3)
+      ) (turned 8 (a19 ^ d4)) (turned 18 (a20 ^ d0));
+      let s := mixed 0 (turned 27 (a4 ^ d4)) (turned 36 (a5 ^ d0)) (
+        turned 10 (a11 ^ d1)
+      ) (turned 15 (a17 ^ d2)) (turned 56 (a23 ^ d3));
+      let t := mixed 0 (turned 62 (a2 ^ d2)) (turned 55 (a8 ^ d3)) (
+        turned 39 (a14 ^ d4)
+      ) (turned 41 (a15 ^ d0)) (turned 2 (a21 ^ d1));
+      let (a0, a1, a2, a3, a4) := p;
+      let (a5, a6, a7, a8, a9) := q;
+      let (a10, a11, a12, a13, a14) := r;
+      let (a15, a16, a17, a18, a19) := s;
+      let (a20, a21, a22, a23, a24) := t;
+
+      let c0 := a0 ^ a5 ^ a10 ^ a15 ^ a20;
+      let c1 := a1 ^ a6 ^ a11 ^ a16 ^ a21;
+      let c2 := a2 ^ a7 ^ a12 ^ a17 ^ a22;
+      let c3 := a3 ^ a8 ^ a13 ^ a18 ^ a23;
+      let c4 := a4 ^ a9 ^ a14 ^ a19 ^ a24;
+      let d0 := c4 ^ turned 1 c1;
+      let d1 := c0 ^ turned 1 c2;
+      let d2 := c1 ^ turned 1 c3;
+      let d3 := c2 ^ turned 1 c4;
+      let d4 := c3 ^ turned 1 c0;
+      let p  := mixed keys[i + 3] (a0 ^ d0) (turned 44 (a6 ^ d1)) (
+        turned 43 (a12 ^ d2)
+      ) (turned 21 (a18 ^ d3)) (turned 14 (a24 ^ d4));
+      let q := mixed 0 (turned 28 (a3 ^ d3)) (turned 20 (a9 ^ d4)) (
+        turned 3 (a10 ^ d0)
+      ) (turned 45 (a16 ^ d1)) (turned 61 (a22 ^ d2));
+      let r := mixed 0 (turned 1 (a1 ^ d1)) (turned 6 (a7 ^ d2)) (
+        turned 25 (a13 ^ d3)
+      ) (turned 8 (a19 ^ d4)) (turned 18 (a20 ^ d0));
+      let s := mixed 0 (turned 27 (a4 ^ d4)) (turned 36 (a5 ^ d0)) (
+        turned 10 (a11 ^ d1)
+      ) (turned 15 (a17 ^ d2)) (turned 56 (a23 ^ d3));
+      let t := mixed 0 (turned 62 (a2 ^ d2)) (turned 55 (a8 ^ d3)) (
+        turned 39 (a14 ^ d4)
+      ) (turned 41 (a15 ^ d0)) (turned 2 (a21 ^ d1));
+      let (a0, a1, a2, a3, a4) := p;
+      let (a5, a6, a7, a8, a9) := q;
+      let (a10, a11, a12, a13, a14) := r;
+      let (a15, a16, a17, a18, a19) := s;
+      let (a20, a21, a22, a23, a24) := t;
+
+      rounds (i + 4) (a0, a1, a2, a3, a4) (a5, a6, a7, a8, a9) (
+        a10,
+        a11,
+        a12,
+        a13,
+        a14,
+      ) (a15, a16, a17, a18, a19) (a20, a21, a22, a23, a24)
     )
-  | _ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22
-    a23 a24 -> (
-      a0,
-      a1,
-      a2,
-      a3,
-      a4,
-      a5,
-      a6,
-      a7,
-      a8,
-      a9,
-      a10,
-      a11,
-      a12,
-      a13,
-      a14,
-      a15,
-      a16,
-      a17,
-      a18,
-      a19,
-      a20,
-      a21,
-      a22,
-      a23,
-      a24
-    )
+  | _ p q r s t -> (p, q, r, s, t)
+
+let turned : u32 -> u64 -> u64 :=
+  | n x -> u64.rotate_left n x
+
+let mixed : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> row :=
+  | key v w x y z -> (
+    v ^ (~w & x) ^ key,
+    w ^ (~x & y),
+    x ^ (~y & z),
+    y ^ (~z & v),
+    z ^ (~v & w),
+  )
 
 let keys : array u64 24 := [
   0x1, 0x8082, 0x800000000000808a, 0x8000000080008000, 0x808b, 0x80000001,
   0x8000000080008081, 0x8000000000008009, 0x8a, 0x88, 0x80008009, 0x8000000a,
   0x8000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
   0x8000000000008002, 0x8000000000000080, 0x800a, 0x800000008000000a,
-  0x8000000080008081, 0x8000000000008080, 0x80000001, 0x8000000080008008
+  0x8000000080008081, 0x8000000000008080, 0x80000001, 0x8000000080008008,
 ]
 
 let room : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=

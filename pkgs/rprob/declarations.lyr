@@ -12,13 +12,13 @@ let env.package.(
   tables.(
     failed, at_integers, at_ints, at_lowest, at_scoped, changes, info_at, info_set,
     kid_at, makes, model, note, now, relation_four, sort_four, sort_len, sort_set,
-    stack_at, stack_cut, stack_len, stack_push, stack_set
+    stack_at, stack_cut, stack_len, stack_push, stack_set,
   ),
   cells.(push_four, push, work),
   behaviors.(behavior, not_steps, old_action),
   grammar.(
     ends, block, block_parts, block_rest, drop, expect, expression, is_name, lets,
-    named, number, peek, peek_next, signed, skip, take, unexpected, value
+    named, number, peek, peek_next, signed, skip, take, unexpected, value,
   ),
   trees.(first, kind, listed, moved, name_node, node, second, third),
   properties.(deadlock, expectation, property, question, unchecked),

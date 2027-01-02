@@ -11,7 +11,7 @@ let env.core.(
 let env.package.(
   tables.(
     law_at, action_at, action_len, action_set, at_apart, changes, info_at, info_set,
-    kid_at, model, now, relation_at, stack_at, stack_cut, stack_len, stack_push
+    kid_at, model, now, relation_at, stack_at, stack_cut, stack_len, stack_push,
   ),
   cells.(work),
   trees.(first, second),

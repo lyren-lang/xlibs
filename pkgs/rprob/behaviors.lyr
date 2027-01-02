@@ -11,13 +11,13 @@ let env.core.(
 let env.package.(
   tables.(
     action_four, at_apart, changes, failed, kid_at, makes, model, note, now, stack_at,
-    stack_cut, stack_len, stack_push, stack_set
+    stack_cut, stack_len, stack_push, stack_set,
   ),
   cells.(push_four, work),
   grammar.(
     arm_head, block, block_rest, drop, end_match, expect, expression, formula, items,
     lets, match_head, named, not_expected, peek, peek_next, skip, starts_match, take,
-    unexpected, value, with_payload
+    unexpected, value, with_payload,
   ),
   trees.(kind, listed, moved, name_node, node, only_rows, second, third),
   words.(declare, fault, letter, name_of),

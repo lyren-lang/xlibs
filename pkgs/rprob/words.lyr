@@ -11,7 +11,7 @@ let env.core.(
   text.(str, string),
 )
 let env.package.tables.(
-  at_place, empty, failed, info_at, info_set, model, name_at, note
+  at_place, empty, failed, info_at, info_set, model, name_at, note,
 )
 
 // What is wrong with the source, if anything is.

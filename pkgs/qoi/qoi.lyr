@@ -20,7 +20,7 @@ let {pub} image := (
   height   : u32,
   channels : u32,
   linear   : bool,
-  data     : vec u8
+  data     : vec u8,
 )
 
 // None if the number of bytes fits neither 3 nor 4 for each pixel.

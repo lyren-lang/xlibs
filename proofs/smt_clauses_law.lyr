@@ -11,7 +11,7 @@ let env.smt_terms.(one, only)
 let env.smt_folding.(both_same, trans)
 let env.smt_clauses.(
   and, atom, deny, first, formula, fresh, gate, gate_fits, gate_says, hold, inverse,
-  join, literal, meaning, second, together
+  join, literal, meaning, second, together,
 )
 
 let same_inverse : ∀ (x y : bool) -> x = y -> inverse x = inverse y := opaque
@@ -83,7 +83,7 @@ let {pub} fill : ∀ (f : formula) -> (nat -> bool) -> fresh f :=
     ) (
       | (p : (formula, formula)) (x : fresh p.0) (y : fresh p.1) -> (
         and (literal p.0 a x) (literal p.1 a y),
-        (x, y)
+        (x, y),
       )
     ) f
 

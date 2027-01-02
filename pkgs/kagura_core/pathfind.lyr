@@ -15,19 +15,19 @@ let env.package.grid.(manhattan, neighbor, nowhere)
 let {pub} entry := (
   cell     : u32,
   priority : u32,
-  serial   : u32
+  serial   : u32,
 )
 
 let {pub} visit := (
   cost   : u32,
-  parent : u32
+  parent : u32,
 )
 
 let {pub} search := (
   width      : u32,
   goal       : u32,
   budget     : u32,
-  directions : u32
+  directions : u32,
 )
 
 let earlier : entry -> entry -> bool :=
@@ -105,7 +105,7 @@ let expand :
             entry (
               cell     := next,
               priority := total + manhattan cfg.width next cfg.goal,
-              serial   := 0
+              serial   := 0,
             );
         push heap n item;
         (n + 1, serial + 1)

@@ -13,7 +13,7 @@ let env.package.(
     action_at, at_base, at_inside, at_parts, at_nexts, at_reader, at_step, changes,
     doubt_len, failed, info_at, kid_at, law_at, local_at, local_cut, local_len,
     local_push, local_set, makes, model, note, now, relation_at, stack_at, stack_cut,
-    stack_len, stack_push
+    stack_len, stack_push,
   ),
   cells.(work),
   trees.(first, inner, kind, list_of, node, only_rows, second, seen, third),
@@ -24,7 +24,7 @@ let env.package.(
   names.(bind, hoped, relation),
   parts.(
     assigned_in, assigns, before, child, new_next, new_part, next_of, none, note_value,
-    noted, own
+    noted, own,
   ),
   wides.(replaced),
   words.(fault, name_of),

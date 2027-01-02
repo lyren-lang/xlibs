@@ -1,0 +1,179 @@
+// Questions about the walls of a board: core/physics2d/query.mbt. A cell of 0 is a wall, as
+// it is to pathfind, and so is everything outside the board. Coordinates start at the
+// corner of cell 0.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f64, u32),
+)
+let env.package.(
+  grid.(nowhere),
+  numbers.(greater, magnitude, number, whole),
+  vector.(add, dot, scale, sub, vec2),
+)
+
+let {pub} board := (
+  width  : u32,
+  height : u32,
+  tile   : f64,
+)
+
+let {pub} wall_at : board -> slice u32 -> vec2 -> bool / fail bounds :=
+  | _ _ p when p.x < 0.0 ∨ p.y < 0.0 -> true
+  | b map p -> (
+    let x := whole (p.x / b.tile);
+    let y := whole (p.y / b.tile);
+    match () with
+      | _ when x ≥ b.width ∨ y ≥ b.height -> true
+      | _ -> match map[y * b.width + x] + 0 with
+        | 0 -> true
+        | _ -> false
+  )
+
+// Walk over the cells of a rectangle that lies within the board.
+let any_wall :
+  slice u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / diverge, fail bounds :=
+  | _ _ _ _ _ y bottom when y > bottom -> false
+  | map w left right x y bottom when x > right ->
+    any_wall map w left right left (y + 1) bottom
+  | map w left right x y bottom -> match map[y * w + x] + 0 with
+    | 0 -> true
+    | _ -> any_wall map w left right (x + 1) y bottom
+
+// Does a square with this side, which must not be negative, touch a wall?
+let {pub} touches_wall :
+  board -> slice u32 -> vec2 -> f64 -> bool / diverge, fail bounds :=
+  | b map p size -> (
+    let half := size / 2.0;
+    let x    := p.x - half;
+    let y    := p.y - half;
+    match () with
+      | _ when x < 0.0 ∨ y < 0.0 -> true
+      | _ -> (
+        let left   := whole (x / b.tile);
+        let top    := whole (y / b.tile);
+        let right  := whole ((p.x + half) / b.tile);
+        let bottom := whole ((p.y + half) / b.tile);
+        match () with
+          | _ when right ≥ b.width ∨ bottom ≥ b.height -> true
+          | _ -> any_wall map b.width left right left top bottom
+      )
+  )
+
+let sample :
+  board -> slice u32 -> vec2 -> vec2 -> f64 -> u32 -> u32 ->
+    bool / diverge, fail bounds :=
+  | _ _ _ _ _ k steps when k > steps -> false
+  | b map p d size k steps -> (
+    let q       := add p (scale d (number k / number steps));
+    let blocked := match () with
+      | _ when size > 0.0 -> touches_wall b map q size
+      | _                 -> wall_at b map q;
+    match blocked with
+      | true  -> true
+      | false -> sample b map p d size (k + 1) steps
+  )
+
+// Look at four places per tile, without the start.
+let {pub} segment_hits_wall :
+  board -> slice u32 -> vec2 -> vec2 -> f64 -> bool / diverge, fail bounds :=
+  | b map p q size -> (
+    let d     := sub q p;
+    let far   := greater (magnitude d.x) (magnitude d.y) / (b.tile * 0.25);
+    let n     := whole far;
+    let steps := match () with
+      | _ when n = 0          -> 1
+      | _ when number n < far -> n + 1
+      | _                     -> n;
+    sample b map p d size 1 steps
+  )
+
+// The index of the closest point in range that a square with this side could move to in
+// a straight line.
+let {pub} nearest_visible :
+  board -> slice u32 -> vec2 -> f64 -> f64 -> slice vec2 ->
+    u32 / diverge, fail bounds :=
+  | b map p size range points ->
+    closest_visible b map p size points 0 nowhere (range * range)
+
+let closest_visible :
+  board -> slice u32 -> vec2 -> f64 -> slice vec2 -> u32 -> u32 -> f64 ->
+    u32 / diverge, fail bounds :=
+  | _ _ _ _ points i best _ when i ≥ slice.len points -> best
+  | b map p size points i best dd -> (
+    let q : vec2 := points[i];
+    let d    := sub q p;
+    let near := dot d d;
+    let seen := match () with
+      | _ when near < dd -> match segment_hits_wall b map p q size with
+        | true  -> false
+        | false -> true
+      | _                -> false;
+    match seen with
+      | true  -> closest_visible b map p size points (i + 1) i    near
+      | false -> closest_visible b map p size points (i + 1) best dd
+  )
+
+// Move along x, then along y, and leave out a move that ends in a wall.
+let {pub} slide_move :
+  board -> slice u32 -> vec2 -> vec2 -> f64 -> vec2 / diverge, fail bounds :=
+  | b map p d size -> (
+    let x := match touches_wall b map (vec2 (x := p.x + d.x, y := p.y)) size with
+      | true  -> p.x
+      | false -> p.x + d.x;
+    let y := match touches_wall b map (vec2 (x := x, y := p.y + d.y)) size with
+      | true  -> p.y
+      | false -> p.y + d.y;
+    vec2 (x := x, y := y)
+  )
+
+// Cells from before the lower end to past the upper end, which are kept on the board.
+let span : f64 -> f64 -> f64 -> u32 -> (u32, u32) :=
+  | center reach tile size -> (
+    let first := match whole ((center - reach) / tile) with
+      | 0 -> 0
+      | n -> n - 1;
+    let end := whole ((center + reach) / tile) + 2;
+    match () with
+      | _ when end < size -> (first, end)
+      | _                 -> (first, size)
+  )
+
+let fill_row :
+  board -> mut (slice u32) -> vec2 -> f64 -> u32 -> u32 -> u32 ->
+    () / state, diverge, fail bounds :=
+  | b map p reach y x right when x < right -> (
+    let half := b.tile / 2.0;
+    let d    := sub (
+      vec2 (x := number x * b.tile + half, y := number y * b.tile + half)
+    ) p;
+    match () with
+      | _ when dot d d ≤ reach * reach -> (
+        map[y * b.width + x] := 0;
+      )
+      | _                              -> ();
+    fill_row b map p reach y (x + 1) right
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let fill_rows :
+  board -> mut (slice u32) -> vec2 -> f64 -> u32 -> u32 ->
+    () / state, diverge, fail bounds :=
+  | b map p reach y bottom when y < bottom -> (
+    let (left, right) := span p.x reach b.tile b.width;
+    fill_row b map p reach y left right;
+    fill_rows b map p reach (y + 1) bottom
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Turn the cells into walls whose centre is within the radius and half a tile.
+let {pub} block_circle :
+  board -> mut (slice u32) -> vec2 -> f64 -> () / state, diverge, fail bounds :=
+  | b map p radius -> (
+    let reach := radius + b.tile / 2.0;
+    let (top, bottom) := span p.y reach b.tile b.height;
+    fill_rows b map p reach top bottom
+  )

@@ -13,14 +13,14 @@ let env.package.(
   words.(fault),
   tables.(
     sort_at, at_start, now, stack_push, field_at, mask_of, model, relation_at,
-    stack_cut, stack_len
+    stack_cut, stack_len,
   ),
   cells.(lowest, work),
   records.(is_range, is_wide, whole_mask),
   limits.(exits_of),
   gates.(
     set_if, all_from, and, cell, constant, either, few, inside, kind_at, negate, or,
-    simple, some
+    simple, some,
   ),
   shapes.(mark, leaves_of),
   slots.(part_in, parts_in, field_value),

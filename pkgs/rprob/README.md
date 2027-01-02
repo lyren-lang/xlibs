@@ -95,26 +95,26 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| rprob.analyze/parcels/20 | 1.39 ms | 374 µs | 3.72 |
-| rprob.analyze/grants/10 | 2.10 ms | 1.09 ms | 1.92 |
-| rprob.analyze/heap/20 | 288 µs | 112 µs | 2.58 |
-| rprob.analyze/roads/10 | 133 µs | 92.7 µs | 1.44 |
-| rprob.analyze/shelves/10 | 1.12 ms | 967 µs | 1.17 |
-| rprob.analyze/trains/10 | 834 µs | 824 µs | 1.01 |
-| rprob.analyze/shop/5 | 13.4 ms | 5.87 ms | 2.29 |
-| rprob.analyze/mail/10 | 4.33 ms | 1.64 ms | 2.63 |
-| rprob.analyze/wards/10 | 6.49 ms | 3.63 ms | 1.79 |
-| rprob.analyze/counter/10 | 2.28 ms | 3.39 ms | 0.67 |
-| rprob.always_reachable/wards/10 | 5.72 ms | 4.24 ms | 1.35 |
-| rprob.analyze/small/500 | 61.5 µs | 20.2 µs | 3.04 |
-| rprob.analyze/names/2000 | 4.69 µs | 4.83 µs | 0.97 |
+| rprob.analyze/parcels/20 | 1.14 ms | 345 µs | 3.30 |
+| rprob.analyze/grants/10 | 2.00 ms | 1.09 ms | 1.83 |
+| rprob.analyze/heap/20 | 284 µs | 114 µs | 2.50 |
+| rprob.analyze/roads/10 | 115 µs | 92.7 µs | 1.25 |
+| rprob.analyze/shelves/10 | 1.00 ms | 949 µs | 1.06 |
+| rprob.analyze/trains/10 | 860 µs | 844 µs | 1.02 |
+| rprob.analyze/shop/5 | 13.5 ms | 6.05 ms | 2.24 |
+| rprob.analyze/mail/10 | 4.54 ms | 1.57 ms | 2.89 |
+| rprob.analyze/wards/10 | 6.73 ms | 3.51 ms | 1.92 |
+| rprob.analyze/counter/10 | 2.37 ms | 3.50 ms | 0.68 |
+| rprob.always_reachable/wards/10 | 5.95 ms | 4.45 ms | 1.34 |
+| rprob.analyze/small/500 | 64.4 µs | 20.6 µs | 3.11 |
+| rprob.analyze/names/2000 | 4.92 µs | 5.09 µs | 0.97 |
 
-x86_64, rustc 1.100.1, Lyren 1c2cdd68, 2027-01-02.
+x86_64, rustc 1.100.1, Lyren 8ed28ca01, 2027-01-02.
 <!-- /speed -->
 
 `just speeds rprob` times them again.
 
-On the 258 models of Idealis that both take the median was 3.0, and 2.8 for the 72 with `data`, `variant` or `sequence`. Four were slower than the crate: in the middle of nine pairs of runs `permissions` had 0.85 times its speed, `merge` 0.89, and `permissions-open` and `roracle-compare` 0.91. The machine was not quiet, and single pairs of these went from 0.67 to 1.57. `counter` was written for the benchmark, to have many ifs in each other, and is the only case below 0.8.
+On the 258 models of Idealis that both take the median was 3.2, and 2.9 for the 72 with `data`, `variant` or `sequence`. Four are about as fast as in the crate or a little slower, `merge`, `permissions`, `permissions-open` and `roracle-compare`. In two rounds of nine pairs of runs the middle was between 0.83 and 1.17 for each of them. The machine was not quiet, and single pairs went from 0.48 to 1.67. `counter` was written for the benchmark, to have many ifs in each other, and is the only case below 0.8.
 
 ## Licence
 

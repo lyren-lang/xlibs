@@ -15,7 +15,7 @@ let env.std.vec
 
 let {pub} duration := (
   seconds : u64,
-  nanos   : u32
+  nanos   : u32,
 )
 
 // The text is no duration, or not one that fits.

@@ -7,7 +7,7 @@ let env.core.(
   mem.(mut),
   num.(f64, u32),
 )
-let env.package.(physics2d.(body, face), vector.(add, length, scale, sub, vec2, zero2))
+let env.package.(physics2d.(body), vector.(add, face, length, scale, sub, vec2, zero2))
 
 let {pub} apply_force : mut (slice body) -> u32 -> vec2 -> () / state, fail bounds :=
   | bs i f -> (
@@ -39,6 +39,22 @@ let {pub} set_velocity : mut (slice body) -> u32 -> vec2 -> () / state, fail bou
   | bs i v -> (
     wake bs i;
     bs[i].v := v;
+  )
+
+// Put the body somewhere else. The solver leaves the position of a body without mass
+// alone, so this is how a platform moves. Set its velocity too, which contacts see.
+let {pub} set_pose :
+  mut (slice body) -> u32 -> vec2 -> f64 -> () / state, fail bounds :=
+  | bs i p angle -> (
+    wake bs i;
+    bs[i].p := p;
+    bs[i].angle := angle;
+  )
+
+let {pub} set_spin : mut (slice body) -> u32 -> f64 -> () / state, fail bounds :=
+  | bs i spin -> (
+    wake bs i;
+    bs[i].spin := spin;
   )
 
 let {package} reset_bodies :

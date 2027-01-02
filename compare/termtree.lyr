@@ -26,7 +26,7 @@ let odd : glyphs := (
   item_indent := "(é)",
   middle_skip := "|",
   last_skip   := "",
-  skip_indent := "..."
+  skip_indent := "...",
 )
 
 let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=

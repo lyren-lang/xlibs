@@ -23,7 +23,7 @@ let {pub} style := (
   chunk   : u32,
   most    : u32,
   address : u64,
-  skip    : bool
+  skip    : bool,
 )
 
 let {pub} lines : style := style (
@@ -34,7 +34,7 @@ let {pub} lines : style := style (
   chunk   := 1,
   most    := 4294967295,
   address := 0,
-  skip    := false
+  skip    := false,
 )
 
 let {pub} line : style := style (
@@ -45,7 +45,7 @@ let {pub} line : style := style (
   chunk   := 1,
   most    := 4294967295,
   address := 0,
-  skip    := false
+  skip    := false,
 )
 
 // Lines with addresses and the characters of ASCII, below a title.

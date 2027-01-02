@@ -39,7 +39,7 @@ let act :
       chunk   := number_at 3 data,
       most    := number_at 4 data,
       address := harness.key_at 5 (vec.view data),
-      skip    := flags & 4 < 1
+      skip    := flags & 4 < 1,
     );
     let rest := harness.behind 13 (vec.view data);
     harness.texts runs (| (_ : u32) -> pretty_hex.styled style rest)

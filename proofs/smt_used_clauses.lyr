@@ -11,7 +11,7 @@ let env.smt_terms.(one, only, when_true)
 let env.smt_folding.(trans)
 let env.smt_clauses.(
   absurd, and, atom, deny, first, formula, fresh, inverse, join, literal, meaning, or,
-  second, together
+  second, together,
 )
 let env.smt_clauses_law.(fill)
 

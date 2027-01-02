@@ -51,7 +51,7 @@ let {pub} search := (
   // is done to find such states, and whether that was not enough.
   trapped  : u32,
   work     : u64,
-  unjudged : bool
+  unjudged : bool,
 )
 
 let {pub} none_yet := 0xffffffff

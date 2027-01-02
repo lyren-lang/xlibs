@@ -42,7 +42,7 @@ let graph := (
   // The states that have no group yet, and the way to the present one: a state, when it was
   // entered, and its next step.
   pending : vec u32,
-  way     : vec u32
+  way     : vec u32,
 )
 
 let most_steps := 0x10000000
@@ -64,7 +64,7 @@ let {pub} judge_paths :
           reached := vec.empty (),
           least   := vec.empty (),
           pending := vec.empty (),
-          way     := vec.empty ()
+          way     := vec.empty (),
         )
       );
       let count := at (vec.len s.depths - 1) s.depths;

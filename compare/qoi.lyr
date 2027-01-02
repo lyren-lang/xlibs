@@ -68,19 +68,19 @@ let painted :
         red + dice.below 4 d,
         green + dice.below 4 d,
         blue + dice.below 4 d,
-        alpha
+        alpha,
       )
       | 2 -> (
         red + dice.below 4 d,
         green + dice.below 4 d,
         blue + dice.below 4 d,
-        alpha
+        alpha,
       )
       | 3 -> (
         red + dice.below 40 d,
         green + dice.below 40 d,
         blue + dice.below 40 d,
-        alpha
+        alpha,
       )
       | 4 -> (red + 20 + dice.below 8 d, green + 20 + dice.below 8 d, blue + 20, alpha)
       | 5 -> (100, 150, 200, 255)

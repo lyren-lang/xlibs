@@ -125,7 +125,7 @@ let scalar : u32 -> str -> (u32, u32) :=
       | c when c < 224 -> ((c & 31) * 64 + six (at + 1) data, at + 2)
       | c when c < 240 -> (
         ((c & 15) * 64 + six (at + 1) data) * 64 + six (at + 2) data,
-        at + 3
+        at + 3,
       )
       | c -> (
         let high := ((c & 7) * 64 + six (at + 1) data) * 64 + six (at + 2) data;

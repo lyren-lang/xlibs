@@ -12,7 +12,7 @@ let env.package.(
   tables.(
     at_after, at_atoms, at_base, at_config, at_fixed, at_state, at_start, changes,
     info_at, kid_at, known_at, local_at, local_len, local_push, model, now, relation_at,
-    sort_at, field_at, stack_len, stack_push
+    sort_at, field_at, stack_len, stack_push,
   ),
   cells.(bit, work),
   trees.(first, kind, listed, made_of, node, second, third),

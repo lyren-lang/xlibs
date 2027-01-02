@@ -14,7 +14,7 @@ let env.std.vec
 let env.package.(
   tables.(
     at_place, changes, empty, failed, makes, model, name_at, named_len, note, stack_at,
-    tells, token_len, token_push
+    tells, token_len, token_push,
   ),
   cells.(at, mixed, push, push_four, set, work, zeros),
 )

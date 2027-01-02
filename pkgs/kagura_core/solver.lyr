@@ -1,7 +1,7 @@
 // TGS Soft. Each substep integrates velocity, solves contacts and moves bodies.
 // Optional relaxation removes the velocity added to separate overlaps.
 let env.core.(
-  arith.(bits, ieee),
+  arith.(ieee),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
@@ -13,8 +13,11 @@ let env.package.(
   broadphase.(cell_node, gather_grid),
   ccd.(move_body),
   forces.(reset_bodies),
-  numbers.(clamp, lesser, number),
-  physics2d.(body, constraint, gather_all, reciprocal, slop),
+  joints.(joint, prepare_joints, solve_joints, turn_pins),
+  numbers.(clamp, lesser, magnitude, number),
+  physics2d.(
+    body, constraint, effective, gather_all, reciprocal, slop, softness, spring,
+  ),
   sleep.(connect, settle, timers),
   vector.(add, cross, dot, perpendicular, scale, sub, vec2),
 )
@@ -22,27 +25,14 @@ let env.package.(
 let {pub} iterations := (
   count    : u32,
   velocity : u32,
-  relax    : u32
+  relax    : u32,
 )
-
-let softness := (
-  gamma : f64,
-  beta  : f64
-)
-
-let spring : f64 -> f64 -> f64 -> softness :=
-  | _ hz _ when ieee.equal hz 0.0 -> softness (gamma := 0.0, beta := 0.0)
-  | dt hz damping -> (
-    let omega := 2.0 * 3.141592653589793 * hz;
-    let gamma := 1.0 / (dt * (2.0 * damping * omega + dt * omega * omega));
-    softness (gamma := gamma, beta := dt * omega * omega * gamma)
-  )
 
 let velocities := (
   va : vec2,
   vb : vec2,
   wa : f64,
-  wb : f64
+  wb : f64,
 )
 
 let speeds : body -> body -> velocities :=
@@ -53,17 +43,6 @@ let relative : velocities -> constraint -> vec2 :=
     sub (add v.va (scale (perpendicular c.ra) v.wa)) (
       add v.vb (scale (perpendicular c.rb) v.wb)
     )
-
-let effective : body -> body -> constraint -> vec2 -> f64 :=
-  | a b c axis -> (
-    let x := cross c.ra axis;
-    let y := cross c.rb axis;
-    a.inv_mass + b.inv_mass + x * x * a.inv_inertia + y * y * b.inv_inertia
-  )
-
-// Clear the sign bit for a single comparison. NaN still fails the f64 test.
-let magnitude : f64 -> f64 :=
-  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
 
 let prepare :
   mut (slice body) -> mut (slice constraint) -> softness -> f64 -> u32 ->
@@ -80,8 +59,10 @@ let prepare :
       | _ -> soft;
     cs[k].gamma := contact_spring.gamma;
     cs[k].beta := contact_spring.beta;
-    cs[k].mass_n := reciprocal (effective a b c c.normal + contact_spring.gamma);
-    cs[k].mass_t := reciprocal (effective a b c t);
+    cs[k].mass_n := reciprocal (
+      effective a b c.ra c.rb c.normal + contact_spring.gamma
+    );
+    cs[k].mass_t := reciprocal (effective a b c.ra c.rb t);
     cs[k].bounce := match () with
       | _ when speed > 1.0 -> lesser a.restitution b.restitution * speed
       | _                  -> 0.0;
@@ -107,7 +88,7 @@ let impulse : velocities -> body -> body -> constraint -> vec2 -> f64 -> velocit
       va := add v.va (scale p a.inv_mass),
       vb := sub v.vb (scale p b.inv_mass),
       wa := clamp (v.wa + cross c.ra axis * j * a.inv_inertia) (-20.0) 20.0,
-      wb := clamp (v.wb - cross c.rb axis * j * b.inv_inertia) (-20.0) 20.0
+      wb := clamp (v.wb - cross c.rb axis * j * b.inv_inertia) (-20.0) 20.0,
     )
   )
   | v _ _ _ _ _ -> v
@@ -128,7 +109,7 @@ let solve :
     let vn         := dot (relative before c) c.normal;
     let correction := match biased with
       | true  -> (0.0 - (vn + c.bounce + bias + c.gamma * c.jn)) * c.mass_n
-      | false -> (0.0 - vn) * reciprocal (effective a b c c.normal);
+      | false -> (0.0 - vn) * reciprocal (effective a b c.ra c.rb c.normal);
     let jn := lesser (c.jn + correction) 0.0;
     // Friction sees the normal impulse. Commit both updates together.
     let normal := impulse before a b c c.normal (jn - c.jn);
@@ -179,24 +160,28 @@ let integrate :
   | _ _ _ _ _ -> ()
 
 let passes :
-  mut (slice body) -> mut (slice constraint) -> bool -> u32 ->
+  mut (slice body) -> mut (slice constraint) -> mut (slice joint) -> bool -> u32 ->
     () / state, diverge, fail bounds :=
-  | _ _ _ 0 -> ()
-  | bs cs biased n -> (
+  | _ _ _ _ 0 -> ()
+  | bs cs js biased n -> (
     solve bs cs biased 0;
-    passes bs cs biased (n - 1)
+    solve_joints bs js biased 0;
+    passes bs cs js biased (n - 1)
   )
 
 let substeps :
-  mut (slice body) -> mut (slice constraint) -> vec2 -> f64 -> iterations -> u32 ->
-    () / state, diverge, fail bounds :=
-  | _ _ _ _ _ 0 -> ()
-  | bs cs gravity dt counts n -> (
+  mut (slice body) -> mut (slice constraint) -> mut (slice joint) -> vec2 -> f64 ->
+    iterations -> u32 -> () / state, diverge, fail bounds :=
+  | _ _ _ _ _ _ 0 -> ()
+  | bs cs js gravity dt counts n -> (
     integrate bs gravity dt false 0;
-    passes bs cs true counts.velocity;
+    passes bs cs js true counts.velocity;
     integrate bs gravity dt true 0;
-    passes bs cs false counts.relax;
-    substeps bs cs gravity dt counts (n - 1)
+    match () with
+      | _ when n > 1 ∨ counts.relax > 0 -> turn_pins bs[0..slice.len bs] js 0
+      | _                               -> ();
+    passes bs cs js false counts.relax;
+    substeps bs cs js gravity dt counts (n - 1)
   )
 
 let preserve :
@@ -209,32 +194,33 @@ let preserve :
   | _ _ n -> n
 
 let {pub} step_2d :
-  mut (slice body) -> mut (slice constraint) -> slice constraint -> vec2 -> f64 ->
-    f64 -> f64 -> iterations -> bool -> u32 / state, diverge, fail bounds :=
-  | bs cs old _ dt _ _ _ _ when ieee.equal dt 0.0  -> (
+  mut (slice body) -> mut (slice constraint) -> slice constraint -> mut (slice joint) ->
+    vec2 -> f64 -> f64 -> f64 -> iterations -> bool ->
+    u32 / state, diverge, fail bounds :=
+  | bs cs old _ _ dt _ _ _ _ when ieee.equal dt 0.0   -> (
     reset_bodies bs false 0;
     preserve cs old 0
   )
-  | bs cs old gravity dt hz damping counts changed -> (
+  | bs cs old js gravity dt hz damping counts changed -> (
     let n := gather_all bs[0..slice.len bs] cs old;
-    advance_world bs (mut cs[0..n]) gravity dt hz damping counts changed
+    advance_world bs (mut cs[0..n]) js gravity dt hz damping counts changed
   )
 
 let {pub} step_2d_grid :
   mut (slice body) -> mut (slice constraint) -> slice constraint -> mut (slice u32) ->
-    mut (slice cell_node) -> vec2 -> f64 -> f64 -> f64 -> iterations -> bool ->
-    u32 / state, diverge, fail bounds :=
-  | bs cs old _ _ gravity dt hz damping counts changed when ieee.equal dt 0.0 ->
-    step_2d bs cs old gravity dt hz damping counts changed
-  | bs cs old table nodes gravity dt hz damping counts changed -> (
+    mut (slice cell_node) -> mut (slice joint) -> vec2 -> f64 -> f64 -> f64 ->
+    iterations -> bool -> u32 / state, diverge, fail bounds :=
+  | bs cs old _ _ js gravity dt hz damping counts changed when ieee.equal dt 0.0 ->
+    step_2d bs cs old js gravity dt hz damping counts changed
+  | bs cs old table nodes js gravity dt hz damping counts changed -> (
     let n := gather_grid bs[0..slice.len bs] cs old table nodes;
-    advance_world bs (mut cs[0..n]) gravity dt hz damping counts changed
+    advance_world bs (mut cs[0..n]) js gravity dt hz damping counts changed
   )
 
 let advance_world :
-  mut (slice body) -> mut (slice constraint) -> vec2 -> f64 -> f64 -> f64 ->
-    iterations -> bool -> u32 / state, diverge, fail bounds :=
-  | bs cs gravity dt hz damping counts changed -> (
+  mut (slice body) -> mut (slice constraint) -> mut (slice joint) -> vec2 -> f64 ->
+    f64 -> f64 -> iterations -> bool -> u32 / state, diverge, fail bounds :=
+  | bs cs js gravity dt hz damping counts changed -> (
     match changed with
       | true  -> reset_bodies bs true 0
       | false -> ();
@@ -243,7 +229,8 @@ let advance_world :
     let step_dt := dt / number counts.count;
     let soft    := spring step_dt hz damping;
     prepare bs cs soft step_dt 0;
-    substeps bs cs gravity step_dt counts counts.count;
+    prepare_joints bs[0..slice.len bs] js step_dt 0;
+    substeps bs cs js gravity step_dt counts counts.count;
     reset_bodies bs false 0;
     timers bs dt 0;
     connect bs cs[0..n] 0;

@@ -13,7 +13,7 @@ let env.package.(
   cells.(bit, top, work),
   gates.(
     and, constant, doubted, empty, inside, is_constant, support, has, is_single,
-    lowest_of, negate, or, set_if
+    lowest_of, negate, or, set_if,
   ),
   numbers.(arithmetic, at_most, divided, greatest, less, literal, number_if, only),
   values.(agreed, as_number, as_set, is_integer),

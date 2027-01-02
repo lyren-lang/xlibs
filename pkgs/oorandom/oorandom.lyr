@@ -15,7 +15,7 @@ let env.core.(
 
 let {pub} rand32 := (
   state     : u64,
-  increment : u64
+  increment : u64,
 )
 
 // The state and the increment in halves, so that no step has to put them together.
@@ -23,7 +23,7 @@ let {pub} rand64 := (
   low      : u64,
   high     : u64,
   add_low  : u64,
-  add_high : u64
+  add_high : u64,
 )
 
 let {pub} usual_increment32 : u64 := 1442695040888963407
@@ -45,7 +45,7 @@ let {pub} made64 : u128 -> u128 -> rand64 :=
         low      := u64 (state & 0xffffffffffffffff),
         high     := u64 (state >> 64),
         add_low  := u64 (odd & 0xffffffffffffffff),
-        add_high := u64 (odd >> 64)
+        add_high := u64 (odd >> 64),
       )
     )
   )
@@ -54,7 +54,7 @@ let stepped32 : rand32 -> rand32 :=
   | g ->
     rand32 (
       state     := g.state * 6364136223846793005 + g.increment,
-      increment := g.increment
+      increment := g.increment,
     )
 
 // The state times 47026247687942121848144207491837523525 and the increment.
@@ -66,7 +66,7 @@ let stepped64 : rand64 -> rand64 :=
       low      := u64 (whole & 0xffffffffffffffff),
       high     := u64 (whole >> 64) + cross + g.add_high,
       add_low  := g.add_low,
-      add_high := g.add_high
+      add_high := g.add_high,
     )
   )
 

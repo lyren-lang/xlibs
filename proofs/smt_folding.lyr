@@ -9,7 +9,7 @@ let env.core.(
 )
 let env.smt_terms.(
   add, below, bind, boolean, both, bound, context, eval, integer, ite, less, mul, not,
-  number, sort, term, truth, value, values, var, variable, when_true
+  number, sort, term, truth, value, values, var, variable, when_true,
 )
 
 // Whether a term is a literal. Each view says so for its own term, so what a function does

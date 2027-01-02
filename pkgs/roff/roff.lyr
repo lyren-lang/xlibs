@@ -16,7 +16,7 @@ let env.std.(text, text.builder, text.builder.(builder))
 let {pub} page := (
   out    : builder,
   quotes : bool,
-  fresh  : bool
+  fresh  : bool,
 )
 
 let preamble : str := ".ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n"

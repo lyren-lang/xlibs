@@ -35,7 +35,7 @@ let {pub} options := (
   fixed_at       : option u32,
   long_units     : bool,
   space          : bool,
-  suffix         : str
+  suffix         : str,
 )
 
 let {pub} decimal_sizes : options := options (

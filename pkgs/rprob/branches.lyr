@@ -18,16 +18,16 @@ let env.core.(
 let env.package.(
   tables.(
     at_config, at_state, now, code_len, code_at, code_push, kid_at, kid_push, model,
-    move_at, move_push, no_step, stack_at, stack_cut, stack_len, stack_push
+    move_at, move_push, no_step, stack_at, stack_cut, stack_len, stack_push,
   ),
   cells.(
-    zeros, bit, at, down, push, push_four, set, up, wide, wide_push, wide_set, work
+    zeros, bit, at, down, push, push_four, set, up, wide, wide_push, wide_set, work,
   ),
   numbers.(shifted),
   gates.(
     lowest_of, constant, pairs_node, is_constant, field, all_from, both, broken, cell,
     empty, few, high, in_word, inside, kind_at, minus, negate, same, set_if, simple,
-    some, sole, support, test, union
+    some, sole, support, test, union,
   ),
 )
 
@@ -46,7 +46,7 @@ let cut := (
   turn : u32,
   // How many nodes may still be looked at. With many steps all of this would take longer than
   // it saves.
-  left : u32
+  left : u32,
 )
 
 let {pub} take_apart : mut model -> () / (alloc, diverge, fail oom, state) :=
@@ -58,7 +58,7 @@ let {pub} take_apart : mut model -> () / (alloc, diverge, fail oom, state) :=
         made  := vec.empty (),
         seen  := vec.empty (),
         turn  := 0,
-        left  := 30000
+        left  := 30000,
       )
     );
     each_step 0 c m;

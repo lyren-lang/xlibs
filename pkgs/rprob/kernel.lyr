@@ -11,14 +11,14 @@ let env.core.(
 let env.package.(
   tables.(
     at_asked, at_config, at_doubt, at_facts, at_init, at_state, model, now, relation_at,
-    span
+    span,
   ),
   paths.(judge_paths),
   taking.(put_after, fill_slots, loaded, moved_to),
   found.(forgotten, none_yet, noted, noted_word, search),
   cells.(
     push_four, at, bit, lowest, push, set, up, wide, wide_push, wide_set, wide_zeros,
-    work, zeros
+    work, zeros,
   ),
   evaluate.(holds, next_one),
   gates.(in_word, place_of_field, support),

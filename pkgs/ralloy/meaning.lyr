@@ -17,17 +17,17 @@ let env.package.(
   cells.(moved, push_two, work),
   gates.(
     both, circuit, constant, count, differ, either, joins, less, product, row_at,
-    row_cut, row_len, row_push, sum, tally, tuple, unequal
+    row_cut, row_len, row_push, sum, tally, tuple, unequal,
   ),
   relations.(
-    closed, doubled, joined, prefixed, restricted, times, turned, uncovered, zipped
+    closed, doubled, joined, prefixed, restricted, times, turned, uncovered, zipped,
   ),
   tables.(
     at_base, decl_at, field_at, info_at, kid_at, local_at, local_len, model, note, now,
-    pred_at, reads, sig_len, stack_at, stack_cut, stack_len
+    pred_at, reads, sig_len, stack_at, stack_cut, stack_len,
   ),
   trees.(
-    arity, bind, body, domain, first, kid, local, member, second, tag, third, unbind
+    arity, bind, body, domain, first, kid, local, member, second, tag, third, unbind,
   ),
 )
 

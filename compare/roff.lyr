@@ -25,7 +25,7 @@ let main : () -> exit / alloc, fail oom, state, diverge, clock, io :=
 let line := (
   name   : string,
   args   : vec string,
-  pieces : vec string
+  pieces : vec string,
 )
 
 let run : str -> u32 -> str -> reading / clock, alloc, fail oom, state, diverge :=

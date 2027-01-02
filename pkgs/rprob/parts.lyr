@@ -22,7 +22,7 @@ let env.core.(
 )
 let env.package.tables.(
   action_at, at_inside, at_nexts, at_parts, at_reader, info_at, kid_at, local_at,
-  local_len, local_push, local_set, model, note, now, reads, tells
+  local_len, local_push, local_set, model, note, now, reads, tells,
 )
 
 let {pub} none : u32 := 0xffffffff

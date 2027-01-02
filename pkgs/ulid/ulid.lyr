@@ -13,7 +13,7 @@ let env.core.(
 // 48 bits of milliseconds and then 80 random ones.
 let {pub} ulid := (
   high : u64,
-  low  : u64
+  low  : u64,
 )
 
 // The offset of a character that is no digit, or the length if it is not 26.
@@ -154,7 +154,7 @@ let first_bad : u32 -> slice u8 26 -> u32 :=
 
 let digits : array u8 32 := [
   48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 77,
-  78, 80, 81, 82, 83, 84, 86, 87, 88, 89, 90
+  78, 80, 81, 82, 83, 84, 86, 87, 88, 89, 90,
 ]
 
 let values : array u8 256 := [

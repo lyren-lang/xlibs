@@ -4,18 +4,18 @@ let env.package.numbers.(number, positive, whole)
 
 let {pub} clock := (
   accumulator : f64,
-  tick        : u32
+  tick        : u32,
 )
 
 let {pub} config := (
   tps   : i32,
-  limit : i32
+  limit : i32,
 )
 
 let {pub} step := (
   updates : u32,
   alpha   : f64,
-  next    : clock
+  next    : clock,
 )
 
 let setting : i32 -> u32 -> u32 :=
@@ -31,7 +31,7 @@ let finish_step : clock -> f64 -> u32 -> f64 -> step :=
     step (
       updates := n,
       alpha   := alpha,
-      next    := clock (accumulator := rest, tick := c.tick + n)
+      next    := clock (accumulator := rest, tick := c.tick + n),
     )
   )
 

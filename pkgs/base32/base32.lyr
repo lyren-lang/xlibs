@@ -18,7 +18,7 @@ let {pub} encoding := (
   letters  : str,
   values   : str,
   padded   : bool,
-  reversed : bool
+  reversed : bool,
 )
 
 let {pub} problem := (
@@ -33,7 +33,7 @@ let {pub} rfc4648 : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
   padded   := true,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_nopad : encoding := encoding (
@@ -41,7 +41,7 @@ let {pub} rfc4648_nopad : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_lower : encoding := encoding (
@@ -49,7 +49,7 @@ let {pub} rfc4648_lower : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~",
   padded   := true,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_lower_nopad : encoding := encoding (
@@ -57,7 +57,7 @@ let {pub} rfc4648_lower_nopad : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~JKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_hex : encoding := encoding (
@@ -65,7 +65,7 @@ let {pub} rfc4648_hex : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
   padded   := true,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_hex_nopad : encoding := encoding (
@@ -73,7 +73,7 @@ let {pub} rfc4648_hex_nopad : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_hex_lower : encoding := encoding (
@@ -81,7 +81,7 @@ let {pub} rfc4648_hex_lower : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~",
   padded   := true,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} rfc4648_hex_lower_nopad : encoding := encoding (
@@ -89,7 +89,7 @@ let {pub} rfc4648_hex_lower_nopad : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=>?@ABCDEFGHIJKLMNO~~~~~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} crockford : encoding := encoding (
@@ -97,7 +97,7 @@ let {pub} crockford : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~:;<=>?@A1BC1DE0FGHIJ~KLMNO~~~~~~:;<=>?@A1BC1DE0FGHIJ~KLMNO~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} z : encoding := encoding (
@@ -105,7 +105,7 @@ let {pub} z : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~B~IJKNM7O~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~H1<3856LE9:~;2@=>4FAC~D?0G~~~~~",
   padded   := false,
-  reversed := false
+  reversed := false,
 )
 
 let {pub} nix : encoding := encoding (
@@ -113,7 +113,7 @@ let {pub} nix : encoding := encoding (
   values  :=
     "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~0123456789~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:;<=~>?@ABCDEF~GHIJ~~KLMNO~~~~~",
   padded   := false,
-  reversed := true
+  reversed := true,
 )
 
 let {pub} encode : encoding -> bytes -> string / alloc, fail oom, state, diverge :=

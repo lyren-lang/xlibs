@@ -10,7 +10,7 @@ let env.smt_terms.(when_true)
 let env.smt_clauses.(and, first, or, second)
 let env.tla.(back, by_case, chain, extensional)
 let env.tla_commit.(
-  aborted, committed, except, is, is_law, is_working, prepared, status
+  aborted, committed, except, is, is_law, is_working, prepared, status,
 )
 let env.tla_two_phase.(
   aborts_too, commits_too, deciding, gets_ready, gives_up, hearing, hears, preparing, state,
@@ -342,7 +342,7 @@ let up_to_a :
       sent_a  := x.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -357,7 +357,7 @@ let up_to_a :
             sent_a  := x.sent_a,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) refl (is_law x.a y.a (first (is x.a y.a) (same_b x y) h))
 
@@ -373,7 +373,7 @@ let up_to_b :
       sent_a  := x.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -388,7 +388,7 @@ let up_to_b :
             sent_a  := x.sent_a,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_a x y h) (
         is_law x.b y.b (first (is x.b y.b) (same_done x y) (from_b x y h))
@@ -406,7 +406,7 @@ let up_to_done :
       sent_a  := x.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -421,7 +421,7 @@ let up_to_done :
             sent_a  := x.sent_a,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_b x y h) (
         same_bool_law x.done y.done (
@@ -441,7 +441,7 @@ let up_to_heard_a :
       sent_a  := x.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -456,7 +456,7 @@ let up_to_heard_a :
             sent_a  := x.sent_a,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_done x y h) (
         same_bool_law x.heard_a y.heard_a (
@@ -476,7 +476,7 @@ let up_to_heard_b :
       sent_a  := x.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -491,7 +491,7 @@ let up_to_heard_b :
             sent_a  := x.sent_a,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_heard_a x y h) (
         same_bool_law x.heard_b y.heard_b (
@@ -511,7 +511,7 @@ let up_to_sent_a :
       sent_a  := y.sent_a,
       sent_b  := x.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -526,7 +526,7 @@ let up_to_sent_a :
             sent_a  := z,
             sent_b  := x.sent_b,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_heard_b x y h) (
         same_bool_law x.sent_a y.sent_a (
@@ -546,7 +546,7 @@ let up_to_sent_b :
       sent_a  := y.sent_a,
       sent_b  := y.sent_b,
       commit  := x.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -561,7 +561,7 @@ let up_to_sent_b :
             sent_a  := y.sent_a,
             sent_b  := z,
             commit  := x.commit,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_sent_a x y h) (
         same_bool_law x.sent_b y.sent_b (
@@ -581,7 +581,7 @@ let up_to_commit :
       sent_a  := y.sent_a,
       sent_b  := y.sent_b,
       commit  := y.commit,
-      abort   := x.abort
+      abort   := x.abort,
     ) :=
   opaque
     | (x y : cell) (h : same_cell x y = true) ->
@@ -596,7 +596,7 @@ let up_to_commit :
             sent_a  := y.sent_a,
             sent_b  := y.sent_b,
             commit  := z,
-            abort   := x.abort
+            abort   := x.abort,
           )
       ) (up_to_sent_b x y h) (
         same_bool_law x.commit y.commit (
@@ -617,7 +617,7 @@ let same_cell_law : ∀ (x y : cell) -> same_cell x y = true -> x = y := opaque
           sent_a  := y.sent_a,
           sent_b  := y.sent_b,
           commit  := y.commit,
-          abort   := z
+          abort   := z,
         )
     ) (up_to_commit x y h) (same_bool_law x.abort y.abort (from_abort x y h))
 
@@ -716,7 +716,7 @@ let read_hear_a :
             heard    := z,
             sent     := pick {t := bool} x.sent_a x.sent_b,
             commit   := x.commit,
-            abort    := x.abort
+            abort    := x.abort,
           )
       ) refl (add_a x.heard_a x.heard_b)
 
@@ -742,7 +742,7 @@ let by_hear_a :
                 second (and (turned x.done) x.sent_a) (same_cell y (hear_a x)) h
               )
             )
-          ) (read_hear_a x)
+          ) (read_hear_a x),
         )
 
 let read_hear_b :
@@ -759,7 +759,7 @@ let read_hear_b :
             heard    := z,
             sent     := pick {t := bool} x.sent_a x.sent_b,
             commit   := x.commit,
-            abort    := x.abort
+            abort    := x.abort,
           )
       ) refl (add_b x.heard_a x.heard_b)
 
@@ -785,7 +785,7 @@ let by_hear_b :
                 second (and (turned x.done) x.sent_b) (same_cell y (hear_b x)) h
               )
             )
-          ) (read_hear_b x)
+          ) (read_hear_b x),
         )
 
 let read_tell : ∀ (x : cell) -> read (tell x) = telling {rm := bool} (read x) := opaque
@@ -831,7 +831,7 @@ let by_tell :
               ) (same_cell y (tell x)) h
             )
           )
-        ) (read_tell x)
+        ) (read_tell x),
       )
 
 let read_stop : ∀ (x : cell) -> read (stop x) = stopping {rm := bool} (read x) := opaque
@@ -849,7 +849,7 @@ let by_stop :
             elim (| (z : cell) (q : y = z) -> read y = read z) refl (
               same_cell_law y (stop x) (second (turned x.done) (same_cell y (stop x)) h)
             )
-          ) (read_stop x)
+          ) (read_stop x),
         )
 
 let read_prepare_a : ∀ (x : cell) -> read (prepare_a x) = preparing {rm := bool} same_bool (read x) false := opaque
@@ -871,7 +871,7 @@ let by_prepare_a :
               second (is_working x.a) (same_cell y (prepare_a x)) h
             )
           )
-        ) (read_prepare_a x)
+        ) (read_prepare_a x),
       )
 
 let read_prepare_b : ∀ (x : cell) -> read (prepare_b x) = preparing {rm := bool} same_bool (read x) true := opaque
@@ -893,7 +893,7 @@ let by_prepare_b :
               second (is_working x.b) (same_cell y (prepare_b x)) h
             )
           )
-        ) (read_prepare_b x)
+        ) (read_prepare_b x),
       )
 
 let read_give_up_a :
@@ -911,7 +911,7 @@ let read_give_up_a :
             heard    := pick {t := bool} x.heard_a x.heard_b,
             sent     := pick {t := bool} x.sent_a  x.sent_b,
             commit   := x.commit,
-            abort    := x.abort
+            abort    := x.abort,
           )
       ) refl (put_a x.a x.b aborted)
 
@@ -931,7 +931,7 @@ let by_give_up_a :
               second (is_working x.a) (same_cell y (give_up_a x)) h
             )
           )
-        ) (read_give_up_a x)
+        ) (read_give_up_a x),
       )
 
 let read_give_up_b :
@@ -948,7 +948,7 @@ let read_give_up_b :
               heard    := pick {t := bool} x.heard_a x.heard_b,
               sent     := pick {t := bool} x.sent_a  x.sent_b,
               commit   := x.commit,
-              abort    := x.abort
+              abort    := x.abort,
             )
         ) refl (put_b x.a x.b aborted)
 
@@ -968,7 +968,7 @@ let by_give_up_b :
               second (is_working x.b) (same_cell y (give_up_b x)) h
             )
           )
-        ) (read_give_up_b x)
+        ) (read_give_up_b x),
       )
 
 let read_commit_a :
@@ -986,7 +986,7 @@ let read_commit_a :
             heard    := pick {t := bool} x.heard_a x.heard_b,
             sent     := pick {t := bool} x.sent_a  x.sent_b,
             commit   := x.commit,
-            abort    := x.abort
+            abort    := x.abort,
           )
       ) refl (put_a x.a x.b committed)
 
@@ -1004,7 +1004,7 @@ let by_commit_a :
           elim (| (z : cell) (q : y = z) -> read y = read z) refl (
             same_cell_law y (commit_a x) (second x.commit (same_cell y (commit_a x)) h)
           )
-        ) (read_commit_a x)
+        ) (read_commit_a x),
       )
 
 let read_commit_b :
@@ -1022,7 +1022,7 @@ let read_commit_b :
             heard    := pick {t := bool} x.heard_a x.heard_b,
             sent     := pick {t := bool} x.sent_a  x.sent_b,
             commit   := x.commit,
-            abort    := x.abort
+            abort    := x.abort,
           )
       ) refl (put_b x.a x.b committed)
 
@@ -1040,7 +1040,7 @@ let by_commit_b :
           elim (| (z : cell) (q : y = z) -> read y = read z) refl (
             same_cell_law y (commit_b x) (second x.commit (same_cell y (commit_b x)) h)
           )
-        ) (read_commit_b x)
+        ) (read_commit_b x),
       )
 
 let read_abort_a :
@@ -1057,7 +1057,7 @@ let read_abort_a :
               heard    := pick {t := bool} x.heard_a x.heard_b,
               sent     := pick {t := bool} x.sent_a  x.sent_b,
               commit   := x.commit,
-              abort    := x.abort
+              abort    := x.abort,
             )
         ) refl (put_a x.a x.b aborted)
 
@@ -1075,7 +1075,7 @@ let by_abort_a :
           elim (| (z : cell) (q : y = z) -> read y = read z) refl (
             same_cell_law y (abort_a x) (second x.abort (same_cell y (abort_a x)) h)
           )
-        ) (read_abort_a x)
+        ) (read_abort_a x),
       )
 
 let read_abort_b :
@@ -1092,7 +1092,7 @@ let read_abort_b :
               heard    := pick {t := bool} x.heard_a x.heard_b,
               sent     := pick {t := bool} x.sent_a  x.sent_b,
               commit   := x.commit,
-              abort    := x.abort
+              abort    := x.abort,
             )
         ) refl (put_b x.a x.b aborted)
 
@@ -1110,7 +1110,7 @@ let by_abort_b :
           elim (| (z : cell) (q : y = z) -> read y = read z) refl (
             same_cell_law y (abort_b x) (second x.abort (same_cell y (abort_b x)) h)
           )
-        ) (read_abort_b x)
+        ) (read_abort_b x),
       )
 
 let by_manager_messages : ∀ (x y : cell) -> manager_messages x y = true -> two_step {rm := bool} same_bool (read x) (read y) := opaque

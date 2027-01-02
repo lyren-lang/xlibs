@@ -69,7 +69,7 @@ let {pub} problem := (
   wrong : u32,
   about : u32,
   late  : u32,
-  flag  : tally
+  flag  : tally,
 )
 
 let {pub} words := [
@@ -101,7 +101,7 @@ let {pub} words := [
   "QF_LIA",
   ":produce-models",
   "Int",
-  "Bool"
+  "Bool",
 ]
 
 // What is wrong
@@ -156,7 +156,7 @@ let messages := [
   "type: equality arity",
   "type: equality operands have different sorts",
   "type: comparison arity",
-  "unsupported: operator "
+  "unsupported: operator ",
 ]
 
 // What is wrong with the source, if anything is.
@@ -365,7 +365,7 @@ let classes : array u8 256 := [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
 // good stays 1 while all letters are simple.

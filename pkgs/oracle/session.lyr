@@ -91,7 +91,7 @@ let pair_up :
       wanted  := oracle.again ws[i].seen,
       found   := oracle.again fs[i].seen,
       theirs  := none,
-      ours    := none
+      ours    := none,
     );
     match vec.push row out with
       | ok _  -> pair_up (i + 1) ws fs out

@@ -12,11 +12,11 @@ let env.core.(
 let env.package.(
   tables.(
     at_atoms, changes, failed, kid_at, kid_len, kid_push, model, note, now, row_len,
-    row_set, sort_at, sort_len, sort_set
+    row_set, sort_at, sort_len, sort_set,
   ),
   records.(
     all_atoms, field_index, is_range, is_wide, part_sort, part_start, some_ones,
-    sort_of, values_of
+    sort_of, values_of,
   ),
   cells.(set, zeros, bit, up, work),
   trees.(first, kind, second),

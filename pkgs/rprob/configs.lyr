@@ -12,12 +12,12 @@ let env.core.(
 let env.package.(
   tables.(
     at_chosen, at_integers, at_ints, at_lowest, at_scoped, info_at, info_set, model,
-    note, now, token_at, changes
+    note, now, token_at, changes,
   ),
   cells.(push, work),
   grammar.(
     ends, drop, expect, formula, named, number, peek, peek_next, signed, skip, take,
-    unexpected
+    unexpected,
   ),
   words.(fault, name_of),
 )

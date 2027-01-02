@@ -11,7 +11,7 @@ let env.std.vec
 let env.package.(
   tables.(
     assert_at, bound_at, bound_set, changes, command_at, command_set, failed, info_at,
-    model, order_at, scope_at, sig_at, sig_len, stack_at, stack_cut, stack_set
+    model, order_at, scope_at, sig_at, sig_len, stack_at, stack_cut, stack_set,
   ),
   cells.(at, larger, push, set, smaller, work, zeros),
   trees.(first, tag),

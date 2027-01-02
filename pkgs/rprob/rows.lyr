@@ -14,7 +14,7 @@ let env.core.(
 let env.package.(
   tables.(
     model, info_at, relation_at, now, note, kid_at, at_strays, doubt_len, local_cut,
-    local_len
+    local_len,
   ),
   cells.(work),
   trees.(first, kind, second, third),

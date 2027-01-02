@@ -358,7 +358,7 @@ let {pub} core_law :
                 meaning x p (
                   join (
                     follow (core s.0) (core s.1.0),
-                    follow (turn (core s.0)) (core s.1.1)
+                    follow (turn (core s.0)) (core s.1.1),
                   )
                 )
               ) (
@@ -382,7 +382,7 @@ let {pub} core_law :
                   meaning x p (
                     join (
                       follow (core s.0) (core s.1.0),
-                      follow (turn (core s.0)) (core s.1.1)
+                      follow (turn (core s.0)) (core s.1.1),
                     )
                   )
                 ) (

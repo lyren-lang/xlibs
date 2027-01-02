@@ -10,7 +10,7 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    at_numbers, info_at, kid_at, model, now, relation_at, sort_at, stack_at, stack_push
+    at_numbers, info_at, kid_at, model, now, relation_at, sort_at, stack_at, stack_push,
   ),
   cells.(set, bit, lowest),
   trees.(first, kind, second, third),

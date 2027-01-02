@@ -9,14 +9,14 @@ let env.core.(
 let env.smt_clauses.(absurd)
 let env.tla.(
   action, always, angle, behaviour, by_case, either, enabled, eventually, leads_to,
-  left, never, now, right, square, step, strongly_fair
+  left, never, now, right, square, step, strongly_fair,
 )
 let env.tla_checked.(itself)
 let env.tla_liveness.(excluded, strong_step)
 
 let {pub} place : type 0 := (
   open    : bool,
-  through : bool
+  through : bool,
 )
 
 let {pub} swing : action place :=

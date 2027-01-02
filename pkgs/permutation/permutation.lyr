@@ -14,7 +14,7 @@ let env.std.(cmp.(greater, ordering), vec)
 // Item i goes to places[i] when it scatters, and comes from places[i] when it does not.
 let {pub} permutation := (
   scatters : bool,
-  places   : vec u32
+  places   : vec u32,
 )
 
 let {pub} len : ref permutation -> u32 :=

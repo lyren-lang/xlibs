@@ -313,7 +313,7 @@ let given : array str 260 := [
   "UA261607014A74XY789ABA712AZ21",
   "VA95264326415082171827",
   "VG08BCXY8845400631688217",
-  "ZZ734682492712778004"
+  "ZZ734682492712778004",
 ]
 
 let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, diverge :=

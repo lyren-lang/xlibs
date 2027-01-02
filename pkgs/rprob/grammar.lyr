@@ -11,7 +11,7 @@ let env.core.(
 let env.package.(
   tables.(
     at_deep, at_matches, at_place, changes, failed, makes, model, name_at, note, now,
-    reads, stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at
+    reads, stack_at, stack_cut, stack_len, stack_push, stack_set, tells, token_at,
   ),
   cells.(work),
   trees.(as_bool, binary, first, kind, listed, made_of, name_node, node, second, unary),

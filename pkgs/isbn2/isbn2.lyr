@@ -37,7 +37,7 @@ let {pub} parse : str -> option isbn / state, diverge :=
           row[6],
           row[7],
           row[8],
-          row[9]
+          row[9],
         ];
         match check10 ten ^ u32 ten[9] with
           | 0 -> some (isbn10 ten)
@@ -57,7 +57,7 @@ let {pub} parse : str -> option isbn / state, diverge :=
           row[9],
           row[10],
           row[11],
-          row[12]
+          row[12],
         ];
         match check13 all ^ u32 all[12] with
           | 0 -> some (isbn13 all)
@@ -135,7 +135,7 @@ let {pub} to_isbn13 : ref isbn -> isbn :=
       d[9],
       d[10],
       d[11],
-      d[12]
+      d[12],
     ]
   | isbn10 d -> (
     let all := [
@@ -151,7 +151,7 @@ let {pub} to_isbn13 : ref isbn -> isbn :=
       d[6],
       d[7],
       d[8],
-      u8 0
+      u8 0,
     ];
     let last := u8 (check13 all & 255);
     isbn13 [
@@ -167,7 +167,7 @@ let {pub} to_isbn13 : ref isbn -> isbn :=
       d[6],
       d[7],
       d[8],
-      last
+      last,
     ]
   )
 
@@ -221,7 +221,7 @@ let digits_of : ref isbn -> array u8 16 :=
     u8 0,
     u8 0,
     u8 0,
-    u8 0
+    u8 0,
   ]
   | isbn13 d -> [
     d[3],
@@ -239,7 +239,7 @@ let digits_of : ref isbn -> array u8 16 :=
     u8 0,
     u8 0,
     u8 0,
-    u8 0
+    u8 0,
   ]
 
 // The sizes of the group and of the registrant, and the place of the group in the tables.
@@ -380,7 +380,7 @@ let codes : array u32 251 := [
   0x99961, 0x99962, 0x99963, 0x99964, 0x99965, 0x99966, 0x99967, 0x99968, 0x99969,
   0x99970, 0x99971, 0x99972, 0x99973, 0x99974, 0x99975, 0x99976, 0x99977, 0x99978,
   0x99979, 0x99980, 0x99981, 0x99982, 0x99983, 0x99985, 0x99986, 0x100008, 0x100010,
-  0x100011, 0x100012
+  0x100011, 0x100012,
 ]
 
 let names : array str 251 := [
@@ -634,7 +634,7 @@ let names : array str 251 := [
   "United States",
   "France",
   "Korea, Republic",
-  "Italy"
+  "Italy",
 ]
 
 // Where the rules of each group begin, then those of the two prefixes.
@@ -655,7 +655,7 @@ let starts : array u32 253 := [
   1218, 1221, 1224, 1227, 1228, 1231, 1235, 1239, 1243, 1246, 1250, 1253, 1256, 1260,
   1264, 1267, 1270, 1273, 1277, 1282, 1285, 1289, 1292, 1295, 1298, 1301, 1304, 1311,
   1315, 1320, 1326, 1329, 1332, 1337, 1342, 1348, 1353, 1357, 1362, 1369, 1374, 1379,
-  1386, 1395
+  1386, 1395,
 ]
 
 // The last number for which each rule holds, and the size that it gives.
@@ -814,7 +814,7 @@ let bounds : array u32 1400 := [
   6999999, 8999999, 9759999, 9999999, 2499999, 5499999, 8499999, 9499999, 9999999,
   1999999, 2999999, 5949999, 5999999, 7999999, 8499999, 9999999, 5999999, 6499999,
   6599999, 6999999, 7999999, 9499999, 9899999, 9989999, 9999999, 999999, 1299999,
-  7999999, 8999999, 9999999
+  7999999, 8999999, 9999999,
 ]
 
 let sizes : array u8 1400 := [
@@ -866,5 +866,5 @@ let sizes : array u8 1400 := [
   2, 3, 2, 3, 2, 3, 1, 3, 2, 3, 1, 2, 3, 0, 3, 1, 0, 2, 3, 0, 3, 1, 2, 3, 1, 2, 3, 1, 0,
   2, 0, 3, 1, 0, 2, 0, 3, 1, 0, 2, 0, 3, 0, 1, 0, 2, 0, 3, 0, 2, 0, 3, 1, 0, 2, 0, 3, 0,
   3, 0, 4, 0, 7, 0, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 0, 3, 0, 4, 0, 5, 0, 1, 3, 2, 0, 1, 2,
-  3, 4, 5, 0, 2, 0, 1, 0
+  3, 4, 5, 0, 2, 0, 1, 0,
 ]

@@ -884,7 +884,7 @@ let queued : mut dice -> string / work :=
 // first.
 let scene := (
   ranks   : vec u32,
-  numbers : vec u32
+  numbers : vec u32,
 )
 
 let ranks   := ["E1", "E2", "E3", "e", "tally.f", "p", "g", "y", "x", "d.f", "q"]
@@ -1158,7 +1158,7 @@ let parts := [
   " not ",
   " before ",
   " scope ",
-  " Int "
+  " Int ",
 ]
 
 let damaged : mut dice -> string / work :=

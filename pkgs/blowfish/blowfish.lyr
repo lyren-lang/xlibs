@@ -16,7 +16,7 @@ let {pub} blowfish := (
   s0   : array u32 256,
   s1   : array u32 256,
   s2   : array u32 256,
-  s3   : array u32 256
+  s3   : array u32 256,
 )
 
 // A key has 4 to 56 bytes. This says how many there were.
@@ -31,7 +31,7 @@ let {pub} keyed : bytes -> blowfish / fail bad_key, state, diverge :=
         s0   := tables.s0,
         s1   := tables.s1,
         s2   := tables.s2,
-        s3   := tables.s3
+        s3   := tables.s3,
       )
     );
     key_in 0 0 key c;
@@ -174,7 +174,7 @@ let double_rounds :
     r ^ p[17],
     l ^ p[16],
     q ^ p[17],
-    m ^ p[16]
+    m ^ p[16],
   )
   | _ l r m q _ _ _ _ _ -> (l, r, m, q)
 

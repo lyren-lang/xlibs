@@ -14,12 +14,12 @@ let env.core.(
 // Degrees to the east and to the north.
 let {pub} place := (
   x : f64,
-  y : f64
+  y : f64,
 )
 
 let {pub} area := (
   low  : place,
-  high : place
+  high : place,
 )
 
 let {pub} direction := (
@@ -41,7 +41,7 @@ let {pub} around := (
   e  : string,
   nw : string,
   n  : string,
-  ne : string
+  ne : string,
 )
 
 let {pub} problem := (
@@ -53,7 +53,7 @@ let {pub} problem := (
 
 let letters : array u8 32 := [
   48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 98, 99, 100, 101, 102, 103, 104, 106, 107,
-  109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122
+  109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122,
 ]
 
 // The value of each letter, and 128 for what is none.
@@ -72,7 +72,7 @@ let values : array u8 256 := [
   128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
   128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
   128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
-  128, 128, 128, 128, 128, 128, 128, 128, 128
+  128, 128, 128, 128, 128, 128, 128, 128, 128,
 ]
 
 // A length of 1 to 12 letters.
@@ -210,7 +210,7 @@ let {pub} neighbors : str -> around / alloc, fail oom, fail problem, diverge :=
       e  := moved 1.0 0.0 wide tall middle size,
       nw := moved (-1.0) 1.0 wide tall middle size,
       n  := moved 0.0 1.0 wide tall middle size,
-      ne := moved 1.0 1.0 wide tall middle size
+      ne := moved 1.0 1.0 wide tall middle size,
     )
   )
 

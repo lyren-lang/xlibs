@@ -24,17 +24,17 @@ let env.core.(
 let env.package.(
   tables.(
     at_atoms, changes, info_at, kid_at, makes, model, now, row_len, row_set, sort_at,
-    stack_cut, stack_len, stack_push
+    stack_cut, stack_len, stack_push,
   ),
   cells.(at, bit, lowest, work, zeros),
   records.(is_data, field_index, is_wide, part_sort),
   gates.(
     all_from, and, any_from, both, constant, either, has, is_constant, is_single,
-    missed, negate, or, pairs_node, set_if, some, support
+    missed, negate, or, pairs_node, set_if, some, support,
   ),
   numbers.(arithmetic, at_most, equal, less, literal, number_if),
   values.(
-    agreed, any, as_number, as_set, is_integer, is_part, linked, new_rows, row, row_to
+    agreed, any, as_number, as_set, is_integer, is_part, linked, new_rows, row, row_to,
   ),
   words.(fault, name_of),
 )
@@ -67,7 +67,7 @@ let {pub} item : u32 -> u32 -> mut model -> (u32, u32, u32, u32) :=
         what,
         at (place + 1) m.rows,
         at (place + 2) m.rows,
-        at (place + 3) m.rows
+        at (place + 3) m.rows,
       )
   )
 
@@ -198,13 +198,13 @@ let {pub} guarded :
       6,
       sort,
       all_guarded condition list m,
-      and condition there m
+      and condition there m,
     )
     | (what, sort, list, _) when is_wide_value x -> (
       what,
       sort,
       all_guarded condition list m,
-      0
+      0,
     )
     | (4, _, _, _)        -> values.chosen condition x (0, any, 0, 0) m
     | (5, _, _, _)        -> values.chosen condition x (0, any, 0, 0) m
@@ -848,7 +848,7 @@ let {pub} case_of :
       is_wide_value x,
       what,
       info_at (word * 4) m,
-      info_at (word * 4 + 1) m ^ sort
+      info_at (word * 4 + 1) m ^ sort,
     ) with
       | (false, _, _, _) -> made.case_of word x m
       | (_, 6, 6, 0)     -> info_at (word * 4 + 2) m

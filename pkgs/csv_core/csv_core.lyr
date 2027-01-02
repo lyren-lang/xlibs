@@ -27,7 +27,7 @@ let {pub} dialect := (
   quote        : u8,
   double_quote : bool,
   escape       : option u8,
-  comment      : option u8
+  comment      : option u8,
 )
 
 let {pub} reading : dialect := dialect (
@@ -55,7 +55,7 @@ let {pub} writing : dialect := dialect (
 let {pub} table := (
   data    : vec u8,
   ends    : vec u32,
-  records : vec u32
+  records : vec u32,
 )
 
 // The bytes with a meaning as numbers. 256 is no byte.
@@ -68,7 +68,7 @@ let marks := (
   escape    : u32,
   comment   : u32,
   // A line break, if it has a meaning in the dialect.
-  line : u32
+  line : u32,
 )
 
 let marks_of : ref dialect -> marks :=
@@ -273,7 +273,7 @@ let pen := (
   quote     : u32,
   before    : u32,
   first     : u32,
-  second    : u32
+  second    : u32,
 )
 
 let records_out :
