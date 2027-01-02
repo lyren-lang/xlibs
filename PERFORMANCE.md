@@ -33,6 +33,8 @@ Findings about the pinned Lyren on Apple silicon, from the ports in this reposit
 - On x86-64 such a loop writes the new values to other places on the stack and copies them back before the next turn. Several turns at once save most of these copies. Four rounds at a time, with a better order, took `sha3_256` of 4,096 bytes in [tiny_keccak](pkgs/tiny_keccak/tiny_keccak.lyr) from 20.0 µs to 10.7.
 - Where a branch cannot be foreseen, compute both sides and choose with a mask.
 - A search with `simd.eq` and `simd.any` looks at 16 bytes at a time.
+- A `simd.splat` in a loop is made again in each turn, with five instructions on x86-64. Make the vectors in front of the loop and hand them on as inputs. See [base16ct](pkgs/base16ct/base16ct.lyr).
+- On x86-64 `simd.lt` of `i8` takes one instruction and `simd.lt_u` of `u8` four, and a shift of `u16` takes one where that of `u8` takes eight. `simd.lanes` changes the type for nothing. To find a range, move it so that it starts at -128 and compare once.
 
 - Where the next hit is a few bytes away, look for it byte by byte. The processor guesses the branch and goes on, while a place counted from the bits of `simd.bitmask` makes all that follows wait. See [json_strip_comments](pkgs/json_strip_comments/json_strip_comments.lyr).
 - Let a small record be a value and not a `mut` one. Then it stays in registers. See [rand_xoshiro](pkgs/rand_xoshiro/rand_xoshiro.lyr).
@@ -83,7 +85,7 @@ The parser has a limit too: 65,520 nodes for a program with everything that it u
 
 The README lists every case below 0.8 with its speed. For the ones that are not under "Out of reach", this is what is known.
 
-- `base16ct` encodes 16 bytes at a time, but the letters lie in a `vec u8`, and turning them into a `string` copies and tests them again. The crate skips the test. Nobody has measured yet how much of the time this is.
+- `base16ct` takes 4.1 µs to encode 4,096 bytes on Linux x86-64 and the crate 0.89. Turning the letters into a `string`, which copies and tests them, is only 0.3 of that. Nearly all the rest are the two `simd.shuffle` that put the letters of both halves of a byte in turns: Lyren takes the bytes one by one through the memory there, where the processor has one instruction. With a trial of Lyren that uses it the same port takes 0.79 µs. Decoding needs one such shuffle and is faster than the crate without the trial, 2.4 µs instead of 3.2 for 8,192 letters. Nobody has timed the port on Apple silicon since, where encoding had 0.42 to 0.63.
 - `jumphash` turns a float into an integer in each step. The operations for that test the range twice, see [lyren#10051](https://github.com/lyren-lang/lyren/issues/10051), so the port takes the bits apart itself, which still costs more than the one instruction of the crate.
 - `permutation` sorts by insertion in runs of 8 and then merges, and calls the comparison as a function value for each pair. The crate uses the stable sort of the Rust library. `apply` and `composed` are below the goal too, for reasons not known yet.
 - `color_quant` misses the goal only with 16 colours. The cause is not known.
