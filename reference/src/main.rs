@@ -2167,6 +2167,19 @@ fn answer(op: &str, runs: u32, input: &str) -> Result<Reading, String> {
                 |answer| answer.map_or("refused\n".into(), semantics_report),
             )
         }
+        "idealis_semantics.calls" => {
+            let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
+            let (limits, source) = rest.split_once('\n').ok_or("no limit")?;
+            let (most, config) = asked.split_once(' ').unwrap_or((asked, ""));
+            let (limit, name) = limits.split_once(' ').unwrap_or((limits, ""));
+            let most = most.parse().map_err(|_| "a wrong budget")?;
+            let limit = limit.parse().map_err(|_| "a wrong limit")?;
+            timed(
+                runs,
+                || semantics_calls(&rprob_model(black_box(source), config)?, name, most, limit),
+                |answer| answer.unwrap_or("refused\n".into()),
+            )
+        }
         "idealis_semantics.values" | "idealis_semantics.trapped" => {
             let (asked, rest) = input.split_once('\n').ok_or("no budget")?;
             let (question, rest) = rest.split_once('\n').ok_or("no question")?;
@@ -2590,6 +2603,33 @@ fn semantics_report(report: idealis_semantics::reference::Report) -> String {
         text += &format!("action {action}: {enabled:?}\n");
     }
     text
+}
+
+/// Which calls of a behavior are possible, or of all behaviors with a report.
+fn semantics_calls(model: &idealis_syntax::Model, name: &str, most: usize, limit: usize) -> Option<String> {
+    use idealis_semantics::reference as semantics;
+    let listed = |name: &str, found: Result<Vec<semantics::InstanceReachability>, String>| match found {
+        Err(_) => format!("{name}: more choices than asked for\n"),
+        Ok(all) => {
+            let line = |one: semantics::InstanceReachability| {
+                let args = semantics_arguments(&one.call.args);
+                format!("{}({args}): {:?}\n", one.call.action, one.enabled)
+            };
+            all.into_iter().map(line).collect()
+        }
+    };
+    if !name.is_empty() {
+        model.actions.iter().find(|action| action.name == name)?;
+        let found = semantics::analyze_instances(model, name, most, limit).map(|(_, all)| all);
+        return Some(listed(name, found));
+    }
+    let budget = semantics::SearchBudget::for_states(most);
+    let found = semantics::update_coverage_with_instances(model, &Default::default(), budget, limit).ok()?;
+    let mut text = semantics_report(found.report);
+    for (action, instances) in model.actions.iter().zip(found.instances) {
+        text += &listed(&action.name, instances);
+    }
+    Some(text)
 }
 
 /// Why a search ended early.

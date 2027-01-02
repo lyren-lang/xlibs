@@ -43,6 +43,12 @@ let {pub} search := (
   faults   : vec u32,
   // Whether each action could take place.
   enabled : vec u32,
+  // For each action, if it was asked which choices of its parameters it can take place with, the
+  // place of the first one in the next list and one more, or 0. It is nothing if there are too
+  // many. Each choice is 0 if it never was one, 2 if the action can take place with it, and
+  // otherwise 1. See coverage.lyr.
+  chances : vec u32,
+  reached : vec u32,
   // For each always reachable six numbers: its place among the properties, where its choices of
   // parameters start in the next lists, how many these are, 1 if they are too many to be judged,
   // and the depth and the number of the nearest one that fails. Then how many more states and
@@ -128,6 +134,8 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       depth_of        := vec.empty (),
       faults          := vec.empty (),
       enabled         := vec.empty (),
+      chances         := vec.empty (),
+      reached         := vec.empty (),
       asked           := vec.empty (),
       pairs           := vec.empty (),
       goals           := vec.empty (),

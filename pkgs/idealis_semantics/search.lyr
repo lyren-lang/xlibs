@@ -21,6 +21,7 @@ let env.package.(
   values.(admits_new, in_scope, kept),
   estimates.(too_long),
   bindings.(given, how_many, members, too_wide),
+  coverage.(all_marked, marked),
   found.(
     failed, loaded, find_vars, forgotten, noted, search, to_declarations, to_scope,
   ),
@@ -323,11 +324,21 @@ let each_action : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
       let place   := action_at (action + 3) w;
       let enabled := all_true place (place + action_at (action + 4) w) w;
       let how     := match (faulty w s, enabled) with
-        | (0, true) -> calls action i depth w s
-        | (how, _)  -> how;
+        | (0, true)  -> calls action i depth w s
+        | (0, false) -> passed action w s
+        | (how, _)   -> how;
       match how with
         | 0   -> each_action (action + 16) i depth w s
         | how -> how
+    )
+
+// An action that cannot take place can still have choices of its parameters.
+let passed : u32 -> mut world -> mut search -> u32 / work :=
+  | action w s -> match vec.len s.chances with
+    | 0 -> 0
+    | _ -> (
+      all_marked action w s;
+      faulty w s
     )
 
 let calls : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
@@ -401,6 +412,9 @@ let one_step : u32 -> u32 -> u32 -> mut world -> mut search -> u32 / work :=
     )
     | _ -> (
       s.left := s.left - 1;
+      match vec.len s.chances with
+        | 0 -> ()
+        | _ -> marked action 1 w s;
       let place   := action_at (action + 5) w;
       let enabled := all_true place (place + action_at (action + 6) w) w;
       match (faulty w s, enabled) with
@@ -478,6 +492,9 @@ let taken : u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
       )
       | false -> ();
     set (action >> 4) 1 s.enabled;
+    match vec.len s.chances with
+      | 0 -> ()
+      | _ -> marked action 2 w s;
     match (right, s.inside) with
       | (true, _) -> followed action i depth w s
       | (false, false) -> (

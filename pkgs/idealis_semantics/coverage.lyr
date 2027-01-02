@@ -1,0 +1,167 @@
+// Which choices of its parameters each behavior can be taken with.
+//
+// The choices of a behavior are numbered as bound counts them. If its parameters are from no
+// sets, each of them is one. Otherwise only those that the sets had in some state.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.package.(
+  worlds.(action_at, action_len, kid_at, slot_at, world),
+  arguments.(first_values, next_values),
+  bindings.(bound, how_many, too_wide),
+  findings.(each_argument),
+  found.(empty, search),
+  sorts.(index_of, size),
+  spelled.(put),
+  verdicts.(holds, scope),
+)
+let env.deps.rprob.(tables.(model), cells.(at, push, set, work), words.(name_of))
+
+// Asks for the choices of a behavior, or of all for 0. false if there is none with that word. No
+// more choices of all behaviors together are listed than the number says.
+let {pub} ask_calls :
+  u32 -> u64 -> mut world -> mut search -> bool / (alloc, diverge, fail oom, state) :=
+  | word limit w s -> each_asked 0 word limit false w s
+
+let each_asked : u32 -> u32 -> u64 -> bool -> mut world -> mut search -> bool / work :=
+  | action word left any w s -> match action < action_len w with
+    | false -> any
+    | true  -> match (word, action_at action w ^ word) with
+      | (0, _) -> (
+        let left := catalogue action left w s;
+        each_asked (action + 16) word left true w s
+      )
+      | (_, 0) -> (
+        let left := catalogue action left w s;
+        each_asked (action + 16) word left true w s
+      )
+      | _ -> (
+        push 0 s.chances;
+        each_asked (action + 16) word left any w s
+      )
+
+// Makes room for the choices of a behavior. Gives how many more may be listed.
+let catalogue : u32 -> u64 -> mut world -> mut search -> u64 / work :=
+  | action left w s -> (
+    let place := action_at (action + 1) w;
+    let n     := action_at (action + 2) w;
+    let count := how_many place n w;
+    let (is_wide, _) := too_wide place n w;
+    match count ≤ left ∧ is_wide < 1 with
+      | false -> (
+        push 0xffffffff s.chances;
+        left
+      )
+      | true  -> (
+        push (vec.len s.reached + 1) s.chances;
+        let known := match action_at (action + 9) w with
+          | 0 -> 1
+          | _ -> 0;
+        all_as known count s;
+        left - count
+      )
+  )
+
+let all_as : u32 -> u64 -> mut search -> () / work :=
+  | known count s when 0 < count -> (
+    push known s.reached;
+    all_as known (count - 1) s
+  )
+  | _ _ _ -> ()
+
+// Notes for the values that the parameters have now that they are a choice, for 1, or that the step
+// was taken, for 2.
+let {pub} marked :
+  u32 -> u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | action known w s -> match at (action >> 4) s.chances + 1 < 2 with
+    | true  -> ()
+    | false -> (
+      let number := number_of (action_at (action + 1) w) (action_at (action + 2) w) 0 w;
+      let place  := at (action >> 4) s.chances - 1 + u32 (number & 0xffffffff);
+      match at place s.reached < known with
+        | true  -> set place known s.reached
+        | false -> ()
+    )
+
+let number_of : u32 -> u32 -> u64 -> mut world -> u64 / work :=
+  | _ 0 number _     -> number
+  | place n number w -> (
+    let sort := kid_at (place + 2) w;
+    let own  := index_of sort (slot_at (kid_at (place + 1) w) w) w;
+    number_of (place + 4) (n - 1) (number * size sort w + own) w
+  )
+
+// Notes the choices that the sets of a behavior have where it cannot be taken.
+let {pub} all_marked :
+  u32 -> mut world -> mut search -> () / (alloc, diverge, fail oom, state) :=
+  | action w s ->
+    match (at (action >> 4) s.chances + 1 < 2, action_at (action + 9) w) with
+      | (true, _) -> ()
+      | (_, 0)    -> ()
+      | _ -> (
+        let place := action_at (action + 1) w;
+        let n     := action_at (action + 2) w;
+        each_marked (first_values place n w s) action place n w s
+      )
+
+let each_marked : bool -> u32 -> u32 -> u32 -> mut world -> mut search -> () / work :=
+  | false _ _ _ _ _ -> ()
+  | _ action place n w s -> (
+    marked action 1 w s;
+    each_marked (next_values place n w s) action place n w s
+  )
+
+// A line for each choice of each behavior that was asked for.
+let {pub} told :
+  mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
+  | m w s out -> each_told 0 m w s out
+
+let each_told :
+  u32 -> mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+  | action m w s out -> match action >> 4 < vec.len s.chances with
+    | false -> ()
+    | true  -> (
+      match at (action >> 4) s.chances with
+        | 0 -> ()
+        | 0xffffffff -> (
+          let name := name_of (action_at action w) m;
+          put "${name}: more choices than asked for\n" out
+        )
+        | start -> (
+          let count := how_many (action_at (action + 1) w) (action_at (action + 2) w) w;
+          each_choice (start - 1) 0 count action m w s out
+        );
+      each_told (action + 16) m w s out
+    )
+
+let each_choice :
+  u32 -> u64 -> u64 -> u32 -> mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / work :=
+  | i number count action m w s out when number < count -> (
+    match at i s.reached with
+      | 0     -> ()
+      | known -> (
+        let place := action_at (action + 1) w;
+        let n     := action_at (action + 2) w;
+        bound place n number w;
+        let name := name_of (action_at action w) m;
+        put "${name}(" out;
+        each_argument 0 place n m w out;
+        let text := match (known, scope s) with
+          | (2, _)     -> "Some(true)"
+          | (_, holds) -> "Some(false)"
+          | _          -> "None";
+        put "): ${text}\n" out
+      );
+    each_choice (i + 1) (number + 1) count action m w s out
+  )
+  | _ _ _ _ _ _ _ _ -> ()

@@ -26,6 +26,7 @@ let {pub} run : str -> str -> string / (alloc, fail oom, state, diverge) :=
     let (asked, rest) := line input;
     match letter (str.bytes op) with
       | 97  -> analyzed asked rest
+      | 99  -> called asked rest
       | 106 -> judged asked rest
       | 108 -> limited asked rest
       | 114 -> replayed asked rest
@@ -51,6 +52,31 @@ let analyzed : str -> str -> string / work :=
         let s := mut (idealis_semantics.analyze w (number most));
         idealis_semantics.report m w s
       )
+  )
+
+// Which choices of its parameters a behavior can take place with. How many are listed and the
+// name of the behavior are in front of the source, or no name for all behaviors.
+let called : str -> str -> string / work :=
+  | asked rest -> (
+    let (most, config) := word asked;
+    let (limits, source) := line rest;
+    let (limit, name) := word limits;
+    let m := mut (idealis_semantics.parse source config);
+    let w := mut (idealis_semantics.build m);
+    match idealis_semantics.trouble m with
+      | some _ -> "refused\n"
+      | none -> match idealis_semantics.cover name (number limit) m w (number most) with
+        | none   -> "refused\n"
+        | some s -> (
+          let s     := mut s;
+          let calls := idealis_semantics.calls m w s;
+          match str.len name with
+            | 0 -> (
+              let report := idealis_semantics.report m w s;
+              "${report}${calls}"
+            )
+            | _ -> calls
+        )
   )
 
 // A search with two more numbers: how many choices of parameters it may try, and how many steps

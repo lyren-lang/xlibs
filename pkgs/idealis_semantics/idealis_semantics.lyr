@@ -9,10 +9,11 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut),
   num.(u32, u64),
-  option.(option),
+  option.(none, option, some),
   result.(result),
   text.(str, string),
-  bool.(bool, true),
+  array.(vec),
+  bool.(bool, false, true),
 )
 let env.package.(
   layout.(lay),
@@ -26,7 +27,10 @@ let env.package.findings
 
 let env.package.asking
 
+let env.package.coverage
+
 let env.package.ends
+
 let env.package.paths
 
 let env.package.found
@@ -128,6 +132,38 @@ let {pub} analyze_within :
 let {pub} report :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> findings.report m w s
+
+// Coverage
+
+// Searches as analyze_within does, and notes which choices of its parameters a behavior can take
+// place with, or each of them for "". No more choices are listed than the second number says.
+// none if there is no such behavior.
+let {pub} cover :
+  str -> u64 -> mut model -> mut world -> u64 ->
+    option search / (alloc, diverge, fail oom, state) :=
+  | name limit m w most -> (
+    let s    := mut (found.empty most 2000000);
+    let word := match str.len name with
+      | 0 -> 0
+      | _ -> asking.word_named name m;
+    match coverage.ask_calls word limit w s with
+      | false -> none
+      | true  -> (
+        s.from_equations := 1;
+        explore w s;
+        some s
+      )
+  )
+
+// A line for each of these choices that was one in some state: whether the behavior can take
+// place with it, or "None" if that is not known.
+let {pub} calls :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> (
+    let out := mut (vec.empty ());
+    coverage.told m w s out;
+    runs.text_of out
+  )
 
 // Paths
 
