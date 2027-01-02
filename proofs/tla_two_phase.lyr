@@ -1,9 +1,6 @@
 // Two-phase commit, after Lamport's specification TwoPhase: the parts only send messages, and
 // the transaction manager commits when each resource manager has sent that it is prepared.
-let env.core.(
-  bool.(bool, false, true),
-  universe.(type),
-)
+let env.core.(bool.(bool, false, true), universe.(type))
 let env.smt_clauses.(or)
 let env.tla.(behaviour, spec)
 let env.tla_commit.(
@@ -22,9 +19,9 @@ let {pub} state :=
     abort    : bool, // the message "Abort"
   )
 
-let {pub} with := | {rm : type 0} (same : rm -> rm -> bool) (all : rm -> bool) (r : rm) : (rm -> bool) -> (
-  | (s : rm) -> or (same s r) (all s)
-)
+let {pub} including :=
+  | {rm : type 0} (same : rm -> rm -> bool) (all : rm -> bool) (r : rm)
+    : (rm -> bool) -> (| (s : rm) -> or (same s r) (all s))
 
 let {pub} starts :=
   | {rm : type 0} (x : state rm) : type 0 -> (
@@ -38,10 +35,15 @@ let {pub} starts :=
 
 // What each step makes of a state
 
-let {pub} hearing := | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
-  managers := x.managers, done := x.done, heard := with {rm := rm} same x.heard r, sent := x.sent,
-  commit := x.commit, abort := x.abort,
-)
+let {pub} hearing :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
+    managers := x.managers,
+    done     := x.done,
+    heard    := including {rm := rm} same x.heard r,
+    sent     := x.sent,
+    commit   := x.commit,
+    abort    := x.abort,
+  )
 
 let {pub} telling :=
   | {rm : type 0} (x : state rm) : (state rm) -> (
@@ -63,10 +65,15 @@ let {pub} stopping :=
     abort    := true,
   )
 
-let {pub} preparing := | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
-  managers := except {rm := rm} same x.managers r prepared, done := x.done, heard := x.heard,
-  sent := with {rm := rm} same x.sent r, commit := x.commit, abort := x.abort,
-)
+let {pub} preparing :=
+  | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) : (state rm) -> (
+    managers := except {rm := rm} same x.managers r prepared,
+    done     := x.done,
+    heard    := x.heard,
+    sent     := including {rm := rm} same x.sent r,
+    commit   := x.commit,
+    abort    := x.abort,
+  )
 
 let {pub} deciding :=
   | {rm : type 0} (same : rm -> rm -> bool) (x : state rm) (r : rm) (v : status)
