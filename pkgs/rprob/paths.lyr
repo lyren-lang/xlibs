@@ -117,7 +117,7 @@ let present : u32 -> mut model -> mut search -> () / state, diverge :=
 
 let steps_of : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :=
   | i from g m s -> (
-    let i := next_one i 2 (vec.view s.active) (vec.view m.code) (vec.view s.words);
+    let i := next_one i (vec.view s.active) (vec.view m.code) (vec.view s.words);
     match i < vec.len s.active with
       | false -> ()
       | true  -> (
@@ -134,7 +134,7 @@ let steps_of : u32 -> u32 -> mut graph -> mut model -> mut search -> () / work :
             turned_bits bits state from g s
           )
           | _ -> full_step step from g m s;
-        steps_of (i + 2) from g m s
+        steps_of (i + at (i + 2) s.active) from g m s
       )
   )
 

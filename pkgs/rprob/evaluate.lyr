@@ -350,18 +350,18 @@ let {pub} value : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
 
 // Searching in lists
 
-// The place of the next one of many steps or checks, as many numbers from each other as by,
-// whose condition holds, or where the list ends. The condition stands behind the first number.
-let {pub} next_one :
-  u32 -> u32 -> slice u32 -> slice u64 -> slice u64 -> u32 / diverge :=
-  | i by list code now when i < slice.len list ∧ 1 < slice.len list - i -> (
-    match tested code now list[i + 1] with
-      | 0 -> next_one (i + by) by list code now
-      | 1 -> i
-      | _ -> (
-        match compound code now list[i + 1] with
-          | true  -> i
-          | false -> next_one (i + by) by list code now
-      )
+// The place of the next one of many steps whose condition holds, or where the list ends. A step
+// is its place, or nothing if it is only a condition for those behind it. Then follow its
+// condition, and how far it is to the one to ask next if it holds and if it does not.
+let {pub} next_one : u32 -> slice u32 -> slice u64 -> slice u64 -> u32 / diverge :=
+  | i list code now when i < slice.len list ∧ 3 < slice.len list - i -> (
+    let found := match tested code now list[i + 1] with
+      | 0 -> false
+      | 1 -> true
+      | _ -> compound code now list[i + 1];
+    match (found, list[i]) with
+      | (false, _)         -> next_one (i + list[i + 3]) list code now
+      | (true, 0xffffffff) -> next_one (i + list[i + 2]) list code now
+      | _                  -> i
   )
-  | i _ _ _ _ -> i
+  | i _ _ _ -> i

@@ -82,6 +82,8 @@ A sequence has no atoms, since there are too many of them. It is kept as its pla
 
 A behavior that includes others becomes one step for each way to take it, and each part sees only its own names. A `data` whose numbers may leave the scope has no atom yet, so it keeps its parts while it has a name or a `fold` carries it along, and gets one only where the whole value is needed.
 
+A large step whose new values depend on the same test in several places is taken apart. It becomes one step for the states where the test holds and one for the others, up to three times, and each has only what is left of its values then. Most of these are constants. The tests are asked one after the other, as in a tree, so the order of the states stays the same.
+
 For `always reachable` the steps of all states are followed once more when the search is done. States that lead to each other are one group, and a group is fine if its condition holds in it or in one that it leads to. Up to 64 choices of the parameters are looked at together, as bits of one word.
 
 The search goes through the states in the order of their depth and keeps them in one vector with a table of their places.
@@ -93,23 +95,26 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| rprob.analyze/parcels/20 | 1.44 ms | 433 µs | 3.34 |
-| rprob.analyze/grants/10 | 2.32 ms | 1.37 ms | 1.70 |
-| rprob.analyze/heap/20 | 298 µs | 121 µs | 2.46 |
-| rprob.analyze/roads/10 | 126 µs | 91.8 µs | 1.38 |
-| rprob.analyze/shelves/10 | 1.01 ms | 978 µs | 1.04 |
-| rprob.analyze/trains/10 | 919 µs | 818 µs | 1.12 |
-| rprob.analyze/shop/5 | 14.0 ms | 6.17 ms | 2.28 |
-| rprob.analyze/mail/10 | 4.52 ms | 1.68 ms | 2.69 |
-| rprob.analyze/small/500 | 63.8 µs | 20.6 µs | 3.08 |
-| rprob.analyze/names/2000 | 4.98 µs | 5.44 µs | 0.92 |
+| rprob.analyze/parcels/20 | 1.39 ms | 374 µs | 3.72 |
+| rprob.analyze/grants/10 | 2.10 ms | 1.09 ms | 1.92 |
+| rprob.analyze/heap/20 | 288 µs | 112 µs | 2.58 |
+| rprob.analyze/roads/10 | 133 µs | 92.7 µs | 1.44 |
+| rprob.analyze/shelves/10 | 1.12 ms | 967 µs | 1.17 |
+| rprob.analyze/trains/10 | 834 µs | 824 µs | 1.01 |
+| rprob.analyze/shop/5 | 13.4 ms | 5.87 ms | 2.29 |
+| rprob.analyze/mail/10 | 4.33 ms | 1.64 ms | 2.63 |
+| rprob.analyze/wards/10 | 6.49 ms | 3.63 ms | 1.79 |
+| rprob.analyze/counter/10 | 2.28 ms | 3.39 ms | 0.67 |
+| rprob.always_reachable/wards/10 | 5.72 ms | 4.24 ms | 1.35 |
+| rprob.analyze/small/500 | 61.5 µs | 20.2 µs | 3.04 |
+| rprob.analyze/names/2000 | 4.69 µs | 4.83 µs | 0.97 |
 
 x86_64, rustc 1.100.1, Lyren 1c2cdd68, 2027-01-02.
 <!-- /speed -->
 
 `just speeds rprob` times them again.
 
-On the 234 models of Idealis the median was 3.1, and 3.1 too for the 62 with `data`, `variant` or `sequence`. Three were slower than the crate: in the middle of nine pairs of runs `permissions-open` had 0.85 times its speed, `permissions` 0.81 and `roracle-compare` 0.77. The machine was not quiet, and single pairs went from 0.43 to 1.44. None of the three has a sequence, and they take as many instructions as before there were any.
+On the 258 models of Idealis that both take the median was 3.0, and 2.8 for the 72 with `data`, `variant` or `sequence`. Four were slower than the crate: in the middle of nine pairs of runs `permissions` had 0.85 times its speed, `merge` 0.89, and `permissions-open` and `roracle-compare` 0.91. The machine was not quiet, and single pairs of these went from 0.67 to 1.57. `counter` was written for the benchmark, to have many ifs in each other, and is the only case below 0.8.
 
 ## Licence
 

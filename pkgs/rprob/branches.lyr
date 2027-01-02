@@ -5,7 +5,8 @@
 // into the words at once.
 //
 // The steps that a step becomes stand in its place, and in no state more than one of them can be
-// taken. So the states are found in the same order as before.
+// taken. So the states are found in the same order as before. The tests are asked one after the
+// other, as in a tree, and each only once.
 let env.core.(
   array.(vec),
   bool.(bool, decide_bool, false, true),
@@ -17,7 +18,7 @@ let env.core.(
 let env.package.(
   tables.(
     at_config, at_state, now, code_len, code_at, code_push, kid_at, kid_push, model,
-    move_at, move_push, stack_at, stack_cut, stack_len, stack_push
+    move_at, move_push, no_step, stack_at, stack_cut, stack_len, stack_push
   ),
   cells.(
     zeros, bit, at, down, push, push_four, set, up, wide, wide_push, wide_set, work
@@ -34,8 +35,6 @@ let cut := (
   // What is known where a step is taken. For each test its word, its bits and their values, and
   // 1 if the word has these there, or 0 if it does not.
   known : vec u64,
-  // The tests that were decided, as nodes.
-  picked : vec u32,
   // For each test that the ifs of a step look at where its numbers are in code, and how often
   // it was met.
   found : vec u32,
@@ -54,13 +53,12 @@ let {pub} take_apart : mut model -> () / (alloc, diverge, fail oom, state) :=
   | m -> (
     let c := mut (
       cut (
-        known  := vec.empty (),
-        picked := vec.empty (),
-        found  := vec.empty (),
-        made   := vec.empty (),
-        seen   := vec.empty (),
-        turn   := 0,
-        left   := 30000
+        known := vec.empty (),
+        found := vec.empty (),
+        made  := vec.empty (),
+        seen  := vec.empty (),
+        turn  := 0,
+        left  := 30000
       )
     );
     each_step 0 c m;
@@ -84,11 +82,14 @@ let each_step : u32 -> mut cut -> mut model -> () / work :=
           | 0 -> zeros 768 c.seen
           | _ -> ();
         vec.truncate 0 c.known;
-        vec.truncate 0 c.picked;
         learn (at (i + 1) m.steps) c m;
-        let from := stack_len m;
+        let from  := stack_len m;
+        let start := vec.len c.made;
         parts i m;
-        branches i 0 from 0 c m;
+        branches i (at (i + 1) m.steps) 0 from 0 c m;
+        match vec.len c.made - start with
+          | 16 -> set (start + 14) 0 c.made
+          | _  -> ends start c;
         stack_cut from m
       );
     each_step (i + 16) c m
@@ -127,8 +128,11 @@ let as_before : u32 -> u32 -> mut cut -> mut model -> () / work :=
 // Takes a step apart whose parts are on the stack from a place on. This goes on only while they
 // get shorter, which had so many nodes before the last test was decided. A step that is very
 // long does not get short enough to be worth it.
-let branches : u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
-  | step deep start before c m -> (
+//
+// The guard is what decides once it is known that the step before was not taken. Where a step is
+// taken apart again, this guard stands in front of its steps and is not asked in any of them.
+let branches : u32 -> u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step guard deep start before c m -> (
     let from := stack_len m;
     let left := c.left;
     c.turn := c.turn + 1;
@@ -143,26 +147,50 @@ let branches : u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
       | false -> 0;
     match (found, deep | change) with
       | (0, 0) -> as_before step (step + 16) c m
-      | (0, _) -> leaf step from c m
+      | (0, _) -> leaf step guard from c m
       | _ -> (
         let test  := test_at found m;
         let other := negate test m;
-        decided step deep from count test  c m;
-        decided step deep from count other c m
+        let place := vec.len c.made;
+        match guard with
+          | 1 -> ()
+          | _ -> gate guard c;
+        decided step test  test deep from count c m;
+        decided step other 1    deep from count c m;
+        match guard with
+          | 1 -> ()
+          | _ -> set (place + 15) ((vec.len c.made - place) >> 4) c.made
       );
     stack_cut from m
   )
 
+// What stands in front of steps and is none. If it does not hold, all of them are left out.
+let gate : u32 -> mut cut -> () / work :=
+  | guard c -> (
+    push_four no_step guard 1 0 c.made;
+    push_four 0       0     0 0 c.made;
+    push_four 0       0     0 0 c.made;
+    push_four 0       0     1 1 c.made
+  )
+
+// Once one of the steps is taken, none of those behind it can be.
+let ends : u32 -> mut cut -> () / state, diverge :=
+  | i c when i < vec.len c.made -> (
+    match at i c.made ^ no_step with
+      | 0 -> ()
+      | _ -> set (i + 14) ((vec.len c.made - i) >> 4) c.made;
+    ends (i + 16) c
+  )
+  | _ _ -> ()
+
 // The steps where one more test is known to hold.
-let decided : u32 -> u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
-  | step deep from count test c m -> (
+let decided :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step test guard deep from count c m -> (
     let known := vec.len c.known;
-    let picks := vec.len c.picked;
     learn test c m;
-    push test c.picked;
-    branches step (deep + 1) from count c m;
-    vec.truncate known c.known;
-    vec.truncate picks c.picked
+    branches step guard (deep + 1) from count c m;
+    vec.truncate known c.known
   )
 
 // Leaves the parts on the stack as far as they are known, and gives 0 if they are the same.
@@ -635,45 +663,30 @@ let often : u32 -> u32 -> u32 -> mut cut -> u32 / state, diverge :=
 // Steps
 
 // The step for what is known now. Its new values are on the stack from a place on.
-let leaf : u32 -> u32 -> mut cut -> mut model -> () / work :=
-  | step from c m -> (
-    let end := stack_len m;
-    stack_push (at (step + 1) m.steps) m;
-    each_picked 0 c m;
-    let guard := all_from end m;
-    match guard with
-      | 0 -> ()
-      | _ -> (
-        let old   := at (step + 4) m.steps;
-        let moves := vec.len m.moves;
-        moves_again old (old + at (step + 5) m.steps) m;
-        placed (from + 4) (
-          from + 4 + at (step + 7) m.steps
-        ) (at (step + 6) m.steps) moves m;
-        let set_count := (stack_len m - end) >> 2;
-        let sets      := listed end m;
-        let laws      := at (step + 8) m.steps;
-        let law_count := at (step + 9) m.steps;
-        each_law laws (laws + law_count * 2) (from + 4 + at (step + 7) m.steps) m;
-        let laws    := listed end m;
-        let right   := stack_at from m;
-        let exits   := stack_at (from + 1) m;
-        let missing := stack_at (from + 2) m;
-        let doubt   := stack_at (from + 3) m;
-        push_four (at step m.steps) guard right exits c.made;
-        push_four moves (vec.len m.moves - moves) sets set_count c.made;
-        push_four laws law_count doubt 0 c.made;
-        push_four missing 0 0 0 c.made
-      );
+let leaf : u32 -> u32 -> u32 -> mut cut -> mut model -> () / work :=
+  | step guard from c m -> (
+    let end   := stack_len m;
+    let old   := at (step + 4) m.steps;
+    let moves := vec.len m.moves;
+    moves_again old (old + at (step + 5) m.steps) m;
+    let laws_at := from + 4 + at (step + 7) m.steps;
+    placed (from + 4) laws_at (at (step + 6) m.steps) moves m;
+    let set_count := (stack_len m - end) >> 2;
+    let sets      := listed end m;
+    let laws      := at (step + 8) m.steps;
+    let law_count := at (step + 9) m.steps;
+    each_law laws (laws + law_count * 2) laws_at m;
+    let laws    := listed end m;
+    let right   := stack_at from m;
+    let exits   := stack_at (from + 1) m;
+    let missing := stack_at (from + 2) m;
+    let doubt   := stack_at (from + 3) m;
+    push_four (at step m.steps) guard right exits c.made;
+    push_four moves (vec.len m.moves - moves) sets set_count c.made;
+    push_four laws law_count doubt 0 c.made;
+    push_four missing 0 1 1 c.made;
     stack_cut from m
   )
-
-let each_picked : u32 -> mut cut -> mut model -> () / work :=
-  | i c m when i < vec.len c.picked -> (
-    stack_push (at i c.picked) m;
-    each_picked (i + 1) c m
-  )
-  | _ _ _ -> ()
 
 let moves_again : u32 -> u32 -> mut model -> () / work :=
   | i end m when i < end -> (

@@ -77,11 +77,13 @@ let {pub} model := (
   // transitions with their conditions. Then when a transition reads a value that is not there,
   // and 1 if there is only one word to change and nothing else to look at. Last when a new
   // value is read from where nothing is, how many numbers the nodes of the step have in code,
-  // and two zeros.
+  // and how many steps to go on once this one is taken or if it cannot be. A condition for
+  // several steps stands in front of them, with no action.
   steps : vec u32,
   moves : vec u64,
-  // For each step its place in steps, and the parts of its condition that depend on the state
-  // and that do not.
+  // For each step its place in steps, or nothing for a condition of several steps. Then the
+  // parts of its condition that depend on the state and that do not, and by how many numbers
+  // to go on in the list of a search if it is taken and if not.
   turns : vec u32,
   // Words for what is computed once for each choice of the relations that do not change, for
   // each state and for each step, each with the node. See once.lyr.
@@ -188,6 +190,9 @@ let {pub} at_numbers := 16
 // When a value is read that is not there: by a fact, by init, by what looks at a state, and
 // by a transition without an action.
 let {pub} at_doubt := 17
+
+// In place of the action of a step that is only a condition for those behind it.
+let {pub} no_step := 0xffffffff
 
 // The first node for steps, properties and transitions. The ones in front are for the first
 // states.

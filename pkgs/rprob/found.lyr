@@ -14,7 +14,8 @@ let {pub} search := (
   // The words that do not change, those of the state, and as many again for the state after a
   // step.
   words : vec u64,
-  // The steps that the present choice allows, each with what else must hold for it.
+  // The steps that the present choice allows, each with what else must hold for it, and by how
+  // many numbers to go on if it is taken and if not.
   active : vec u32,
   // For each choice which bits are its own, and where: above the word, and below how far its
   // atoms are shifted, or 255 if they do not follow each other.

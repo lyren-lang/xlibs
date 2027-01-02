@@ -35,9 +35,12 @@ let short_steps : u32 -> u32 -> mut model -> () / work :=
         set (i + 11) 1 m.steps;
         let guard := at (i + 1) m.steps;
         let bit   := wide (guard + 2) m.code;
-        match turned guard bit (at (i + 4) m.steps) m with
-          | 0   -> kept 0 i end m
-          | way -> joined i end guard bit (way - 1) m
+        let way   := turned guard bit (at (i + 4) m.steps) m;
+        // The steps that a step was taken apart into stay as many as they are.
+        match (way, at (i + 14) m.steps) with
+          | (0, _) -> kept 0 i end m
+          | (_, 0) -> joined i end guard bit (way - 1) m
+          | _      -> kept 0 i end m
       )
       | _         -> kept 0 i end m;
     short_steps (i + 16) end m

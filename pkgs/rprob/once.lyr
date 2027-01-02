@@ -12,7 +12,7 @@ let env.core.(
 let env.package.(
   tables.(
     at_config, at_doubt, at_late, at_state, changes, code_at, code_len, code_push,
-    kid_at, makes, model, note, now, stack_len, stack_push
+    kid_at, makes, model, no_step, note, now, stack_len, stack_push
   ),
   cells.(at, mixed, push, set, wide_set, work, zeros),
   packs.(closure_of, pack, read_closure),
@@ -70,15 +70,22 @@ let size_for : u32 -> u32 -> u32 / diverge :=
 let parted : u32 -> mut survey -> mut model -> () / work :=
   | i v m when i < vec.len m.steps -> (
     let guard := at (i + 1) m.steps;
-    match (kind_at guard m, now at_config m) with
-      | (4, more) when 0 < more -> (
+    match (at (i + 14) m.steps, kind_at guard m, now at_config m) with
+      | (0, 4, more) when 0 < more -> (
         let before := part false guard v m;
-        turn i (part true guard v m) before m
+        turn i (part true guard v m) before 1 1 m
       )
-      | _ -> (
+      | (0, _, _)    -> (
         match level_of guard v m with
-          | 1 -> turn i 1 guard m
-          | _ -> turn i (reading guard v m) 1 m
+          | 1 -> turn i 1 guard 1 1 m
+          | _ -> turn i (reading guard v m) 1 1 1 m
+      )
+      | (then, _, _) -> (
+        // All steps that a step was taken apart into stay in the list or none of them.
+        let place := match at i m.steps ^ no_step with
+          | 0 -> no_step
+          | _ -> i;
+        turn place (reading guard v m) 1 then (at (i + 15) m.steps) m
       );
     settled (i + 2)  v m;
     settled (i + 3)  v m;
@@ -92,11 +99,13 @@ let parted : u32 -> mut survey -> mut model -> () / work :=
   )
   | _ _ _ -> ()
 
-let turn : u32 -> u32 -> u32 -> changes :=
-  | step condition before m -> (
+let turn : u32 -> u32 -> u32 -> u32 -> u32 -> changes :=
+  | step condition before taken other m -> (
     push step      m.turns;
     push condition m.turns;
-    push before    m.turns
+    push before    m.turns;
+    push (taken * 4) m.turns;
+    push (other * 4) m.turns
   )
 
 // A condition of a step.

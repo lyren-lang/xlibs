@@ -17,7 +17,8 @@ let env.package.(
   taking.(put_after, fill_slots, loaded, moved_to),
   found.(forgotten, none_yet, noted, noted_word, search),
   cells.(
-    at, bit, lowest, push, set, up, wide, wide_push, wide_set, wide_zeros, work, zeros
+    push_four, at, bit, lowest, push, set, up, wide, wide_push, wide_set, wide_zeros,
+    work, zeros
   ),
   evaluate.(holds, next_one),
   gates.(in_word, place_of_field, support),
@@ -390,13 +391,14 @@ let allowed : u32 -> mut model -> mut search -> () / work :=
   | i m s when i < vec.len m.turns -> (
     match holds (vec.view m.code) (vec.view s.words) (at (i + 2) m.turns) with
       | true  -> (
-        let step := at i m.turns;
-        let rest := at (i + 1) m.turns;
-        push step s.active;
-        push rest s.active
+        let step  := at i m.turns;
+        let rest  := at (i + 1) m.turns;
+        let taken := at (i + 3) m.turns;
+        let other := at (i + 4) m.turns;
+        push_four step rest taken other s.active
       )
       | false -> ();
-    allowed (i + 3) m s
+    allowed (i + 5) m s
   )
   | _ _ _ -> ()
 
@@ -478,7 +480,7 @@ let observed : u32 -> u32 -> u32 -> mut model -> mut search -> () / work :=
 let steps :
   u32 -> u32 -> bool -> u32 -> mut model -> mut search -> (u32, bool) / work :=
   | i count moves depth m s -> (
-    let i := next_one i 2 (vec.view s.active) (vec.view m.code) (vec.view s.words);
+    let i := next_one i (vec.view s.active) (vec.view m.code) (vec.view s.words);
     match i < vec.len s.active with
       | false -> (count, moves)
       | true  -> (
@@ -493,7 +495,7 @@ let steps :
             turned_bits bits state count s
           )
           | _ -> full_step step count depth m s;
-        steps (i + 2) count true depth m s
+        steps (i + at (i + 2) s.active) count true depth m s
       )
   )
 
