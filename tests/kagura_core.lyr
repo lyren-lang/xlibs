@@ -17,7 +17,7 @@ let env.deps.(
   kagura_core.grid.(nowhere),
   kagura_core.grid3d.(cell_node3),
   kagura_core.joints.(joint),
-  kagura_core.math3d.(vec3,     zero3),
+  kagura_core.math3d.(quat, vec3, zero3),
   kagura_core.physics3d.(body3, constraint3),
   kagura_core.physics2d.(body,  constraint),
   kagura_core.vector.(vec2,     zero2),
@@ -149,6 +149,7 @@ let no_contact : () -> constraint3 :=
       b         := 0,
       next      := 0,
       levers    := 0,
+      point     := 0,
       normal    := zero3,
       tangent   := zero3,
       ra        := zero3,
@@ -186,15 +187,14 @@ let roll_on :
     roll_on bodies before now table cells m (frames - 1)
   )
 
-// A ball is thrown over a floor and starts to roll.
-let roll : u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
-  | frames -> (
+let run_on_floor : body3 -> u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | b frames -> (
     let bodies := mut [
       physics3d.static_block (at3 0.0 (-0.5) 0.0) (at3 3.0 0.5 3.0),
-      physics3d.ball (at3 0.0 1.0 0.0) (at3 2.0 0.0 1.0) 0.5 1.0 0.4 zero3,
+      b,
     ];
-    let one   := mut [no_contact ()];
-    let two   := mut [no_contact ()];
+    let one   := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
+    let two   := mut [no_contact (), no_contact (), no_contact (), no_contact ()];
     let cells := mut [
       no_cell (),
       no_cell (),
@@ -247,11 +247,29 @@ let roll : u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
       0,
       0,
     ];
-    let _ := roll_on (mut bodies[0..2]) (mut one[0..1]) (mut two[0..1]) (
+    let _ := roll_on (mut bodies[0..2]) (mut one[0..4]) (mut two[0..4]) (
       mut table[0..32]
     ) (mut cells[0..16]) 0 frames;
     let p := bodies[1].p;
     (bits.u64 p.x, bits.u64 p.y, bits.u64 bodies[1].rotation.w)
+  )
+
+// A ball is thrown over a floor and starts to roll.
+let roll : u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | frames ->
+    run_on_floor (
+      physics3d.ball (at3 0.0 1.0 0.0) (at3 2.0 0.0 1.0) 0.5 1.0 0.4 zero3
+    ) frames
+
+// A tilted box is thrown over a floor and comes to lie on a face.
+let topple : u32 -> (u64, u64, u64) / state, diverge, fail bounds :=
+  | frames -> (
+    let q := quat (x := 0.0, y := 0.0, z := 0.28, w := 0.96);
+    run_on_floor (
+      physics3d.crate (at3 0.0 1.0 0.0) (at3 1.0 0.0 0.5) (
+        at3 0.5 0.25 0.375
+      ) 1.0 0.4 q zero3
+    ) frames
   )
 
 let main :=
@@ -303,3 +321,11 @@ let main :=
       let (x, y, w) := roll 60
       expect
         "${x} ${y} ${w}" "4609767842808295829 4602572620632641724 4602835921374076078"
+
+    with it "turning boxes"
+      let (x, y, w) := topple 30
+      expect
+        "${x} ${y} ${w}" "4603205613793269729 4600065762532203692 4607078031404133798"
+      let (x, y, w) := topple 60
+      expect
+        "${x} ${y} ${w}" "4607362060772838066 4599393647758678383 4606789742889942777"

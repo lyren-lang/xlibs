@@ -13,7 +13,11 @@ let env.core.(
 let env.package.(
   angle.(sin_cos),
   ccd3d.(move_body3),
-  contact3d.(contact3, touch3),
+  boxes3d.(
+    corner_touch, edge_touch, face3, face_corners, face_of, least_overlap3, pair_of,
+    touch3,
+  ),
+  contact3d.(contact3),
   grid.(nowhere),
   grid3d.(cell_node3, clear_words, find_pairs),
   math3d.(
@@ -22,7 +26,7 @@ let env.package.(
   ),
   numbers.(clamp, lesser, magnitude, number, root),
   physics2d.(reciprocal, slop, softness, spring),
-  physics3d.(active, body3, constraint3, wake3),
+  physics3d.(active, body3, constraint3, reach_of, wake3),
   sleep3d.(connect3, settle3, timers3),
   solver.(iterations),
 )
@@ -42,24 +46,26 @@ let index_old :
   | _ _ _ -> ()
 
 let warm :
-  slice constraint3 -> u32 -> u32 -> vec3 -> (f64, f64) / diverge, fail bounds :=
-  | _ 0 _ _ -> (0.0, 0.0)
-  | old link b normal -> (
+  slice constraint3 -> u32 -> u32 -> u32 -> vec3 -> (f64, f64) / diverge, fail bounds :=
+  | _ 0 _ _ _ -> (0.0, 0.0)
+  | old link b point normal -> (
     let c : constraint3 := old[link - 1];
     match () with
-      | _ when c.b < b ∨ c.b > b          -> warm old c.next b normal
+      | _ when c.b < b ∨ c.b > b ∨ c.point < point ∨ c.point > point ->
+        warm old c.next b point normal
       | _ when dot3 c.normal normal > 0.9 -> (c.jn * 0.8, c.jt * 0.8)
       | _                                 -> (0.0, 0.0)
   )
 
 let make_contact :
-  body3 -> body3 -> u32 -> u32 -> touch3 -> (f64, f64) -> constraint3 :=
-  | a b i j t (jn, jt) ->
+  body3 -> body3 -> u32 -> u32 -> u32 -> touch3 -> (f64, f64) -> constraint3 :=
+  | a b i j point t (jn, jt) ->
     constraint3 (
       a         := i,
       b         := j,
       next      := 0,
       levers    := 0,
+      point     := point,
       normal    := t.normal,
       tangent   := zero3,
       ra        := sub3 t.point a.p,
@@ -83,12 +89,77 @@ let rouse : mut (slice body3) -> u32 -> () / state, fail bounds :=
     | 0 -> ()
     | _ -> wake3 bs i
 
-// Turn the pairs into contacts in place. A moving body wakes the one it comes near to,
+// Two boxes touch at up to four points if one of them can turn.
+let many : body3 -> body3 -> bool :=
+  | a b -> ¬(a.radius > 0.0) ∧ ¬(b.radius > 0.0) ∧ a.inv_inertia + b.inv_inertia > 0.0
+
+let extra_points :
+  slice body3 -> slice constraint3 -> u32 -> u32 -> u32 / diverge, fail bounds :=
+  | bs cs k extra when k < slice.len cs -> (
+    let n := match many bs[cs[k].a] bs[cs[k].b] with
+      | true  -> extra + 3
+      | false -> extra;
+    extra_points bs cs (k + 1) n
+  )
+  | _ _ _ extra -> extra
+
+// Move the pairs up, the last one first.
+let shift : mut (slice constraint3) -> u32 -> u32 -> () / state, diverge, fail bounds :=
+  | _ _ 0   -> ()
+  | _ 0 _   -> ()
+  | cs by k -> (
+    cs[k - 1 + by].a := cs[k - 1].a + 0;
+    cs[k - 1 + by].b := cs[k - 1].b + 0;
+    shift cs by (k - 1)
+  )
+
+let add_contact :
+  slice body3 -> mut (slice constraint3) -> slice constraint3 -> u32 -> u32 -> u32 ->
+    u32 -> touch3 -> u32 -> u32 / state, diverge, fail bounds :=
+  | bs cs old head i j point t count -> (
+    let impulses := warm old head j point t.normal;
+    cs[count] := make_contact bs[i] bs[j] i j point t impulses;
+    count + 1
+  )
+
+let add_corners :
+  slice body3 -> mut (slice constraint3) -> slice constraint3 -> u32 -> u32 -> u32 ->
+    u32 -> face3 -> slice vec3 -> u32 -> u32 / state, diverge, fail bounds :=
+  | bs cs old head i j point f ps count when point < slice.len ps -> (
+    let t := corner_touch f ps[point];
+    let n := add_contact bs cs old head i j point t count;
+    add_corners bs cs old head i j (point + 1) f ps n
+  )
+  | _ _ _ _ _ _ _ _ _ count -> count
+
+let add_contacts :
+  slice body3 -> mut (slice constraint3) -> slice constraint3 -> u32 -> u32 -> u32 ->
+    mut (slice vec3) -> mut (slice vec3) -> u32 -> u32 / state, diverge, fail bounds :=
+  | bs cs old head i j ps spare count -> match many bs[i] bs[j] with
+    | false -> match contact3 bs[i] bs[j] with
+      | none   -> count
+      | some t -> add_contact bs cs old head i j 0 t count
+    | true  -> (
+      let pair  := pair_of bs[i] bs[j];
+      let least := least_overlap3 pair;
+      match () with
+        | _ when least.apart    -> count
+        | _ when least.axis > 5 ->
+          add_contact bs cs old head i j 0 (edge_touch pair least) count
+        | _ -> (
+          let f := face_of pair least;
+          let n := face_corners f ps spare;
+          add_corners bs cs old head i j 0 f ps[0..n] count
+        )
+    )
+
+// Turn the pairs from k on into contacts at the start of the list. A moving body wakes the one it comes near to,
 // which then counts as moving for the pairs that follow.
 let touching :
   mut (slice body3) -> mut (slice constraint3) -> slice constraint3 -> slice u32 ->
-    u32 -> u32 -> u32 / state, diverge, fail bounds :=
-  | bs cs old heads k count when k < slice.len cs -> (
+    mut (slice vec3) -> mut (slice vec3) -> u32 -> u32 ->
+    u32 / state, diverge, fail bounds :=
+  | bs cs old heads ps spare k count when k < slice.len cs -> (
     let i := cs[k].a + 0;
     let j := cs[k].b + 0;
     let n := match active bs[i] ∨ active bs[j] with
@@ -96,17 +167,11 @@ let touching :
       | true  -> (
         rouse bs i;
         rouse bs j;
-        match contact3 bs[i] bs[j] with
-          | none   -> count
-          | some t -> (
-            let impulses := warm old heads[i] j t.normal;
-            cs[count] := make_contact bs[i] bs[j] i j t impulses;
-            count + 1
-          )
+        add_contacts bs[0..slice.len bs] cs old heads[i] i j ps spare count
       );
-    touching bs cs old heads (k + 1) n
+    touching bs cs old heads ps spare (k + 1) n
   )
-  | _ _ _ _ _ count -> count
+  | _ _ _ _ _ _ _ count -> count
 
 let spins : vec3 -> vec3 -> bool :=
   | a b -> dot3 a a > tiny ∨ dot3 b b > tiny
@@ -143,15 +208,18 @@ let bit : bool -> u32 -> u32 :=
   | true n  -> n
   | false _ -> 0
 
+// All points of a pair see the velocities from before the first of them pushed.
 let prepare :
-  mut (slice body3) -> mut (slice constraint3) -> softness -> u32 ->
+  mut (slice body3) -> mut (slice constraint3) -> softness -> velocities -> u32 ->
     () / state, diverge, fail bounds :=
-  | bs cs soft k when k < slice.len cs -> (
+  | bs cs soft started k when k < slice.len cs -> (
     let c : constraint3 := cs[k];
     let a : body3       := bs[c.a];
     let b : body3       := bs[c.b];
-    let v      := velocities (va := a.v, vb := b.v, wa := a.spin, wb := b.spin);
-    let moving := relative v c.ra c.rb (spins a.spin b.spin);
+    let v := match c.point with
+      | 0 -> velocities (va := a.v, vb := b.v, wa := a.spin, wb := b.spin)
+      | _ -> started;
+    let moving := relative v c.ra c.rb (spins v.wa v.wb);
     let speed  := dot3 moving c.normal;
     let t      := sliding moving c.normal;
     let ran    := cross3 c.ra c.normal;
@@ -180,9 +248,9 @@ let prepare :
         bs[c.b].spin := sub3 b.spin (scale3 (cross3 c.rb p) b.inv_inertia);
       )
       | _                                                      -> ();
-    prepare bs cs soft (k + 1)
+    prepare bs cs soft v (k + 1)
   )
-  | _ _ _ _ -> ()
+  | _ _ _ _ _ -> ()
 
 let limited : vec3 -> vec3 :=
   | w -> match dot3 w w with
@@ -219,8 +287,12 @@ let solve :
     let vn         := dot3 (relative before c.ra c.rb (lever_n ∧ turning)) c.normal;
     let correction := match biased with
       | true  -> (
-        let gap  := sub3 (add3 b.p c.rb) (add3 a.p c.ra);
-        let deep := dot3 gap c.normal - c.depth + slop;
+        let gap   := sub3 (add3 b.p c.rb) (add3 a.p c.ra);
+        let apart := dot3 gap c.normal - c.depth;
+        // A corner of a crate moves as the crate turns, too.
+        let deep := match lever_n with
+          | true  -> apart + (dot3 b.turned c.rbn - dot3 a.turned c.ran) + slop
+          | false -> apart + slop;
         let bias := match () with
           | _ when deep < 0.0 -> (-0.0 - soft.beta) * deep
           | _                 -> 0.0;
@@ -297,12 +369,25 @@ let turned : quat -> vec3 -> f64 -> quat / diverge :=
     )
     | _                 -> q
 
+let turn : mut (slice body3) -> u32 -> f64 -> () / state, diverge, fail bounds :=
+  | bs i dt -> (
+    let b : body3 := bs[i];
+    let q := turned b.rotation b.spin dt;
+    bs[i].rotation := q;
+    match b.tilts > 0 ∧ dot3 b.spin b.spin > tiny with
+      | true  -> (
+        bs[i].turned := add3 b.turned (scale3 b.spin dt);
+        bs[i].reach := reach_of q b.half;
+      )
+      | false -> ();
+  )
+
 let move : mut (slice body3) -> f64 -> u32 -> () / state, diverge, fail bounds :=
   | bs dt i when i < slice.len bs -> (
     match active bs[i] with
       | true  -> (
-        bs[i].rotation := turned bs[i].rotation bs[i].spin dt;
         bs[i].p := move_body3 bs i dt;
+        turn bs i dt;
       )
       | false -> ();
     move bs dt (i + 1)
@@ -332,6 +417,7 @@ let drop_forces : mut (slice body3) -> u32 -> () / state, diverge, fail bounds :
   | bs i when i < slice.len bs -> (
     bs[i].force := zero3;
     bs[i].torque := zero3;
+    bs[i].turned := zero3;
     drop_forces bs (i + 1)
   )
   | _ _ -> ()
@@ -357,19 +443,69 @@ let {pub} step_3d :
     preserve cs old[0..slice.len old] 0
   )
   | bs cs old table nodes cell gravity dt hz damping counts changed -> (
-    let n := find_pairs bs[0..slice.len bs] cs table nodes cell;
+    let n     := find_pairs bs[0..slice.len bs] cs table nodes cell;
+    let extra := match () with
+      | _ when n = nowhere -> 0
+      | _                  -> extra_points bs[0..slice.len bs] cs[0..n] 0 0;
     match () with
-      | _ when n = nowhere -> nowhere
+      | _ when n = nowhere ∨ extra > slice.len cs - n -> nowhere
       | _ -> (
+        shift cs extra n;
         match changed with
           | true  -> wake_all bs 0
           | false -> ();
         let size := slice.len bs;
         clear_words (mut table[0..size]) 0;
         index_old old (mut table[0..size]) 0;
+        let ps := mut [
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+        ];
+        let spare := mut [
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+          zero3,
+        ];
         let count := touching bs (
-          mut cs[0..n]
-        ) old[0..slice.len old] table[0..size] 0 0;
+          mut cs[0..extra + n]
+        ) old[0..slice.len old] table[0..size] (mut ps[0..20]) (
+          mut spare[0..20]
+        ) extra 0;
         advance bs (mut cs[0..count]) gravity dt hz damping counts;
         count
       )
@@ -379,9 +515,10 @@ let advance :
   mut (slice body3) -> mut (slice constraint3) -> vec3 -> f64 -> f64 -> f64 ->
     iterations -> () / state, diverge, fail bounds :=
   | bs cs gravity dt hz damping counts -> (
-    let step := dt / number counts.count;
-    let soft := spring step hz damping;
-    prepare bs cs soft 0;
+    let step  := dt / number counts.count;
+    let soft  := spring step hz damping;
+    let still := velocities (va := zero3, vb := zero3, wa := zero3, wb := zero3);
+    prepare bs cs soft still 0;
     substeps bs cs soft gravity step counts counts.count;
     drop_forces bs 0;
     timers3 bs dt 0;

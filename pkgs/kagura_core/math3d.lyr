@@ -19,6 +19,12 @@ let {pub} quat_fields := (
 
 let {pub} quat := layout c quat_fields
 
+let {package} axes3 := (
+  x : vec3,
+  y : vec3,
+  z : vec3,
+)
+
 let {pub} add3 : vec3 -> vec3 -> vec3 :=
   | a b -> vec3 (x := a.x + b.x, y := a.y + b.y, z := a.z + b.z)
 
@@ -71,4 +77,18 @@ let {pub} rotate_vec3 : quat -> vec3 -> vec3 :=
     let axis := vec3 (x := q.x, y := q.y, z := q.z);
     let uv   := cross3 axis v;
     add3 (add3 v (scale3 uv (2.0 * q.w))) (scale3 (cross3 axis uv) 2.0)
+  )
+
+let {package} unit_axes : () -> axes3 :=
+  | () ->
+    axes3 (
+      x := vec3 (x := 1.0, y := 0.0, z := 0.0),
+      y := vec3 (x := 0.0, y := 1.0, z := 0.0),
+      z := vec3 (x := 0.0, y := 0.0, z := 1.0),
+    )
+
+let {package} turned_axes : quat -> axes3 :=
+  | q -> (
+    let e := unit_axes ();
+    axes3 (x := rotate_vec3 q e.x, y := rotate_vec3 q e.y, z := rotate_vec3 q e.z)
   )
