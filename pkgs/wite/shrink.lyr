@@ -1,0 +1,1175 @@
+// Makes a core module smaller. What nobody needs goes, functions that do the same become one,
+// and the rest gets new numbers. What the module does stays as it was.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.vec
+let env.deps.(
+  wac.cells.(
+    at, byte_at, empty_table, found, keep, problem, push, put, put_number, put_run, set,
+    work, zeros,
+  ),
+  wite.code, wite.module, wite.yard,
+  wite.yard.(
+    a_data, a_func, a_global, a_memory, a_table, a_tag, a_type, an_elem, is_needed,
+    joining, mapped, marking, need, new_of, passing, row, row_size, same_as, stands,
+    type_of, writing,
+  ),
+)
+
+let {pub} options := (
+  // Use fewer instructions where that is easy to see.
+  tidy : bool,
+  // Make one function of those that do the same.
+  joins : bool,
+  // Keep the names of functions and other notes for people.
+  notes : bool,
+)
+
+// Write the module without what nobody needs to y.out. Those exports stay that have a 1 in
+// the list. The module is one that was scanned.
+let {pub} shrunk :
+  options -> ref (vec u32) -> mut yard.yard ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | o kept y -> (
+    check_notes 0 y;
+    y.tidy := o.tidy;
+    explored kept y;
+    types_joined 0 y;
+    match o.joins with
+      | true  -> joined 6 y
+      | false -> ();
+    numbered 0 y;
+    written o kept y
+  )
+
+// Find out where everything is, and what is needed.
+let {pub} explored :
+  ref (vec u32) -> mut yard.yard ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | kept y -> (
+    laid_out y;
+    match y.tidy with
+      | true  -> shortened (at a_func y.ahead) y
+      | false -> ();
+    rooted kept y
+  )
+
+// Code that still has to be linked says where its numbers are, and that would be wrong then.
+let check_notes : u32 -> mut yard.yard -> () / work :=
+  | i y when i < vec.len y.m.sections -> (
+    match is_note "linking" i y with
+      | true  -> fail (problem "the module is an object file. Link it first")
+      | false -> ();
+    check_notes (i + 3) y
+  )
+  | _ _ -> ()
+
+let is_note : str -> u32 -> ref yard.yard -> bool / diverge :=
+  | word i y -> module.is_note (at i y.m.sections) (at (i + 1) y.m.sections) word y.m
+
+// Where everything is
+//
+// The rows of each kind come one behind the other, the imported things first.
+
+let laid_out : mut yard.yard -> () / work :=
+  | y -> (
+    vec.truncate 0 y.rows;
+    vec.truncate 0 y.base;
+    vec.truncate 0 y.count;
+    vec.truncate 0 y.ahead;
+    y.mode := passing;
+    based 0 y;
+    imports_laid 0 y;
+    types_laid 0 y;
+    own_laid a_func   y;
+    own_laid a_table  y;
+    own_laid a_memory y;
+    own_laid a_global y;
+    own_laid a_tag    y;
+    own_laid an_elem  y;
+    own_laid a_data   y
+  )
+
+// The section of each kind. The code of a function is what counts.
+let section_of : u32 -> u32 :=
+  | 0 -> 10
+  | 1 -> 4
+  | 2 -> 5
+  | 3 -> 6
+  | 4 -> 13
+  | 5 -> 1
+  | 6 -> 9
+  | _ -> 11
+
+let based : u32 -> mut yard.yard -> () / work :=
+  | 8 _    -> ()
+  | kind y -> (
+    let imported := imports_of kind 0 y.m;
+    let own      := match kind with
+      | 5 -> vec.len y.m.types >> 1
+      | _ -> match module.section (section_of kind) y.m with
+        | none -> 0
+        | some (at, _) -> (
+          y.m.cursor := at;
+          module.number y.m
+        );
+    match own ≤ vec.len y.m.data with
+      | true  -> ()
+      | false -> fail (problem "a section of the module says that it has too much");
+    push (div (vec.len y.rows) row_size) y.base;
+    push (imported + own) y.count;
+    push imported y.ahead;
+    things_laid 0 (imported + own) y;
+    based (kind + 1) y
+  )
+
+let things_laid : u32 -> u32 -> mut yard.yard -> () / work :=
+  | i n y when i < n -> (
+    zeros 5 y.rows;
+    push i y.rows;
+    zeros 2 y.rows;
+    things_laid (i + 1) n y
+  )
+  | _ _ _ -> ()
+
+let imports_of : u32 -> u32 -> ref module.module -> u32 / diverge :=
+  | kind i m when i < vec.len m.imports -> (
+    let rest := imports_of kind (i + 6) m;
+    match at (i + 4) m.imports with
+      | other when other = kind -> rest + 1
+      | _                       -> rest
+  )
+  | _ _ _ -> 0
+
+// An imported thing starts behind its kind.
+let imports_laid : u32 -> mut yard.yard -> () / work :=
+  | i y -> (
+    vec.truncate 0 y.waiting;
+    zeros 5 y.waiting;
+    import_laid i y;
+    vec.truncate 0 y.waiting
+  )
+
+let import_laid : u32 -> mut yard.yard -> () / work :=
+  | i y when i < vec.len y.m.imports -> (
+    let kind := at (i + 4) y.m.imports;
+    let n    := at kind y.waiting;
+    let r    := row kind n y;
+    set r (at (i + 2) y.m.imports + at (i + 3) y.m.imports + 1) y.rows;
+    set (r + 2) (at (i + 5) y.m.imports) y.rows;
+    set kind (n + 1) y.waiting;
+    import_laid (i + 6) y
+  )
+  | _ _ -> ()
+
+let types_laid : u32 -> mut yard.yard -> () / work :=
+  | i y when i * 2 < vec.len y.m.types -> (
+    let r := row a_type i y;
+    set r (at (i * 2) y.m.types) y.rows;
+    set (r + 1) (at (i * 2 + 1) y.m.types) y.rows;
+    set (r + 2) (at i y.m.groups) y.rows;
+    types_laid (i + 1) y
+  )
+  | _ _ -> ()
+
+let own_laid : u32 -> mut yard.yard -> () / work :=
+  | kind y -> match module.section (section_of kind) y.m with
+    | none -> ()
+    | some (at, _) -> (
+      y.m.cursor := at;
+      let _ := module.number y.m;
+      own_from kind (first_own kind y) y
+    )
+
+let first_own : u32 -> ref yard.yard -> u32 :=
+  | kind y -> at kind y.ahead
+
+let own_from : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y when i < at kind y.count -> (
+    let size := match kind with
+      | 0 -> module.number y.m
+      | _ -> 0;
+    let from := y.m.cursor;
+    let r    := row kind i y;
+    set r from y.rows;
+    match kind with
+      | 0 -> (
+        module.skip size y.m;
+        set (r + 2) (at i y.m.funcs) y.rows
+      )
+      | _ -> (
+        vec.truncate 0 y.body;
+        set (r + 2) (segment_of kind y) y.rows;
+        text kind y
+      );
+    set (r + 1) y.m.cursor y.rows;
+    own_from kind (i + 1) y
+  )
+  | _ _ _ -> ()
+
+// For a part of a table or a memory: 2 and the number of what it is put into when the module
+// starts, or 0 if something else does that later, or 1 if it is there for the names only.
+let segment_of : u32 -> mut yard.yard -> u32 / work :=
+  | kind y when kind < an_elem -> 0
+  | kind y -> (
+    let back  := y.m.cursor;
+    let flags := module.number y.m;
+    let other := match flags & 2 with
+      | 0 -> 0
+      | _ -> match flags & 1 with
+        | 0 -> module.number y.m
+        | _ -> 0;
+    y.m.cursor := back;
+    match flags & 3 with
+      | 1 -> 0
+      | 3 -> 1
+      | _ -> other + 2
+  )
+
+// Texts
+//
+// Each goes from the module to y.body, with the numbers that the mode asks for.
+
+let text : u32 -> mut yard.yard -> () / work :=
+  | kind y -> match kind with
+    | 0 -> (
+      locals (counted y) y;
+      code.code y
+    )
+    | 1 -> match module.peek y.m with
+      | 0x40 -> (
+        same 2 y;
+        code.value_type y;
+        limits y;
+        code.code y
+      )
+      | _    -> described kind y
+    | 3 -> (
+      described kind y;
+      code.code y
+    )
+    | 5 -> type_text y
+    | 6 -> elem_text y
+    | 7 -> data_text y
+    | _ -> described kind y
+
+// The type of a thing, which is all that an imported one has.
+let described : u32 -> mut yard.yard -> () / work :=
+  | kind y -> match kind with
+    | 0 -> index a_type y
+    | 1 -> (
+      code.value_type y;
+      limits y
+    )
+    | 2 -> limits y
+    | 3 -> (
+      code.value_type y;
+      same 1 y
+    )
+    | _ -> (
+      same 1 y;
+      index a_type y
+    )
+
+let index : u32 -> mut yard.yard -> () / work :=
+  | kind y -> (
+    let i := module.number y.m;
+    put_number (mapped kind i y) y.body
+  )
+
+let counted : mut yard.yard -> u32 / work :=
+  | y -> (
+    let n := module.number y.m;
+    put_number n y.body;
+    n
+  )
+
+let same : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    put (module.byte y.m) y.body;
+    same (n - 1) y
+  )
+
+let run : u32 -> mut yard.yard -> () / work :=
+  | size y -> (
+    let from := y.m.cursor;
+    module.skip size y.m;
+    put_run from (from + size) (vec.view y.m.data) y.body
+  )
+
+let number_kept : mut yard.yard -> () / work :=
+  | y -> (
+    let from := y.m.cursor;
+    module.skip_number y.m;
+    put_run from y.m.cursor (vec.view y.m.data) y.body
+  )
+
+let limits : mut yard.yard -> () / work :=
+  | y -> (
+    let flags := module.byte y.m;
+    put flags y.body;
+    number_kept y;
+    match flags & 1 with
+      | 0 -> ()
+      | _ -> number_kept y;
+    match flags & 8 with
+      | 0 -> ()
+      | _ -> number_kept y
+  )
+
+let locals : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    number_kept y;
+    code.value_type y;
+    locals (n - 1) y
+  )
+
+let type_text : mut yard.yard -> () / work :=
+  | y -> (
+    let c := module.byte y.m;
+    put c y.body;
+    match c with
+      | 0x50 -> (
+        indices a_type (counted y) y;
+        type_text y
+      )
+      | 0x4f -> (
+        indices a_type (counted y) y;
+        type_text y
+      )
+      | 0x60 -> (
+        code.value_types (counted y) y;
+        code.value_types (counted y) y
+      )
+      | 0x5f -> fields (counted y) y
+      | 0x5e -> fields 1 y
+      | _    -> fail (problem "${c} is no kind of type in a module")
+  )
+
+let indices : u32 -> u32 -> mut yard.yard -> () / work :=
+  | _ 0 _    -> ()
+  | kind n y -> (
+    index kind y;
+    indices kind (n - 1) y
+  )
+
+let fields : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    code.value_type y;
+    same 1 y;
+    fields (n - 1) y
+  )
+
+// Functions are told by their numbers, or by code that gives them.
+let elem_text : mut yard.yard -> () / work :=
+  | y -> (
+    let flags := counted y;
+    match flags < 8 with
+      | true  -> ()
+      | false -> fail (problem "${flags} is no kind of part of a table");
+    match flags & 3 with
+      | 0 -> code.code y
+      | 2 -> (
+        index a_table y;
+        code.code y
+      )
+      | _ -> ();
+    match (flags & 3, flags & 4) with
+      | (0, _) -> ()
+      | (_, 0) -> same 1 y
+      | _      -> code.value_type y;
+    match flags & 4 with
+      | 0 -> named (counted y) y
+      | _ -> codes (counted y) y
+  )
+
+let named : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    code.func_index y;
+    named (n - 1) y
+  )
+
+let codes : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    code.code y;
+    codes (n - 1) y
+  )
+
+let data_text : mut yard.yard -> () / work :=
+  | y -> (
+    let flags := counted y;
+    match flags with
+      | 0 -> code.code y
+      | 1 -> ()
+      | 2 -> (
+        index a_memory y;
+        code.code y
+      )
+      | _ -> fail (problem "${flags} is no kind of part of a memory");
+    run (counted y) y
+  )
+
+// The text of one thing, alone in y.body
+let text_of : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y -> (
+    let r := row kind i y;
+    vec.truncate 0 y.body;
+    y.m.cursor := at r y.rows;
+    match i < at kind y.ahead with
+      | true  -> described kind y
+      | false -> (
+        text kind y;
+        match decide_bool (y.m.cursor = at (r + 1) y.rows) with
+          | true  -> ()
+          | false ->
+            fail (problem "thing ${i} of kind ${kind} does not end where it should")
+      )
+  )
+
+// Functions that are as short as a call
+//
+// Such a function takes what it is given in its order, and has one or two instructions then.
+// A call of it becomes those.
+
+let shortened : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_func y.count -> (
+    let r    := row a_func i y;
+    let type := row a_type (type_of r y) y;
+    y.m.cursor := at type y.rows;
+    match module.byte y.m with
+      | 0x60 -> (
+        let n := module.number y.m;
+        y.m.cursor := at r y.rows;
+        let end := at (r + 1) y.rows - 1;
+        match module.byte y.m with
+          | 0 -> set (r + 6) (short_from 0 n end y) y.rows
+          | _ -> ()
+      )
+      | _    -> ();
+    shortened (i + 1) y
+  )
+  | _ _ -> ()
+
+let short_from : u32 -> u32 -> u32 -> mut yard.yard -> u32 / work :=
+  | i n end y when i < n ->
+    match (module.peek y.m, byte_at (y.m.cursor + 1) y.m.data) with
+      | (0x20, one) when one = i -> (
+        module.skip 2 y.m;
+        short_from (i + 1) n end y
+      )
+      | _                        -> 0
+  | _ _ end y -> (
+    let from := y.m.cursor;
+    match from < end ∧ end < from + 5 with
+      | false -> 0
+      | true  -> (
+        y.depth := 1;
+        y.dead := 0;
+        match is_plain end y with
+          | true  -> from
+          | false -> 0
+      )
+  )
+
+// Whether there is nothing but instructions that know no locals and no blocks.
+let is_plain : u32 -> mut yard.yard -> bool / work :=
+  | end y when y.m.cursor < end -> (
+    let op := module.peek y.m;
+    match decide_bool (
+      op = 0x10
+    ) ∨ (
+      0x1a ≤ op ∧ op < 0x1c
+    ) ∨ (0x23 ≤ op ∧ op < 0x25) ∨ (0x28 ≤ op ∧ op < 0xc5) ∨ decide_bool (op = 0) with
+      | false -> false
+      | true  -> (
+        vec.truncate 0 y.body;
+        vec.truncate 0 y.steps;
+        code.instruction y;
+        y.dead := 0;
+        is_plain end y
+      )
+  )
+  | _ _ -> true
+
+// What is needed
+
+let rooted : ref (vec u32) -> mut yard.yard -> () / work :=
+  | kept y -> (
+    y.mode := marking;
+    vec.truncate 0 y.waiting;
+    vec.truncate 0 y.named;
+    exports_needed 0 kept y;
+    match module.section 8 y.m with
+      | none -> ()
+      | some (at, _) -> (
+        y.m.cursor := at;
+        need a_func (module.number y.m) y
+      );
+    outside_needed an_elem 0 y;
+    outside_needed a_data  0 y;
+    looked y
+  )
+
+let exports_needed : u32 -> ref (vec u32) -> mut yard.yard -> () / work :=
+  | i kept y when i * 4 < vec.len y.m.exports -> (
+    match at i kept with
+      | 0 -> ()
+      | _ -> (
+        let kind := at (i * 4 + 2) y.m.exports;
+        let n    := at (i * 4 + 3) y.m.exports;
+        need kind n y;
+        match kind with
+          | 0 -> keep n 0 1 y.told
+          | _ -> ()
+      );
+    exports_needed (i + 1) kept y
+  )
+  | _ _ _ -> ()
+
+// What a module puts into a table or a memory of others is seen by them.
+let outside_needed : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y when i < at kind y.count -> (
+    let to     := type_of (row kind i y) y;
+    let target := target_of kind;
+    match 2 ≤ to ∧ to - 2 < at target y.ahead with
+      | true  -> need target (to - 2) y
+      | false -> ();
+    outside_needed kind (i + 1) y
+  )
+  | _ _ _ -> ()
+
+let target_of : u32 -> u32 :=
+  | 6 -> 1
+  | _ -> 2
+
+// Look at everything that is needed until there is nothing new.
+let looked : mut yard.yard -> () / work :=
+  | y -> match vec.len y.waiting with
+    | 0 -> (
+      y.looker := 0;
+      filled_needed an_elem 0 y;
+      filled_needed a_data  0 y;
+      match vec.len y.waiting with
+        | 0 -> ()
+        | _ -> looked y
+    )
+    | n -> (
+      let kind := at (n - 2) y.waiting;
+      let i    := at (n - 1) y.waiting;
+      vec.truncate (n - 2) y.waiting;
+      look kind i y;
+      looked y
+    )
+
+let look : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y -> (
+    let names := vec.len y.named;
+    y.looker := row kind i y + 1;
+    text_of kind i y;
+    match kind with
+      | 0 -> need a_type (type_of (row kind i y) y) y
+      | 5 -> group_needed (type_of (row kind i y) y) i 0 y
+      | _ -> told_from names names y
+  )
+
+// Types that are told together stay together.
+let group_needed : u32 -> u32 -> u32 -> mut yard.yard -> () / work :=
+  | first i n y when first + n < at a_type y.count ->
+    match at (first + n) y.m.groups with
+      | other when other = first -> (
+        need a_type (first + n) y;
+        group_needed first i (n + 1) y
+      )
+      | _                        -> ()
+  | _ _ _ _ -> ()
+
+// Functions that are named outside of code. Code can name them too then.
+let told_from : u32 -> u32 -> mut yard.yard -> () / work :=
+  | i names y when i < vec.len y.named -> (
+    keep (at i y.named) 0 1 y.told;
+    told_from (i + 1) names y
+  )
+  | _ names y -> vec.truncate names y.named
+
+// What is put into a table or a memory is needed if that is.
+let filled_needed : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y when i < at kind y.count -> (
+    let to := type_of (row kind i y) y;
+    match to < 2 with
+      | true  -> ()
+      | false -> (
+        let target := row (target_of kind) (to - 2) y;
+        y.looker := target + 1;
+        match is_needed target y with
+          | true  -> need kind i y
+          | false -> ()
+      );
+    filled_needed kind (i + 1) y
+  )
+  | _ _ _ -> ()
+
+// What is the same
+
+let types_joined : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_type y.count -> (
+    let r := row a_type i y;
+    match is_needed r y ∧ is_alone i y with
+      | false -> ()
+      | true  -> (
+        y.mode := joining;
+        text_of a_type i y;
+        joined_one a_type i 0 y
+      );
+    types_joined (i + 1) y
+  )
+  | _ y -> forgotten y
+
+let is_alone : u32 -> ref yard.yard -> bool / diverge :=
+  | i y -> match (group_size i 0 y, at i y.m.groups) with
+    | (1, first) when first = i -> true
+    | _                         -> false
+
+let forgotten : mut yard.yard -> () / work :=
+  | y -> (
+    vec.truncate 0 y.pool;
+    vec.truncate 0 y.spots;
+    y.hashes := empty_table ();
+  )
+
+// Functions that call others which became the same can be the same in the next round.
+let joined : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | rounds y -> (
+    let before := y.joins;
+    funcs_joined (at a_func y.ahead) y;
+    forgotten y;
+    match y.joins with
+      | n when n = before -> ()
+      | _ -> (
+        flat (at a_func y.ahead) y;
+        joined (rounds - 1) y
+      )
+  )
+
+let funcs_joined : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_func y.count -> (
+    let r := row a_func i y;
+    match is_needed r y ∧ stands r i y with
+      | false -> ()
+      | true  -> (
+        y.mode := joining;
+        text_of a_func i y;
+        let type := same_as (row a_type (type_of r y) y) y;
+        joined_one a_func i type y
+      );
+    funcs_joined (i + 1) y
+  )
+  | _ _ -> ()
+
+let flat : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_func y.count -> (
+    let r     := row a_func i y;
+    let other := row a_func (same_as r y) y;
+    set (r + 5) (same_as other y) y.rows;
+    flat (i + 1) y
+  )
+  | _ _ -> ()
+
+// The text is in y.body. Each text that was seen has a row in y.spots: its thing, its type,
+// and where it is in y.pool.
+let joined_one : u32 -> u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i type y -> (
+    let a := hash 0 0x811c9dc5 0x01000193 y;
+    let b := hash 0 (type + 0x9e3779b9) 0x85ebca6b y;
+    match found a b y.hashes with
+      | none -> (
+        let from := vec.len y.pool;
+        keep a b (vec.len y.spots) y.hashes;
+        push i    y.spots;
+        push type y.spots;
+        push from y.spots;
+        put_run 0 (vec.len y.body) (vec.view y.body) y.pool;
+        push (vec.len y.pool) y.spots
+      )
+      | some spot -> match is_spot spot type y with
+        | false -> ()
+        | true  -> (
+          set (row kind i y + 5) (at spot y.spots) y.rows;
+          y.joins := y.joins + 1;
+        )
+  )
+
+let hash : u32 -> u32 -> u32 -> ref yard.yard -> u32 / diverge :=
+  | i h by y when i < vec.len y.body -> (
+    let next := (h ^ byte_at i y.body) * by;
+    hash (i + 1) (next ^ (next >> 13)) by y
+  )
+  | _ h _ _ -> h
+
+let is_spot : u32 -> u32 -> ref yard.yard -> bool / diverge :=
+  | spot type y -> (
+    let from := at (spot + 2) y.spots;
+    let to   := at (spot + 3) y.spots;
+    match decide_bool (
+      at (spot + 1) y.spots = type
+    ) ∧ decide_bool (to - from = vec.len y.body) with
+      | true  -> is_pooled 0 from y
+      | false -> false
+  )
+
+let is_pooled : u32 -> u32 -> ref yard.yard -> bool / diverge :=
+  | i from y when i < vec.len y.body -> match byte_at (from + i) y.pool with
+    | c when c = byte_at i y.body -> is_pooled (i + 1) from y
+    | _                           -> false
+  | _ _ _ -> true
+
+// New numbers
+
+let numbered : u32 -> mut yard.yard -> () / work :=
+  | 8 _    -> ()
+  | kind y -> (
+    push (numbers_from 0 0 kind y) y.fresh;
+    numbered (kind + 1) y
+  )
+
+let numbers_from : u32 -> u32 -> u32 -> mut yard.yard -> u32 / work :=
+  | i n kind y when i < at kind y.count -> (
+    let r := row kind i y;
+    match is_needed r y ∧ stands r i y with
+      | true  -> (
+        set (r + 4) n y.rows;
+        numbers_from (i + 1) (n + 1) kind y
+      )
+      | false -> numbers_from (i + 1) n kind y
+  )
+  | _ n _ _ -> n
+
+let stays : u32 -> u32 -> ref yard.yard -> bool / alloc, fail oom, fail problem :=
+  | kind i y -> (
+    let r := row kind i y;
+    is_needed r y ∧ stands r i y
+  )
+
+// The new module
+
+let written : options -> ref (vec u32) -> mut yard.yard -> () / work :=
+  | o kept y -> (
+    y.mode := writing;
+    vec.truncate 0 y.out;
+    vec.truncate 0 y.part;
+    put_run 0 8 (vec.view y.m.data) y.out;
+    notes_put true o 0 y;
+    types_put 0 y;
+    section_put 1 (groups_left 0 y) y;
+    imports_put 0 y;
+    section_put 2 (imports_left 0 0 y) y;
+    func_types_put (at a_func y.ahead) y;
+    section_put 3 (own_left a_func y) y;
+    own_put a_table  y;
+    own_put a_memory y;
+    own_put a_tag    y;
+    own_put a_global y;
+    exports_put 0 kept y;
+    section_put 7 (ones 0 kept) y;
+    start_put y;
+    things_put an_elem 0 y;
+    section_put 9 (at an_elem y.fresh + names_put y) y;
+    match module.section 12 y.m with
+      | none   -> ()
+      | some _ -> section_put 12 (at a_data y.fresh) y;
+    own_put a_func y;
+    own_put a_data y;
+    notes_put false o 0 y
+  )
+
+// Write a section with what is in y.part, behind the number of things in it.
+let section_put : u32 -> u32 -> mut yard.yard -> () / work :=
+  | _ 0 y  -> vec.truncate 0 y.part
+  | id n y -> (
+    vec.truncate 0 y.body;
+    put_number n y.body;
+    put id y.out;
+    put_number (vec.len y.body + vec.len y.part) y.out;
+    put_run 0 (vec.len y.body) (vec.view y.body) y.out;
+    put_run 0 (vec.len y.part) (vec.view y.part) y.out;
+    vec.truncate 0 y.part
+  )
+
+let body_put : mut yard.yard -> () / work :=
+  | y -> put_run 0 (vec.len y.body) (vec.view y.body) y.part
+
+let types_put : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_type y.count -> (
+    match stays a_type i y with
+      | false -> ()
+      | true  -> (
+        match (is_alone i y, at i y.m.groups) with
+          | (false, first) when first = i -> (
+            let size := group_size i 0 y;
+            put 0x4e y.part;
+            put_number size y.part
+          )
+          | _                             -> ();
+        text_of a_type i y;
+        body_put y
+      );
+    types_put (i + 1) y
+  )
+  | _ _ -> ()
+
+// Types that are told together count as one.
+let groups_left : u32 -> ref yard.yard -> u32 / work :=
+  | i y when i < at a_type y.count -> match (at i y.m.groups, stays a_type i y) with
+    | (first, true) when first = i -> groups_left (i + 1) y + 1
+    | _                            -> groups_left (i + 1) y
+  | _ _ -> 0
+
+let group_size : u32 -> u32 -> ref yard.yard -> u32 / diverge :=
+  | first n y when first + n < vec.len y.m.groups ->
+    match at (first + n) y.m.groups with
+      | other when other = first -> group_size first (n + 1) y
+      | _                        -> n
+  | _ n _ -> n
+
+// An import keeps its names, and its type gets other numbers.
+let imports_put : u32 -> mut yard.yard -> () / work :=
+  | i y -> (
+    vec.truncate 0 y.waiting;
+    zeros 5 y.waiting;
+    import_put i y;
+    vec.truncate 0 y.waiting
+  )
+
+let import_put : u32 -> mut yard.yard -> () / work :=
+  | i y when i < vec.len y.m.imports -> (
+    let kind := at (i + 4) y.m.imports;
+    let n    := at kind y.waiting;
+    set kind (n + 1) y.waiting;
+    match stays kind n y with
+      | false -> ()
+      | true  -> (
+        name_put i y.m.imports y.m y.part;
+        name_put (i + 2) y.m.imports y.m y.part;
+        put kind y.part;
+        text_of kind n y;
+        body_put y
+      );
+    import_put (i + 6) y
+  )
+  | _ _ -> ()
+
+// Whether an import is in the new module. Imports have six numbers each.
+let {pub} import_stays :
+  u32 -> ref yard.yard -> bool / alloc, fail oom, fail problem, diverge :=
+  | i y -> (
+    let kind := at (i + 4) y.m.imports;
+    stays kind (before kind 0 i y) y
+  )
+
+// How many imports of a kind come before one.
+let before : u32 -> u32 -> u32 -> ref yard.yard -> u32 / diverge :=
+  | kind i end y when i < end -> match at (i + 4) y.m.imports with
+    | other when other = kind -> before kind (i + 6) end y + 1
+    | _                       -> before kind (i + 6) end y
+  | _ _ _ _ -> 0
+
+// A name that is in the module, by its place and its size in a list.
+let name_put : u32 -> ref (vec u32) -> ref module.module -> mut (vec u8) -> () / work :=
+  | i names m out -> (
+    let from := at i names;
+    let size := at (i + 1) names;
+    put_number size out;
+    put_run from (from + size) (vec.view m.data) out
+  )
+
+let imports_left : u32 -> u32 -> ref yard.yard -> u32 / work :=
+  | kind n y when kind < 5 -> (
+    let some_left := at kind y.fresh - own_left kind y;
+    imports_left (kind + 1) (n + some_left) y
+  )
+  | _ n _ -> n
+
+// How many things are not imported.
+let own_left : u32 -> ref yard.yard -> u32 / work :=
+  | kind y -> own_left_from (at kind y.ahead) 0 kind y
+
+let own_left_from : u32 -> u32 -> u32 -> ref yard.yard -> u32 / work :=
+  | i n kind y when i < at kind y.count -> match stays kind i y with
+    | true  -> own_left_from (i + 1) (n + 1) kind y
+    | false -> own_left_from (i + 1) n kind y
+  | _ n _ _ -> n
+
+let func_types_put : u32 -> mut yard.yard -> () / work :=
+  | i y when i < at a_func y.count -> (
+    match stays a_func i y with
+      | true  -> (
+        let type := type_of (row a_func i y) y;
+        put_number (mapped a_type type y) y.part
+      )
+      | false -> ();
+    func_types_put (i + 1) y
+  )
+  | _ _ -> ()
+
+let own_put : u32 -> mut yard.yard -> () / work :=
+  | kind y -> (
+    things_put kind (at kind y.ahead) y;
+    section_put (section_of kind) (own_left kind y) y
+  )
+
+let things_put : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind i y when i < at kind y.count -> (
+    match stays kind i y with
+      | false -> ()
+      | true  -> (
+        text_of kind i y;
+        match kind with
+          | 0 -> put_number (vec.len y.body) y.part
+          | _ -> ();
+        body_put y
+      );
+    things_put kind (i + 1) y
+  )
+  | _ _ _ -> ()
+
+let exports_put : u32 -> ref (vec u32) -> mut yard.yard -> () / work :=
+  | i kept y when i * 4 < vec.len y.m.exports -> (
+    match at i kept with
+      | 0 -> ()
+      | _ -> (
+        let kind := at (i * 4 + 2) y.m.exports;
+        name_put (i * 4) y.m.exports y.m y.part;
+        put kind y.part;
+        put_number (mapped kind (at (i * 4 + 3) y.m.exports) y) y.part
+      );
+    exports_put (i + 1) kept y
+  )
+  | _ _ _ -> ()
+
+let ones : u32 -> ref (vec u32) -> u32 / diverge :=
+  | i xs when i < vec.len xs -> match xs[i] with
+    | 0 -> ones (i + 1) xs
+    | _ -> ones (i + 1) xs + 1
+  | _ _ -> 0
+
+// The section of the start holds one number, which stands where others have their count.
+let start_put : mut yard.yard -> () / work :=
+  | y -> match module.section 8 y.m with
+    | none -> ()
+    | some (at, _) -> (
+      y.m.cursor := at;
+      let start := mapped a_func (module.number y.m) y;
+      put 8 y.out;
+      vec.truncate 0 y.body;
+      put_number start y.body;
+      put_number (vec.len y.body) y.out;
+      put_run 0 (vec.len y.body) (vec.view y.body) y.out
+    )
+
+// Code can only name functions that are named outside of it. The rest gets a part of a table
+// that is there for that only. Gives how many such parts there are.
+let names_put : mut yard.yard -> u32 / work :=
+  | y -> (
+    vec.truncate 0 y.waiting;
+    names_from 0 y;
+    match vec.len y.waiting with
+      | 0 -> 0
+      | n -> (
+        put 3 y.part;
+        put 0 y.part;
+        put_number n y.part;
+        waiting_put 0 y;
+        1
+      )
+  )
+
+let names_from : u32 -> mut yard.yard -> () / work :=
+  | i y when i < vec.len y.named -> (
+    let f := at i y.named;
+    match found f 0 y.told with
+      | some _ -> ()
+      | none   -> (
+        keep f 0 1 y.told;
+        push (mapped a_func f y) y.waiting
+      );
+    names_from (i + 1) y
+  )
+  | _ _ -> ()
+
+let waiting_put : u32 -> mut yard.yard -> () / work :=
+  | i y when i < vec.len y.waiting -> (
+    put_number (at i y.waiting) y.part;
+    waiting_put (i + 1) y
+  )
+  | _ _ -> ()
+
+// Notes
+
+// Some notes have to come first. What is said of places in the code is wrong now.
+let notes_put : bool -> options -> u32 -> mut yard.yard -> () / work :=
+  | first o i y when i < vec.len y.m.sections -> (
+    match at i y.m.sections with
+      | 0 -> note_put first o i y
+      | _ -> ();
+    notes_put first o (i + 3) y
+  )
+  | _ _ _ _ -> ()
+
+let note_put : bool -> options -> u32 -> mut yard.yard -> () / work :=
+  | first o i y -> match (first, is_note "dylink" i y, is_wrong i y) with
+    | (true, false, _) -> ()
+    | (false, true, _) -> ()
+    | (_, _, true)     -> ()
+    | _ -> match (is_name i y, o.notes, is_for_people i y) with
+      | (true, true, _)  -> names_note i y
+      | (true, _,    _)  -> ()
+      | (_, false, true) -> ()
+      | _ -> (
+        let from := at (i + 1) y.m.sections;
+        let to   := at (i + 2) y.m.sections;
+        put 0 y.out;
+        put_number (to - from) y.out;
+        put_run from to (vec.view y.m.data) y.out
+      )
+
+let is_wrong : u32 -> ref yard.yard -> bool / diverge :=
+  | i y ->
+    is_note ".debug" i y
+      ∨ is_note "sourceMappingURL" i y
+      ∨ is_note "external_debug_info" i y
+      ∨ is_note "reloc." i y
+      ∨ is_note "metadata.code." i y
+
+let is_for_people : u32 -> ref yard.yard -> bool / diverge :=
+  | i y -> is_note "producers" i y ∨ is_note "target_features" i y
+
+// Its name is name and no more.
+let {pub} is_name : u32 -> ref yard.yard -> bool / diverge :=
+  | i y ->
+    is_note "name" i y ∧ decide_bool (byte_at (at (i + 1) y.m.sections) y.m.data = 4)
+
+// The names of functions and other things, with the new numbers. A note can be wrong in a
+// module that is right, and then it goes.
+let names_note : u32 -> mut yard.yard -> () / work :=
+  | i y -> (
+    vec.truncate 0 y.part;
+    put 4 y.part;
+    let from := at (i + 1) y.m.sections;
+    put_run (from + 1) (from + 5) (vec.view y.m.data) y.part;
+    y.m.cursor := from + 5;
+    let done := with attempt problem
+      names_parts (at (i + 2) y.m.sections) y;
+    match done with
+      | ok _  -> (
+        put 0 y.out;
+        put_number (vec.len y.part) y.out;
+        put_run 0 (vec.len y.part) (vec.view y.part) y.out
+      )
+      | err _ -> ();
+    vec.truncate 0 y.part
+  )
+
+let names_parts : u32 -> mut yard.yard -> () / work :=
+  | to y when y.m.cursor < to -> (
+    let id   := module.byte   y.m;
+    let size := module.number y.m;
+    let next := y.m.cursor + size;
+    vec.truncate 0 y.body;
+    match id with
+      | 0  -> (
+        run size y;
+        names_part id y
+      )
+      | 1  -> named_things a_func id y
+      | 2  -> inner_names a_func id y
+      | 4  -> named_things a_type   id y
+      | 5  -> named_things a_table  id y
+      | 6  -> named_things a_memory id y
+      | 7  -> named_things a_global id y
+      | 8  -> named_things an_elem  id y
+      | 9  -> named_things a_data   id y
+      | 10 -> inner_names a_type id y
+      | 11 -> named_things a_tag id y
+      | _  -> ();
+    y.m.cursor := next;
+    names_parts to y
+  )
+  | _ _ -> ()
+
+let names_part : u32 -> mut yard.yard -> () / work :=
+  | id y -> (
+    put id y.part;
+    put_number (vec.len y.body) y.part;
+    body_put y
+  )
+
+// The names come behind their count, which is not known before.
+let named_things : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind id y -> (
+    let n    := module.number y.m;
+    let left := names_kept false 0 n kind y;
+    counted_part left id y
+  )
+
+let inner_names : u32 -> u32 -> mut yard.yard -> () / work :=
+  | kind id y -> (
+    let n    := module.number y.m;
+    let left := names_kept true 0 n kind y;
+    counted_part left id y
+  )
+
+let counted_part : u32 -> u32 -> mut yard.yard -> () / work :=
+  | 0 _ _  -> ()
+  | n id y -> (
+    let size := vec.len y.body;
+    put_number n y.body;
+    put id y.part;
+    put_number (vec.len y.body) y.part;
+    put_run size (vec.len y.body) (vec.view y.body) y.part;
+    put_run 0 size (vec.view y.body) y.part
+  )
+
+let names_kept : bool -> u32 -> u32 -> u32 -> mut yard.yard -> u32 / work :=
+  | _ left 0 _ _ -> left
+  | inner left n kind y -> (
+    let i     := module.number y.m;
+    let here  := vec.len y.body;
+    let is_in := match i < at kind y.count with
+      | true  -> stays kind i y
+      | false -> false;
+    match is_in with
+      | true  -> put_number (mapped kind i y) y.body
+      | false -> ();
+    match inner with
+      | true  -> inner_kept (counted y) y
+      | false -> run (counted y) y;
+    match is_in with
+      | true  -> names_kept inner (left + 1) (n - 1) kind y
+      | false -> (
+        vec.truncate here y.body;
+        names_kept inner left (n - 1) kind y
+      )
+  )
+
+let inner_kept : u32 -> mut yard.yard -> () / work :=
+  | 0 _ -> ()
+  | n y -> (
+    number_kept y;
+    run (counted y) y;
+    inner_kept (n - 1) y
+  )

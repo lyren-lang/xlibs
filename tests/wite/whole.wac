@@ -1,0 +1,10 @@
+package demo:whole;
+
+// The words of one compiler, the counters of another one, and a program of a third one.
+let words = new c:kit { };
+let counters = new rust:kit { };
+let app = new moonbit:app {
+  words: words.words,
+  "demo:kit/counters@0.1.0": counters.counters,
+};
+export app.run;

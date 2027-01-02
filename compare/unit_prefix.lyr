@@ -10,7 +10,7 @@ let env.core.(
   result.(err, ok, result),
   text.(bytes, str, string),
 )
-let env.std.(host.(exit), vec)
+let env.std.(host.(exit), num.u64, vec)
 let env.deps.(
   unit_prefix, oracle.dice, oracle.harness,
   oracle.dice.(dice),
@@ -78,13 +78,14 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
     let head := (high | sign) << 4 | dice.below 16 d;
     let data := match i & 7 with
       | 7 -> dice.octets 8 256 d
+      | 6 -> edge (dice.below 10 d) (dice.below 8 d)
       | _ -> "${dice.octets 6 256 d}${pair (head & 255)}${pair (head >> 8)}";
     harness.add "unit_prefix.decimal" i "${data}" out;
     harness.add "unit_prefix.binary"  i "${data}" out;
     harness.add "unit_prefix.names"   i "${data}" out;
     let n    := dice.below 5000 d;
     let unit := dice.text "kKMGTPEZYibBm" 3 d;
-    let text := match dice.below 8 d with
+    let text := match dice.below 9 d with
       | 0 -> dice.text "+-.1e5 infa" 6 d
       | 1 -> "${n}.${unit}"
       | 2 -> ".${n} ${unit}"
@@ -92,9 +93,34 @@ let draw : u32 -> mut dice -> mut (vec case) -> () / alloc, fail oom, state, div
       | 4 -> dice.exactly "INFinf" 3 d
       | 5 -> "${n} ${dice.exactly "KMGTPEZY" 1 d}iB"
       | 6 -> dice.exactly "NANnan" 3 d
+      | 7 -> "${blank (dice.below 8 d)}${n}.5${blank (dice.below 8 d)} MB"
       | _ -> " ${n}.5 ${dice.exactly "kKMGTPEZY" 1 d}B";
     harness.add "unit_prefix.parse" i text out
   )
+
+// A power of 1024 or the number before it, or one without an end or none at all.
+let edge : u32 -> u32 -> string / alloc, fail oom, state :=
+  | steps kind -> (
+    let power := u64 (0x3ff + steps * 10) << 52;
+    let size  := match kind >> 1 with
+      | 0 -> power
+      | 1 -> power - 1
+      | 2 -> 0x7ff0000000000000
+      | _ -> 0x7ff8000000000000;
+    let row := u64.bytes_le (size | u64 (kind & 1) << 63);
+    harness.digits_of row[0..8]
+  )
+
+// Blanks of one to three bytes, and one that looks like a blank but is none.
+let blank : u32 -> str :=
+  | 0 -> " "
+  | 1 -> "\t"
+  | 2 -> "\u{a0}"
+  | 3 -> "\u{2009}"
+  | 4 -> "\u{202f}"
+  | 5 -> "\u{3000}"
+  | 6 -> "\u{200b}"
+  | _ -> ""
 
 let pair : u32 -> string / alloc, fail oom, state :=
   | n -> (

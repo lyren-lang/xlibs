@@ -1,0 +1,288 @@
+// The files that wite reads: programs, and folders with texts in WIT.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(fs, vec)
+let env.deps.(
+  wac.book,
+  wac.cells.(at, problem, push, work),
+  wac.wit, wac.words, wite.module, wite.wrap,
+)
+
+// Whether a path is a text in WIT or a folder that can have some.
+let {pub} is_wit : ref string -> bool / fs.read :=
+  | path -> match ends ".wit" (string.view path) with
+    | true  -> true
+    | false -> fs.is_dir path
+
+let {pub} ends : str -> str -> bool :=
+  | last word when str.len last ≤ str.len word ->
+    match str.slice (str.len word - str.len last) (str.len word) word with
+      | ok part when part = last -> true
+      | _                        -> false
+  | _ _ -> false
+
+let {pub} starts : str -> str -> bool :=
+  | first word when str.len first ≤ str.len word ->
+    match str.slice 0 (str.len first) word with
+      | ok part when part = first -> true
+      | _                         -> false
+  | _ _ -> false
+
+// The words of a list with commas between them.
+let {pub} words_of : str -> mut (vec string) -> () / alloc, fail oom, state, diverge :=
+  | list out -> words_from 0 0 list out
+
+let words_from :
+  u32 -> u32 -> str -> mut (vec string) -> () / alloc, fail oom, state, diverge :=
+  | from i list out when i < str.len list -> match str.slice i (i + 1) list with
+    | ok part when part = "," -> (
+      word_kept from i list out;
+      words_from (i + 1) (i + 1) list out
+    )
+    | _                       -> words_from from (i + 1) list out
+  | from i list out -> word_kept from i list out
+
+let word_kept : u32 -> u32 -> str -> mut (vec string) -> () / alloc, fail oom, state :=
+  | from to list out when from < to -> match str.slice from to list with
+    | ok part -> match vec.push "${part}" out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+    | err _   -> ()
+  | _ _ _ _ -> ()
+
+// Read a text, or all texts of a folder and the packages in deps there. The answer is the
+// number of the first text.
+let {pub} wit_loaded :
+  ref string -> mut book.book ->
+    u32 / fs.read, alloc, fail oom, fail problem, state, diverge :=
+  | path w -> (
+    let first := vec.len w.texts >> 2;
+    match fs.is_dir path with
+      | false -> text path w
+      | true  -> folder path w;
+    wit.package first w;
+    match fs.is_dir path with
+      | false -> ()
+      | true  -> packages "${path}/deps" w;
+    first
+  )
+
+let text : ref string -> mut book.book -> () / fs.read, work :=
+  | path w -> (
+    let from := vec.len w.data;
+    match fs.read_into path w.data with
+      | ok _  -> ()
+      | err _ -> fail (problem "${path} cannot be read");
+    let name := book.intern (string.view path) w;
+    let _    := words.tokenized name from w;
+    ()
+  )
+
+// The names in a folder.
+let names_in : ref string -> vec string / fs.read, work :=
+  | path -> match fs.read_dir path with
+    | err _  -> vec.empty ()
+    | ok all ->
+      fs.entries (
+        | (xs : vec string) _ (name : str) -> with_one xs "${name}"
+      ) (vec.empty ()) all
+
+let with_one : vec string -> string -> vec string / alloc, fail oom :=
+  | xs name -> (
+    let all := mut xs;
+    match vec.push name all with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    all
+  )
+
+let folder : ref string -> mut book.book -> () / fs.read, work :=
+  | path w -> (
+    let all := names_in path;
+    texts_in 0 path all w
+  )
+
+let texts_in :
+  u32 -> ref string -> ref (vec string) -> mut book.book -> () / fs.read, work :=
+  | i path all w when i < vec.len all -> (
+    match ends ".wit" (string.view all[i]) with
+      | true  -> text "${path}/${all[i]}" w
+      | false -> ();
+    texts_in (i + 1) path all w
+  )
+  | _ _ _ _ -> ()
+
+// Each folder or text in deps is a package.
+let packages : ref string -> mut book.book -> () / fs.read, work :=
+  | path w -> (
+    let all := names_in path;
+    each_package 0 path all w
+  )
+
+let each_package :
+  u32 -> ref string -> ref (vec string) -> mut book.book -> () / fs.read, work :=
+  | i path all w when i < vec.len all -> (
+    let inner := "${path}/${all[i]}";
+    match is_wit inner with
+      | false -> ()
+      | true  -> (
+        let _ := wit_loaded inner w;
+        ()
+      );
+    each_package (i + 1) path all w
+  )
+  | _ _ _ _ -> ()
+
+// Programs
+
+// What a person says of the core modules that have no notes.
+let {pub} options := (
+  wit      : string,
+  world    : string,
+  encoding : string,
+)
+
+// Put a component behind the others. A core module becomes one.
+let {pub} program :
+  ref string -> ref options -> mut book.book ->
+    (u32, u32) / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | path o w -> (
+    let from := vec.len w.data;
+    match fs.read_into path w.data with
+      | ok _  -> ()
+      | err _ -> fail (problem "${path} cannot be read");
+    match module.is_module from w.data with
+      | false -> ()
+      | true  -> (
+        vec.truncate from w.data;
+        let out := wrapped path o;
+        let _   := book.load (vec.view out) w;
+        ()
+      );
+    (from, vec.len w.data)
+  )
+
+// The component for a core module.
+let {pub} wrapped :
+  ref string -> ref options ->
+    vec u8 / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | path o -> (
+    let m := mut (module.create ());
+    match fs.read_into path m.data with
+      | ok _  -> ()
+      | err _ -> fail (problem "${path} cannot be read");
+    module.scanned m;
+    match (wrap.has_notes 0 m, str.len (string.view o.wit)) with
+      | (false, 0) ->
+        fail (
+          problem
+            "nothing says what ${path} is as a component. Give its world with --wit"
+        )
+      | (true, _)  -> (
+        let j := mut (wrap.create ());
+        let w := mut (book.create ());
+        wrap.component m j w
+      )
+      | _ -> (
+        let all := mut (vec.empty   ());
+        let w   := mut (book.create ());
+        worlds_asked o all w;
+        match vec.len all with
+          | 1 -> (
+            let (out, _) := as_world (at 0 all) m o;
+            out
+          )
+          | _ -> best path 0 all m o (none_best ())
+      )
+  )
+
+// The worlds that the module can have, as their numbers.
+let worlds_asked :
+  ref options -> mut (vec u32) -> mut book.book -> () / fs.read, work :=
+  | o all w -> (
+    let first := wit_loaded o.wit w;
+    match str.len (string.view o.world) with
+      | 0 -> wit.worlds_of first all w
+      | _ -> (
+        let name := book.intern (string.view o.world) w;
+        push (wit.world_named first name w) all
+      )
+  )
+
+// The module as a component with a world, and how much of the world it has.
+let as_world :
+  u32 -> ref module.module -> ref options -> (vec u8, u32) / fs.read, work :=
+  | decl m o -> (
+    let w    := mut (book.create ());
+    let _    := wit_loaded o.wit w;
+    let j    := mut (wrap.create ());
+    let node := wit.world decl w;
+    wrap.add_world node j w;
+    j.encoding := match string.view o.encoding with
+      | ""             -> 0
+      | "utf8"         -> 0
+      | "utf16"        -> 1
+      | "latin1+utf16" -> 2
+      | other ->
+        fail (
+          problem "${o.encoding} is no encoding. It is utf8, utf16 or latin1+utf16"
+        );
+    let size := vec.len j.wants + vec.len j.gives;
+    (wrap.component m j w, size)
+  )
+
+let found_world := (
+  out   : vec u8,
+  size  : u32,
+  twice : bool,
+  why   : string,
+)
+
+let none_best : () -> found_world / alloc :=
+  | () -> found_world (out := vec.empty (), size := 0, twice := false, why := "")
+
+// Take the world that the module fits. A smaller one that it fits as well is a part of it.
+let best :
+  ref string -> u32 -> ref (vec u32) -> ref module.module -> ref options ->
+    found_world -> vec u8 / fs.read, work :=
+  | path i all m o so_far when i < vec.len all -> (
+    let done := with attempt problem
+      as_world all[i] m o;
+    match done with
+      | ok (out, size) when so_far.size < size ->
+        best path (i + 1) all m o (
+          found_world (out := out, size := size, twice := false, why := "")
+        )
+      | ok (out, size)    -> (
+        let twice := so_far.twice ∨ decide_bool (size = so_far.size);
+        best path (i + 1) all m o (
+          found_world (
+            out   := so_far.out,
+            size  := so_far.size,
+            twice := twice,
+            why   := "",
+          )
+        )
+      )
+      | err (problem why) ->
+        best path (i + 1) all m o (
+          found_world (
+            out   := so_far.out,
+            size  := so_far.size,
+            twice := so_far.twice,
+            why   := why,
+          )
+        )
+  )
+  | path _ _ _ _ so_far -> match (so_far.size, so_far.twice) with
+    | (0, _)    -> fail (problem "${path} fits no world: ${so_far.why}")
+    | (_, true) -> fail (problem "${path} fits several worlds. Choose one with --world")
+    | _         -> so_far.out

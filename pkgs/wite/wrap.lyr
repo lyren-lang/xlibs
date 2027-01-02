@@ -1,0 +1,1360 @@
+// Makes a component of a core module that any compiler wrote. What the component is comes from
+// the notes that the tools for bindings leave in the module, or from a text with its world.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(bytes, str, string),
+  unit.(never),
+)
+let env.std.vec
+let env.deps.(
+  wac.cells.(
+    at, byte_at, empty_table, found, keep, problem, push, put, put_all, put_number,
+    put_run, put_text, set, span, table, work,
+  ),
+  wac.names, wac.book,
+  wac.book.(
+    a_component, a_func, a_type, an_instance, func_of, interface, item, push_item,
+    resource, shape_of, signature,
+  ),
+  wac.decode, wac.emit, wite.module,
+)
+
+// What is known while a module is wrapped.
+let {pub} job := (
+  // What the worlds import and export.
+  wants : vec item,
+  gives : vec item,
+  // How the module has its strings: 0 for UTF-8, 1 for UTF-16 and 2 for both.
+  encoding : u32,
+  // Whether there is a world. One can be empty.
+  known : bool,
+  // Whether the module exports a name as some kind of thing.
+  exports : table,
+  // For each import of the module: what it is, the function or the type, and the place of the
+  // function that the module gets.
+  rows : vec u32,
+  // Functions that need the memory of the module are behind a table, since the module has to
+  // be there first. For each: where its type starts and ends, the row of the import, and for
+  // one that drops a resource the name of the export instead.
+  slots : vec u32,
+  // The functions of an interface that the module uses.
+  used : table,
+  // Places in the component.
+  shim    : u32,
+  main    : u32,
+  memory  : u32,
+  realloc : u32,
+)
+
+let {pub} create : () -> job / alloc :=
+  | () ->
+    job (
+      wants    := vec.empty (),
+      gives    := vec.empty (),
+      encoding := 0,
+      known    := false,
+      exports  := empty_table (),
+      rows     := vec.empty (),
+      slots    := vec.empty (),
+      used     := empty_table (),
+      shim     := 0,
+      main     := 0,
+      memory   := 0,
+      realloc  := 0,
+    )
+
+// What a core module has beside its functions, by the codes of a component.
+let core_func : u32 := 8
+
+let core_table : u32 := 9
+
+let core_memory : u32 := 10
+
+let core_instance : u32 := 13
+
+// Write the component. The job has the world if the module has no notes.
+let {pub} component :
+  ref module.module -> mut job -> mut book.book ->
+    vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | m j w -> (
+    notes 0 m j w;
+    match j.known with
+      | true  -> ()
+      | false ->
+        fail (problem "nothing says what the module is as a component. Give its world");
+    exports_known 0 m j w;
+    emit.start w;
+    planned 0 m j w;
+    wanted 0 j w;
+    dropped 0 j w;
+    resolved 0 j w;
+    let code := mut (vec.empty ());
+    module.put_without "component-type" m code;
+    emit.raw_section 1 (vec.view code) w;
+    let main := emit.counted 0 0 w;
+    shimmed m j w;
+    resources 0 j w;
+    given 0 m j w;
+    instantiated main m j w;
+    filled m j w;
+    started j w;
+    lifted 0 j w;
+    emit.finished w
+  )
+
+// Notes
+
+// Whether the module says itself what it is as a component.
+let {pub} has_notes : u32 -> ref module.module -> bool / diverge :=
+  | i m when i < vec.len m.sections -> (
+    let id   := at i m.sections;
+    let from := at (i + 1) m.sections;
+    match module.is_note id from "component-type" m with
+      | true  -> true
+      | false -> has_notes (i + 3) m
+  )
+  | _ _ -> false
+
+let notes : u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | i m j w when i < vec.len m.sections -> (
+    let id   := at i m.sections;
+    let from := at (i + 1) m.sections;
+    let to   := at (i + 2) m.sections;
+    match module.is_note id from "component-type" m with
+      | true  -> noted from to m j w
+      | false -> ();
+    notes (i + 3) m j w
+  )
+  | _ _ _ _ -> ()
+
+let noted : u32 -> u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | from to m j w -> (
+    let start := vec.len w.data;
+    put_run from to (vec.view m.data) w.data;
+    w.cursor := start;
+    let _    := decode.name w;
+    let from := w.cursor;
+    let id   := decode.component 0 from (vec.len w.data) w;
+    worlds (book.exports_of id w) j w;
+    // The note says how the strings are behind a word of its own.
+    let sign := book.intern "wit-component-encoding" w;
+    encoded (from + 8) (names.length sign w.names) j w
+  )
+
+// The worlds that are in a component as types.
+let {pub} worlds :
+  span -> mut job -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | s _ _ when s.count = 0 -> ()
+  | s j w -> (
+    let one := book.item_at s.start w;
+    match one.sort with
+      | a_type -> (
+        let outer := decode.opened one.node 0 0 book.none_yet w;
+        world_in (book.exports_of outer w) j w
+      )
+      | _      -> ();
+    worlds (rest s) j w
+  )
+
+let world_in : span -> mut job -> mut book.book -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s j w -> (
+    let one := book.item_at s.start w;
+    match one.sort with
+      | a_component -> (
+        let id := decode.opened one.node one.name 0 book.none_yet w;
+        add_world id j w
+      )
+      | _           -> ();
+    world_in (rest s) j w
+  )
+
+// Take what a world imports and exports. Something that is there already stays once.
+let {pub} add_world :
+  u32 -> mut job -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | id j w -> (
+    j.known := true;
+    all_wanted (book.imports_of id w) j w;
+    all_given  (book.exports_of id w) j w
+  )
+
+let all_wanted : span -> mut job -> ref book.book -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s j w -> (
+    push_item (book.item_at s.start w) j.wants;
+    all_wanted (rest s) j w
+  )
+
+let all_given : span -> mut job -> ref book.book -> () / work :=
+  | s _ _ when s.count = 0 -> ()
+  | s j w -> (
+    let one := book.item_at s.start w;
+    match item_of one.name 0 j.gives with
+      | some _ -> ()
+      | none   -> push_item one j.gives;
+    all_given (rest s) j w
+  )
+
+let item_of : u32 -> u32 -> ref (vec item) -> option item / diverge :=
+  | name i xs when i < vec.len xs -> match xs[i] with
+    | one when one.name = name -> some one
+    | _                        -> item_of name (i + 1) xs
+  | _ _ _ -> none
+
+// The first section of the note is the one that says it.
+let encoded : u32 -> u32 -> mut job -> ref book.book -> () / work :=
+  | at_section size j w -> match byte_at at_section w.data with
+    | 0 -> (
+      // The sign for the section, two sizes, the word, and a version.
+      j.encoding := byte_at (at_section + 4 + size) w.data;
+    )
+    | _ -> ()
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+// Names
+
+let run : u32 -> u32 -> ref module.module -> mut book.book -> u32 / work :=
+  | from size m w -> names.intern_run from (from + size) (vec.view m.data) w.names
+
+let exports_known : u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | i m j w when i < vec.len m.exports -> (
+    let name := run (at i m.exports) (at (i + 1) m.exports) m w;
+    keep name (at (i + 2) m.exports) 1 j.exports;
+    exports_known (i + 4) m j w
+  )
+  | _ _ _ _ -> ()
+
+let has : u32 -> u32 -> ref job -> bool / diverge :=
+  | name kind j -> match found name kind j.exports with
+    | some _ -> true
+    | none   -> false
+
+// The letters behind some others that a name starts with.
+let behind : str -> u32 -> mut book.book -> option u32 / work :=
+  | first name w -> match starts 0 (str.bytes first) name w with
+    | false -> none
+    | true  -> (
+      let size := names.length name w.names;
+      some (names.intern_part name (str.len first) size w.names)
+    )
+
+let starts : u32 -> bytes -> u32 -> ref book.book -> bool / diverge :=
+  | i first name w when i < slice.len first -> match names.letter i name w.names with
+    | one when one = u32 first[i] -> starts (i + 1) first name w
+    | _                           -> false
+  | _ _ _ _ -> true
+
+// How a module exports a part of an interface. A function of the world has its bare name.
+let {pub} core_name :
+  str -> u32 -> str -> u32 -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | first owner middle name w -> (
+    let out := mut (vec.empty ());
+    put_text first out;
+    match owner with
+      | 0 -> ()
+      | _ -> (
+        names.put_letters owner w.names out;
+        put_text "#" out
+      );
+    put_text middle out;
+    names.put_letters name w.names out;
+    names.intern_bytes (vec.view out) w.names
+  )
+
+// Imports of the module
+
+let lowered : u32 := 1
+
+let makes : u32 := 2
+
+let drops : u32 := 3
+
+let shows : u32 := 4
+
+// Find out what each import is. A row has the code, the node, the number of the wish and the
+// name of the function.
+let planned : u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | i m j w when i < vec.len m.imports -> (
+    let from := run (at i m.imports) (at (i + 1) m.imports) m w;
+    let name := run (at (i + 2) m.imports) (at (i + 3) m.imports) m w;
+    match at (i + 4) m.imports with
+      | 0 -> plan from name j w
+      | _ -> (
+        let what := "${book.word from w} ${book.word name w}";
+        fail (problem "the module imports ${what}, which is no function")
+      );
+    planned (i + 6) m j w
+  )
+  | _ _ _ _ -> ()
+
+let row_size : u32 := 6
+
+let add_row : u32 -> u32 -> u32 -> u32 -> u32 -> mut job -> () / work :=
+  | code node wish name from j -> (
+    push code j.rows;
+    push node j.rows;
+    push wish j.rows;
+    push name j.rows;
+    push from j.rows;
+    push 0    j.rows
+  )
+
+let plan : u32 -> u32 -> mut job -> mut book.book -> () / work :=
+  | from name j w -> match behind "[export]" from w with
+    | some owner -> plan_own owner from name j w
+    | none -> (
+      let root := book.intern "$root" w;
+      match decide_bool (from = root) with
+        | true  -> plan_bare from name j w
+        | false -> plan_part from name j w
+    )
+
+let unknown_import : u32 -> u32 -> mut book.book -> () / work :=
+  | from name w -> (
+    let what := "${book.word name w} from ${book.word from w}";
+    match string.view (book.word from w) with
+      | "wasi_snapshot_preview1" ->
+        fail (
+          problem
+            "the module imports ${what}, which is WASI 0.1. Make it a component with an adapter first, as wasm-tools component new does"
+        )
+      | _ -> fail (problem "the module imports ${what}, which its world does not have")
+  )
+
+let plan_bare : u32 -> u32 -> mut job -> mut book.book -> () / work :=
+  | from name j w -> match behind "[resource-drop]" name w with
+    | some type -> match wish_of type 0 j w with
+      | some i -> add_row drops (wish_at i j).node (i + 1) name from j
+      | none   -> unknown_import from name w
+    | none -> match wish_of name 0 j w with
+      | some i -> (
+        keep i 0 1 j.used;
+        add_row lowered (wish_at i j).node (i + 1) name from j
+      )
+      | none   -> unknown_import from name w
+
+let plan_part : u32 -> u32 -> mut job -> mut book.book -> () / work :=
+  | from name j w -> match wish_of from 0 j w with
+    | none   -> unknown_import from name w
+    | some i -> (
+      let parts := book.exports_of (wish_at i j).node w;
+      match behind "[resource-drop]" name w with
+        | some type -> match book.find type parts w with
+          | some one -> (
+            keep i 0 1 j.used;
+            add_row drops one.node (i + 1) name from j
+          )
+          | none     -> unknown_import from name w
+        | none -> match book.find name parts w with
+          | some one -> (
+            keep i 0 1 j.used;
+            keep i one.name 1 j.used;
+            add_row lowered one.node (i + 1) name from j
+          )
+          | none     -> unknown_import from name w
+    )
+
+// What a module asks for to handle the resources that it exports.
+let plan_own : u32 -> u32 -> u32 -> mut job -> mut book.book -> () / work :=
+  | owner from name j w -> match item_of owner 0 j.gives with
+    | none     -> unknown_import from name w
+    | some one -> (
+      let (code, type) := own_kind name w;
+      match (code, book.find type (book.exports_of one.node w) w) with
+        | (0, _)        -> unknown_import from name w
+        | (_, none)     -> unknown_import from name w
+        | (_, some one) -> add_row code one.node 0 name from j
+    )
+
+let own_kind : u32 -> mut book.book -> (u32, u32) / work :=
+  | name w -> match behind "[resource-new]" name w with
+    | some type -> (makes, type)
+    | none -> match behind "[resource-drop]" name w with
+      | some type -> (drops, type)
+      | none -> match behind "[resource-rep]" name w with
+        | some type -> (shows, type)
+        | none      -> (0, 0)
+
+let wish_at : u32 -> ref job -> item :=
+  | i j when i < vec.len j.wants -> j.wants[i]
+  | _ _ -> item (name := 0, sort := a_func, node := 0)
+
+// The number of the wish with a name, or of one whose version can take its place. Several
+// worlds can have it, and not each has all of its functions.
+let wish_of : u32 -> u32 -> mut job -> mut book.book -> option u32 / work :=
+  | name _ j w -> match exact_wish name 0 j with
+    | some i -> some i
+    | none   -> near_wish (book.track name w) 0 j w
+
+let exact_wish : u32 -> u32 -> ref job -> option u32 / diverge :=
+  | name i j when i < vec.len j.wants -> match j.wants[i] with
+    | one when one.name = name -> some i
+    | _                        -> exact_wish name (i + 1) j
+  | _ _ _ -> none
+
+let near_wish : u32 -> u32 -> ref job -> mut book.book -> option u32 / work :=
+  | track i j w when i < vec.len j.wants -> match book.track j.wants[i].name w with
+    | one when one = track -> some i
+    | _                    -> near_wish track (i + 1) j w
+  | _ _ _ _ -> none
+
+// Ask for what the module uses. Interfaces keep their types, and the functions in use.
+let wanted : u32 -> mut job -> mut book.book -> () / work :=
+  | i j w when i < vec.len j.wants -> (
+    let one := j.wants[i];
+    match (one.sort, found i 0 j.used) with
+      | (a_func, none)   -> ()
+      | (an_instance, _) -> (
+        let base := vec.len w.open;
+        used_parts i (book.exports_of one.node w) j w;
+        book.set_shape (book.plain one.node w) (interface (book.gathered base w)) w;
+        let _ := emit.want one w;
+        ()
+      )
+      | _ -> (
+        let _ := emit.want one w;
+        ()
+      );
+    wanted (i + 1) j w
+  )
+  | _ _ _ -> ()
+
+let used_parts : u32 -> span -> mut job -> mut book.book -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | i s j w -> (
+    let one := book.item_at s.start w;
+    match (one.sort, found i one.name j.used) with
+      | (a_func, none) -> ()
+      | _              -> push_item one w.open;
+    used_parts i (rest s) j w
+  )
+
+// Write the imports of the component that the module uses.
+let dropped : u32 -> mut job -> mut book.book -> () / work :=
+  | i j w when i < vec.len j.wants -> (
+    match found i 0 j.used with
+      | none   -> ()
+      | some _ -> (
+        let _ := import_place i j w;
+        ()
+      );
+    dropped (i + 1) j w
+  )
+  | _ _ _ -> ()
+
+let import_place : u32 -> ref job -> mut book.book -> u32 / work :=
+  | i j w -> match found (book.track (wish_at i j).name w) 0 w.tracks with
+    | some g -> emit.group_place g w
+    | none   -> fail (problem "an import is lost")
+
+// Put the function of the component, or the type, in the place of the node of each row.
+let resolved : u32 -> mut job -> mut book.book -> () / work :=
+  | i j w when i < vec.len j.rows -> (
+    let node := at (i + 1) j.rows;
+    let wish := at (i + 2) j.rows;
+    match (at i j.rows, wish) with
+      | (1, _) -> (
+        let place := function_place i wish j w;
+        slot_if_needed i node j w;
+        set (i + 2) place j.rows
+      )
+      | _      -> ();
+    resolved (i + row_size) j w
+  )
+  | _ _ _ -> ()
+
+let function_place : u32 -> u32 -> ref job -> mut book.book -> u32 / work :=
+  | i wish j w -> (
+    let n := import_place (wish - 1) j w;
+    match (wish_at (wish - 1) j).sort with
+      | an_instance -> drawn 1 n (at (i + 3) j.rows) w
+      | _           -> n
+  )
+
+// Take something out of an instance.
+let drawn : u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | code instance name w -> (
+    emit.mark        code     w;
+    emit.mark        0        w;
+    emit.mark_number instance w;
+    emit.mark_name   name     w;
+    emit.commit  0 6    w;
+    emit.counted 0 code w
+  )
+
+let drawn_core : u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | code instance name w -> (
+    emit.mark 0 w;
+    emit.mark (code - 8) w;
+    emit.mark        1        w;
+    emit.mark_number instance w;
+    emit.mark_name   name     w;
+    emit.commit  0 6    w;
+    emit.counted 0 code w
+  )
+
+// How types are in a module
+
+let memory : u32 := 1
+
+let realloc : u32 := 2
+
+let strings : u32 := 4
+
+// How many numbers a type takes, and at most 17.
+let width : u32 -> ref book.book -> u32 / diverge :=
+  | id w -> match shape_of id w with
+    | book.unknown           -> 0
+    | book.primitive 0x73    -> 2
+    | book.list_of   _       -> 2
+    | book.map_of    _       -> 2
+    | book.fixed_list (t, n) -> times n (width t w)
+    | book.record    s       -> widths s w
+    | book.tuple     s       -> widths s w
+    | book.variant   s       -> 1 + widest s w
+    | book.option_of t       -> 1 + width  t w
+    | book.result_of (a, b)  -> 1 + larger (width a w) (width b w)
+    | book.flags s           -> (s.count + 31) >> 5
+    | book.named t           -> width t w
+    | _                      -> 1
+
+let times : u32 -> u32 -> u32 :=
+  | n size when n < 17 -> n * size
+  | _ size             -> 17 * size
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let widths : span -> ref book.book -> u32 / diverge :=
+  | s _ when s.count = 0 -> 0
+  | s w -> match width (book.item_at s.start w).node w with
+    | n when 16 < n -> 17
+    | n             -> n + widths (rest s) w
+
+let widest : span -> ref book.book -> u32 / diverge :=
+  | s _ when s.count = 0 -> 0
+  | s w -> larger (width (book.item_at s.start w).node w) (widest (rest s) w)
+
+// Whether a type has parts in memory, and strings.
+let holds : u32 -> ref book.book -> u32 / diverge :=
+  | id w -> match shape_of id w with
+    | book.primitive 0x73    -> strings + memory
+    | book.list_of   t       -> (memory | holds t w)
+    | book.map_of     (a, b) -> (memory | holds a w | holds b w)
+    | book.fixed_list (t, _) -> holds t w
+    | book.record    s       -> hold s w
+    | book.tuple     s       -> hold s w
+    | book.variant   s       -> hold s w
+    | book.option_of t       -> holds t w
+    | book.result_of (a, b)  -> (holds a w | holds b w)
+    | book.named t           -> holds t w
+    | _                      -> 0
+
+let hold : span -> ref book.book -> u32 / diverge :=
+  | s _ when s.count = 0 -> 0
+  | s w -> (holds (book.item_at s.start w).node w | hold (rest s) w)
+
+let signature_of : u32 -> ref book.book -> signature / diverge :=
+  | id w -> match shape_of (book.plain id w) w with
+    | func_of f -> f
+    | _         -> signature (params := book.none_yet, result := 0, is_async := false)
+
+// What a function needs: the memory, a way to get more of it, and how strings are.
+let needs : bool -> u32 -> ref book.book -> u32 / diverge :=
+  | is_lift id w -> (
+    let f       := signature_of id w;
+    let params  := hold f.params w;
+    let result  := holds f.result w;
+    let strings := (params | result) & strings;
+    let many    := 16 < widths f.params w;
+    let wide    := 1 < width f.result w;
+    let parts   := params + result;
+    let memory  := match 0 < parts ∨ many ∨ wide with
+      | true  -> memory
+      | false -> 0;
+    // The one who calls puts what it gives into the memory of the other.
+    let inward := match is_lift with
+      | true  -> 0 < params ∨ many
+      | false -> 0 < result;
+    match inward with
+      | true  -> strings + memory + realloc
+      | false -> strings + memory
+  )
+
+// The shim
+
+let slot_size : u32 := 4
+
+let slot_if_needed : u32 -> u32 -> mut job -> mut book.book -> () / work :=
+  | i node j w -> (
+    let options := needs false node w;
+    match options with
+      | 0 -> ()
+      | _ -> (
+        set (i + 5) (div (vec.len j.slots) slot_size + 1) j.rows;
+        push i       j.slots;
+        push 0       j.slots;
+        push options j.slots;
+        push 0       j.slots
+      )
+  )
+
+// Resources that the module exports have a function that frees one.
+let dtor_slots : u32 -> mut job -> mut book.book -> () / work :=
+  | i j w when i < vec.len j.gives -> (
+    let one := j.gives[i];
+    match one.sort with
+      | an_instance -> dtors one.name (book.exports_of one.node w) j w
+      | _           -> ();
+    dtor_slots (i + 1) j w
+  )
+  | _ _ _ -> ()
+
+let dtors : u32 -> span -> mut job -> mut book.book -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | owner s j w -> (
+    let one := book.item_at s.start w;
+    match (one.sort, shape_of one.node w) with
+      | (a_type, resource) -> (
+        let name := core_name "" owner "[dtor]" one.name w;
+        let name := match has name 0 j with
+          | true  -> name
+          | false -> 0;
+        push 0xffffffff j.slots;
+        push name j.slots;
+        push 0 j.slots;
+        push one.node j.slots
+      )
+      | _                  -> ();
+    dtors owner (rest s) j w
+  )
+
+let digits : u32 -> mut book.book -> u32 / work :=
+  | n w -> (
+    let letters := "${n}";
+    book.intern (string.view letters) w
+  )
+
+let slots_of : ref job -> u32 :=
+  | j -> div (vec.len j.slots) slot_size
+
+// A module whose functions call what its table has, by number.
+let shimmed : ref module.module -> mut job -> mut book.book -> () / work :=
+  | m j w -> (
+    dtor_slots 0 j w;
+    match slots_of j with
+      | 0 -> ()
+      | n -> (
+        let code := mut (vec.empty ());
+        put_text "\u{0}asm\u{1}\u{0}\u{0}\u{0}" code;
+        slot_types m j code;
+        let part := mut (vec.empty ());
+        put_number n part;
+        counted_up 0 n part;
+        put_section 3 part code;
+        put 1 part;
+        put_table n part;
+        put_section 4 part code;
+        put_number (n + 1) part;
+        shim_exports 0 n w part;
+        put_section 7 part code;
+        put_number n part;
+        shim_codes 0 n m j part;
+        put_section 10 part code;
+        emit.raw_section 1 (vec.view code) w;
+        let shim := emit.counted 0 0 w;
+        emit.mark        0    w;
+        emit.mark_number shim w;
+        emit.mark        0    w;
+        emit.commit 0 2 w;
+        j.shim := emit.counted 0 core_instance w;
+      )
+  )
+
+// Put the part behind its number and its size, and start the next one.
+let {pub} put_section :
+  u32 -> mut (vec u8) -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | id part out -> (
+    put id out;
+    put_number (vec.len  part) out;
+    put_all    (vec.view part) out;
+    vec.truncate 0 part
+  )
+
+let counted_up : u32 -> u32 -> mut (vec u8) -> () / work :=
+  | i n out when i < n -> (
+    put_number i out;
+    counted_up (i + 1) n out
+  )
+  | _ _ _ -> ()
+
+let put_table : u32 -> mut (vec u8) -> () / work :=
+  | n out -> (
+    put 0x70 out;
+    put 1    out;
+    put_number n out;
+    put_number n out
+  )
+
+let slot_types : ref module.module -> ref job -> mut (vec u8) -> () / work :=
+  | m j code -> (
+    let part := mut (vec.empty ());
+    put_number (slots_of j) part;
+    slot_type 0 m j part;
+    put_section 1 part code
+  )
+
+let slot_type : u32 -> ref module.module -> ref job -> mut (vec u8) -> () / work :=
+  | k m j part when k < slots_of j -> (
+    let (from, to) := type_of k m j;
+    match to with
+      | 0 -> put_text "\u{60}\u{1}\u{7f}\u{0}" part
+      | _ -> put_run from to (vec.view m.data) part;
+    slot_type (k + 1) m j part
+  )
+  | _ _ _ _ -> ()
+
+// Where the type of a slot is in the module. One that frees a resource has none.
+let type_of : u32 -> ref module.module -> ref job -> (u32, u32) :=
+  | k m j -> match at (k * slot_size) j.slots with
+    | 0xffffffff -> (0, 0)
+    | row -> (
+      let t := at (div row row_size * 6 + 5) m.imports;
+      (at (t * 2) m.types, at (t * 2 + 1) m.types)
+    )
+
+let shim_exports : u32 -> u32 -> mut book.book -> mut (vec u8) -> () / work :=
+  | i n w part when i < n -> (
+    names.put_name (digits i w) w.names part;
+    put 0 part;
+    put_number i part;
+    shim_exports (i + 1) n w part
+  )
+  | _ _ w part -> (
+    names.put_name (book.intern "$imports" w) w.names part;
+    put 1 part;
+    put 0 part
+  )
+
+let shim_codes :
+  u32 -> u32 -> ref module.module -> ref job -> mut (vec u8) -> () / work :=
+  | i n m j part when i < n -> (
+    let (from, to) := type_of i m j;
+    let params := match to with
+      | 0 -> 1
+      | _ -> byte_at (from + 1) m.data;
+    let body := mut (vec.empty ());
+    put 0 body;
+    params_put 0 params body;
+    put 0x41 body;
+    module.put_signed i body;
+    put 0x11 body;
+    put_number i body;
+    put 0    body;
+    put 0x0b body;
+    put_number (vec.len  body) part;
+    put_all    (vec.view body) part;
+    shim_codes (i + 1) n m j part
+  )
+  | _ _ _ _ _ -> ()
+
+let params_put : u32 -> u32 -> mut (vec u8) -> () / work :=
+  | i n body when i < n -> (
+    put 0x20 body;
+    put_number i body;
+    params_put (i + 1) n body
+  )
+  | _ _ _ -> ()
+
+// Resources that the component has of its own.
+let resources : u32 -> mut job -> mut book.book -> () / work :=
+  | k j w when k < slots_of j -> (
+    match at (k * slot_size) j.slots with
+      | 0xffffffff -> (
+        let free := drawn_core core_func j.shim (digits k w) w;
+        emit.mark        0x3f w;
+        emit.mark        0x7f w;
+        emit.mark        1    w;
+        emit.mark_number free w;
+        emit.commit 0 7 w;
+        let type := emit.counted 0 3 w;
+        keep (at 0 w.levels) (at (k * slot_size + 3) j.slots) type w.places
+      )
+      | _          -> ();
+    resources (k + 1) j w
+  )
+  | _ _ _ -> ()
+
+// What the module gets
+
+let given : u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | i m j w when i < vec.len j.rows -> (
+    let slot := at (i + 5) j.rows;
+    let n    := match (at i j.rows, slot) with
+      | (1, 0)    -> (
+        emit.mark 1 w;
+        emit.mark 0 w;
+        emit.mark_number (at (i + 2) j.rows) w;
+        emit.mark 0 w;
+        emit.commit 0 8 w;
+        emit.counted 0 core_func w
+      )
+      | (1, _)    -> drawn_core core_func j.shim (digits (slot - 1) w) w
+      | (code, _) -> (
+        let node := at (i + 1) j.rows;
+        emit.prepare node w;
+        let type := emit.type_place 0 node w;
+        emit.mark code w;
+        emit.mark_number type w;
+        emit.commit 0 8 w;
+        emit.counted 0 core_func w
+      );
+    set (i + 5) n j.rows;
+    given (i + row_size) m j w
+  )
+  | _ _ _ _ -> ()
+
+let instantiated : u32 -> ref module.module -> mut job -> mut book.book -> () / work :=
+  | main m j w -> (
+    // The instances that the module imports from, by their names and their places.
+    let from := mut (vec.empty ());
+    grouped 0 from j w;
+    emit.mark 0 w;
+    emit.mark_number main w;
+    emit.mark_number (vec.len from >> 1) w;
+    sources 0 from w;
+    emit.commit 0 2 w;
+    j.main := emit.counted 0 core_instance w;
+    match has (book.intern "memory" w) 2 j with
+      | true  -> (
+        j.memory := drawn_core core_memory j.main (book.intern "memory" w) w + 1;
+      )
+      | false -> ();
+    match realloc_name j w with
+      | 0    -> ()
+      | name -> (
+        j.realloc := drawn_core core_func j.main name w + 1;
+      )
+  )
+
+let realloc_name : ref job -> mut book.book -> u32 / work :=
+  | j w -> (
+    let name := book.intern "cabi_realloc" w;
+    match has name 0 j with
+      | true  -> name
+      | false -> (
+        let old := book.intern "canonical_abi_realloc" w;
+        match has old 0 j with
+          | true  -> old
+          | false -> 0
+      )
+  )
+
+let sources : u32 -> ref (vec u32) -> mut book.book -> () / work :=
+  | i from w when i < vec.len from -> (
+    emit.mark_name (at i from) w;
+    emit.mark 0x12 w;
+    emit.mark_number (at (i + 1) from) w;
+    sources (i + 2) from w
+  )
+  | _ _ _ -> ()
+
+// An instance for each name that the module imports from.
+let grouped : u32 -> mut (vec u32) -> ref job -> mut book.book -> () / work :=
+  | i from j w when i < vec.len j.rows -> (
+    let name := at (i + 4) j.rows;
+    match earlier name 0 i j with
+      | true  -> ()
+      | false -> (
+        emit.mark 1 w;
+        emit.mark_number (same_source name i j) w;
+        from_source name i j w;
+        emit.commit 0 2 w;
+        push name from;
+        push (emit.counted 0 core_instance w) from
+      );
+    grouped (i + row_size) from j w
+  )
+  | _ _ _ _ -> ()
+
+let earlier : u32 -> u32 -> u32 -> ref job -> bool / diverge :=
+  | name i to j when i < to -> match at (i + 4) j.rows with
+    | one when one = name -> true
+    | _                   -> earlier name (i + row_size) to j
+  | _ _ _ _ -> false
+
+let same_source : u32 -> u32 -> ref job -> u32 / diverge :=
+  | name i j when i < vec.len j.rows -> match at (i + 4) j.rows with
+    | one when one = name -> 1 + same_source name (i + row_size) j
+    | _                   -> same_source name (i + row_size) j
+  | _ _ _ -> 0
+
+let from_source : u32 -> u32 -> ref job -> mut book.book -> () / work :=
+  | name i j w when i < vec.len j.rows -> (
+    match at (i + 4) j.rows with
+      | one when one = name -> (
+        let what := at (i + 3) j.rows;
+        emit.mark_name what w;
+        emit.mark 0 w;
+        let place := at (i + 5) j.rows;
+        emit.mark_number place w
+      )
+      | _                   -> ();
+    from_source name (i + row_size) j w
+  )
+  | _ _ _ _ -> ()
+
+// Options
+
+let options : u32 -> u32 -> u32 -> ref job -> mut book.book -> () / work :=
+  | needs post name j w -> (
+    let word := book.word name w;
+    match (needs & memory, j.memory) with
+      | (1, 0) ->
+        fail (problem "${word} needs the memory, and the module does not export it")
+      | _      -> ();
+    match (needs & realloc, j.realloc) with
+      | (2, 0) ->
+        fail (problem "${word} needs cabi_realloc, and the module does not export it")
+      | _      -> ();
+    emit.mark (ones needs + cap post) w;
+    match needs & strings with
+      | 0 -> ()
+      | _ -> emit.mark j.encoding w;
+    match needs & memory with
+      | 0 -> ()
+      | _ -> one_option 3 (j.memory - 1) w;
+    match needs & realloc with
+      | 0 -> ()
+      | _ -> one_option 4 (j.realloc - 1) w;
+    match post with
+      | 0 -> ()
+      | _ -> one_option 5 (post - 1) w
+  )
+
+let one_option : u32 -> u32 -> mut book.book -> () / work :=
+  | code place w -> (
+    emit.mark code w;
+    emit.mark_number place w
+  )
+
+let ones : u32 -> u32 :=
+  | n -> (n & 1) + (n >> 1 & 1) + (n >> 2 & 1)
+
+let cap : u32 -> u32 :=
+  | 0 -> 0
+  | _ -> 1
+
+// Put the functions into the table, now that there is a memory.
+let filled : ref module.module -> mut job -> mut book.book -> () / work :=
+  | m j w -> match slots_of j with
+    | 0 -> ()
+    | n -> (
+      let places := mut (vec.empty ());
+      slot_places 0 places j w;
+      let table := drawn_core core_table j.shim (book.intern "$imports" w) w;
+      emit.mark 1 w;
+      emit.mark_number (n + 1) w;
+      fill_parts 0 places w;
+      emit.mark_name (book.intern "$imports" w) w;
+      emit.mark 1 w;
+      emit.mark_number table w;
+      emit.commit 0 2 w;
+      let from := emit.counted 0 core_instance w;
+      let code := mut (vec.empty ());
+      put_text "\u{0}asm\u{1}\u{0}\u{0}\u{0}" code;
+      slot_types m j code;
+      fill_module n w code;
+      emit.raw_section 1 (vec.view code) w;
+      let fill := emit.counted 0 0 w;
+      instance_from fill from w
+    )
+
+// An instance of a module that imports from one other, under no name.
+let instance_from : u32 -> u32 -> mut book.book -> () / work :=
+  | what from w -> (
+    emit.mark        0    w;
+    emit.mark_number what w;
+    emit.mark        1    w;
+    emit.mark        0    w;
+    emit.mark        0x12 w;
+    emit.mark_number from w;
+    emit.commit 0 2 w;
+    let _ := emit.counted 0 core_instance w;
+    ()
+  )
+
+let slot_places : u32 -> mut (vec u32) -> mut job -> mut book.book -> () / work :=
+  | k places j w when k < slots_of j -> (
+    let i     := k * slot_size;
+    let place := match at i j.slots with
+      | 0xffffffff -> match at (i + 1) j.slots with
+        // Nobody has to free it, but the table has to have something.
+        | 0    -> nothing_freed w
+        | name -> drawn_core core_func j.main name w
+      | row -> (
+        emit.mark 1 w;
+        emit.mark 0 w;
+        emit.mark_number (at (row + 2) j.rows) w;
+        options (at (i + 2) j.slots) 0 (at (row + 3) j.rows) j w;
+        emit.commit 0 8 w;
+        emit.counted 0 core_func w
+      );
+    push place places;
+    slot_places (k + 1) places j w
+  )
+  | _ _ _ _ -> ()
+
+// A module with one function that does nothing.
+let nothing_freed : mut book.book -> u32 / work :=
+  | w -> (
+    let code := mut (vec.empty ());
+    put_text "\u{0}asm\u{1}\u{0}\u{0}\u{0}" code;
+    put_text "\u{1}\u{5}\u{1}\u{60}\u{1}\u{7f}\u{0}\u{3}\u{2}\u{1}\u{0}"     code;
+    put_text "\u{7}\u{5}\u{1}\u{1}0\u{0}\u{0}\u{a}\u{4}\u{1}\u{2}\u{0}\u{b}" code;
+    emit.raw_section 1 (vec.view code) w;
+    let what := emit.counted 0 0 w;
+    emit.mark        0    w;
+    emit.mark_number what w;
+    emit.mark        0    w;
+    emit.commit 0 2 w;
+    let from := emit.counted 0 core_instance w;
+    drawn_core core_func from (digits 0 w) w
+  )
+
+let fill_parts : u32 -> ref (vec u32) -> mut book.book -> () / work :=
+  | k places w when k < vec.len places -> (
+    emit.mark_name (digits k w) w;
+    emit.mark 0 w;
+    emit.mark_number (at k places) w;
+    fill_parts (k + 1) places w
+  )
+  | _ _ _ -> ()
+
+let fill_module : u32 -> mut book.book -> mut (vec u8) -> () / work :=
+  | n w code -> (
+    let part := mut (vec.empty ());
+    put_number (n + 1) part;
+    fill_imports 0 n w part;
+    put_section 2 part code;
+    put_text "\u{1}\u{0}\u{41}\u{0}\u{b}" part;
+    put_number n part;
+    counted_up 0 n part;
+    put_section 9 part code
+  )
+
+let fill_imports : u32 -> u32 -> mut book.book -> mut (vec u8) -> () / work :=
+  | i n w part when i < n -> (
+    put 0 part;
+    names.put_name (digits i w) w.names part;
+    put 0 part;
+    put_number i part;
+    fill_imports (i + 1) n w part
+  )
+  | _ n w part -> (
+    put 0 part;
+    names.put_name (book.intern "$imports" w) w.names part;
+    put 1 part;
+    put_table n part
+  )
+
+// Call what the module has to start, before anything else calls it.
+let started : mut job -> mut book.book -> () / work :=
+  | j w -> (
+    let name := book.intern "_initialize" w;
+    match has name 0 j with
+      | false -> ()
+      | true  -> (
+        let start := drawn_core core_func j.main name w;
+        emit.mark        1     w;
+        emit.mark        1     w;
+        emit.mark        0     w;
+        emit.mark        0     w;
+        emit.mark_number start w;
+        emit.commit 0 2 w;
+        let from := emit.counted 0 core_instance w;
+        let code := mut (vec.empty ());
+        put_text "\u{0}asm\u{1}\u{0}\u{0}\u{0}"    code;
+        put_text "\u{1}\u{4}\u{1}\u{60}\u{0}\u{0}" code;
+        put_text "\u{2}\u{5}\u{1}\u{0}\u{0}\u{0}\u{0}\u{8}\u{1}\u{0}" code;
+        emit.raw_section 1 (vec.view code) w;
+        let what := emit.counted 0 0 w;
+        instance_from what from w
+      )
+  )
+
+// Exports
+
+let lifted : u32 -> mut job -> mut book.book -> () / work :=
+  | i j w when i < vec.len j.gives -> (
+    let one  := j.gives[i];
+    let code := emit.code_of one.sort;
+    let n    := match one.sort with
+      | a_func      -> lift 0 one j w
+      | an_instance -> lifted_all one j w
+      | _           -> fail (problem "${book.word one.name w} cannot be exported");
+    emit.put_extern one.name w;
+    emit.mark        code w;
+    emit.mark_number n    w;
+    emit.mark        0    w;
+    emit.commit 0 11 w;
+    let place := emit.counted 0 code w;
+    match one.sort with
+      | an_instance -> emit.shown (book.plain one.node w) place w
+      | _           -> ();
+    lifted (i + 1) j w
+  )
+  | _ _ _ -> ()
+
+// An interface is an instance of a component that only gives names to what it gets, since
+// types have names there alone.
+let lifted_all : item -> mut job -> mut book.book -> u32 / work :=
+  | one j w -> (
+    let parts := book.exports_of one.node w;
+    let funcs := mut (vec.empty ());
+    lifts one.name parts funcs j w;
+    // The types that the component gets, with their names.
+    let types := mut (vec.empty ());
+    let (base, old) := emit.nested w;
+    types_got (book.plain one.node w) parts types w;
+    funcs_got parts w;
+    emit.renewed w;
+    places_back (book.plain one.node w) 0 types w;
+    named_parts 0 parts w;
+    let what := emit.nested_end base old w;
+    types_placed 0 types w;
+    emit.mark 0 w;
+    emit.mark_number what w;
+    emit.mark_number (div (vec.len types) 3 + vec.len funcs) w;
+    types_put 0 types w;
+    funcs_put 0 parts funcs w;
+    emit.commit  0 5 w;
+    emit.counted 0 5 w
+  )
+
+// For each type: the name, the node and the place. Those of other interfaces come before the
+// types that have them.
+let types_got : u32 -> span -> mut (vec u32) -> mut book.book -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | owner s types w -> (
+    let one := book.item_at s.start w;
+    inside owner one.node types w;
+    match one.sort with
+      | a_type -> type_got one types w
+      | _      -> ();
+    types_got owner (rest s) types w
+  )
+
+let type_got : item -> mut (vec u32) -> mut book.book -> () / work :=
+  | one types w -> (
+    let word := "import-type-${book.word one.name w}-${div (vec.len types) 3}";
+    let name := book.intern (string.view word) w;
+    let n    := emit.bound_type 0 10 (
+      item (name := name, sort := a_type, node := one.node)
+    ) w;
+    keep (at 0 w.levels) one.node n w.places;
+    push name types;
+    push one.node types;
+    push n types
+  )
+
+let outside : u32 -> u32 -> mut (vec u32) -> mut book.book -> () / work :=
+  | owner id types w -> (
+    let one := book.get id w;
+    match (found (at 0 w.levels) id w.places, one.owner) with
+      | (some _, _) -> ()
+      | (_, 0)      -> inside owner id types w
+      | (_, here) when here = owner -> inside owner id types w
+      | _ -> (
+        inside owner id types w;
+        type_got (item (name := one.name, sort := a_type, node := id)) types w
+      )
+  )
+
+let inside : u32 -> u32 -> mut (vec u32) -> mut book.book -> () / work :=
+  | owner id types w -> match shape_of id w with
+    | book.named     t       -> outside owner t types w
+    | book.own       t       -> outside owner t types w
+    | book.borrow    t       -> outside owner t types w
+    | book.list_of   t       -> outside owner t types w
+    | book.option_of t       -> outside owner t types w
+    | book.stream_of t       -> outside owner t types w
+    | book.future_of t       -> outside owner t types w
+    | book.fixed_list (t, _) -> outside owner t types w
+    | book.map_of     (a, b) -> (
+      outside owner a types w;
+      outside owner b types w
+    )
+    | book.result_of (a, b)  -> (
+      outside owner a types w;
+      outside owner b types w
+    )
+    | book.record  s -> all_outside owner s types w
+    | book.variant s -> all_outside owner s types w
+    | book.tuple   s -> all_outside owner s types w
+    | func_of f -> (
+      all_outside owner f.params types w;
+      outside owner f.result types w
+    )
+    | _         -> ()
+
+let all_outside : u32 -> span -> mut (vec u32) -> mut book.book -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | owner s types w -> (
+    outside owner (book.item_at s.start w).node types w;
+    all_outside owner (rest s) types w
+  )
+
+let func_name : u32 -> mut book.book -> u32 / work :=
+  | name w -> (
+    let word := "import-func-${name}";
+    book.intern (string.view word) w
+  )
+
+let funcs_got : span -> mut book.book -> () / work :=
+  | s _ when s.count = 0 -> ()
+  | s w -> (
+    let one := book.item_at s.start w;
+    match one.sort with
+      | a_func -> (
+        let type := emit.type_place 0 one.node w;
+        emit.put_extern (func_name one.name w) w;
+        emit.mark 1 w;
+        emit.mark_number type w;
+        emit.commit 0 10 w;
+        let _ := emit.counted 0 1 w;
+        ()
+      )
+      | _      -> ();
+    funcs_got (rest s) w
+  )
+
+// Resources and types from elsewhere stay what the component gets. Other types are written
+// again, since those in them have to be the exported ones.
+let places_back : u32 -> u32 -> ref (vec u32) -> mut book.book -> () / work :=
+  | owner i types w when i < vec.len types -> (
+    let node := at (i + 1) types;
+    let own  := decide_bool ((book.get node w).owner = owner);
+    match (own, shape_of node w) with
+      | (true, resource) -> keep (at 0 w.levels) node (at (i + 2) types) w.places
+      | (true, _)        -> ()
+      | _                -> keep (at 0 w.levels) node (at (i + 2) types) w.places;
+    places_back owner (i + 3) types w
+  )
+  | _ _ _ _ -> ()
+
+// Export each part under its name. A function has the types that were exported before it.
+let named_parts : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | n s w -> (
+    let one := book.item_at s.start w;
+    let n   := match one.sort with
+      | a_func -> (
+        let type := emit.type_place 0 one.node w;
+        emit.put_extern one.name w;
+        emit.mark        1    w;
+        emit.mark_number n    w;
+        emit.mark        1    w;
+        emit.mark        1    w;
+        emit.mark_number type w;
+        emit.commit 0 11 w;
+        let _ := emit.counted 0 1 w;
+        n + 1
+      )
+      | _ -> (
+        let type := emit.type_place 0 one.node w;
+        emit.put_extern one.name w;
+        emit.mark        3    w;
+        emit.mark_number type w;
+        emit.mark        0    w;
+        emit.commit 0 11 w;
+        keep (at 0 w.levels) one.node (emit.counted 0 3 w) w.places;
+        n
+      );
+    named_parts n (rest s) w
+  )
+
+let types_placed : u32 -> mut (vec u32) -> mut book.book -> () / work :=
+  | i types w when i < vec.len types -> (
+    let node  := at (i + 1) types;
+    let place := match emit.shown_by node w with
+      | some g -> emit.from_group g node w
+      | none   -> (
+        emit.prepare node w;
+        emit.type_place 0 node w
+      );
+    set (i + 2) place types;
+    types_placed (i + 3) types w
+  )
+  | _ _ _ -> ()
+
+let types_put : u32 -> ref (vec u32) -> mut book.book -> () / work :=
+  | i types w when i < vec.len types -> (
+    emit.mark_name (at i types) w;
+    emit.mark 3 w;
+    emit.mark_number (at (i + 2) types) w;
+    types_put (i + 3) types w
+  )
+  | _ _ _ -> ()
+
+let funcs_put : u32 -> span -> ref (vec u32) -> mut book.book -> () / work :=
+  | _ s _ _ when s.count = 0 -> ()
+  | i s funcs w -> (
+    let one := book.item_at s.start w;
+    let i   := match one.sort with
+      | a_func -> (
+        emit.mark_name (func_name one.name w) w;
+        emit.mark 1 w;
+        emit.mark_number (at i funcs) w;
+        i + 1
+      )
+      | _      -> i;
+    funcs_put i (rest s) funcs w
+  )
+
+let lifts : u32 -> span -> mut (vec u32) -> mut job -> mut book.book -> () / work :=
+  | _ s _ _ _ when s.count = 0 -> ()
+  | owner s places j w -> (
+    let one := book.item_at s.start w;
+    match one.sort with
+      | a_func -> push (lift owner one j w) places
+      | _      -> ();
+    lifts owner (rest s) places j w
+  )
+
+let lift : u32 -> item -> mut job -> mut book.book -> u32 / work :=
+  | owner one j w -> (
+    let name := core_name "" owner "" one.name w;
+    match has name 0 j with
+      | true  -> ()
+      | false -> fail (problem "the module does not export ${book.word name w}");
+    emit.prepare one.node w;
+    let type  := emit.type_place 0 one.node w;
+    let post  := core_name "cabi_post_" owner "" one.name w;
+    let place := drawn_core core_func j.main name w;
+    let post  := match has post 0 j with
+      | true  -> drawn_core core_func j.main post w + 1
+      | false -> 0;
+    emit.mark        0     w;
+    emit.mark        0     w;
+    emit.mark_number place w;
+    options (needs true one.node w) post name j w;
+    emit.mark_number type w;
+    emit.commit  0 8 w;
+    emit.counted 0 1 w
+  )

@@ -1,0 +1,48 @@
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.vec
+
+let {pub} stat := (
+  letters : u32,
+  words   : u32,
+)
+
+let {pub} spot := (
+  | nowhere
+  | at u32
+)
+
+let shout : str -> string / io
+
+let measure : str -> stat / io
+
+let find : str -> str -> spot / io
+
+let join : slice string -> str -> string / io
+
+let put : string -> mut (vec string) -> () / alloc, fail oom, state :=
+  | s out -> match vec.push s out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} run : str -> string / io, alloc, state, fail oom :=
+  | name -> (
+    let loud  := shout name;
+    let stat  := measure (string.view loud);
+    let place := match find (string.view loud) "!" with
+      | nowhere -> "nowhere"
+      | at i    -> "at ${i}";
+    let counts := "${stat.letters}/${stat.words}";
+    let parts  := mut (vec.empty ());
+    put loud   parts;
+    put counts parts;
+    put place  parts;
+    join (vec.view parts) ", "
+  )

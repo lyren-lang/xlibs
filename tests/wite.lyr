@@ -1,0 +1,95 @@
+// Modules are made smaller. Each is given by its bytes, with its text above them. What
+// compilers make is put together and run in tests/wite.
+let env.core.(
+  array.(vec),
+  bool.(true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), encoding.hex, encoding.hex.(lower), vec)
+let env.deps.(wac.cells.(problem), wite.shrink, wite.slim)
+
+let main :=
+  | () -> suite (
+    | () -> (
+      // (type (func (param i32) (result i32)))
+      // (type (func))
+      // (func (type 1))
+      // (func (type 0) local.get 0 i32.const 3 i32.mul)
+      // (func (export "run") (type 0) local.get 0 call 1 call 1)
+      it "drops what nobody needs, and calls that are as short as what they do" (
+        | () ->
+          expect (
+            smaller
+              "0061736d0100000001090260017f017f6000000304030100000707010372756e00020a150302000b0700200041036c0b08002000100110010b"
+          ) "0061736d0100000001060160017f017f030201000707010372756e00000a0c010a00200041036c41036c0b"
+      );
+      // (func $a (param i32) (result i32)
+      //   local.get 0 i32.const 1000 i32.mul i32.const 77 i32.xor)
+      // (func $b and the same again)
+      // (func (export "a") (param i32) (result i32) local.get 0 call $a)
+      // (func (export "b") (param i32) (result i32) local.get 0 call $b)
+      it "makes one function of those that do the same, and of those that call them" (
+        | () ->
+          expect (
+            smaller
+              "0061736d0100000001060160017f017f0305040000000007090201610002016200030a29040c00200041e8076c41cd00730b0c00200041e8076c41cd00730b0600200010000b0600200010010b"
+          ) "0061736d0100000001060160017f017f030302000007090201610001016200010a15020c00200041e8076c41cd00730b0600200010000b"
+      );
+      // (func (export "run") (param i32) (result i32)
+      //   local.get 0 i32.const 0 i32.add local.set 0 local.get 0 return i32.const 7 drop)
+      it "drops what never runs, and what changes nothing" (
+        | () ->
+          expect (
+            smaller
+              "0061736d0100000001060160017f017f030201000707010372756e00000a11010f00200041006a210020000f41071a0b"
+          ) "0061736d0100000001060160017f017f030201000707010372756e00000a0701050020000f0b"
+      );
+      // (func $a) (elem declare func $a)
+      // (func (export "run") (result funcref) ref.func $a)
+      it "keeps functions that are only named" (
+        | () ->
+          expect (
+            smaller
+              "0061736d010000000108026000006000017003030200010707010372756e0001090501030001000a090202000b0400d2000b"
+          ) "0061736d010000000108026000006000017003030200010707010372756e0001090501030001000a090202000b0400d2000b"
+      );
+      it "says what is wrong with a module" (
+        | () -> (
+          expect (
+            smaller "0061736d01000000010901"
+          ) "a section of the module is too long";
+          expect (smaller "00617364") "these bytes are no module and no component"
+        )
+      )
+    )
+  )
+
+// The digits of a smaller module, or what is wrong with it.
+let smaller : str -> string / alloc, fail oom, state, diverge :=
+  | digits -> (
+    let done := with attempt problem
+      built digits;
+    match done with
+      | ok text           -> text
+      | err (problem why) -> why
+  )
+
+let built : str -> string / alloc, fail oom, fail problem, state, diverge :=
+  | digits -> (
+    let data := mut (vec.empty ());
+    let read := with attempt hex.problem
+      hex.into data digits;
+    match read with
+      | ok _    -> ()
+      | err why -> fail (problem (hex.message why));
+    let all  := shrink.options (tidy := true, joins := true, notes := true);
+    let out  := mut (vec.empty ());
+    let stay := slim.staying (names := vec.empty (), protects := true);
+    slim.slimmed all stay (vec.view data) out;
+    hex.encode lower (vec.view out)
+  )

@@ -1,0 +1,303 @@
+// Names as numbers. Equal names have the same number, and the name without letters has 0.
+// The names of interfaces, as wasi:io/streams@0.2.3, can be taken apart.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.package.cells.(
+  problem, at, byte_at, mixed, push, put, put_all, put_number, set, work, zeros,
+)
+
+let {pub} names := (
+  letters : vec u8,
+  // Where each name starts and its length.
+  rows : vec u32,
+  // A table with the number of a name and 1.
+  slots : vec u32,
+)
+
+let {pub} create : () -> names / alloc, fail oom, fail problem, state, diverge :=
+  | () -> (
+    let n := mut (
+      names (letters := vec.empty (), rows := vec.empty (), slots := vec.empty ())
+    );
+    zeros 256 n.slots;
+    let _ := intern "" n;
+    n
+  )
+
+let {pub} intern :
+  str -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | word n -> intern_bytes (str.bytes word) n
+
+let {pub} intern_bytes :
+  bytes -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | word n -> (
+    let from := vec.len n.letters;
+    put_all word n.letters;
+    settled from n
+  )
+
+// The name that stands in a part of some bytes.
+let {pub} intern_run :
+  u32 -> u32 -> bytes -> mut names ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | from to data n when from ≤ to ∧ to ≤ slice.len data -> intern_bytes data[from..to] n
+  | _ _ _ _ -> 0
+
+// The name of some of the letters of another one.
+let {pub} intern_part :
+  u32 -> u32 -> u32 -> mut names ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id from to n -> (
+    let start := at (id * 2) n.rows;
+    let fresh := vec.len n.letters;
+    copied (start + from) (start + to) n;
+    settled fresh n
+  )
+
+let copied : u32 -> u32 -> mut names -> () / work :=
+  | i to n when i < to -> (
+    put (byte_at i n.letters) n.letters;
+    copied (i + 1) to n
+  )
+  | _ _ _ -> ()
+
+// The letters from a place on are a name. Drop them if it is there already.
+let settled : u32 -> mut names -> u32 / work :=
+  | from n -> (
+    let size := vec.len n.letters - from;
+    let slot := seek (hash from (vec.len n.letters) 0x811c9dc5 n) from size n;
+    match at slot n.slots with
+      | 0     -> (
+        let id := vec.len n.rows >> 1;
+        push from n.rows;
+        push size n.rows;
+        set slot (id + 1) n.slots;
+        match vec.len n.slots < id * 2 with
+          | true  -> wider n
+          | false -> ();
+        id
+      )
+      | taken -> (
+        vec.truncate from n.letters;
+        taken - 1
+      )
+  )
+
+let hash : u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | i to h n when i < to -> (hash (i + 1) to ((h ^ byte_at i n.letters) * 0x01000193) n)
+  | _ _ h _              -> mixed h 1
+
+let seek : u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | h from size n -> (
+    let slot := h & (vec.len n.slots - 1);
+    match at slot n.slots with
+      | 0  -> slot
+      | id -> match alike (id - 1) from size n with
+        | true  -> slot
+        | false -> seek (slot + 1) from size n
+  )
+
+let alike : u32 -> u32 -> u32 -> ref names -> bool / diverge :=
+  | id from size n -> match at (id * 2 + 1) n.rows with
+    | other when other = size -> equal_runs (at (id * 2) n.rows) from size n
+    | _                       -> false
+
+let equal_runs : u32 -> u32 -> u32 -> ref names -> bool / diverge :=
+  | _ _ 0 _    -> true
+  | a b left n -> match (byte_at a n.letters, byte_at b n.letters) with
+    | (x, y) when x = y -> equal_runs (a + 1) (b + 1) (left - 1) n
+    | _                 -> false
+
+let wider : mut names -> () / work :=
+  | n -> (
+    let size := vec.len n.slots * 2;
+    vec.truncate 0 n.slots;
+    zeros size n.slots;
+    placed 0 n
+  )
+
+let placed : u32 -> mut names -> () / work :=
+  | id n when id * 2 < vec.len n.rows -> (
+    let from := at (id * 2) n.rows;
+    let size := at (id * 2 + 1) n.rows;
+    let slot := seek (hash from (from + size) 0x811c9dc5 n) from size n;
+    set slot (id + 1) n.slots;
+    placed (id + 1) n
+  )
+  | _ _ -> ()
+
+let {pub} length : u32 -> ref names -> u32 :=
+  | id n -> at (id * 2 + 1) n.rows
+
+// 0 behind the end.
+let {pub} letter : u32 -> u32 -> ref names -> u32 :=
+  | i id n when i < length id n -> byte_at (at (id * 2) n.rows + i) n.letters
+  | _ _ _ -> 0
+
+// Whether the name has exactly these letters.
+let {pub} spells : bytes -> u32 -> ref names -> bool / diverge :=
+  | word id n when slice.len word = length id n -> spells_from 0 word id n
+  | _ _ _ -> false
+
+let spells_from : u32 -> bytes -> u32 -> ref names -> bool / diverge :=
+  | i word id n when i < slice.len word -> match letter i id n with
+    | one when one = u32 word[i] -> spells_from (i + 1) word id n
+    | _                          -> false
+  | _ _ _ _ -> true
+
+// Put the letters behind some bytes.
+let {pub} put_letters :
+  u32 -> ref names -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | id n out -> put_from 0 id n out
+
+let put_from : u32 -> u32 -> ref names -> mut (vec u8) -> () / work :=
+  | i id n out when i < length id n -> (
+    put (letter i id n) out;
+    put_from (i + 1) id n out
+  )
+  | _ _ _ _ -> ()
+
+// The length and the letters, as WebAssembly has names.
+let {pub} put_name :
+  u32 -> ref names -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | id n out -> (
+    put_number (length id n) out;
+    put_letters id n out
+  )
+
+let {pub} text : u32 -> ref names -> string / alloc, fail oom, fail problem :=
+  | id n -> (
+    let from := at (id * 2) n.rows;
+    spelled from (from + length id n) (vec.view n.letters)
+  )
+
+let spelled : u32 -> u32 -> bytes -> string / alloc, fail oom :=
+  | from to all when from ≤ to ∧ to ≤ slice.len all ->
+    match str.from_utf8 all[from..to] with
+      | ok word -> "${word}"
+      | err _   -> "?"
+  | _ _ _ -> "?"
+
+// The names of interfaces
+
+// The place of the letter that starts the version, or the end.
+let {pub} version_at : u32 -> ref names -> u32 / diverge :=
+  | id n -> place_of 64 0 id n
+
+let place_of : u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | sign i id n when i < length id n ∧ ¬(letter i id n = sign) ->
+    place_of sign (i + 1) id n
+  | _ i _ _ -> i
+
+// The name without its version.
+let {pub} plain :
+  u32 -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id n -> intern_part id 0 (version_at id n) n
+
+// What stands for all names that can take the place of each other: the name with its version
+// up to the first number that is not 0. Only whole names stand for themselves.
+let {pub} track :
+  u32 -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id n -> (
+    let from := version_at id n + 1;
+    let a    := number_end from id n;
+    let b    := number_end (a + 1) id n;
+    let c    := number_end (b + 1) id n;
+    // Anything behind the third number but the build is an early version.
+    let early := match letter c id n with
+      | 0  -> false
+      | 43 -> false
+      | _  -> true;
+    match (length id n ≤ from ∨ early, value from a id n, value (a + 1) b id n) with
+      | (true, _, _) -> id
+      | (_, 0, 0)    -> id
+      | (_, 0, _)    -> intern_part id 0 b n
+      | _            -> intern_part id 0 a n
+  )
+
+// Whether the version of the first name is higher.
+let {pub} newer : u32 -> u32 -> ref names -> bool / diverge :=
+  | x y n -> newer_from 3 (version_at x n + 1) (version_at y n + 1) x y n
+
+let newer_from : u32 -> u32 -> u32 -> u32 -> u32 -> ref names -> bool / diverge :=
+  | 0 _ _ _ _ _    -> false
+  | left i j x y n -> (
+    let i_end := number_end i x n;
+    let j_end := number_end j y n;
+    let a     := value i i_end x n;
+    let b     := value j j_end y n;
+    match (a < b, b < a) with
+      | (true, _) -> false
+      | (_, true) -> true
+      | _         -> newer_from (left - 1) (i_end + 1) (j_end + 1) x y n
+  )
+
+let number_end : u32 -> u32 -> ref names -> u32 / diverge :=
+  | i id n when is_digit (letter i id n) -> number_end (i + 1) id n
+  | i _ _ -> i
+
+let value : u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | i to id n when i < to -> summed i to 0 id n
+  | _ _ _ _               -> 0
+
+let summed : u32 -> u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | i to sum id n when i < to ∧ 48 ≤ letter i id n ->
+    summed (i + 1) to (sum * 10 + letter i id n - 48) id n
+  | _ _ sum _ _ -> sum
+
+let is_digit : u32 -> bool :=
+  | c -> 48 ≤ c ∧ c ≤ 57
+
+// Whether the name is one of an interface in a package.
+let {pub} is_path : u32 -> ref names -> bool / diverge :=
+  | id n -> place_of 47 0 id n < length id n
+
+// The name of the interface alone, as streams in wasi:io/streams@0.2.3.
+let {pub} last_word :
+  u32 -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id n -> (
+    let to := version_at id n;
+    intern_part id (after_slash 0 0 to id n) to n
+  )
+
+let after_slash : u32 -> u32 -> u32 -> u32 -> ref names -> u32 / diverge :=
+  | i last to id n when i < to -> match letter i id n with
+    | 47 -> after_slash (i + 1) (i + 1) to id n
+    | _  -> after_slash (i + 1) last to id n
+  | _ last _ _ _ -> last
+
+// The package of a path or of a name that is one itself, with its version: a:b@1.0.0 from
+// a:b/c@1.0.0. Any other name gives 0.
+let {pub} package_of :
+  u32 -> mut names -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id n -> (
+    let size  := length id n;
+    let slash := place_of 47 0 id n;
+    match (place_of 58 0 id n < size, slash < size) with
+      | (false, _)   -> 0
+      | (_, false)   -> id
+      | (true, true) -> (
+        let out := mut (vec.empty ());
+        letters_put 0 slash id n out;
+        letters_put (version_at id n) size id n out;
+        intern_bytes (vec.view out) n
+      )
+  )
+
+let letters_put : u32 -> u32 -> u32 -> ref names -> mut (vec u8) -> () / work :=
+  | i to id n out when i < to -> (
+    put (letter i id n) out;
+    letters_put (i + 1) to id n out
+  )
+  | _ _ _ _ _ -> ()

@@ -1,0 +1,139 @@
+// Finds the packages that a document in wac names, and puts the whole together.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(fs, vec)
+let env.deps.(
+  wac.book,
+  wac.cells.(problem, put, work),
+  wac.compose, wac.graph, wac.names, wac.words, wite.files,
+)
+
+// Read a document and its packages. Those that no option names are in a folder: a:b@1.0.0
+// is a/b/1.0.0.wasm or a/b.wasm there, or a folder a/b with texts in WIT.
+let {pub} composed :
+  ref string -> ref string -> ref (vec string) -> ref files.options -> mut book.book ->
+    () / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | path folder named o w -> (
+    let from := vec.len w.data;
+    match fs.read_into path w.data with
+      | ok _  -> ()
+      | err _ -> fail (problem "${path} cannot be read");
+    let name := book.intern (string.view path) w;
+    let t    := words.tokenized name from w;
+    let all  := mut (vec.empty ());
+    compose.needs t all w;
+    each_loaded 0 all folder named o w;
+    compose.composed t w
+  )
+
+let each_loaded :
+  u32 -> ref (vec u32) -> ref string -> ref (vec string) -> ref files.options ->
+    mut book.book -> () / fs.read, work :=
+  | i all folder named o w when i < vec.len all -> (
+    let name := all[i];
+    match (compose.is_told name 0 w, path_for name 0 named w) with
+      | (true, _)      -> ()
+      | (_, some path) -> loaded name path o w
+      | _              -> searched name folder o w;
+    each_loaded (i + 1) all folder named o w
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The path of an option like a:b=path, with or without a version in front of the sign.
+let path_for :
+  u32 -> u32 -> ref (vec string) -> mut book.book -> option string / work :=
+  | name i named w when i < vec.len named -> (
+    let word := string.view named[i];
+    match sign_at 0 word with
+      | none    -> fail (problem "${word} should be PACKAGE=PATH")
+      | some at ->
+        match (str.slice 0 at word, str.slice (at + 1) (str.len word) word) with
+          | (ok key, ok path) -> (
+            let key   := book.intern key w;
+            let plain := names.plain name w.names;
+            match decide_bool (key = name) ∨ decide_bool (key = plain) with
+              | true  -> some "${path}"
+              | false -> path_for name (i + 1) named w
+          )
+          | _                 -> none
+  )
+  | _ _ _ _ -> none
+
+let sign_at : u32 -> str -> option u32 / diverge :=
+  | i word when i < str.len word -> match str.slice i (i + 1) word with
+    | ok "=" -> some i
+    | _      -> sign_at (i + 1) word
+  | _ _ -> none
+
+let loaded :
+  u32 -> string -> ref files.options -> mut book.book -> () / fs.read, work :=
+  | name path o w -> match files.is_wit path with
+    | true  -> (
+      let _ := files.wit_loaded path w;
+      ()
+    )
+    | false -> (
+      let (from, to) := files.program path o w;
+      let _ := graph.add_package name from to w;
+      ()
+    )
+
+let searched :
+  u32 -> ref string -> ref files.options -> mut book.book -> () / fs.read, work :=
+  | name folder o w -> (
+    let (inner, version) := folders name w;
+    let base := "${folder}/${inner}";
+    let full := "${base}/${version}";
+    match (
+      is_there "${full}.wasm",
+      fs.is_dir full,
+      is_there "${base}.wasm",
+      fs.is_dir base,
+      is_there "${base}.wit",
+    ) with
+      | (true, _, _, _, _) -> loaded name "${full}.wasm" o w
+      | (_, true, _, _, _) -> loaded name full o w
+      | (_, _, true, _, _) -> loaded name "${base}.wasm" o w
+      | (_, _, _, true, _) -> loaded name base o w
+      | (_, _, _, _, true) -> loaded name "${base}.wit" o w
+      | _ ->
+        fail (
+          problem
+            "${book.word name w} is not at ${base}.wasm. Say where it is with --dep"
+        )
+  )
+
+let is_there : ref string -> bool / fs.read :=
+  | path -> match fs.metadata path with
+    | ok _  -> true
+    | err _ -> false
+
+// The folders of a package, and its version.
+let folders : u32 -> mut book.book -> (string, string) / work :=
+  | name w -> (
+    let end  := names.version_at name w.names;
+    let size := names.length     name w.names;
+    let out  := mut (vec.empty ());
+    letters_put 0 end name w out;
+    let inner   := names.intern_bytes (vec.view out) w.names;
+    let version := names.intern_part name (end + 1) size w.names;
+    (book.word inner w, book.word version w)
+  )
+
+let letters_put : u32 -> u32 -> u32 -> ref book.book -> mut (vec u8) -> () / work :=
+  | i to name w out when i < to -> (
+    match names.letter i name w.names with
+      | 58 -> put 47 out
+      | c  -> put c  out;
+    letters_put (i + 1) to name w out
+  )
+  | _ _ _ _ _ -> ()

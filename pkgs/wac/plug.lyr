@@ -1,0 +1,109 @@
+// Gives the exports of some components to another one that imports them.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+)
+let env.std.vec
+let env.package.(cells.(problem, span, work), book.(an_instance, item, item_at))
+let env.package.book
+let env.package.fit
+let env.package.graph
+
+// Fill what the socket imports from a plug. The answer is how many imports it filled. Names
+// come first. What is left can get functions that the plug has in another way.
+let {pub} filled :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | socket plug w -> (
+    let wants := book.imports_of (graph.piece_at socket w).node w;
+    let named := by_names wants socket plug 0 w;
+    named + by_parts wants socket plug 0 w
+  )
+
+let by_names : span -> u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | s _ _ count _ when s.count = 0 -> count
+  | s socket plug count w -> (
+    let wish := item_at s.start w;
+    let more := match (
+      graph.argument socket wish.name w,
+      fit.by_name wish.name plug w,
+    ) with
+      | (none, some from) -> tried socket wish from w
+      | _                 -> 0;
+    by_names (rest s) socket plug (count + more) w
+  )
+
+let by_parts : span -> u32 -> u32 -> u32 -> mut book.book -> u32 / work :=
+  | s _ _ count _ when s.count = 0 -> count
+  | s socket plug count w -> (
+    let wish := item_at s.start w;
+    let more := match (graph.argument socket wish.name w, wish.sort) with
+      | (some _, _)      -> 0
+      // A type comes with the function that needs it.
+      | (_, book.a_type) -> 0
+      | _ -> (
+        let made := with attempt problem
+          fit.adapted wish plug w;
+        match made with
+          | ok from when from = plug -> 0
+          | ok from -> tried socket wish from w
+          | err _   -> 0
+      );
+    by_parts (rest s) socket plug (count + more) w
+  )
+
+// Give a piece for an import. Something that does not fit is taken back, and the reason is
+// kept for the case that nothing fits.
+let tried : u32 -> item -> u32 -> mut book.book -> u32 / work :=
+  | socket wish from w -> (
+    graph.give socket wish.name from w;
+    let done := with attempt problem
+      fit.fits socket wish from w;
+    match done with
+      | ok _ -> 1
+      | err (problem why) -> (
+        w.reason := why;
+        graph.take_back socket wish.name w;
+        0
+      )
+  )
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+// Plug packages into the first one, and export what that one exports.
+let {pub} all :
+  u32 -> u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | socket_package count w -> (
+    let socket := graph.instantiate socket_package w;
+    plugged socket (socket_package + 1) (count - 1) w;
+    exported socket (book.exports_of (graph.piece_at socket w).node w) w
+  )
+
+let plugged : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | _ _ 0 _ -> ()
+  | socket k left w -> (
+    let one := graph.instantiate k w;
+    match filled socket one w with
+      | 0 -> (
+        let name := book.word (graph.package_at k w).name w;
+        fail (problem "nothing takes what ${name} exports. ${w.reason}")
+      )
+      | _ -> ();
+    plugged socket (k + 1) (left - 1) w
+  )
+
+let {pub} exported :
+  u32 -> span -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | _ s _ when s.count = 0 -> ()
+  | from s w -> (
+    let one := item_at s.start w;
+    match graph.draw one.name from w with
+      | some id -> graph.export one.name id w
+      | none    -> ();
+    exported from (rest s) w
+  )

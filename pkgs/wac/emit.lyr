@@ -1,0 +1,761 @@
+// Writes a component: its sections, the types in them and what it imports.
+//
+// Types are written where something asks for them, and one that an imported interface has is
+// taken from there. Imports whose names can take the place of each other are one import that
+// has what any of them has, under the highest version.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.vec
+let env.package.(
+  cells.(
+    put_text, put_run, at, empty_table, found, keep, problem, push, put, put_all,
+    put_number, set, span, table, work,
+  ),
+  book.(
+    group, a_component, a_func, a_module, a_type, a_value, an_instance, borrow, closed,
+    enumeration, field, fixed_list, flags, func_of, future_of, get, interface, item,
+    item_at, list_of, map_of, named, option_of, own, primitive, record, resource,
+    result_of, shape_of, signature, sort, stream_of, tuple, unknown, variant, world_of,
+  ),
+)
+let env.package.names
+let env.package.book
+
+// Start a component. What was known stays.
+let {pub} start : mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    put_text "\u{0}asm\u{d}\u{0}\u{1}\u{0}" w.out;
+    push 0 w.levels;
+    push 0 w.levels;
+    push 0 w.levels;
+    begun 0 w;
+    // Row 0 stands for no row.
+    push 0 w.wishes;
+    push 0 w.wishes
+  )
+
+// Counters
+
+let room : u32 := 24
+
+// A level starts anew.
+let begun : u32 -> mut book.book -> () / work :=
+  | level w -> (
+    let id := div (vec.len w.tallies) room;
+    set level id w.levels;
+    fresh room w.tallies
+  )
+
+let fresh : u32 -> mut (vec u32) -> () / work :=
+  | 0 _  -> ()
+  | n xs -> (
+    push 0 xs;
+    fresh (n - 1) xs
+  )
+
+// The codes of the sorts of a component, and those of a module behind them from 8 on.
+let {pub} code_of : sort -> u32 :=
+  | a_module    -> 0
+  | a_func      -> 1
+  | a_value     -> 2
+  | a_type      -> 3
+  | a_component -> 4
+  | an_instance -> 5
+
+// The next place for a sort.
+let {pub} counted : u32 -> u32 -> mut book.book -> u32 / state :=
+  | level code w -> (
+    let i := at level w.levels * room + code;
+    let n := at i w.tallies;
+    set i (n + 1) w.tallies;
+    n
+  )
+
+// Lines
+
+// Put the line into a section of the component, or into a type as a declaration.
+let {pub} commit :
+  u32 -> u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | 0 section w -> (
+    match w.outer.section with
+      | now when now = section -> ()
+      | _ -> (
+        closed_section w;
+        w.outer.section := section;
+      );
+    w.outer.count := w.outer.count + 1;
+    put_all (vec.view w.line) w.outer.part;
+    vec.truncate 0 w.line
+  )
+  | 1 section w -> (
+    w.inner.count := w.inner.count + 1;
+    put (declaration section) w.inner.part;
+    put_all (vec.view w.line) w.inner.part;
+    vec.truncate 0 w.line
+  )
+  | _ section w -> (
+    w.deep.count := w.deep.count + 1;
+    put (declaration section) w.deep.part;
+    put_all (vec.view w.line) w.deep.part;
+    vec.truncate 0 w.line
+  )
+
+let declaration : u32 -> u32 :=
+  | 7  -> 1
+  | 6  -> 2
+  | 10 -> 3
+  | _  -> 4
+
+let closed_section : mut book.book -> () / work :=
+  | w -> (
+    match w.outer.count with
+      | 0 -> ()
+      | n -> (
+        put w.outer.section w.out;
+        put_number (vec.len w.outer.part + number_size n) w.out;
+        put_number n w.out;
+        put_all (vec.view w.outer.part) w.out
+      );
+    vec.truncate 0 w.outer.part;
+    w.outer.count := 0;
+    w.outer.section := 0;
+  )
+
+let number_size : u32 -> u32 / diverge :=
+  | n when n < 128 -> 1
+  | n              -> 1 + number_size (n >> 7)
+
+// A section whose content is given as a whole: a module, a component or a note.
+let {pub} raw_section :
+  u32 -> bytes -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | id content w -> (
+    closed_section w;
+    put id w.out;
+    put_number (slice.len content) w.out;
+    put_all content w.out
+  )
+
+// A section whose content is a part of the data.
+let {pub} data_section :
+  u32 -> u32 -> u32 -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | id from to w -> (
+    closed_section w;
+    put id w.out;
+    put_number (to - from) w.out;
+    put_run from to (vec.view w.data) w.out
+  )
+
+// Write a component inside this one. The answer is for the end of it.
+let {pub} nested :
+  mut book.book -> (u32, u32) / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    closed_section w;
+    let base := vec.len w.out;
+    let old  := at 0 w.levels;
+    put_text "\u{0}asm\u{d}\u{0}\u{1}\u{0}" w.out;
+    begun 0 w;
+    (base, old)
+  )
+
+let {pub} nested_end :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | base old w -> (
+    closed_section w;
+    let part := mut (vec.empty ());
+    put_run base (vec.len w.out) (vec.view w.out) part;
+    vec.truncate base w.out;
+    put 4 w.out;
+    put_number (vec.len  part) w.out;
+    put_all    (vec.view part) w.out;
+    set 0 old w.levels;
+    counted 0 4 w
+  )
+
+// Forget the places of all types, but not how many things there are.
+let {pub} renewed :
+  mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    let old := at 0 w.levels * room;
+    begun 0 w;
+    same_counts 0 old (at 0 w.levels * room) w
+  )
+
+let same_counts : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | i old new w when i < room -> (
+    set (new + i) (at (old + i) w.tallies) w.tallies;
+    same_counts (i + 1) old new w
+  )
+  | _ _ _ _ -> ()
+
+let {pub} finished :
+  mut book.book -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | w -> (
+    closed_section w;
+    let out := mut (vec.empty ());
+    put_all (vec.view w.out) out;
+    out
+  )
+
+// Types
+
+// Put something behind the line.
+let {pub} mark : u32 -> mut book.book -> () / alloc, fail oom, fail problem, state :=
+  | x w -> put x w.line
+
+let {pub} mark_number :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | n w -> put_number n w.line
+
+let {pub} mark_name :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | name w -> names.put_name name w.names w.line
+
+let {pub} mark_ref :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | r w -> put_ref r w.line
+
+let mark_maybe : u32 -> mut book.book -> () / work :=
+  | r w -> put_maybe r w.line
+
+let {pub} put_extern :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | name w -> (
+    mark 0 w;
+    mark_name name w
+  )
+
+// A number behind a type stands for a type without parts from here on.
+let simple : u32 := 0xffffff00
+
+let put_ref : u32 -> mut (vec u8) -> () / work :=
+  | r out when simple ≤ r -> put (r & 255) out
+  // These have a sign, which takes a bit.
+  | r out when r < 64     -> put r out
+  | r out -> (
+    put (r & 127 | 128) out;
+    put_ref (r >> 7) out
+  )
+
+// The place of a type in a level, or what stands for one without parts.
+let refer : u32 -> u32 -> mut book.book -> u32 / work :=
+  | level id w -> match shape_of id w with
+    | primitive code -> simple + code
+    | _              -> type_place level id w
+
+// The place of a type in a level. It is written if it is not there yet.
+let {pub} type_place :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | level id w -> (
+    let here := at level w.levels;
+    match found here id w.places with
+      | some i -> i
+      | none   -> (
+        let i := match (get id w).owner with
+          | 0 -> defined level id w
+          | _ -> owned level id w;
+        keep here id i w.places;
+        i
+      )
+  )
+
+// A type with a name comes from the interface that has it, if that is imported.
+let owned : u32 -> u32 -> mut book.book -> u32 / work :=
+  | level id w -> (
+    let home := home_of id w;
+    match (home, level) with
+      | (some g, 0) -> from_group g id w
+      | (some _, _) -> (
+        let i := type_place (level - 1) id w;
+        alias_outer level i w
+      )
+      | _ -> match shape_of id w with
+        | resource    -> (
+          let one   := get id w;
+          let name  := book.word one.name w;
+          let owner := book.word (get one.owner w).name w;
+          fail (problem "the resource ${name} of ${owner} is not imported")
+        )
+        | named other -> (
+          match refer level other w with
+            | r when simple ≤ r -> defined level other w
+            | r                 -> r
+        )
+        | _           -> defined level id w
+  )
+
+let alias_outer : u32 -> u32 -> mut book.book -> u32 / work :=
+  | level i w -> (
+    mark 3 w;
+    mark 2 w;
+    mark 1 w;
+    mark_number i w;
+    commit level 6 w;
+    counted level 3 w
+  )
+
+let {pub} home_of : u32 -> ref book.book -> option u32 / diverge :=
+  | id w -> match found id 1 w.homes with
+    | some g -> some g
+    | none   -> found (get id w).owner 0 w.homes
+
+// Note the place of an interface that the component exported. Those that are exported later
+// take its types from there.
+let {pub} shown :
+  u32 -> u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | id place w -> (
+    let g   := vec.len w.groups;
+    let one := group (name := 0, sort := an_instance, index := place + 1, last := 0);
+    match vec.push one w.groups with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    keep id 2 g w.homes
+  )
+
+let {pub} shown_by : u32 -> ref book.book -> option u32 / diverge :=
+  | id w -> found (get id w).owner 2 w.homes
+
+// The import has to be there, see prepare.
+let {pub} from_group :
+  u32 -> u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | g id w -> (
+    let from := group_at g w;
+    let i    := from.index - 1;
+    match from.sort with
+      | an_instance -> (
+        let name := (get id w).name;
+        match found (g + 0x80000000) name w.seen with
+          | some i -> i
+          | none   -> (
+            mark 3 w;
+            mark 0 w;
+            mark_number i    w;
+            mark_name   name w;
+            commit 0 6 w;
+            let i := counted 0 3 w;
+            keep (g + 0x80000000) name i w.seen;
+            i
+          )
+      )
+      | _           -> i
+  )
+
+// Write a type with the types in it in front.
+let defined : u32 -> u32 -> mut book.book -> u32 / work :=
+  | level id w -> (
+    let base := vec.len w.refs;
+    match shape_of id w with
+      | primitive code -> mark code w
+      | record s       -> fields 0x72 true  false level s w
+      | variant s      -> fields 0x71 true  true  level s w
+      | tuple s        -> fields 0x6f false false level s w
+      | flags s        -> labels 0x6e s w
+      | enumeration s  -> labels 0x6d s w
+      | list_of t      -> around 0x70 t level w
+      | option_of t    -> around 0x6b t level w
+      | fixed_list (t, n) -> (
+        around 0x67 t level w;
+        mark_number n w
+      )
+      | map_of (key, t)   -> (
+        let key := refer level key w;
+        let t   := refer level t   w;
+        mark 0x63 w;
+        mark_ref key w;
+        mark_ref t   w
+      )
+      | result_of (a, b)  -> (
+        let good := maybe level a w;
+        let bad  := maybe level b w;
+        mark 0x6a w;
+        mark_maybe good w;
+        mark_maybe bad  w
+      )
+      | own t    -> handle 0x69 t level w
+      | borrow t -> handle 0x68 t level w
+      | stream_of t -> (
+        let t := maybe level t w;
+        mark 0x66 w;
+        mark_maybe t w
+      )
+      | future_of t -> (
+        let t := maybe level t w;
+        mark 0x65 w;
+        mark_maybe t w
+      )
+      | func_of f   -> function f level w
+      | named other -> (
+        let r := refer level other w;
+        mark_ref r w
+      )
+      | _           -> fail (problem "a type cannot be written here");
+    vec.truncate base w.refs;
+    commit level 7 w;
+    counted level 3 w
+  )
+
+let missing : u32 := 0xfffffffe
+
+let maybe : u32 -> u32 -> mut book.book -> u32 / work :=
+  | _ 0 _      -> missing
+  | level id w -> refer level id w
+
+let put_maybe : u32 -> mut (vec u8) -> () / work :=
+  | 0xfffffffe out -> put 0 out
+  | r out -> (
+    put 1 out;
+    put_ref r out
+  )
+
+let around : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | code id level w -> (
+    let r := refer level id w;
+    mark code w;
+    mark_ref r w
+  )
+
+let handle : u32 -> u32 -> u32 -> mut book.book -> () / work :=
+  | code id level w -> (
+    let i := type_place level id w;
+    mark code w;
+    mark_number i w
+  )
+
+// The places of the types have to be known before the line starts.
+let referred : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | level s w -> (
+    let r := maybe level (item_at s.start w).node w;
+    push r w.refs;
+    referred level (rest s) w
+  )
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+let fields : u32 -> bool -> bool -> u32 -> span -> mut book.book -> () / work :=
+  | code has_names is_variant level s w -> (
+    let base := vec.len w.refs;
+    referred level s w;
+    mark code w;
+    mark_number s.count w;
+    fields_put has_names is_variant base s w
+  )
+
+let fields_put : bool -> bool -> u32 -> span -> mut book.book -> () / work :=
+  | _ _ _ s _ when s.count = 0 -> ()
+  | has_names is_variant i s w -> (
+    match has_names with
+      | true  -> mark_name (item_at s.start w).name w
+      | false -> ();
+    let r := at i w.refs;
+    match is_variant with
+      | true  -> (
+        mark_maybe r w;
+        mark 0 w
+      )
+      | false -> mark_ref r w;
+    fields_put has_names is_variant (i + 1) (rest s) w
+  )
+
+let labels : u32 -> span -> mut book.book -> () / work :=
+  | code s w -> (
+    mark code w;
+    mark_number s.count w;
+    labels_put s w
+  )
+
+let labels_put : span -> mut book.book -> () / work :=
+  | s _ when s.count = 0 -> ()
+  | s w -> (
+    mark_name (item_at s.start w).name w;
+    labels_put (rest s) w
+  )
+
+let function : signature -> u32 -> mut book.book -> () / work :=
+  | f level w -> (
+    let base := vec.len w.refs;
+    referred level f.params w;
+    let result := maybe level f.result w;
+    match f.is_async with
+      | true  -> mark 0x43 w
+      | false -> mark 0x40 w;
+    mark_number f.params.count w;
+    fields_put true false base f.params w;
+    match result with
+      | 0xfffffffe -> (
+        mark 1 w;
+        mark 0 w
+      )
+      | r -> (
+        mark 0 w;
+        mark_ref r w
+      )
+  )
+
+// Interfaces as types
+
+// Write what has the names of some interfaces as the type of one.
+let interface_type : u32 -> u32 -> mut book.book -> u32 / work :=
+  | level last w -> (
+    begun (level + 1) w;
+    parts (level + 1) last w;
+    match level with
+      | 0 -> (
+        mark 0x42 w;
+        mark_number w.inner.count w;
+        put_all (vec.view w.inner.part) w.line;
+        vec.truncate 0 w.inner.part;
+        w.inner.count := 0;
+      )
+      | _ -> (
+        mark 0x42 w;
+        mark_number w.deep.count w;
+        put_all (vec.view w.deep.part) w.line;
+        vec.truncate 0 w.deep.part;
+        w.deep.count := 0;
+      );
+    commit level 7 w;
+    counted level 3 w
+  )
+
+// The first one comes first.
+let parts : u32 -> u32 -> mut book.book -> () / work :=
+  | _ 0 _ -> ()
+  | level row w -> (
+    parts level (at (row * 2 + 1) w.wishes) w;
+    let id := at (row * 2) w.wishes;
+    parts_of level (book.exports_of id w) w
+  )
+
+let parts_of : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | level s w -> (
+    let it   := item_at s.start w;
+    let here := at level w.levels;
+    match found here it.name w.seen with
+      | some i -> match it.sort with
+        | a_type -> keep here it.node i w.places
+        | _      -> ()
+      | none   -> (
+        let i := part level it w;
+        keep here it.name i w.seen
+      );
+    parts_of level (rest s) w
+  )
+
+let part : u32 -> item -> mut book.book -> u32 / work :=
+  | level it w -> match it.sort with
+    | a_type -> (
+      let i := bound_type level 11 it w;
+      keep (at level w.levels) it.node i w.places;
+      i
+    )
+    | a_func -> (
+      let t := type_place level it.node w;
+      put_extern it.name w;
+      mark 1 w;
+      mark_number t w;
+      commit level 11 w;
+      counted level 1 w
+    )
+    | _ -> (
+      let name := book.word it.name w;
+      fail (problem "${name} cannot be a part of an interface")
+    )
+
+// An import or an export of a type, which makes a new one.
+let {pub} bound_type :
+  u32 -> u32 -> item -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | level section it w -> (
+    match shape_of it.node w with
+      | resource -> (
+        put_extern it.name w;
+        mark 3 w;
+        mark 1 w
+      )
+      | shape    -> (
+        let other := match shape with
+          | named other -> other
+          | _           -> it.node;
+        let i := match refer level other w with
+          | r when simple ≤ r -> defined level other w
+          | r                 -> r;
+        put_extern it.name w;
+        mark 3 w;
+        mark 0 w;
+        mark_number i w
+      );
+    commit level section w;
+    counted level 3 w
+  )
+
+// Imports
+
+let {pub} group_at : u32 -> ref book.book -> group :=
+  | g w when g < vec.len w.groups -> w.groups[g]
+  | _ _ -> group (name := 0, sort := a_value, index := 0, last := 0)
+
+// Ask for an import. The answer is its group.
+let {pub} want :
+  item -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | it w -> (
+    let track := book.track it.name w;
+    let g     := match found track 0 w.tracks with
+      | some g -> g
+      | none   -> (
+        let g   := vec.len w.groups;
+        let one := group (name := it.name, sort := it.sort, index := 0, last := 0);
+        match vec.push one w.groups with
+          | ok _  -> ()
+          | err _ -> fail (oom ());
+        keep track 0 g w.tracks;
+        g
+      );
+    joined g it w;
+    g
+  )
+
+let joined : u32 -> item -> mut book.book -> () / work :=
+  | g it w -> (
+    let old  := group_at g w;
+    let row  := vec.len w.wishes >> 1;
+    let name := match names.newer it.name old.name w.names with
+      | true  -> it.name
+      | false -> old.name;
+    match decide_bool (code_of it.sort = code_of old.sort) with
+      | true  -> ()
+      | false -> (
+        let name := book.word it.name w;
+        fail (problem "${name} is imported as two different things")
+      );
+    push it.node  w.wishes;
+    push old.last w.wishes;
+    let one := group (name := name, sort := old.sort, index := old.index, last := row);
+    set_group g one w;
+    match it.sort with
+      | an_instance -> keep it.node 0 g w.homes
+      | a_type      -> keep it.node 1 g w.homes
+      | _           -> ()
+  )
+
+let set_group : u32 -> group -> mut book.book -> () / state :=
+  | g one w when g < vec.len w.groups -> (
+    w.groups[g] := one;
+  )
+  | _ _ _ -> ()
+
+// The place of an import, which is written at the first need.
+let {pub} group_place :
+  u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | g w -> match group_at g w with
+    | one when 0 < one.index -> one.index - 1
+    | one -> (
+      let node := at (one.last * 2) w.wishes;
+      let i    := match one.sort with
+        | an_instance -> (
+          needed one.last w;
+          let t := interface_type 0 one.last w;
+          put_extern one.name w;
+          mark 5 w;
+          mark_number t w;
+          commit 0 10 w;
+          counted 0 5 w
+        )
+        | a_func -> (
+          prepare node w;
+          let t := type_place 0 node w;
+          put_extern one.name w;
+          mark 1 w;
+          mark_number t w;
+          commit 0 10 w;
+          counted 0 1 w
+        )
+        | a_type -> (
+          match shape_of node w with
+            | named other -> prepare other w
+            | _           -> ();
+          bound_type 0 10 (item (name := one.name, sort := a_type, node := node)) w
+        )
+        | _ -> (
+          let name := book.word one.name w;
+          fail (problem "${name} is neither an interface nor a function nor a type")
+        );
+      let now := group_at g w;
+      let old := group (
+        name  := now.name,
+        sort  := now.sort,
+        index := i + 1,
+        last  := now.last,
+      );
+      set_group g old w;
+      i
+    )
+
+// An import can only use what is there already, so write what its types come from.
+let needed : u32 -> mut book.book -> () / work :=
+  | 0 _   -> ()
+  | row w -> (
+    needed (at (row * 2 + 1) w.wishes) w;
+    let id := at (row * 2) w.wishes;
+    needed_all id (book.exports_of id w) w
+  )
+
+// Write the imports that a type needs. This comes before any use of it.
+let {pub} prepare :
+  u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | id w -> need 0 id w
+
+let needed_all : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | owner s w -> (
+    need owner (item_at s.start w).node w;
+    needed_all owner (rest s) w
+  )
+
+let need : u32 -> u32 -> mut book.book -> () / work :=
+  | owner id w -> (
+    let one := get id w;
+    match (0 < one.owner ∧ ¬decide_bool (one.owner = owner), home_of id w) with
+      | (true, some g) -> (
+        let _ := group_place g w;
+        ()
+      )
+      | _ -> match one.shape with
+        | named t           -> need owner t w
+        | own t             -> need owner t w
+        | borrow t          -> need owner t w
+        | list_of t         -> need owner t w
+        | option_of t       -> need owner t w
+        | stream_of t       -> need owner t w
+        | future_of t       -> need owner t w
+        | fixed_list (t, _) -> need owner t w
+        | map_of (a, b)    -> (
+          need owner a w;
+          need owner b w
+        )
+        | result_of (a, b) -> (
+          need owner a w;
+          need owner b w
+        )
+        | record s  -> needed_all owner s w
+        | variant s -> needed_all owner s w
+        | tuple s   -> needed_all owner s w
+        | func_of f -> (
+          needed_all owner f.params w;
+          need owner f.result w
+        )
+        | _         -> ()
+  )

@@ -1,0 +1,447 @@
+// Components, what each gets from the others, and what the whole exports. Anything that
+// nobody gives is imported.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.vec
+let env.package.(
+  cells.(
+    at, empty_table, found, keep, problem, push, put, put_number, set, span, table,
+    work,
+  ),
+  book.(
+    written, kind, given, piece, package, drawn, made, bundle, a_component, a_func,
+    a_module, a_type, a_value, an_instance, get, interface, item, item_at, named,
+    push_item, resource, shape_of, sort,
+  ),
+)
+let env.package.names
+let env.package.book
+let env.package.decode
+let env.package.emit
+
+// Add a component that is in the data.
+let {pub} add_package :
+  u32 -> u32 -> u32 -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name from to w -> (
+    let world := decode.component name from to w;
+    let id    := vec.len w.packages;
+    let one   := package (
+      name  := name,
+      from  := from,
+      to    := to,
+      world := world,
+      place := 0,
+    );
+    match vec.push one w.packages with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    id
+  )
+
+let {pub} package_at : u32 -> ref book.book -> package :=
+  | i w when i < vec.len w.packages -> w.packages[i]
+  | _ _ -> package (name := 0, from := 0, to := 0, world := 0, place := 0)
+
+let {pub} piece_at : u32 -> ref book.book -> piece :=
+  | i w when i < vec.len w.pieces -> w.pieces[i]
+  | _ _ -> piece (kind := given, name := 0, sort := a_value, node := 0, place := 0)
+
+let {pub} add :
+  kind -> u32 -> sort -> u32 -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state :=
+  | kind name sort node w -> (
+    let id  := vec.len w.pieces;
+    let one := piece (
+      kind  := kind,
+      name  := name,
+      sort  := sort,
+      node  := node,
+      place := 0,
+    );
+    match vec.push one w.pieces with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    id
+  )
+
+// An instance with some pieces in it, each under a name.
+let {pub} bundled :
+  u32 -> vec item -> mut book.book ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name parts w -> (
+    let start := vec.len w.parts;
+    let base  := vec.len w.open;
+    copied 0 parts w;
+    let node := book.add (interface (book.gathered base w)) 0 name w;
+    add (bundle (span (start := start, count := vec.len parts))) name an_instance node w
+  )
+
+let copied : u32 -> ref (vec item) -> mut book.book -> () / work :=
+  | i parts w when i < vec.len parts -> (
+    let one  := parts[i];
+    let node := (piece_at one.node w).node;
+    push_item one w.parts;
+    push_item (item (name := one.name, sort := one.sort, node := node)) w.open;
+    copied (i + 1) parts w
+  )
+  | _ _ _ -> ()
+
+let {pub} instantiate :
+  u32 -> mut book.book -> u32 / alloc, fail oom, fail problem, state :=
+  | k w -> (
+    let one := package_at k w;
+    add (made k) one.name an_instance one.world w
+  )
+
+// What a piece exports under a name, if it does.
+let {pub} draw :
+  u32 -> u32 -> mut book.book ->
+    option u32 / alloc, fail oom, fail problem, state, diverge :=
+  | name from w -> match (piece_at from w).kind with
+    | bundle s -> (
+      match part_of name s w with
+        | some one -> some one.node
+        | none     -> none
+    )
+    | _ -> match found from name w.draws with
+      | some id -> some id
+      | none -> match book.find name (book.exports_of (piece_at from w).node w) w with
+        | none     -> none
+        | some one -> (
+          let id := add (drawn (from, name)) name one.sort one.node w;
+          keep from name id w.draws;
+          some id
+        )
+
+// The piece under a name in a bundle, or the highest number.
+let {pub} inner_of : u32 -> span -> ref book.book -> u32 / diverge :=
+  | name s w -> match part_of name s w with
+    | some one -> one.node
+    | none     -> 0xffffffff
+
+let part_of : u32 -> span -> ref book.book -> option item / diverge :=
+  | name s w when 0 < s.count ∧ s.start < vec.len w.parts -> match w.parts[s.start] with
+    | one when one.name = name -> some one
+    | _                        -> part_of name (rest s) w
+  | _ _ _ -> none
+
+let rest : span -> span :=
+  | s when 0 < s.count -> span (start := s.start + 1, count := s.count - 1)
+  | s -> s
+
+let {pub} give :
+  u32 -> u32 -> u32 -> mut book.book ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | to name from w -> keep to name (from + 1) w.args
+
+let {pub} take_back :
+  u32 -> u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | to name w -> keep to name 0 w.args
+
+let {pub} argument : u32 -> u32 -> ref book.book -> option u32 / diverge :=
+  | to name w -> match found to name w.args with
+    | none      -> none
+    | some 0    -> none
+    | some from -> some (from - 1)
+
+let {pub} export :
+  u32 -> u32 -> mut book.book -> () / alloc, fail oom, fail problem, state, diverge :=
+  | name id w -> (
+    match exported name 0 w with
+      | false -> ()
+      | true  -> (
+        let word := book.word name w;
+        fail (problem "${word} is exported twice")
+      );
+    let one := piece_at id w;
+    push_item (item (name := name, sort := one.sort, node := id)) w.exports
+  )
+
+let {pub} exported : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | name i w when i < vec.len w.exports -> match w.exports[i] with
+    | one when one.name = name -> true
+    | _                        -> exported name (i + 1) w
+  | _ _ _ -> false
+
+// Writing
+
+// The whole as a component. Parts that nothing exported needs are left out if prune holds.
+let {pub} encode :
+  bool -> mut book.book -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | prune w -> (
+    emit.start w;
+    asked 0 prune w;
+    match prune with
+      | true  -> ()
+      | false -> all_made 0 w;
+    exports_written 0 w;
+    emit.finished w
+  )
+
+// Find out what is imported before anything is written, since an import has to have all that
+// is wanted of it.
+let asked : u32 -> bool -> mut book.book -> () / work :=
+  | i prune w when i < vec.len w.pieces -> (
+    let one := piece_at i w;
+    match (one.kind, prune) with
+      | (given, _) -> (
+        let wish := item (name := one.name, sort := one.sort, node := one.node);
+        keep i 0 (emit.want wish w) w.asks
+      )
+      | (made k, false) -> missing i (book.imports_of (package_at k w).world w) w
+      | (made k, true)  -> match reached i w with
+        | true  -> missing i (book.imports_of (package_at k w).world w) w
+        | false -> ()
+      | _               -> ();
+    asked (i + 1) prune w
+  )
+  | _ _ _ -> ()
+
+let missing : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | i s w -> (
+    let one := item_at s.start w;
+    match (argument i one.name w, one.sort) with
+      | (some _, _) -> ()
+      | (_, a_type) -> match (is_resource one.node w, asks_with one.node i w) with
+        | (false, false) -> (
+          let id := add written one.name a_type one.node w;
+          give i one.name id w
+        )
+        | _              -> keep i one.name (emit.want one w) w.asks
+      | _           -> keep i one.name (emit.want one w) w.asks;
+    missing i (rest s) w
+  )
+
+let {pub} is_resource : u32 -> ref book.book -> bool / diverge :=
+  | id w -> match shape_of (book.plain id w) w with
+    | resource -> true
+    | _        -> false
+
+// Whether something else that is imported for a piece has the type in it.
+let asks_with : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | t i w -> match (piece_at i w).kind with
+    | made k -> asks_from t i (book.imports_of (package_at k w).world w) w
+    | _      -> false
+
+let asks_from : u32 -> u32 -> span -> ref book.book -> bool / diverge :=
+  | _ _ s _ when s.count = 0 -> false
+  | t i s w -> (
+    let one := item_at s.start w;
+    match (
+      decide_bool (one.node = t),
+      argument i one.name w,
+      book.reaches one.node t w,
+    ) with
+      | (false, none, true) -> true
+      | _                   -> asks_from t i (rest s) w
+  )
+
+// Whether what is exported needs a piece.
+let reached : u32 -> ref book.book -> bool / diverge :=
+  | target w -> reached_from target 0 w
+
+let reached_from : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | target i w when i < vec.len w.exports -> match leads w.exports[i].node target w with
+    | true  -> true
+    | false -> reached_from target (i + 1) w
+  | _ _ _ -> false
+
+let leads : u32 -> u32 -> ref book.book -> bool / diverge :=
+  | from target _ when from = target -> true
+  | from target w -> match (piece_at from w).kind with
+    | drawn (other, _) -> leads other target w
+    | bundle s         -> leads_part s target w
+    | made _           -> leads_arg 0 from target w
+    | _                -> false
+
+let leads_part : span -> u32 -> ref book.book -> bool / diverge :=
+  | s target w when 0 < s.count ∧ s.start < vec.len w.parts ->
+    match leads w.parts[s.start].node target w with
+      | true  -> true
+      | false -> leads_part (rest s) target w
+  | _ _ _ -> false
+
+// Look at each row of the table for what the piece gets.
+let leads_arg : u32 -> u32 -> u32 -> ref book.book -> bool / diverge :=
+  | i from target w when i < vec.len w.args.rows -> (
+    let taken := at (i + 3) w.args.rows;
+    let to    := at i w.args.rows;
+    let value := at (i + 2) w.args.rows;
+    match 0 < taken ∧ 0 < value ∧ decide_bool (to = from) with
+      | false -> leads_arg (i + 4) from target w
+      | true  -> match leads (value - 1) target w with
+        | true  -> true
+        | false -> leads_arg (i + 4) from target w
+  )
+  | _ _ _ _ -> false
+
+let all_made : u32 -> mut book.book -> () / work :=
+  | i w when i < vec.len w.pieces -> (
+    match (piece_at i w).kind with
+      | made _ -> (
+        let _ := place i w;
+        ()
+      )
+      | given  -> (
+        let _ := place i w;
+        ()
+      )
+      | _      -> ();
+    all_made (i + 1) w
+  )
+  | _ _ -> ()
+
+// The place of a piece in the component. It is written if it is not there yet.
+let place : u32 -> mut book.book -> u32 / work :=
+  | i w -> match piece_at i w with
+    | one when 0 < one.place -> one.place - 1
+    | one -> (
+      // Something that waits for itself finds this.
+      set_place i 0xffffffff w;
+      let n := match one.kind with
+        | given   -> emit.group_place (or_zero (found i 0 w.asks)) w
+        | written -> (
+          let t := book.plain one.node w;
+          emit.prepare t w;
+          emit.type_place 0 t w
+        )
+        | drawn (from, name) -> (
+          let from := waited (place from w) one w;
+          mark_sort one.sort w;
+          emit.mark        0    w;
+          emit.mark_number from w;
+          emit.mark_name   name w;
+          emit.commit 0 6 w;
+          emit.counted 0 (emit.code_of one.sort) w
+        )
+        | bundle s -> (
+          places s w;
+          emit.mark 1 w;
+          emit.mark_number s.count w;
+          parts_written s w;
+          emit.commit  0 5 w;
+          emit.counted 0 5 w
+        )
+        | made k   -> made_place i k w;
+      set_place i (n + 1) w;
+      n
+    )
+
+let waited : u32 -> piece -> mut book.book -> u32 / work :=
+  | n one w when n = 0xfffffffe -> (
+    let word := book.word one.name w;
+    fail (problem "components wait for each other at ${word}")
+  )
+  | n _ _ -> n
+
+let or_zero : option u32 -> u32 :=
+  | some n -> n
+  | none   -> 0
+
+let set_place : u32 -> u32 -> mut book.book -> () / state :=
+  | i n w when i < vec.len w.pieces -> (
+    w.pieces[i].place := n;
+  )
+  | _ _ _ -> ()
+
+let mark_sort : sort -> mut book.book -> () / work :=
+  | a_module w -> (
+    emit.mark 0    w;
+    emit.mark 0x11 w
+  )
+  | sort w     -> emit.mark (emit.code_of sort) w
+
+let places : span -> mut book.book -> () / work :=
+  | s w when 0 < s.count ∧ s.start < vec.len w.parts -> (
+    let _ := place w.parts[s.start].node w;
+    places (rest s) w
+  )
+  | _ _ -> ()
+
+let parts_written : span -> mut book.book -> () / work :=
+  | s w when 0 < s.count ∧ s.start < vec.len w.parts -> (
+    let one := w.parts[s.start];
+    emit.put_extern one.name w;
+    mark_sort one.sort w;
+    emit.mark_number ((piece_at one.node w).place - 1) w;
+    parts_written (rest s) w
+  )
+  | _ _ -> ()
+
+let made_place : u32 -> u32 -> mut book.book -> u32 / work :=
+  | i k w -> (
+    let wants := book.imports_of (package_at k w).world w;
+    // Each argument has to be there before the line of the instance starts.
+    let base := vec.len w.refs;
+    arguments i wants w;
+    let what := component k w;
+    emit.mark 0 w;
+    emit.mark_number what w;
+    emit.mark_number wants.count w;
+    arguments_written base wants w;
+    vec.truncate base w.refs;
+    emit.commit  0 5 w;
+    emit.counted 0 5 w
+  )
+
+let arguments : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | i s w -> (
+    let one := item_at s.start w;
+    let n   := match argument i one.name w with
+      | some from -> waited (place from w) (piece_at from w) w
+      | none      -> emit.group_place (or_zero (found i one.name w.asks)) w;
+    push n w.refs;
+    arguments i (rest s) w
+  )
+
+let arguments_written : u32 -> span -> mut book.book -> () / work :=
+  | _ s _ when s.count = 0 -> ()
+  | i s w -> (
+    let one := item_at s.start w;
+    emit.mark_name one.name w;
+    mark_sort one.sort w;
+    emit.mark_number (at i w.refs) w;
+    arguments_written (i + 1) (rest s) w
+  )
+
+// A component is in the whole once, however many instances it has.
+let component : u32 -> mut book.book -> u32 / work :=
+  | k w -> match package_at k w with
+    | one when 0 < one.place -> one.place - 1
+    | one -> (
+      emit.data_section 4 one.from one.to w;
+      let n := emit.counted 0 4 w;
+      set_package_place k (n + 1) w;
+      n
+    )
+
+let set_package_place : u32 -> u32 -> mut book.book -> () / state :=
+  | k n w when k < vec.len w.packages -> (
+    w.packages[k].place := n;
+  )
+  | _ _ _ -> ()
+
+let exports_written : u32 -> mut book.book -> () / work :=
+  | i w when i < vec.len w.exports -> (
+    let one := w.exports[i];
+    let n   := place one.node w;
+    emit.put_extern one.name w;
+    mark_sort one.sort w;
+    emit.mark_number n w;
+    emit.mark 0 w;
+    emit.commit 0 11 w;
+    let _ := emit.counted 0 (emit.code_of one.sort) w;
+    exports_written (i + 1) w
+  )
+  | _ _ -> ()

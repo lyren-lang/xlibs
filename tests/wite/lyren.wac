@@ -1,0 +1,5 @@
+package demo:lyren;
+
+// Lyren has no interfaces. Its functions stand for the interface that Rust imports.
+let words = new lyren:kit { };
+export new rust:app { words }.run as "go";

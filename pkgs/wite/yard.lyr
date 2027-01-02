@@ -1,0 +1,176 @@
+// What is known of a core module while it is made smaller. Each kind of thing in a module has
+// numbers of its own, and each thing has a row here.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+)
+let env.std.vec
+let env.deps.(wac.cells.(at, empty_table, problem, push, set, table), wite.module)
+
+// The first five are the codes of imports and exports.
+let {pub} a_func : u32 := 0
+
+let {pub} a_table : u32 := 1
+
+let {pub} a_memory : u32 := 2
+
+let {pub} a_global : u32 := 3
+
+let {pub} a_tag : u32 := 4
+
+let {pub} a_type : u32 := 5
+
+let {pub} an_elem : u32 := 6
+
+let {pub} a_data : u32 := 7
+
+// What happens to the number of a thing: nothing, or the thing is noted as needed, or it gets
+// the number of one that is the same, or the number that it has in the new module.
+let {pub} passing : u32 := 0
+
+let {pub} marking : u32 := 1
+
+let {pub} joining : u32 := 2
+
+let {pub} writing : u32 := 3
+
+let {pub} yard := (
+  m : module.module,
+  // For each kind: the first row, how many things there are, and how many are imported.
+  base  : vec u32,
+  count : vec u32,
+  ahead : vec u32,
+  // For each thing: where it starts and ends in the module, the type of a function, whether
+  // it is needed, its new number, the thing that it is the same as, and where the few
+  // instructions start that do what a function does, or 0, and 1 more than the row of what
+  // needs it first.
+  rows : vec u32,
+  // Things that are needed and were not looked at.
+  waiting : vec u32,
+  // 1 more than the row of what is looked at, or 0 for what others can see.
+  looker : u32,
+  // Functions that code refers to by ref.func.
+  named : vec u32,
+  // Functions that are named outside of code.
+  told : table,
+  mode : u32,
+  // Whether code is to have fewer instructions.
+  tidy : bool,
+  // The code that is written, and where each instruction in it starts.
+  body  : vec u8,
+  steps : vec u32,
+  // How deep the blocks are, and the depth at which nothing runs any more, or 0.
+  depth : u32,
+  dead  : u32,
+  // How many calls are being written as what the function does.
+  inner : u32,
+  // Texts that were seen, where they are, and how to find them.
+  pool   : vec u8,
+  spots  : vec u32,
+  hashes : table,
+  // How many things became another one.
+  joins : u32,
+  // For each kind: how many things the new module has.
+  fresh : vec u32,
+  // The new module, and a section of it.
+  out  : vec u8,
+  part : vec u8,
+)
+
+let {pub} create : module.module -> yard / alloc :=
+  | m ->
+    yard (
+      m       := m,
+      base    := vec.empty (),
+      count   := vec.empty (),
+      ahead   := vec.empty (),
+      rows    := vec.empty (),
+      waiting := vec.empty (),
+      looker  := 0,
+      named   := vec.empty (),
+      told    := empty_table (),
+      mode    := passing,
+      tidy    := false,
+      body    := vec.empty (),
+      steps   := vec.empty (),
+      depth   := 0,
+      dead    := 0,
+      inner   := 0,
+      pool    := vec.empty (),
+      spots   := vec.empty (),
+      hashes  := empty_table (),
+      joins   := 0,
+      fresh   := vec.empty (),
+      out     := vec.empty (),
+      part    := vec.empty (),
+    )
+
+// Rows
+
+let {pub} row_size : u32 := 8
+
+// The row of a thing. One with a number that is too high has none, and the module is wrong.
+let {pub} row : u32 -> u32 -> ref yard -> u32 / alloc, fail oom, fail problem :=
+  | kind i y when i < at kind y.count -> (at kind y.base + i) * row_size
+  | kind i _ -> fail (problem "the module has no thing ${i} of kind ${kind}")
+
+let {pub} from_of : u32 -> ref yard -> u32 :=
+  | r y -> at r y.rows
+
+let {pub} to_of : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 1) y.rows
+
+let {pub} type_of : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 2) y.rows
+
+let {pub} is_needed : u32 -> ref yard -> bool :=
+  | r y -> decide_bool (at (r + 3) y.rows = 1)
+
+let {pub} new_of : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 4) y.rows
+
+// The number of the thing that stands for this one. It is its own if nothing else does.
+let {pub} same_as : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 5) y.rows
+
+let {pub} short_of : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 6) y.rows
+
+let {pub} needed_by : u32 -> ref yard -> u32 :=
+  | r y -> at (r + 7) y.rows
+
+let {pub} stands : u32 -> u32 -> ref yard -> bool :=
+  | r i y -> decide_bool (same_as r y = i)
+
+// Note that something is needed. It is looked at later.
+let {pub} need : u32 -> u32 -> mut yard -> () / alloc, fail oom, fail problem, state :=
+  | kind i y -> (
+    let r := row kind i y;
+    match is_needed r y with
+      | true  -> ()
+      | false -> (
+        set (r + 3) 1 y.rows;
+        set (r + 7) y.looker y.rows;
+        push kind y.waiting;
+        push i    y.waiting
+      )
+  )
+
+// What is to be written for the number of a thing.
+let {pub} mapped :
+  u32 -> u32 -> mut yard -> u32 / alloc, fail oom, fail problem, state :=
+  | kind i y -> match (y.mode, y.dead) with
+    | (1, 0) -> (
+      need kind i y;
+      i
+    )
+    | (2, _) -> same_as (row kind i y) y
+    | (3, 0) -> (
+      let other := same_as (row kind i y) y;
+      new_of (row kind other y) y
+    )
+    | _      -> i

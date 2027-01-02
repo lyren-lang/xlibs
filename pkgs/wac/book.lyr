@@ -1,0 +1,432 @@
+// The types of components. Each type is a node, whether it was read from a component or from
+// text, and others name it by its number.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.vec
+let env.package.cells.(problem, empty_table, put_all, span, table, work)
+let env.package.names
+
+let {pub} sort := (
+  | a_func
+  | a_value
+  | a_type
+  | a_component
+  | an_instance
+  | a_module
+)
+
+// A function, the fields or cases of a type, or what an interface has. The fields have the
+// sort a_type. A case without a type has node 0.
+let {pub} item := (
+  name : u32,
+  sort : sort,
+  node : u32,
+)
+
+let {pub} signature := (
+  params : span,
+  // 0 for none.
+  result   : u32,
+  is_async : bool,
+)
+
+let {pub} world := (
+  imports : span,
+  exports : span,
+)
+
+let {pub} shape := (
+  | unknown
+  | primitive   u32
+  | record      span
+  | variant     span
+  | tuple       span
+  | flags       span
+  | enumeration span
+  | list_of     u32
+  | fixed_list  (u32, u32)
+  | map_of      (u32, u32)
+  | option_of   u32
+  // 0 for none.
+  | result_of   (u32, u32)
+  | own         u32
+  | borrow      u32
+  | stream_of   u32
+  | future_of   u32
+  // Each node of this shape is a resource of its own.
+  | resource
+  // Another name for a type.
+  | named       u32
+  | func_of     signature
+  | interface   span
+  | world_of    world
+  // A body that each use reads anew, since each use has resources of its own.
+  | closed      u32
+)
+
+let {pub} node := (
+  shape : shape,
+  // The interface or the world that has the type, and the name there.
+  owner : u32,
+  name  : u32,
+)
+
+// Where the declarations of a component or of a type are, and what is around them.
+let {pub} body := (
+  from : u32,
+  // 0 for the declarations of an interface and 1 for those of a world.
+  to     : u32,
+  inside : u32,
+)
+
+// A component that is being written, or a type in it.
+let {pub} sheet := (
+  part    : vec u8,
+  section : u32,
+  count   : u32,
+)
+
+// Something that is imported, by all who want it.
+let {pub} group := (
+  name : u32,
+  sort : sort,
+  // The place in the component and 1.
+  index : u32,
+  // The last of the nodes, each with the one before it.
+  last : u32,
+)
+
+let {pub} kind := (
+  // An instance of a package.
+  | made   u32
+  // What a piece exports under a name.
+  | drawn  (u32, u32)
+  // Something that the whole imports.
+  | given
+  // An instance put together from items whose nodes are pieces.
+  | bundle span
+  // A type that is written out where it is needed.
+  | written
+)
+
+// Something that can be given to an instance.
+let {pub} piece := (
+  kind : kind,
+  name : u32,
+  sort : sort,
+  // Its type.
+  node : u32,
+  // Its place in the component and 1, once it is there.
+  place : u32,
+)
+
+let {pub} package := (
+  name  : u32,
+  from  : u32,
+  to    : u32,
+  world : u32,
+  place : u32,
+)
+
+// All that is known. It is one record, since a function that takes several of them takes more
+// of the room that the checker has for types.
+let {pub} book := (
+  names : names.names,
+  // Types, see decode.
+  //
+  // All binaries that were read, one behind the other, and the place of the reader.
+  data   : vec u8,
+  cursor : u32,
+  nodes  : vec node,
+  items  : vec item,
+  bodies : vec body,
+  // Items of bodies that are not complete: what they have, and what they want.
+  open   : vec item,
+  wanted : vec item,
+  // The types of interfaces that are not complete.
+  kinds : vec item,
+  // What the components get that are read at the moment.
+  given_now : vec item,
+  // The scope around each scope, how many things of each sort it has, and the things.
+  around : vec u32,
+  counts : vec u32,
+  spaces : table,
+  // The component that is written, see emit.
+  //
+  out : vec u8,
+  // What is written next.
+  line : vec u8,
+  // The component, a type in it, and a type in that one.
+  outer : sheet,
+  inner : sheet,
+  deep  : sheet,
+  // The number of each level now, and for each number how many things of each sort it has.
+  levels  : vec u32,
+  tallies : vec u32,
+  // The place of each type in each level.
+  places : table,
+  // What each level has by name.
+  seen   : table,
+  groups : vec group,
+  // The nodes of each group: a node and the row before it.
+  wishes : vec u32,
+  // The group of a name, and the group of an interface or of a type.
+  tracks : table,
+  homes  : table,
+  // Places that wait for the line in which they are written.
+  refs : vec u32,
+  // What is put together, see graph.
+  //
+  packages : vec package,
+  pieces   : vec piece,
+  // The items of the bundles.
+  parts : vec item,
+  // What a piece gets for a name, and what was drawn from it under a name.
+  args  : table,
+  draws : table,
+  // The group of an import that nobody gives.
+  asks    : table,
+  exports : vec item,
+  // Why something did not fit.
+  reason : string,
+  // Texts, see words and wit.
+  //
+  // For each word or sign: what it is, its letters as a name, and where it starts.
+  tokens : vec u32,
+  turn   : u32,
+  // For each text: where it starts, its name, its first token and its package.
+  texts : vec u32,
+  // For each interface or world: which of both, its name, its first token and its text.
+  decls : vec u32,
+  // What a name stands for, and the types of an interface by name.
+  known : table,
+  typed : table,
+)
+
+let {pub} create : () -> book / alloc, fail oom, fail problem, state, diverge :=
+  | () -> (
+    let w := mut (
+      book (
+        names     := names.create (),
+        data      := vec.empty (),
+        cursor    := 0,
+        nodes     := vec.empty (),
+        items     := vec.empty (),
+        bodies    := vec.empty (),
+        open      := vec.empty (),
+        wanted    := vec.empty (),
+        kinds     := vec.empty (),
+        given_now := vec.empty (),
+        around    := vec.empty (),
+        counts    := vec.empty (),
+        spaces    := empty_table (),
+        out       := vec.empty (),
+        line      := vec.empty (),
+        outer     := blank (),
+        inner     := blank (),
+        deep      := blank (),
+        levels    := vec.empty (),
+        tallies   := vec.empty (),
+        places    := empty_table (),
+        seen      := empty_table (),
+        groups    := vec.empty (),
+        wishes    := vec.empty (),
+        tracks    := empty_table (),
+        homes     := empty_table (),
+        refs      := vec.empty (),
+        packages  := vec.empty (),
+        pieces    := vec.empty (),
+        parts     := vec.empty (),
+        args      := empty_table (),
+        draws     := empty_table (),
+        asks      := empty_table (),
+        exports   := vec.empty (),
+        reason    := "",
+        tokens    := vec.empty (),
+        turn      := 0,
+        texts     := vec.empty (),
+        decls     := vec.empty (),
+        known     := empty_table (),
+        typed     := empty_table (),
+      )
+    );
+    let _ := add unknown 0 0 w;
+    primitives 0x73 w;
+    let _ := add (primitive 0x64) 0 0 w;
+    w
+  )
+
+let blank : () -> sheet / alloc :=
+  | () -> sheet (part := vec.empty (), section := 0, count := 0)
+
+let primitives : u32 -> mut book -> () / work :=
+  | code w when code < 0x80 -> (
+    let _ := add (primitive code) 0 0 w;
+    primitives (code + 1) w
+  )
+  | _ _ -> ()
+
+// The node of a type without parts, by its code in a binary.
+let {pub} primitive_node : u32 -> u32 :=
+  | code when 0x73 ≤ code ∧ code < 0x80 -> code - 0x72
+  | _                                   -> 14
+
+let {pub} string_node : u32 := 1
+
+let {pub} add : shape -> u32 -> u32 -> mut book -> u32 / alloc, fail oom, state :=
+  | shape owner name w -> (
+    let id := vec.len w.nodes;
+    match vec.push (node (shape := shape, owner := owner, name := name)) w.nodes with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    id
+  )
+
+let {pub} get : u32 -> ref book -> node :=
+  | id w when id < vec.len w.nodes -> w.nodes[id]
+  | _ _ -> node (shape := unknown, owner := 0, name := 0)
+
+let {pub} shape_of : u32 -> ref book -> shape :=
+  | id w when id < vec.len w.nodes -> w.nodes[id].shape
+  | _ _ -> unknown
+
+let {pub} set_shape : u32 -> shape -> mut book -> () / state :=
+  | id shape w when id < vec.len w.nodes -> (
+    w.nodes[id].shape := shape;
+  )
+  | _ _ _ -> ()
+
+// The type behind all names.
+let {pub} plain : u32 -> ref book -> u32 / diverge :=
+  | id w -> match shape_of id w with
+    | named other -> plain other w
+    | _           -> id
+
+// Items
+
+let {pub} item_at : u32 -> ref book -> item :=
+  | i w when i < vec.len w.items -> w.items[i]
+  | _ _ -> item (name := 0, sort := a_value, node := 0)
+
+let {pub} push_item : item -> mut (vec item) -> () / alloc, fail oom, state :=
+  | one xs -> match vec.push one xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} field : u32 -> u32 -> mut book -> () / alloc, fail oom, state :=
+  | name node w -> push_item (item (name := name, sort := a_type, node := node)) w.items
+
+// The items behind a place.
+let {pub} since : u32 -> ref book -> span :=
+  | start w when start ≤ vec.len w.items ->
+    span (start := start, count := vec.len w.items - start)
+  | start _ -> span (start := start, count := 0)
+
+let {pub} none_yet : span := span (start := 0, count := 0)
+
+// Take the open items from a place on off their list, and make them a span.
+let {pub} gathered :
+  u32 -> mut book -> span / alloc, fail oom, fail problem, state, diverge :=
+  | base w -> (
+    let start := vec.len w.items;
+    moved base w;
+    vec.truncate base w.open;
+    since start w
+  )
+
+let moved : u32 -> mut book -> () / work :=
+  | i w when i < vec.len w.open -> (
+    push_item w.open[i] w.items;
+    moved (i + 1) w
+  )
+  | _ _ -> ()
+
+let {pub} gathered_wants :
+  u32 -> mut book -> span / alloc, fail oom, fail problem, state, diverge :=
+  | base w -> (
+    let start := vec.len w.items;
+    moved_wants base w;
+    vec.truncate base w.wanted;
+    since start w
+  )
+
+let moved_wants : u32 -> mut book -> () / work :=
+  | i w when i < vec.len w.wanted -> (
+    push_item w.wanted[i] w.items;
+    moved_wants (i + 1) w
+  )
+  | _ _ -> ()
+
+let {pub} find : u32 -> span -> ref book -> option item / diverge :=
+  | _ (s : span) _ when s.count = 0 -> none
+  | name s w -> match item_at s.start w with
+    | one when one.name = name -> some one
+    | _ -> find name (span (start := s.start + 1, count := s.count - 1)) w
+
+// The items of an interface, or what a world exports.
+let {pub} exports_of : u32 -> ref book -> span / diverge :=
+  | id w -> match shape_of (plain id w) w with
+    | interface s -> s
+    | world_of x  -> x.exports
+    | _           -> none_yet
+
+let {pub} imports_of : u32 -> ref book -> span / diverge :=
+  | id w -> match shape_of (plain id w) w with
+    | world_of x -> x.imports
+    | _          -> none_yet
+
+// Whether a type has another one in it.
+let {pub} reaches : u32 -> u32 -> ref book -> bool / diverge :=
+  | id target _ when id = target -> true
+  | id target w -> match shape_of id w with
+    | named t           -> reaches t target w
+    | own t             -> reaches t target w
+    | borrow t          -> reaches t target w
+    | list_of t         -> reaches t target w
+    | option_of t       -> reaches t target w
+    | stream_of t       -> reaches t target w
+    | future_of t       -> reaches t target w
+    | fixed_list (t, _) -> reaches t target w
+    | map_of (a, b)     -> reaches a target w ∨ reaches b target w
+    | result_of (a, b)  -> reaches a target w ∨ reaches b target w
+    | record s          -> one_reaches s target w
+    | variant s         -> one_reaches s target w
+    | tuple s           -> one_reaches s target w
+    | interface s       -> one_reaches s target w
+    | func_of f         -> one_reaches f.params target w ∨ reaches f.result target w
+    | _                 -> false
+
+let one_reaches : span -> u32 -> ref book -> bool / diverge :=
+  | s target w when 0 < s.count -> match reaches (item_at s.start w).node target w with
+    | true  -> true
+    | false -> one_reaches (span (start := s.start + 1, count := s.count - 1)) target w
+  | _ _ _ -> false
+
+let {pub} word : u32 -> ref book -> string / alloc, fail oom, fail problem :=
+  | id w -> names.text id w.names
+
+// The name that stands for all that can take its place.
+let {pub} track :
+  u32 -> mut book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | id w -> names.track id w.names
+
+let {pub} intern :
+  str -> mut book -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | letters w -> names.intern letters w.names
+
+// Put a binary behind the others, and give its place.
+let {pub} load : bytes -> mut book -> u32 / alloc, fail oom, fail problem, state :=
+  | part w -> (
+    let from := vec.len w.data;
+    put_all part w.data;
+    from
+  )

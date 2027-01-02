@@ -1,6 +1,6 @@
 // Numbers with a prefix such as kilo or kibi, a port of the crate unit-prefix 0.5.2.
 let env.core.(
-  arith.(bits),
+  arith.(bits, div),
   array.(slice, vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
@@ -40,43 +40,74 @@ let {pub} number := (
 // The text is no number, or what stands behind it is no unit.
 let {pub} malformed := new ()
 
-// With steps of 1000, or as it is if it is below that.
-let {pub} decimal : f64 -> number / diverge :=
+// With steps of 1000, or as it is if it is below that. Each step rounds, so one division
+// by a power of 1000 would not do.
+let {pub} decimal : f64 -> number :=
   | n -> (
-    let (left, steps) := divided 0 1000.0 (bits.f64 (bits.u64 n & 0x7fffffffffffffff));
-    let left := bits.f64 (bits.u64 left | (bits.u64 n & 0x8000000000000000));
-    match steps with
-      | 0 -> standalone left
-      | 1 -> prefixed (kilo,  left)
-      | 2 -> prefixed (mega,  left)
-      | 3 -> prefixed (giga,  left)
-      | 4 -> prefixed (tera,  left)
-      | 5 -> prefixed (peta,  left)
-      | 6 -> prefixed (exa,   left)
-      | 7 -> prefixed (zetta, left)
-      | _ -> prefixed (yotta, left)
+    let size := bits.f64 (bits.u64 n & 0x7fffffffffffffff);
+    match 1000.0 ≤ size with
+      | false -> standalone n
+      | true  -> in_kilo n (size / 1000.0)
   )
 
-// With steps of 1024.
-let {pub} binary : f64 -> number / diverge :=
+let in_kilo : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_mega n (size / 1000.0)
+  | n size -> prefixed (kilo, like n size)
+
+let in_mega : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_giga n (size / 1000.0)
+  | n size -> prefixed (mega, like n size)
+
+let in_giga : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_tera n (size / 1000.0)
+  | n size -> prefixed (giga, like n size)
+
+let in_tera : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_peta n (size / 1000.0)
+  | n size -> prefixed (tera, like n size)
+
+let in_peta : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_exa n (size / 1000.0)
+  | n size -> prefixed (peta, like n size)
+
+let in_exa : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> in_zetta n (size / 1000.0)
+  | n size -> prefixed (exa, like n size)
+
+let in_zetta : f64 -> f64 -> number :=
+  | n size when 1000.0 ≤ size -> prefixed (yotta, like n (size / 1000.0))
+  | n size -> prefixed (zetta, like n size)
+
+// The size with the sign of n.
+let like : f64 -> f64 -> f64 :=
+  | n size -> bits.f64 (bits.u64 size | (bits.u64 n & 0x8000000000000000))
+
+// With steps of 1024. Each takes 10 from the exponent and leaves the digits as they are.
+let {pub} binary : f64 -> number :=
   | n -> (
-    let (left, steps) := divided 0 1024.0 (bits.f64 (bits.u64 n & 0x7fffffffffffffff));
-    let left := bits.f64 (bits.u64 left | (bits.u64 n & 0x8000000000000000));
-    match steps with
-      | 0 -> standalone left
-      | 1 -> prefixed (kibi, left)
-      | 2 -> prefixed (mebi, left)
-      | 3 -> prefixed (gibi, left)
-      | 4 -> prefixed (tebi, left)
-      | 5 -> prefixed (pebi, left)
-      | 6 -> prefixed (exbi, left)
-      | 7 -> prefixed (zebi, left)
-      | _ -> prefixed (yobi, left)
+    let row      := bits.u64 n;
+    let exponent := u32 (row >> 52) & 0x7ff;
+    match exponent < 1033 ∨ 2047 ≤ exponent with
+      | true  -> unchanged n
+      | false -> match div (exponent - 1023) 10 with
+        | 1 -> prefixed (kibi, lowered 10 row)
+        | 2 -> prefixed (mebi, lowered 20 row)
+        | 3 -> prefixed (gibi, lowered 30 row)
+        | 4 -> prefixed (tebi, lowered 40 row)
+        | 5 -> prefixed (pebi, lowered 50 row)
+        | 6 -> prefixed (exbi, lowered 60 row)
+        | 7 -> prefixed (zebi, lowered 70 row)
+        | _ -> prefixed (yobi, lowered 80 row)
   )
 
-let divided : u32 -> f64 -> f64 -> (f64, u32) / diverge :=
-  | steps unit n when steps < 8 ∧ unit ≤ n -> divided (steps + 1) unit (n / unit)
-  | steps _ n -> (n, steps)
+let lowered : u64 -> u64 -> f64 :=
+  | by row -> bits.f64 (row - (by << 52))
+
+// A number below 1024, one without an end or none at all.
+let unchanged : f64 -> number :=
+  | n -> match bits.u64 n & 0x7fffffffffffffff with
+    | 0x7ff0000000000000 -> prefixed (yobi, n)
+    | _                  -> standalone n
 
 let {pub} symbol : prefix -> str :=
   | kilo  -> "k"
@@ -155,7 +186,9 @@ let {pub} parse : str -> number / alloc, fail oom, fail malformed, state, diverg
   | input -> (
     let data := str.bytes input;
     let at   := first_prefix 0 data;
-    let n    := real (text.trim (part 0 at input));
+    let from := first_solid 0 at data;
+    let to   := last_solid at from data;
+    let n    := real (part from to input);
     let end  := unit_end (slice.len data) at data;
     match (end - at, byte at data, byte (at + 1) data) with
       | (0, _, _)   -> standalone n
@@ -187,32 +220,52 @@ let {pub} parse : str -> number / alloc, fail oom, fail malformed, state, diverg
       | _           -> fail (malformed ())
   )
 
+// Digits, points and blanks are all below the first of the letters, which is E.
 let first_prefix : u32 -> bytes -> u32 / diverge :=
   | at data when at < slice.len data -> (
-    match u32 data[at] with
-      | 107 -> at
-      | 75  -> at
-      | 77  -> at
-      | 71  -> at
-      | 84  -> at
-      | 80  -> at
-      | 69  -> at
-      | 90  -> at
-      | 89  -> at
-      | _   -> first_prefix (at + 1) data
+    let c := u32 data[at];
+    match c < 69 with
+      | true  -> first_prefix (at + 1) data
+      | false -> match is_one prefixes c with
+        | 0 -> first_prefix (at + 1) data
+        | _ -> at
   )
   | at _ -> at
 
 // Without the b, B and m at the end.
 let unit_end : u32 -> u32 -> bytes -> u32 / diverge :=
   | end from data when from < end ∧ 0 < end ∧ end ≤ slice.len data -> (
-    match u32 data[end - 1] with
-      | 98  -> unit_end (end - 1) from data
-      | 66  -> unit_end (end - 1) from data
-      | 109 -> unit_end (end - 1) from data
-      | _   -> end
+    match is_one units (u32 data[end - 1]) with
+      | 0 -> end
+      | _ -> unit_end (end - 1) from data
   )
   | end _ _ -> end
+
+// Sets of letters. Bit n stands for the character 64 + n.
+let prefixes : u64 := 0x800061128a0 // k K M G T P E Z Y
+
+let units : u64 := 0x200400000004 // b B m
+
+let is_one : u64 -> u32 -> u32 :=
+  | set c when c - 64 < 64 -> u32 ((set >> u64 (c - 64)) & 1)
+  | _ _ -> 0
+
+let first_solid : u32 -> u32 -> bytes -> u32 / diverge :=
+  | i end data when i < end ∧ i < slice.len data ∧ blank (u32 data[i]) ->
+    first_solid (i + 1) end data
+  | i _ _ -> i
+
+let last_solid : u32 -> u32 -> bytes -> u32 / diverge :=
+  | end from data
+    when from < end ∧ 0 < end ∧ end ≤ slice.len data ∧ blank (u32 data[end - 1]) ->
+      last_solid (end - 1) from data
+  | end _ _ -> end
+
+// Blanks of one byte. The others are rare, so they wait until the text is no number.
+let blank : u32 -> bool :=
+  | 32               -> true
+  | c when c - 9 < 5 -> true
+  | _                -> false
 
 let part : u32 -> u32 -> str -> str :=
   | from end text -> match str.slice from end text with
@@ -226,7 +279,41 @@ let byte : u32 -> bytes -> u32 :=
 let real : str -> f64 / alloc, fail oom, fail malformed, state, diverge :=
   | input -> match f64.parse input with
     | ok n  -> n
-    | err _ -> unusual input
+    | err _ -> (
+      let (from, to) := solid 0 0 0 (str.bytes input);
+      let rest := part from to input;
+      match f64.parse rest with
+        | ok n  -> n
+        | err _ -> unusual rest
+    )
+
+// Where the text starts and ends without all blanks of Unicode at both ends, such as the
+// space that keeps a number and its unit on one line. The end stays 0 as long as there
+// was nothing but blanks.
+let solid : u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | i from to data when i < slice.len data -> (
+    match (blank_size i data, to) with
+      | (0, 0) -> solid (i + 1) i    (i + 1) data
+      | (0, _) -> solid (i + 1) from (i + 1) data
+      | (n, _) -> solid (i + n) from to data
+  )
+  | _ from to _ -> (from, to)
+
+// How many bytes the blank there has, and 0 if there is none.
+let blank_size : u32 -> bytes -> u32 :=
+  | i data when i < slice.len data -> (
+    let next := byte (i + 1) data;
+    let pair := next << 8 | byte (i + 2) data;
+    match u32 data[i] with
+      | c when blank c -> 1
+      | 0xc2 when next = 0x85 ∨ next = 0xa0 -> 2
+      | 0xe1 when pair = 0x9a80             -> 3
+      | 0xe2 when pair - 0x8080 < 11 ∨ pair = 0x80a8 ∨ pair = 0x80a9 -> 3
+      | 0xe2 when pair = 0x80af ∨ pair = 0x819f -> 3
+      | 0xe3 when pair = 0x8080                 -> 3
+      | _                                       -> 0
+  )
+  | _ _ -> 0
 
 // The crate takes .5 and 5. and the names of what is no number too.
 let unusual : str -> f64 / alloc, fail oom, fail malformed, state, diverge :=
