@@ -1,0 +1,10 @@
+package demo:lyren@0.1.0;
+
+world kit {
+  record stat { letters: u32, words: u32 }
+  variant spot { nowhere, at(u32) }
+  export shout: func(text: string) -> string;
+  export measure: func(text: string) -> stat;
+  export find: func(text: string, part: string) -> spot;
+  export join: func(parts: list<string>, between: string) -> string;
+}
