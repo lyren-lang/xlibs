@@ -46,7 +46,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [humantime](pkgs/humantime) | [humantime](https://crates.io/crates/humantime) 2.4.0 | durations as people write them | 0.83 to 2.18 |
 | [iban_validate](pkgs/iban_validate) | [iban_validate](https://crates.io/crates/iban_validate) 5.0.1 | international bank account numbers | 1.64 to 2.11 |
 | [idea](pkgs/idea) | [idea](https://crates.io/crates/idea) 0.6.0 | the block cipher IDEA, for data that has it already | 0.99 to 1.14 |
-| [idealis_semantics](pkgs/idealis_semantics) | [idealis-semantics](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/idealis-semantics) at `2a0d17f` | what a model in the language of Idealis means, as an evaluator that works on its values, finds paths to what it is asked for and takes the steps of a run again | 0.91 to 20.40 |
+| [idealis_semantics](pkgs/idealis_semantics) | [idealis-semantics](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/idealis-semantics) at `2a0d17f` | what a model in the language of Idealis means, as an evaluator that works on its values, finds paths to what it is asked for and takes the steps of a run again | 0.93 to 22.55 |
 | [integer_encoding](pkgs/integer_encoding) | [integer-encoding](https://crates.io/crates/integer-encoding) 4.1.0 | integers with a variable or a fixed number of bytes | 0.64 to 1.09 |
 | [isbn2](pkgs/isbn2) | [isbn2](https://crates.io/crates/isbn2) 0.4.0 | International Standard Book Numbers | 0.72 to 0.91 |
 | [iso8601](pkgs/iso8601) | [iso8601](https://crates.io/crates/iso8601) 0.6.6 | dates, times and durations of ISO 8601 | 1.65 to 4.22 |
@@ -83,7 +83,7 @@ A speed is the time of the crate over that of the port, so above 1 the port is f
 | [rlp](pkgs/rlp) | [rlp](https://crates.io/crates/rlp) 0.6.1 | the Recursive Length Prefix of Ethereum | 1.27 to 1.97 |
 | [roff](pkgs/roff) | [roff](https://crates.io/crates/roff) 1.1.1 | man pages and other texts in ROFF | 6.31 to 6.31 |
 | [roman](pkgs/roman) | [roman](https://crates.io/crates/roman) 0.2.2 | Roman numerals from 1 to 3999 | 4.73 to 7.80 |
-| [rprob](pkgs/rprob) | [rprob](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/rprob) at `2a0d17f` | explores all states of a model in the language of Idealis that can be reached, and says which of its properties hold | 1.00 to 3.90 |
+| [rprob](pkgs/rprob) | [rprob](https://github.com/mizchi/idealis/tree/2a0d17f8f624f8ccb9edbab6db85a85043dccba6/crates/rprob) at `2a0d17f` | explores all states of a model in the language of Idealis that can be reached, and says which of its properties hold | 0.93 to 3.32 |
 | [rustc_hash](pkgs/rustc_hash) | [rustc-hash](https://crates.io/crates/rustc-hash) 2.1.5 | the fast hash of the tables in the Rust compiler | 0.75 to 0.98 |
 | [salsa20](pkgs/salsa20) | [salsa20](https://crates.io/crates/salsa20) 0.11.0 | Salsa20 with 20 rounds from the start of the stream | 0.85 to 1.12 |
 | [sat](pkgs/sat) | [batsat](https://crates.io/crates/batsat) 0.6.0 | whether clauses can all hold, and values for which they do | 1.31 to 33.01 |

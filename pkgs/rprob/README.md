@@ -95,21 +95,21 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| rprob.analyze/parcels/20 | 1.45 ms | 373 µs | 3.90 |
-| rprob.analyze/grants/10 | 2.17 ms | 1.27 ms | 1.71 |
-| rprob.analyze/heap/20 | 287 µs | 117 µs | 2.44 |
-| rprob.analyze/roads/10 | 123 µs | 99.9 µs | 1.24 |
-| rprob.analyze/shelves/10 | 1.01 ms | 988 µs | 1.03 |
-| rprob.analyze/trains/10 | 867 µs | 807 µs | 1.07 |
-| rprob.analyze/shop/5 | 14.0 ms | 5.18 ms | 2.71 |
-| rprob.analyze/mail/10 | 4.56 ms | 1.51 ms | 3.01 |
-| rprob.analyze/wards/10 | 6.87 ms | 2.79 ms | 2.46 |
-| rprob.analyze/counter/10 | 2.47 ms | 2.47 ms | 1.00 |
-| rprob.always_reachable/wards/10 | 6.16 ms | 4.12 ms | 1.49 |
-| rprob.analyze/small/500 | 65.5 µs | 19.7 µs | 3.32 |
-| rprob.analyze/names/2000 | 4.89 µs | 4.15 µs | 1.18 |
+| rprob.analyze/parcels/20 | 1.15 ms | 349 µs | 3.32 |
+| rprob.analyze/grants/10 | 2.04 ms | 1.17 ms | 1.73 |
+| rprob.analyze/heap/20 | 300 µs | 115 µs | 2.61 |
+| rprob.analyze/roads/10 | 122 µs | 95.9 µs | 1.28 |
+| rprob.analyze/shelves/10 | 977 µs | 1.00 ms | 0.97 |
+| rprob.analyze/trains/10 | 856 µs | 875 µs | 0.98 |
+| rprob.analyze/shop/5 | 13.6 ms | 5.33 ms | 2.57 |
+| rprob.analyze/mail/10 | 4.49 ms | 1.53 ms | 2.93 |
+| rprob.analyze/wards/10 | 6.76 ms | 3.19 ms | 2.12 |
+| rprob.analyze/counter/10 | 2.41 ms | 2.60 ms | 0.93 |
+| rprob.always_reachable/wards/10 | 6.02 ms | 4.36 ms | 1.38 |
+| rprob.analyze/small/500 | 63.7 µs | 19.3 µs | 3.29 |
+| rprob.analyze/names/2000 | 4.88 µs | 3.64 µs | 1.34 |
 
-x86_64, rustc 1.100.1, Lyren 8ed28ca01, 2027-01-02.
+x86_64, rustc 1.100.1, Lyren c0c121b3e, 2027-01-02.
 <!-- /speed -->
 
 `just speeds rprob` times them again.

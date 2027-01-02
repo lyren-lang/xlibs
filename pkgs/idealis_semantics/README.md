@@ -102,23 +102,23 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| idealis_semantics.analyze/parcels/2 | 33.8 ms | 5.82 ms | 5.81 |
-| idealis_semantics.analyze/grants/1 | 72.4 ms | 19.7 ms | 3.68 |
-| idealis_semantics.analyze/heap/5 | 6.83 ms | 1.32 ms | 5.15 |
-| idealis_semantics.analyze/roads/4 | 15.0 ms | 2.99 ms | 5.05 |
-| idealis_semantics.analyze/shelves/1 | 53.6 ms | 14.8 ms | 3.62 |
-| idealis_semantics.analyze/trains/1 | 39.8 ms | 9.74 ms | 4.09 |
-| idealis_semantics.analyze/shop/1 | 340 ms | 37.5 ms | 9.06 |
-| idealis_semantics.analyze/mail/1 | 34.3 ms | 5.84 ms | 5.88 |
-| idealis_semantics.analyze/wards/1 | 853 ms | 90.4 ms | 9.44 |
-| idealis_semantics.analyze/counter/1 | 374 ms | 18.3 ms | 20.40 |
-| idealis_semantics.analyze/small/500 | 63.4 µs | 20.7 µs | 3.06 |
-| idealis_semantics.analyze/names/2000 | 4.30 µs | 4.74 µs | 0.91 |
-| idealis_semantics.witness/parcels/2 | 14.3 ms | 2.76 ms | 5.20 |
-| idealis_semantics.replay/desk/200 | 377 µs | 89.6 µs | 4.21 |
-| idealis_semantics.judge/desk/200 | 252 µs | 64.3 µs | 3.91 |
+| idealis_semantics.analyze/parcels/2 | 34.4 ms | 5.38 ms | 6.40 |
+| idealis_semantics.analyze/grants/1 | 71.9 ms | 19.1 ms | 3.76 |
+| idealis_semantics.analyze/heap/5 | 6.79 ms | 1.27 ms | 5.34 |
+| idealis_semantics.analyze/roads/4 | 15.0 ms | 2.91 ms | 5.16 |
+| idealis_semantics.analyze/shelves/1 | 52.6 ms | 14.3 ms | 3.66 |
+| idealis_semantics.analyze/trains/1 | 39.4 ms | 9.61 ms | 4.10 |
+| idealis_semantics.analyze/shop/1 | 329 ms | 35.9 ms | 9.17 |
+| idealis_semantics.analyze/mail/1 | 33.6 ms | 5.83 ms | 5.77 |
+| idealis_semantics.analyze/wards/1 | 802 ms | 79.9 ms | 10.04 |
+| idealis_semantics.analyze/counter/1 | 371 ms | 16.4 ms | 22.55 |
+| idealis_semantics.analyze/small/500 | 62.9 µs | 19.1 µs | 3.29 |
+| idealis_semantics.analyze/names/2000 | 4.27 µs | 4.57 µs | 0.93 |
+| idealis_semantics.witness/parcels/2 | 14.0 ms | 2.45 ms | 5.70 |
+| idealis_semantics.replay/desk/200 | 376 µs | 80.8 µs | 4.66 |
+| idealis_semantics.judge/desk/200 | 252 µs | 58.1 µs | 4.35 |
 
-x86_64, rustc 1.100.1, Lyren 8ed28ca01, 2027-01-02.
+x86_64, rustc 1.100.1, Lyren c0c121b3e, 2027-01-02.
 <!-- /speed -->
 
 `just speeds idealis_semantics` times them again.
