@@ -41,6 +41,22 @@ let {pub} set_velocity : mut (slice body) -> u32 -> vec2 -> () / state, fail bou
     bs[i].v := v;
   )
 
+// Put the body somewhere else. The solver leaves the position of a body without mass
+// alone, so this is how a platform moves. Set its velocity too, which contacts see.
+let {pub} set_pose :
+  mut (slice body) -> u32 -> vec2 -> f64 -> () / state, fail bounds :=
+  | bs i p angle -> (
+    wake bs i;
+    bs[i].p := p;
+    bs[i].angle := angle;
+  )
+
+let {pub} set_spin : mut (slice body) -> u32 -> f64 -> () / state, fail bounds :=
+  | bs i spin -> (
+    wake bs i;
+    bs[i].spin := spin;
+  )
+
 let {package} reset_bodies :
   mut (slice body) -> bool -> u32 -> () / state, diverge, fail bounds :=
   | bs waking i when i < slice.len bs -> (

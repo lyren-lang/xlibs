@@ -20,6 +20,8 @@ let polygon    := lib (name := "polygon",    deps := [vector])
 
 let math3d     := lib (name := "math3d",     deps := [numbers])
 
+let walls      := lib (name := "walls",      deps := [grid, numbers, vector])
+
 let sweep      := lib (name := "sweep",      deps := [numbers, vector, math3d])
 
 let angle      := lib (name := "angle",      deps := [numbers])
@@ -44,6 +46,6 @@ let ecs := lib (name := "ecs", deps := [vector])
 
 let {pub} kagura_core := package (
   targets := [
-    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, ecs,
+    numbers, random, timestep, input, grid, pathfind, packing, vector, polygon, math3d, walls, sweep, angle, obb, physics2d, broadphase, ccd, forces, sleep, joints, solver, ecs,
   ],
 )
