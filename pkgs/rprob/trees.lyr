@@ -58,14 +58,14 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u32),
+  num.(u32, u64),
 )
 let env.package.(
   tables.(
     info_at, kid_at, kid_len, kid_push, makes, model, node_at, stack_at, stack_cut,
     stack_len
   ),
-  cells.(push_four, work),
+  cells.(bit, push_four, work),
   words.(fault),
 )
 
@@ -222,3 +222,65 @@ let {pub} only_rows : u32 -> u32 -> mut model -> bool / state, diverge :=
     | 13 -> only_rows word (third id m) m
     | 35 -> true
     | _  -> false
+
+// The relations that an expression reads, as bits, for 0. For another word gives 1 if the
+// expression has that name.
+let {pub} seen : u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | 0 _ found _ -> found
+  | id asked found m -> match kind id m with
+    | 1  -> (
+      let word := first id m;
+      let a    := info_at (word * 4 + 1) m;
+      match (info_at (word * 4) m, asked) with
+        | (3, 0) -> (found | bit (a >> 3))
+        | (4, 0) -> seen a 0 found m
+        | _ -> (
+          match word ^ asked with
+            | 0 -> 1
+            | _ -> found
+        )
+    )
+    | 10 -> all_seen 0 id asked found m
+    | 11 -> all_seen 0 id asked found m
+    | 17 -> all_seen 0 id asked found m
+    | 19 -> all_seen 0 id asked found m
+    | 20 -> all_seen 0 id asked found m
+    | 14 -> (
+      let found := all_seen 0 id asked found m;
+      match asked with
+        | 0 -> seen (called_body id m) 0 found m
+        | _ -> found
+    )
+    | _  -> (
+      let (a, b, c) := inner id m;
+      let found := seen a asked found m;
+      let found := seen b asked found m;
+      seen c asked found m
+    )
+
+let all_seen : u32 -> u32 -> u32 -> u64 -> mut model -> u64 / state, diverge :=
+  | i id asked found m -> (
+    let (start, count) := list_of id m;
+    match i < count with
+      | false -> found
+      | true  -> (
+        let found := match is_used i id m with
+          | true  -> seen (kid_at (start + i) m) asked found m
+          | false -> found;
+        all_seen (i + 1) id asked found m
+      )
+  )
+
+// Whether a node of a list counts. What is given for a parameter does only if the derive has
+// that name somewhere.
+let {pub} is_used : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i id m -> match kind id m with
+    | 14 -> (
+      let body := called_body id m;
+      let word := kid_at (first body m + i) m;
+      match (body, i < second body m) with
+        | (0, _)    -> true
+        | (_, true) -> 0 < seen (third body m) word 0 m
+        | _         -> false
+    )
+    | _  -> true

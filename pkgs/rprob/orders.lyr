@@ -10,8 +10,8 @@ let env.core.(
 )
 let env.package.(
   tables.(
-    action_at, action_len, action_set, at_apart, changes, info_at, info_set, kid_at,
-    model, now, relation_at, stack_at, stack_cut, stack_len, stack_push
+    law_at, action_at, action_len, action_set, at_apart, changes, info_at, info_set,
+    kid_at, model, now, relation_at, stack_at, stack_cut, stack_len, stack_push
   ),
   cells.(work),
   trees.(first, second),
@@ -29,7 +29,8 @@ let {pub} sort_out : mut model -> () / (alloc, diverge, fail oom, state) :=
         copied 0 true  m;
         copied 0 false m;
         put_back (action_len m) from m;
-        stack_cut from m
+        stack_cut from m;
+        each_law 0 m
       )
   )
 
@@ -69,7 +70,7 @@ let included : u32 -> u32 -> mut model -> () / work :=
   | start count m -> (
     let word := kid_at start m;
     match (is_behavior word m, alternatives word m) with
-      | (true, false) -> set_apart (info_at (word * 4 + 1) m) 1 m
+      | (true, false) -> action_set (info_at (word * 4 + 1) m + 11) 1 m
       | (true, _)     -> (
         let name := name_of word m;
         fault "${name} is included and has alternatives" m
@@ -94,12 +95,6 @@ let alternatives : u32 -> mut model -> bool :=
       | 0 -> false
       | _ -> true
   )
-
-// The first reason stays.
-let set_apart : u32 -> u32 -> mut model -> () / state :=
-  | action why m -> match action_at (action + 11) m with
-    | 1 -> ()
-    | _ -> action_set (action + 11) why m
 
 let each_apart : u32 -> mut model -> () / work :=
   | 0 _  -> ()
@@ -127,7 +122,7 @@ let is_named : u32 -> u32 -> mut model -> bool / state, diverge :=
 let all_apart : u32 -> u32 -> mut model -> () / work :=
   | word action m -> match of_behavior action m ^ word with
     | 0 -> (
-      set_apart action 2 m;
+      action_set (action + 11) 1 m;
       all_apart word (action + 12) m
     )
     | _ -> ()
@@ -180,3 +175,57 @@ let filled : u32 -> u32 -> u32 -> mut model -> () / work :=
     filled (i + 1) end from m
   )
   | _ _ _ _ -> ()
+
+// A transition on a behavior that is no step is about the steps that include it.
+let each_law : u32 -> mut model -> () / work :=
+  | i m -> match i < vec.len m.laws with
+    | false -> ()
+    | true  -> (
+      let word   := law_at (i + 1) m;
+      let action := info_at (word * 4 + 1) m;
+      match (word, info_at (word * 4) m, action_at (action + 11) m) with
+        | (0, _, _) -> ()
+        | (_, 5, 1) -> (
+          match any_step 0 action m with
+            | true  -> ()
+            | false -> (
+              let name := name_of word m;
+              fault "a transition is on ${name}, which is part of no step" m
+            )
+        )
+        | _         -> ();
+      each_law (i + 4) m
+    )
+
+let any_step : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i action m -> match (i < action_len m, action_at (i + 11) m) with
+    | (true, 0) -> (
+      match has_part 30 i action m with
+        | true  -> true
+        | false -> any_step (i + 12) action m
+    )
+    | _         -> false
+
+// Whether an action includes another one, which others may have included in between.
+let has_part : u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | 0 _ _ _ -> false
+  | deep by action m -> match action_at (by + 10) m with
+    | 0    -> false
+    | more -> (
+      match part_in deep (kid_at (more + 1) m) (kid_at (more + 2) m) action m with
+        | true  -> true
+        | false -> part_in deep (kid_at (more + 3) m) (kid_at (more + 4) m) action m
+    )
+
+let part_in : u32 -> u32 -> u32 -> u32 -> mut model -> bool / state, diverge :=
+  | _ _ 0 _ _ -> false
+  | deep start count action m -> (
+    let inner := info_at (kid_at start m * 4 + 1) m;
+    match inner ^ action with
+      | 0 -> true
+      | _ -> (
+        match has_part (deep - 1) inner action m with
+          | true  -> true
+          | false -> part_in deep (start + 3) (count - 3) action m
+      )
+  )

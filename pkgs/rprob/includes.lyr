@@ -16,10 +16,10 @@ let env.package.(
     stack_len, stack_push
   ),
   cells.(work),
-  trees.(first, inner, kind, list_of, node, only_rows, second, third),
+  trees.(first, inner, kind, list_of, node, only_rows, second, seen, third),
   gates.(and, behind),
-  firsts.(seen),
-  lower.(judge, lower, lower_for, may_join, no_rows, rows_in),
+  lower.(judge, lower, lower_for, rows_in),
+  pieces.(may_join, no_rows),
   names.(bind, hoped, relation),
   parts.(
     assigned_in, assigns, before, child, new_next, new_part, next_of, none, note_value,

@@ -90,8 +90,8 @@ let {pub} model := (
   // For each action its word, where its parameters start in kids and how many there are, its
   // guard, and the same as for the parameters for the lets of the guard, the lets of the
   // update and the assignments. Each of them is a word and a node: of a set for a parameter
-  // and otherwise of the value. Then a place in kids or 0, and what is not 0 if the action is
-  // no step of its own: 1 if others include it, and 2 if only the model says so.
+  // and otherwise of the value. Then a place in kids or 0, and 1 if the action is no step of
+  // its own.
   //
   // In kids there are nine numbers for an action that includes others or returns something:
   // the word of its behavior, what it includes, what its alternative includes and what that

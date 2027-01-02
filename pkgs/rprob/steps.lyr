@@ -17,13 +17,12 @@ let env.package.(
     step_four
   ),
   cells.(set, wide_set, bit, down, work),
-  trees.(first, kind, moved, second, third),
+  trees.(first, kind, moved, second, seen, third),
   gates.(
     again, all_doubts, all_from, and, behind, behind_all, field, has, high, in_word,
     negate, or, raised, simple
   ),
   records.(is_wide, sort_of),
-  firsts.(seen),
   lower.(judge, lower, lower_for),
   parts.(next_of, noted),
   includes.(all_values, bound, guard_of, new_values, part_laws, root),
@@ -62,14 +61,13 @@ let laws : u32 -> mut model -> () / work :=
   | i m -> match i < vec.len m.laws with
     | false -> ()
     | true  -> (
-      let on  := law_at (i + 1) m;
-      let why := action_at (info_at (on * 4 + 1) m + 11) m;
+      let on := law_at (i + 1) m;
       match (on, info_at (on * 4) m, info_at (on * 4 + 2) m) with
         | (0, _, _) -> (
           let holds := judge_step (law_at (i + 2) m) m;
           set (i + 3) holds m.laws
         )
-        | (_, 5, 1) when why < 2 -> ()
+        | (_, 5, 1) -> ()
         | _ -> (
           let name := name_of on m;
           fault "${name} is not an action" m
