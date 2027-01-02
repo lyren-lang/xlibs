@@ -58,10 +58,11 @@ let {pub} model := (
   // What gives relations their first values: a relation, a node, for a value of all keys the
   // node of one row, and 0. Or 1 if the node is made of the rows of all members of an enum.
   givers : vec u32,
-  // The same once it can be computed: 1 for vars, and 2 more for what comes before the others.
-  // Then when the values are right, and a place in kids and how many numbers, which are fields
-  // and their sets.
+  // The same once it can be computed: 1 for vars, when the values are right, and a place in kids
+  // and how many numbers, which are fields and their sets.
   plans : vec u32,
+  // Fields of first values that are constants: 1 for a var, the field and its set.
+  settled : vec u32,
   // For each field that is tried its number, where its atoms are in kids and how many, its
   // multiplicity, the first choice and the one behind the last, and the present one. Then
   // whether it is of a var. The field that changes most often is the first one.
@@ -200,6 +201,7 @@ let {pub} empty : () -> model / alloc, fail oom :=
         firsts    := vec.empty (),
         givers    := vec.empty (),
         plans     := vec.empty (),
+        settled   := vec.empty (),
         digits    := vec.empty (),
         steps     := vec.empty (),
         moves     := vec.empty (),
@@ -377,6 +379,9 @@ let {pub} local_at : u32 -> looks :=
 
 let {pub} local_len : looks :=
   | m -> vec.len m.locals
+
+let {pub} doubt_cut : u32 -> sets :=
+  | n m -> vec.truncate n m.doubts
 
 let {pub} local_cut : u32 -> sets :=
   | n m -> vec.truncate n m.locals

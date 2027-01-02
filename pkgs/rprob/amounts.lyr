@@ -1,0 +1,91 @@
+// What is computed with values that are integers.
+let env.core.(
+  arith.(mod),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(at_ints, at_numbers, kid_at, makes, model, now, sort_at),
+  cells.(bit, work),
+  gates.(and, constant, empty, has, lowest_of, set_if),
+  numbers.(arithmetic, at_most, divided, greatest, only),
+  values.(as_number, as_set, is_integer),
+  words.(fault),
+)
+
+// The sort of what is computed with integers.
+let {pub} integers : mut model -> u32 / (alloc, fail oom, state) :=
+  | m -> (
+    match now at_ints m with
+      | 0 -> fault "unsupported: integers without a scope for them" m
+      | _ -> ();
+    now at_numbers m
+  )
+
+// What is stored never leaves the scope.
+let {pub} leaves : (u32, u32, u32, u32) -> u32 -> u32 :=
+  | (1, _, _, _) outside -> outside
+  | _ _ -> 0
+
+let {pub} is_between :
+  u32 -> u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | low high one m -> (
+    let above := at_most low one m;
+    and above (at_most one high m) m
+  )
+
+let {pub} calculated :
+  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | kind x y m -> (
+    let a := as_number x m;
+    arithmetic kind a (as_number y m) m
+  )
+
+let {pub} shared_out :
+  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model ->
+    u32 / (alloc, diverge, fail oom, state) :=
+  | kind x y m -> (
+    let a := as_number x m;
+    divided kind a (as_number y m) m
+  )
+
+// max and min. They are missing if the set has no integer.
+let {pub} extreme :
+  u32 -> (u32, u32, u32, u32) -> mut model ->
+    (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
+  | op (1, sort, a, b) _ -> (1, sort, a, b)
+  | op x m -> (
+    let (_, sort, set, out) := as_set x m;
+    match (is_integer sort m, out) with
+      | (true, 0) -> ()
+      | _         -> fault "unsupported: max or min of this set" m;
+    let found := match op with
+      | 5 -> greatest set m
+      | _ -> only (lowest_of set m) m;
+    (1, sort, found, empty set m)
+  )
+
+// The atoms of a sum are not in the order of their numbers, but in that of its parts.
+let {pub} lowest_in_order :
+  u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
+  | sort set m -> match sort_at (sort + 1) m with
+    | 2 -> first_atom (sort_at (sort + 2) m) (sort_at (sort + 3) m) set m
+    | _ -> lowest_of set m
+
+let first_atom : u32 -> u32 -> u32 -> mut model -> u32 / work :=
+  | _ 0 _ _ -> 2
+  | start count set m -> (
+    let atom := bit (kid_at start m);
+    let one  := constant atom m;
+    let more := first_atom (start + 1) (count - 1) set m;
+    set_if (has atom set m) one more m
+  )
+
+let {pub} signed : u32 -> u64 :=
+  | x when x < 0x80000000 -> u64 x
+  | x -> (u64 x | 0xffffffff00000000)

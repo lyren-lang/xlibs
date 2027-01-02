@@ -50,6 +50,7 @@ let types : mut model -> () / work :=
       | 28 -> shared word m
       | 5  -> shared word m
       | 6  -> shared word m
+      | 42 -> shared word m
       | 43 -> shared word m
       | 44 -> shared word m
       | _  -> expect 1 m
@@ -80,6 +81,7 @@ let declaration : u32 -> changes :=
     | 28 -> entity m
     | 5  -> enumeration m
     | 6  -> sum m
+    | 42 -> sequence m
     | 44 -> data m
     | 43 -> variant m
     | 9  -> relation 1 m
@@ -248,6 +250,25 @@ let sum : changes :=
   )
 
 // Values
+
+// A sequence has one part without a word, and then the number of elements that it has at most.
+let sequence : changes :=
+  | m -> (
+    let word := named m;
+    expect 102 m;
+    let over := named m;
+    expect 93  m;
+    expect 61  m;
+    expect 102 m;
+    let most := number m;
+    match most - 1 < 32 with
+      | true  -> ()
+      | false -> fault "the max of a sequence is 1 to 32" m;
+    let from := stack_len m;
+    stack_push 0    m;
+    stack_push over m;
+    value_sort word 6 (moved from m) 1 most m
+  )
 
 // A data, with its fields in braces, or around one value.
 let data : changes :=

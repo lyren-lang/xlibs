@@ -1,0 +1,134 @@
+// The sorts whose values have no atoms: sequences, and each data and variant that has such a
+// part or too many values. A value is there in leaves, each of which has one atom or none. The
+// leaves of a value follow each other.
+//
+// A part with atoms is one leaf. A sequence has the leaves of each of its elements, as many as
+// it can have. They are taken from the front, and the rest has nothing. A data has those of its
+// fields, and a variant those of the payload of each case. Where a value may be missing and its
+// leaves do not tell, it has a leaf in front that holds true if the value is there, its mark.
+// That is so for a whole row, for an element of a sequence and for a payload. A case without a
+// payload is a mark.
+//
+// The kinds of these sorts are 6 for a sequence, 7 for a data and 8 for a variant. Where others
+// say where their atoms start and how many they are, these have how many leaves they have and
+// how many values, and a sequence has how long it can be as its last number.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(changes, info_at, kid_at, model, sort_at, sort_set),
+  cells.(bit, work),
+  words.(fault, name_of),
+)
+
+// The atom of a mark.
+let {pub} mark : mut model -> u64 :=
+  | m -> bit (info_at 13 m)
+
+// The sort of a part, or 0 for a case without a payload. All elements of a sequence are its
+// only part.
+let part : u32 -> u32 -> mut model -> u32 :=
+  | sort i m -> kid_at (sort_at (sort + 5) m + i * 2 + 1) m
+
+// How many leaves a part has. The second number is 1 if it has a mark of its own.
+let {pub} leaves_of : u32 -> u32 -> mut model -> u32 :=
+  | 0 _ _ -> 1
+  | part own m -> match sort_at (part + 1) m - 6 < 3 with
+    | true  -> sort_at (part + 2) m + own
+    | false -> 1
+
+// How many values there are, or 2^31 if there are more.
+let {pub} most := 0x80000000
+
+let {pub} values_of : u32 -> mut model -> u32 :=
+  | 0 _    -> 1
+  | part m -> sort_at (part + 3) m
+
+let times : u32 -> u32 -> u32 :=
+  | a b -> match u64 a * u64 b < u64 most with
+    | true  -> a * b
+    | false -> most
+
+let plus : u32 -> u32 -> u32 :=
+  | a b -> match u64 a + u64 b < u64 most with
+    | true  -> a + b
+    | false -> most
+
+// Notes the leaves and the values of a sort whose parts have theirs.
+let {pub} spread : u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | sort m -> (
+    let kind := sort_at (sort + 1) m;
+    let says := sort_at (sort + 7) m;
+    let (leaves, count) := match kind with
+      | 6 -> (
+        let each := part sort 0 m;
+        (says * leaves_of each 1 m, sequences says (values_of each m) 1)
+      )
+      | _ -> (
+        sort_set (sort + 1) (kind + 3) m;
+        match kind with
+          | 4 -> fields 0 sort 0 1 m
+          | _ -> cases 0 sort 0 0 m
+      );
+    let name := name_of (sort_at sort m) m;
+    match (kind, says, leaves < 1025) with
+      | (_, _, false) -> fault "unsupported: a value of ${name} has ${leaves} parts" m
+      | (6, _, _)     -> ()
+      | (_, 0, _)     -> ()
+      | _ -> fault "unsupported: the where of ${name}, which has no atoms" m;
+    sort_set (sort + 2) leaves m;
+    sort_set (sort + 3) count  m
+  )
+
+// How many sequences there are, up to a length.
+let sequences : u32 -> u32 -> u32 -> u32 / diverge :=
+  | 0 _ all         -> all
+  | length each all -> sequences (length - 1) each (plus 1 (times each all))
+
+let fields : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | i sort leaves count m -> match i < sort_at (sort + 6) m with
+    | false -> (leaves, count)
+    | true  -> (
+      let one  := part sort i m;
+      let more := leaves_of one 0 m;
+      fields (i + 1) sort (leaves + more) (times count (values_of one m)) m
+    )
+
+let cases : u32 -> u32 -> u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | i sort leaves count m -> match i < sort_at (sort + 6) m with
+    | false -> (leaves, count)
+    | true  -> (
+      let one  := part sort i m;
+      let more := leaves_of one 1 m;
+      cases (i + 1) sort (leaves + more) (plus count (values_of one m)) m
+    )
+
+// Values by their numbers
+//
+// The sequences stand in the order of their lengths, and those of one length in the order of
+// their elements, the first of which counts most. So do the fields of a data, and a variant has
+// the values of its first case first.
+
+// The length of a sequence with a number, its number among those of this length, and how many
+// have it.
+let {pub} length_at : u32 -> u32 -> mut model -> (u32, u32, u32) / diverge :=
+  | sort number m -> longer 0 1 (values_of (part sort 0 m) m) number
+
+let longer : u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) / diverge :=
+  | length count each number -> match number < count ∨ 31 < length with
+    | true  -> (length, number, count)
+    | false -> longer (length + 1) (times count each) each (number - count)
+
+// The case of a value with a number, and its number there.
+let {pub} case_at : u32 -> u32 -> u32 -> mut model -> (u32, u32) / state, diverge :=
+  | i sort number m -> (
+    let count := values_of (part sort i m) m;
+    match number < count ∨ sort_at (sort + 6) m ≤ i with
+      | true  -> (i, number)
+      | false -> case_at (i + 1) sort (number - count) m
+  )

@@ -10,6 +10,9 @@
 // rows, or 0.
 //
 // The atoms that a sort itself has are those that hold its where.
+//
+// A sequence has no atoms, as it has too many values, and neither has what has such a part or
+// has more values than there are atoms left for. See shapes.lyr.
 let env.core.(
   arith.(div, mod),
   array.(vec),
@@ -28,6 +31,7 @@ let env.package.(
   trees.(first, kind, second),
   gates.(constant),
   numbers.(below, integer_of, wider),
+  shapes.(spread),
   words.(fault, name_of),
 )
 
@@ -54,7 +58,15 @@ let {pub} is_data : u32 -> mut model -> bool :=
   | 0xffff _ -> false
   | sort m   -> match sort_at (sort + 1) m with
     | 4 -> true
+    | 7 -> true
     | _ -> false
+
+// Whether the values of a sort have no atoms.
+let {pub} is_wide : u32 -> mut model -> bool :=
+  | 0 _    -> false
+  | sort m -> match sort_at (sort + 1) m - 6 < 3 with
+    | true  -> true
+    | false -> false
 
 let {pub} part_word : u32 -> u32 -> mut model -> u32 :=
   | sort i m -> kid_at (sort_at (sort + 5) m + i * 2) m
@@ -127,6 +139,9 @@ let {pub} use_of : u32 -> mut model -> u32 / state, diverge :=
     | 3 -> 2
     | 4 -> use_of_fields 0 sort 1 m
     | 5 -> 0
+    | 6 -> 0
+    | 7 -> 0
+    | 8 -> 0
     | _ -> 1
 
 let use_of_fields : u32 -> u32 -> u32 -> mut model -> u32 / state, diverge :=
@@ -164,17 +179,28 @@ let {pub} value_sorts : u32 -> mut model -> () / (alloc, diverge, fail oom, stat
 let value_sort : u32 -> u32 -> mut model -> () / work :=
   | sort deep m -> (
     let kind := sort_at (sort + 1) m;
-    match (kind >> 1, sort_at (sort + 2) m) with
-      | (2, 0) -> (
+    match (3 < kind ∧ kind < 7, sort_at (sort + 2) m) with
+      | (true, 0) -> (
         match 20 < deep with
           | true  -> fault "a value has itself as a part" m
           | false -> needed 0 sort deep m;
-        match failed m with
-          | true  -> ()
-          | false -> laid sort m
+        match (failed m, kind, has_wide 0 sort m) with
+          | (true, _, _) -> ()
+          | (_, 6, _)    -> spread sort m
+          | (_, _, true) -> spread sort m
+          | _            -> laid sort m
       )
-      | _      -> ()
+      | _         -> ()
   )
+
+let has_wide : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | i sort m -> match i < sort_at (sort + 6) m with
+    | false -> false
+    | true  -> (
+      match is_wide (part_sort sort i m) m with
+        | true  -> true
+        | false -> has_wide (i + 1) sort m
+    )
 
 // Sees to it that the sorts of the parts have their atoms, and notes their numbers.
 let needed : u32 -> u32 -> u32 -> mut model -> () / work :=
@@ -204,7 +230,10 @@ let laid : u32 -> changes :=
       | 4 -> fields_from parts sort 1 m
       | _ -> cases_from 0 sort 0 first m;
     match 64 < first + count with
-      | true  -> fault "unsupported: more than 64 atoms" m
+      | true  -> (
+        sort_set (sort + 7) says m;
+        spread sort m
+      )
       | false -> (
         let start := kid_len m;
         set place start m.kids;

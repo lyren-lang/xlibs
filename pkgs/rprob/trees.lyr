@@ -18,12 +18,13 @@
 //   11  rows        the word of a relation and a list of pairs, a key and its new row
 //   12  binder      a word and the node of a set
 //   13  let         a word, its value, and where it is read
-//   14  call        the word of a derive and a list
+//   14  call        the word of a derive, or of something that is built in, and a list
 //   15  parameters  a list of words and the body of a derive
 //   16  range       two nodes, the lowest integer and the highest one
 //   17  made        the word of a data, and a list of the values of its fields. Behind them
 //                   are the words of the fields
 //   18  payload     a node and the word of a case
+//   19  sequence    the word of its sort, and a list
 //
 //   20  and         a list
 //   21  or          two nodes, as the next two have
@@ -38,6 +39,9 @@
 //                   a number is written in front
 //   29  less        1 for <= and 0 for <, and two nodes
 //   30  is          a node and the word of a case
+//
+//   31  fold        a binder, and a let: the name for what is carried along, its first value and
+//                   the next one
 //
 // A list is its first place in kids and how many nodes it has.
 let env.core.(
@@ -113,6 +117,7 @@ let {pub} listed :
     let start := moved from m;
     match kind with
       | 11 -> node 11   word  start count m
+      | 19 -> node 19   word  start count m
       | _  -> node kind start count 0     m
   )
 
@@ -139,6 +144,7 @@ let {pub} inner : u32 -> mut model -> (u32, u32, u32) :=
       | 13 -> (b, c, 0)
       | 15 -> (c, 0, 0)
       | 18 -> (a, 0, 0)
+      | 19 -> (0, 0, 0)
       | 24 -> (a, 0, 0)
       | 27 -> (b, 0, 0)
       | 28 -> (b, c, 0)
@@ -176,6 +182,7 @@ let {pub} list_of : u32 -> mut model -> (u32, u32) :=
   | id m -> match node_at id m with
     | 14 -> (second id m, third  id m)
     | 17 -> (second id m, third  id m)
+    | 19 -> (second id m, third  id m)
     | _  -> (first  id m, second id m)
 
 // The parameters and body of a derive that is called, or 0.

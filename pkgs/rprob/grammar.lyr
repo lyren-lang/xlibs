@@ -262,6 +262,7 @@ let operand : mut model -> u32 / work :=
       | (59,  90)  -> bound 8 m
       | (60,  90)  -> bound 9 m
       | (109, 90)  -> unary 10 (bound 10 m) m
+      | (123, 90)  -> bound 31 m
       | (90, _)    -> (
         skip m;
         let inner := value true m;
@@ -284,12 +285,19 @@ let operand : mut model -> u32 / work :=
         match (flags word m, next, is_name word m) with
           | (1, _, _)     -> node 2 (number m) 0 0 m
           | (_, 90, true) -> call word m
+          | (_, 88, true) -> (
+            skip m;
+            skip m;
+            let from := stack_len m;
+            items 89 m;
+            listed 19 word from m
+          )
           | (_, 86, true) -> (
             match is_made m with
               | true  -> made word m
-              | false -> plain word next m
+              | false -> plain word m
           )
-          | _             -> plain word next m
+          | _             -> plain word m
       )
   )
 
@@ -326,25 +334,23 @@ let fields : mut model -> () / work :=
         | false -> expect 87 m
     )
 
-let plain : u32 -> u32 -> makes :=
-  | 27 _ m -> (
+let plain : u32 -> makes :=
+  | 27 m   -> (
     skip m;
     node 3 0 0 0 m
   )
-  | 3 _ m  -> (
+  | 3 m    -> (
     skip m;
     name_node 3 m
   )
-  | 4 _ m  -> (
+  | 4 m    -> (
     skip m;
     name_node 4 m
   )
-  | word next m -> (
-    let bad := next ^ 88;
-    match (is_name word m, bad) with
-      | (true, 0) -> fault "unsupported: a sequence" m
-      | (true, _) -> skip m
-      | _         -> unexpected "an expression" m;
+  | word m -> (
+    match is_name word m with
+      | true  -> skip m
+      | false -> unexpected "an expression" m;
     name_node word m
   )
 
@@ -382,8 +388,8 @@ let choice : mut model -> u32 / work :=
     node 6 condition yes no m
   )
 
-// select, sum, map and choose: a name, what it goes over, and what is read for it. Only
-// choose can do without that.
+// select, sum, map, choose and fold: a name, what it goes over, and what is read for it. Only
+// choose can do without that. A fold has another name and its first value in front of it.
 let bound : u32 -> mut model -> u32 / work :=
   | kind m -> (
     skip m;
@@ -395,13 +401,26 @@ let bound : u32 -> mut model -> u32 / work :=
       | (10, 91) -> over
       | _ -> (
         let binder := node 12 word over 0 m;
+        let (carried, start) := match kind with
+          | 31 -> (
+            expect 93 m;
+            let word := named m;
+            match peek m with
+              | 92 -> fault "unsupported: the type of what a fold carries" m
+              | _  -> ();
+            expect 102 m;
+            (word, expression 0 m)
+          )
+          | _  -> (0, 0);
         expect 106 m;
         let body := match kind with
-          | 8 -> expression 0 m
-          | 9 -> expression 0 m
-          | _ -> formula m;
+          | 8  -> expression 0 m
+          | 9  -> expression 0 m
+          | 31 -> value true m
+          | _  -> formula m;
         match kind with
-          | 10 -> node 7    binder body 0 m
+          | 10 -> node 7 binder body 0 m
+          | 31 -> node 31 binder (node 13 carried start body m) 0 m
           | _  -> node kind binder body 0 m
       );
     expect 91 m;

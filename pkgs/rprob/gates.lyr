@@ -381,25 +381,26 @@ let gathered_one : u32 -> u32 -> u32 -> mut model -> bool / work :=
   | 0 _ _ _ -> false
   | 1 _ _ _ -> true
   | id end tests m -> match kind_at id m with
-    | 2 -> (
+    | 2  -> (
       let bits := code_at (id + 2) m;
       tested tests (code_at (id + 1) m) bits (code_at (id + 3) m) m
     )
-    | 3 -> (
+    | 3  -> (
       let bits   := code_at (id + 2) m;
       let values := code_at (id + 3) m;
       match bits & (bits - 1) with
         | 0 -> tested tests (code_at (id + 1) m) bits (bits ^ values) m
         | _ -> noted end id m
     )
-    | 4 -> (
+    | 4  -> (
       let count := u32 ((code_at id m >> 8) & 0xffffff);
       let more  := high (code_at id m);
       match tests_of 0 count (id + 1) tests m with
         | true  -> others 0 more (id + 1 + count * 3) end m
         | false -> false
     )
-    | _ -> noted end id m
+    | 11 -> noted_same end id m
+    | _  -> noted end id m
 
 // A condition that is there already is not noted again.
 let noted : u32 -> u32 -> mut model -> bool / work :=
@@ -413,6 +414,67 @@ let noted : u32 -> u32 -> mut model -> bool / work :=
     true
   )
 
+let gathered_other : u32 -> u32 -> mut model -> bool / work :=
+  | end id m -> match kind_at id m with
+    | 11 -> noted_same end id m
+    | _  -> noted end id m
+
+// That two sets are the same is noted together with the same of others, if all stand in the
+// same words and as far from each other.
+let noted_same : u32 -> u32 -> mut model -> bool / work :=
+  | i id m when i < vec.len m.stack -> (
+    match stack_at i m ^ id with
+      | 0 -> true
+      | _ -> (
+        match joined (stack_at i m) id m with
+          | 0    -> noted_same (i + 1) id m
+          | both -> (
+            stack_set i both m;
+            true
+          )
+      )
+  )
+  | _ id m -> (
+    stack_push id m;
+    true
+  )
+
+let joined : u32 -> u32 -> makes :=
+  | id other m -> match kind_at id m with
+    | 11 -> (
+      let (a, b, by, bits) := copy_of id m;
+      let (c, d, as_far, more) := copy_of other m;
+      match (bits, more, (a ^ c) | (b ^ d) | (by ^ as_far)) with
+        | (0, _, _) -> 0
+        | (_, 0, _) -> 0
+        | (_, _, 0) -> (
+          let bits  := bits | more;
+          let lower := lowest bits;
+          let taken := down bits lower;
+          let left  := field ((u64 a << 32) | (u64 lower << 8)) taken 0 m;
+          let right := field ((u64 b << 32) | (u64 (lower + 128 - by) << 8)) taken 0 m;
+          three 11 (u64 left) (u64 right) m
+        )
+        | _         -> 0
+    )
+    | _  -> 0
+
+// The words of two fields that are the same if they have the same atoms, how much higher the
+// first one is, with 128 more, and which bits of its word are compared. These are 0 if the two
+// sets are not such fields.
+let copy_of : u32 -> mut model -> (u32, u32, u32, u64) :=
+  | id m -> (
+    let (p, x, c) := simple (cell (id + 1) m) m;
+    let (q, y, d) := simple (cell (id + 2) m) m;
+    match (p & 254, q & 254, (x ^ y) | c | d) with
+      | (32, 32, 0) -> (high p, high q, 128 + raised p - raised q, in_word p x)
+      | _           -> (0, 0, 0, 0)
+  )
+
+// How much higher the atoms of a field stand in its word than in a set, with 64 more.
+let {pub} raised : u64 -> u32 :=
+  | place -> 64 + u32 ((place >> 8) & 255) - u32 ((place >> 16) & 255)
+
 let tests_of : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
   | i count from tests m when i < count -> (
     let here := from + i * 3;
@@ -425,7 +487,7 @@ let tests_of : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
 
 let others : u32 -> u32 -> u32 -> u32 -> mut model -> bool / work :=
   | i count from end m when i < count -> (
-    let _ := noted end (cell (from + i) m) m;
+    let _ := gathered_other end (cell (from + i) m) m;
     others (i + 1) count from end m
   )
   | _ _ _ _ _ -> true

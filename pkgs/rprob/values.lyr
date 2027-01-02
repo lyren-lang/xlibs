@@ -53,6 +53,13 @@ let {pub} is_part : u32 -> u32 -> mut model -> bool / state, diverge :=
     | (_, 0)    -> false
     | (_, more) -> is_part (more - 1) whole m
 
+// Whether two sorts are in one sum.
+let {pub} is_near : u32 -> u32 -> mut model -> bool / state, diverge :=
+  | sort up m -> match (is_part sort up m, sort_at (up + 4) m) with
+    | (true, _) -> true
+    | (_, 0)    -> false
+    | (_, more) -> is_near sort (more - 1) m
+
 // The sort that two sorts have together.
 let {pub} agreed : u32 -> u32 -> mut model -> u32 / (alloc, diverge, fail oom, state) :=
   | 0xffff b _ -> b
@@ -66,12 +73,28 @@ let agreed_sum : u32 -> u32 -> u32 -> mut model -> u32 / work :=
   | a b up m -> match (is_part a up m, sort_at (up + 4) m) with
     | (true, _) -> up
     | (_, 0)    -> (
-      let one   := name_of (sort_at a m) m;
-      let other := name_of (sort_at b m) m;
-      fault "${one} and ${other} do not go together" m;
+      apart a b m;
       a
     )
     | (_, more) -> agreed_sum a b (more - 1) m
+
+// A join leads from one sort to another only if one of them is a part of the other.
+let {pub} linked : u32 -> u32 -> mut model -> () / (alloc, diverge, fail oom, state) :=
+  | 0xffff _ _ -> ()
+  | _ 0xffff _ -> ()
+  | a b m -> (
+    let near := is_part a b m ∨ is_part b a m;
+    match near ∨ (is_integer a m ∧ is_integer b m) with
+      | true  -> ()
+      | false -> apart a b m
+  )
+
+let apart : u32 -> u32 -> mut model -> () / work :=
+  | a b m -> (
+    let one   := name_of (sort_at a m) m;
+    let other := name_of (sort_at b m) m;
+    fault "${one} and ${other} do not go together" m
+  )
 
 let keys_sort : u32 -> u32 :=
   | sort -> sort >> 16
@@ -102,19 +125,27 @@ let {pub} as_set :
   | (what, sort, a, b) m -> match what < 4 with
     | true  -> (what, sort, a, b)
     | false -> (
-      fault "a relation stands where a set is needed" m;
+      match what < 6 with
+        | true  -> fault "a relation stands where a set is needed" m
+        | false -> no_atoms m;
       (2, any, 2, 0)
     )
+
+// See wides.lyr.
+let no_atoms : mut model -> () / (alloc, fail oom, state) :=
+  | m -> fault "unsupported: values without atoms in this place" m
 
 // A relation, which none can be too.
 let {pub} as_relation :
   (u32, u32, u32, u32) -> mut model ->
     (u32, u32, u32, u32) / (alloc, fail oom, state) :=
   | (0,    _,    _, _) m -> (5, sorts any any, new_rows m, 0)
-  | (what, sort, a, b) m -> match 3 < what with
+  | (what, sort, a, b) m -> match what ^ 4 < 2 with
     | true  -> (what, sort, a, b)
     | false -> (
-      fault "a set stands where a relation is needed" m;
+      match what < 6 with
+        | true  -> fault "a set stands where a relation is needed" m
+        | false -> no_atoms m;
       (5, sorts any any, new_rows m, 0)
     )
 
@@ -197,8 +228,8 @@ let {pub} together :
     | true  -> (
       let (what, sort, a, _) := as_relation x m;
       let (other, more, b, _) := as_relation y m;
-      let keys := agreed (keys_sort sort) (keys_sort more) m;
-      let over := agreed (rows_sort sort) (rows_sort more) m;
+      let keys := joint op (keys_sort sort) (keys_sort more) m;
+      let over := joint op (rows_sort sort) (rows_sort more) m;
       let made := new_rows m;
       let like := each_row 0 op condition a b made true m;
       let what := match (what, other, like) with
@@ -213,8 +244,16 @@ let {pub} together :
       let what := match (op, what, other) with
         | (5, 3, 3) -> 3
         | _         -> 2;
-      (what, agreed sort more m, set, out)
+      (what, joint op sort more m, set, out)
     )
+
+// The sort of what an operation makes. What both sets have is of the smaller sort.
+let joint : u32 -> u32 -> u32 -> makes :=
+  | 3 a b m when a < 0xffff ∧ b < 0xffff -> match (is_part a b m, is_part b a m) with
+    | (true, _) -> a
+    | (_, true) -> b
+    | _         -> agreed a b m
+  | _ a b m -> agreed a b m
 
 // Tells whether both relations have rows for the same keys, and whether it is not a union.
 let each_row :
@@ -284,7 +323,12 @@ let {pub} product :
     let what := match (is_constant a m, what) with
       | (true, 3) -> 5
       | _         -> 4;
-    (what, sorts keys over, made, 0)
+    // Without any pair it fits everywhere.
+    let sort := match (keys, over) with
+      | (0xffff, _) -> 0xffffffff
+      | (_, 0xffff) -> 0xffffffff
+      | _           -> sorts keys over;
+    (what, sort, made, 0)
   )
 
 let product_rows : u64 -> u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
@@ -303,7 +347,7 @@ let {pub} join :
     | (false, true) -> (
       let (what, sort, a, out) := as_set x m;
       let (other, more, b, _) := y;
-      let _ := agreed sort (keys_sort more) m;
+      linked sort (keys_sort more) m;
       let (set, beyond) := rows_of a b m;
       match out with
         | 0 -> ()
@@ -316,7 +360,7 @@ let {pub} join :
     | (true, false) -> (
       let (_, sort, a, _) := x;
       let (_, more, b, out) := as_set y m;
-      let _    := agreed (rows_sort sort) more m;
+      linked (rows_sort sort) more m;
       let from := stack_len m;
       let sure := keys_into 0 a b out 0 m;
       (2, keys_sort sort, keys_node sure from m, 0)
@@ -324,7 +368,7 @@ let {pub} join :
     | _ -> (
       let (_, sort, a, _) := as_relation x m;
       let (_, more, b, _) := as_relation y m;
-      let _    := agreed (rows_sort sort) (keys_sort more) m;
+      linked (rows_sort sort) (keys_sort more) m;
       let made := new_rows m;
       composed 0 a b made m;
       (4, sorts (keys_sort sort) (rows_sort more), made, 0)
@@ -474,6 +518,7 @@ let {pub} reached_from :
   | x y m -> (
     let (_, sort, set, _) := as_set x m;
     let (_, more, a, _) := as_relation y m;
+    linked (keys_sort more) (rows_sort more) m;
     let sort := agreed sort (agreed (keys_sort more) (rows_sort more) m) m;
     (2, sort, reached set a m, 0)
   )
@@ -483,7 +528,7 @@ let {pub} closure :
     (u32, u32, u32, u32) / (alloc, diverge, fail oom, state) :=
   | x m -> (
     let (_, sort, a, _) := as_relation x m;
-    let _    := agreed (keys_sort sort) (rows_sort sort) m;
+    linked (keys_sort sort) (rows_sort sort) m;
     let made := new_rows m;
     closed_rows 0 a made m;
     (4, sort, made, 0)
