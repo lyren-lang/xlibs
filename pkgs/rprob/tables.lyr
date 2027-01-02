@@ -5,7 +5,7 @@
 // here, which cost a tenth of that and nothing when the program runs.
 let env.core.(
   array.(vec),
-  bool.(bool, false, true),
+  bool.(bool, false),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
@@ -13,8 +13,7 @@ let env.core.(
   text.(string),
   universe.(type),
 )
-let env.std.vec
-let env.package.cells.(at, push, push_four, set, wide, wide_push, wide_set, work, zeros)
+let env.package.cells.(at, push, push_four, set, wide, wide_push, work, zeros)
 
 let {pub} model := (
   letters : vec u8,
@@ -75,6 +74,16 @@ let {pub} model := (
   // and 1 if there is only one word to change and nothing else to look at.
   steps : vec u32,
   moves : vec u64,
+  // For each step its place in steps, and the parts of its condition that depend on the state
+  // and that do not.
+  turns : vec u32,
+  // Words for what is computed once for each choice of the relations that do not change, for
+  // each state and for each step, each with the node. See once.lyr.
+  once  : vec u32,
+  each  : vec u32,
+  later : vec u32,
+  // The transitions that are about all steps: the place in laws and the condition.
+  rules : vec u32,
   facts : vec u32,
   inits : vec u32,
   // For each action its word, where its parameters start in kids and how many there are, its
@@ -164,7 +173,11 @@ let {pub} at_numbers := 16
 // by a transition without an action.
 let {pub} at_doubt := 17
 
-let {pub} empty : () -> model / alloc, fail oom, diverge :=
+// The first node for steps, properties and transitions. The ones in front are for the first
+// states.
+let {pub} at_late := 21
+
+let {pub} empty : () -> model / alloc, fail oom :=
   | () -> (
     let m := mut (
       model (
@@ -187,6 +200,11 @@ let {pub} empty : () -> model / alloc, fail oom, diverge :=
         digits    := vec.empty (),
         steps     := vec.empty (),
         moves     := vec.empty (),
+        turns     := vec.empty (),
+        once      := vec.empty (),
+        each      := vec.empty (),
+        later     := vec.empty (),
+        rules     := vec.empty (),
         facts     := vec.empty (),
         inits     := vec.empty (),
         actions   := vec.empty (),
@@ -203,7 +221,7 @@ let {pub} empty : () -> model / alloc, fail oom, diverge :=
         now       := vec.empty (),
       )
     );
-    zeros 21 m.now;
+    zeros 22 m.now;
     m
   )
 
@@ -252,9 +270,6 @@ let {pub} sort_four : u32 -> u32 -> u32 -> u32 -> changes :=
 let {pub} mask_of : u32 -> mut model -> u64 :=
   | sort m -> wide (sort >> 3) m.masks
 
-let {pub} mask_push : u64 -> changes :=
-  | atoms m -> wide_push atoms m.masks
-
 let {pub} kid_at : u32 -> reads :=
   | i m -> at i m.kids
 
@@ -289,14 +304,8 @@ let {pub} field_push : u32 -> u32 -> u32 -> u32 -> u64 -> changes :=
     wide_push atoms m.spans
   )
 
-let {pub} field_len : reads :=
-  | m -> vec.len m.fields
-
 let {pub} action_at : u32 -> reads :=
   | i m -> at i m.actions
-
-let {pub} action_len : reads :=
-  | m -> vec.len m.actions
 
 let {pub} action_four : u32 -> u32 -> u32 -> u32 -> changes :=
   | a b c d m -> push_four a b c d m.actions
@@ -304,20 +313,8 @@ let {pub} action_four : u32 -> u32 -> u32 -> u32 -> changes :=
 let {pub} known_at : u32 -> reads :=
   | relation m -> at (relation >> 3) m.known
 
-let {pub} known_push : u32 -> changes :=
-  | x m -> push x m.known
-
 let {pub} known_set : u32 -> u32 -> mut model -> () / state :=
   | relation x m -> set (relation >> 3) x m.known
-
-let {pub} first_of : u32 -> mut model -> u64 :=
-  | field m -> wide (field >> 2) m.firsts
-
-let {pub} first_push : u64 -> changes :=
-  | x m -> wide_push x m.firsts
-
-let {pub} first_set : u32 -> u64 -> mut model -> () / state :=
-  | field x m -> wide_set (field >> 2) x m.firsts
 
 let {pub} doubt_at : u32 -> reads :=
   | i m -> at i m.doubts
@@ -325,14 +322,8 @@ let {pub} doubt_at : u32 -> reads :=
 let {pub} doubt_set : u32 -> u32 -> mut model -> () / state :=
   | i x m -> set i x m.doubts
 
-let {pub} doubt_push : u32 -> changes :=
-  | x m -> push x m.doubts
-
 let {pub} doubt_len : reads :=
   | m -> vec.len m.doubts
-
-let {pub} doubt_cut : u32 -> mut model -> () / state :=
-  | n m -> vec.truncate n m.doubts
 
 let {pub} giver_at : u32 -> reads :=
   | i m -> at i m.givers
@@ -346,12 +337,6 @@ let {pub} giver_four : u32 -> u32 -> u32 -> u32 -> changes :=
 let {pub} giver_len : reads :=
   | m -> vec.len m.givers
 
-let {pub} giver_cut : u32 -> mut model -> () / state :=
-  | n m -> vec.truncate n m.givers
-
-let {pub} plan_four : u32 -> u32 -> u32 -> u32 -> changes :=
-  | a b c d m -> push_four a b c d m.plans
-
 let {pub} digit_four : u32 -> u32 -> u32 -> u32 -> changes :=
   | a b c d m -> push_four a b c d m.digits
 
@@ -361,56 +346,17 @@ let {pub} step_four : u32 -> u32 -> u32 -> u32 -> changes :=
 let {pub} move_at : u32 -> mut model -> u64 :=
   | i m -> wide i m.moves
 
-let {pub} move_set : u32 -> u64 -> mut model -> () / state :=
-  | i x m -> wide_set i x m.moves
-
 let {pub} move_push : u64 -> changes :=
   | x m -> wide_push x m.moves
-
-let {pub} move_len : reads :=
-  | m -> vec.len m.moves
-
-let {pub} fact_at : u32 -> reads :=
-  | i m -> at i m.facts
-
-let {pub} init_at : u32 -> reads :=
-  | i m -> at i m.inits
-
-let {pub} local_set : u32 -> u32 -> mut model -> () / state :=
-  | i x m -> set i x m.locals
 
 let {pub} local_push : u32 -> changes :=
   | x m -> push x m.locals
 
-let {pub} fact_push : u32 -> changes :=
-  | x m -> push x m.facts
-
-let {pub} init_push : u32 -> changes :=
-  | x m -> push x m.inits
-
 let {pub} check_at : u32 -> reads :=
   | i m -> at i m.checks
 
-let {pub} check_len : reads :=
-  | m -> vec.len m.checks
-
-let {pub} check_four : u32 -> u32 -> u32 -> u32 -> changes :=
-  | a b c d m -> push_four a b c d m.checks
-
-let {pub} law_four : u32 -> u32 -> u32 -> u32 -> changes :=
-  | a b c d m -> push_four a b c d m.laws
-
-let {pub} check_set : u32 -> u32 -> mut model -> () / state :=
-  | i x m -> set i x m.checks
-
-let {pub} law_set : u32 -> u32 -> mut model -> () / state :=
-  | i x m -> set i x m.laws
-
 let {pub} law_at : u32 -> reads :=
   | i m -> at i m.laws
-
-let {pub} law_len : reads :=
-  | m -> vec.len m.laws
 
 let {pub} local_at : u32 -> reads :=
   | i m -> at i m.locals
@@ -448,29 +394,17 @@ let {pub} code_len : reads :=
 let {pub} test_at : u32 -> mut model -> u64 :=
   | i m -> wide i m.tests
 
-let {pub} test_set : u32 -> u64 -> mut model -> () / state :=
-  | i x m -> wide_set i x m.tests
-
 let {pub} test_push : u64 -> changes :=
   | x m -> wide_push x m.tests
 
 let {pub} test_len : reads :=
   | m -> vec.len m.tests
 
-let {pub} test_cut : u32 -> mut model -> () / state :=
-  | n m -> vec.truncate n m.tests
-
-let {pub} row_at : u32 -> reads :=
-  | i m -> at i m.rows
-
 let {pub} row_set : u32 -> u32 -> mut model -> () / state :=
   | i x m -> set i x m.rows
 
 let {pub} row_len : reads :=
   | m -> vec.len m.rows
-
-let {pub} row_zeros : u32 -> changes :=
-  | n m -> zeros n m.rows
 
 let {pub} row_cut : u32 -> mut model -> () / state :=
   | n m -> vec.truncate n m.rows

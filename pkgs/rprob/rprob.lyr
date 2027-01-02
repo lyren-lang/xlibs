@@ -3,13 +3,14 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, state),
+  effect.(diverge, fail, state),
+  failure.(oom),
   mem.(mut),
-  num.(u32, u64),
+  num.(u32, u64, u8),
+  result.(err, ok),
   option.(none, option, some),
   text.(str, string),
 )
-let env.std.(text.builder, vec, text.builder.(builder))
 
 // The passes stand in the order that they run in. In other orders the checker of Lyren can
 // run out of types, see PERFORMANCE.md.
@@ -18,10 +19,11 @@ let env.package.(
   steps.(plan),
   short.(shorten),
   firsts.(prepare),
-  kernel.(explore, none_yet),
+  once.(settle),
+  kernel.(explore),
   gates.(start),
   cells.(at, work),
-  tables.(action_at, check_at, failed, law_at),
+  tables.(action_at, check_at, law_at),
   words.(name_of),
 )
 let env.package.declarations
@@ -55,13 +57,14 @@ let {pub} parse : str -> model / work :=
 
 // Nothing goes on after a fault.
 let passes : u32 -> mut model -> () / work :=
-  | i m when m.wrong ∨ 3 < i -> ()
+  | i m when m.wrong ∨ 4 < i -> ()
   | i m -> (
     match i with
       | 0 -> lay m
       | 1 -> prepare m
       | 2 -> plan m
-      | _ -> shorten m;
+      | 3 -> shorten m
+      | _ -> settle m;
     passes (i + 1) m
   )
 
@@ -150,16 +153,18 @@ let {pub} action_name : u32 -> mut model -> string / work :=
 // A line for each finding.
 let {pub} report : mut model -> mut search -> string / work :=
   | m s -> (
-    let out := mut (builder (octets := vec.empty (),));
+    let out : vec u8 := mut (vec.empty ());
     add "Scope: " (scope s) out;
     add "Declarations: " (declared s) out;
     checks_from 0 m s out;
     transitions_from 0 m s out;
     enabled_from 0 m s out;
-    builder.text out
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
   )
 
-let add : string -> outcome -> mut builder -> () / work :=
+let add : string -> outcome -> mut (vec u8) -> () / work :=
   | name found out -> (
     let text := match found with
       | holds           -> "Holds"
@@ -171,10 +176,12 @@ let add : string -> outcome -> mut builder -> () / work :=
     put "${name}${text}\n" out
   )
 
-let put : string -> mut builder -> () / work :=
-  | text out -> builder.add (string.view text) out
+let put : string -> mut (vec u8) -> () / work :=
+  | text out -> match vec.append (str.bytes (string.view text)) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
-let checks_from : u32 -> mut model -> mut search -> mut builder -> () / work :=
+let checks_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
   | i m s out -> match i < checks m with
     | false -> ()
     | true  -> (
@@ -183,7 +190,7 @@ let checks_from : u32 -> mut model -> mut search -> mut builder -> () / work :=
       checks_from (i + 1) m s out
     )
 
-let transitions_from : u32 -> mut model -> mut search -> mut builder -> () / work :=
+let transitions_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
   | i m s out -> match i < transitions m with
     | false -> ()
     | true  -> (
@@ -192,7 +199,7 @@ let transitions_from : u32 -> mut model -> mut search -> mut builder -> () / wor
       transitions_from (i + 1) m s out
     )
 
-let enabled_from : u32 -> mut model -> mut search -> mut builder -> () / work :=
+let enabled_from : u32 -> mut model -> mut search -> mut (vec u8) -> () / work :=
   | i m s out -> match i < actions m with
     | false -> ()
     | true  -> (

@@ -59,7 +59,7 @@ build-reference:
 # Write the large tables of the ports
 tables:
     . tools/env.sh && cargo run --release --locked --manifest-path reference/Cargo.toml --bin tables
-    . tools/env.sh && lyr fmt --write pkgs/letters/kinds.lyr pkgs/z85/pairs.lyr pkgs/blowfish/tables.lyr pkgs/crc/folds.lyr pkgs/des/tables.lyr pkgs/twofish/tables.lyr
+    . tools/env.sh && lyr fmt --write pkgs/letters/kinds.lyr pkgs/z85/pairs.lyr pkgs/blowfish/tables.lyr pkgs/crc/folds.lyr pkgs/des/tables.lyr pkgs/twofish/tables.lyr pkgs/rprob/known.lyr
 
 # Look for secrets in what is about to be pushed
 secrets:

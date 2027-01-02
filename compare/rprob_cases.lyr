@@ -709,11 +709,74 @@ let roads : str := """
   }
   """
 
+// Steps whose conditions are decided by what does not change, each with many parts.
+let shelves : str := """
+  1000000
+  model Shelves {
+    entity Reader
+    entity Card
+    entity Book
+    rel holds: Reader -> set Card
+    rel opens: Card -> set Book
+    rel rare: set Book
+    var lent: Reader -> set Book
+    fact { some rare }
+    init { no lent }
+    behavior lend(r: Reader, b: Book) {
+      guard { b in r.holds.opens }
+      update { lent = lent + r -> b }
+    }
+    behavior give_back(r: Reader, b: Book) {
+      guard { b in r.lent }
+      update { lent = lent - r -> b }
+    }
+    invariant Allowed { all r: Reader | r.lent in r.holds.opens }
+    invariant WithCard { all r: Reader | some r.lent implies some r.holds }
+    reachable Rare { some r: Reader | some r.lent & rare }
+    scope Reader = 2, Card = 2, Book = 2, steps = 6
+  }
+  """
+
+// The same closure in several properties and before and after each step.
+let trains : str := """
+  1000000
+  model Trains {
+    enum Station = North | Middle | South
+    var line: Station -> set Station
+    init { no line }
+    behavior open(a: Station, b: Station) {
+      guard { (a -> b) not in line }
+      update { line = line + (a -> b) }
+    }
+    behavior shut(a: Station, b: Station) {
+      guard { (a -> b) in line }
+      update { line = line - (a -> b) }
+    }
+    invariant Whole { closure(closure(line)) = closure(line) }
+    invariant Direct { line in closure(line) }
+    invariant Onward { all s: Station | s.line.closure(line) in s.closure(line) }
+    reachable Circle { some s: Station | s in s.closure(line) }
+    transition Grows on open { before(closure(line)) in after(closure(line)) }
+    transition Shrinks on shut { after(closure(line)) in before(closure(line)) }
+  }
+  """
+
+// Nothing but names. What a model costs at least.
+let names : str := """
+  1000
+  model Names {
+    enum Colour = Red | Green | Blue
+  }
+  """
+
 let benches : mut dice -> mut (vec case) -> () / work :=
   | _ out -> (
-    harness.add "rprob.analyze/parcels" 20  "${parcels}" out;
-    harness.add "rprob.analyze/grants"  10  "${grants}"  out;
-    harness.add "rprob.analyze/heap"    20  "${heap}"    out;
-    harness.add "rprob.analyze/roads"   10  "${roads}"   out;
-    harness.add "rprob.analyze/small"   500 "${small}"   out
+    harness.add "rprob.analyze/parcels" 20   "${parcels}" out;
+    harness.add "rprob.analyze/grants"  10   "${grants}"  out;
+    harness.add "rprob.analyze/heap"    20   "${heap}"    out;
+    harness.add "rprob.analyze/roads"   10   "${roads}"   out;
+    harness.add "rprob.analyze/shelves" 10   "${shelves}" out;
+    harness.add "rprob.analyze/trains"  10   "${trains}"  out;
+    harness.add "rprob.analyze/small"   500  "${small}"   out;
+    harness.add "rprob.analyze/names"   2000 "${names}"   out
   )

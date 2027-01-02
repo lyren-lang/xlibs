@@ -10,7 +10,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.vec
+let env.package.known
 let env.package.(
   tables.(
     at_place, changes, empty, failed, makes, model, name_at, named_len, note, reads,
@@ -19,43 +19,34 @@ let env.package.(
   cells.(at, mixed, push_four, set, work, zeros),
 )
 
-// The words with a meaning. Their numbers are their places here: 1 to 27 on the first two
-// lines, which are never names, and up to 49 those that start a declaration.
-let words := """
-  model record true false enum type sig rel var fact init invariant reachable scope
-  set lone one some no all not and or implies iff in none
-  entity behavior action transition deadlock derive const description fairness eventually
-  leads_to until unless config sequence variant data ordered always unchecked export import
-  guard update on expect let if then else select sum map max min keys closure
-  reachableFrom withoutKeys union difference before after unchanged bool steps Int Nat
-  Bool holds violated unreachable
-  => -> != <= >= ++ { } [ ] ( ) : , . + - * / % & # = < > ' | " .. choose
-  """
-
+// A model begins with the words that have a meaning, see known.lyr. Their numbers are 1 to 27
+// for those that are never names, and up to 49 for those that start a declaration.
 let {pub} create : () -> model / work :=
   | () -> (
     let m := mut (empty ());
-    zeros 1024 m.named;
-    let _ := intern (str.bytes "") m;
-    known 0 0 (str.bytes words) m;
+    copied (str.bytes known.letters) m.letters;
+    listed 0 0 (str.bytes known.notes) m;
+    zeros (vec.len m.names) m.info;
+    zeros 512 m.named;
+    again 0 m;
     m
   )
 
-// Goes over the words, which have spaces and line ends between them.
-let known : u32 -> u32 -> bytes -> mut model -> () / work :=
-  | start i text m when start ≤ i ∧ i < slice.len text -> (
-    match text[i] < 33 with
-      | false -> known start (i + 1) text m
-      | true  -> (
-        let _ := intern text[start..i] m;
-        known (i + 1) (i + 1) text m
-      )
-  )
-  | start i text m when start ≤ i ∧ i ≤ slice.len text -> (
-    let _ := intern text[start..i] m;
-    ()
+let listed : u32 -> u32 -> bytes -> mut model -> () / work :=
+  | i start notes m when i < slice.len notes ∧ 7 < slice.len notes - i -> (
+    let count := digit notes[i];
+    let high  := digits notes[i + 2] notes[i + 3] notes[i + 4];
+    let low   := digits notes[i + 5] notes[i + 6] notes[i + 7];
+    push_four start count (digit notes[i + 1]) ((high << 18) | low) m.names;
+    listed (i + 8) (start + count) notes m
   )
   | _ _ _ _ -> ()
+
+let digits : u8 -> u8 -> u8 -> u32 :=
+  | a b c -> ((digit a << 12) | (digit b << 6) | digit c)
+
+let digit : u8 -> u32 :=
+  | c -> (u32 c - 48) & 63
 
 // What is wrong with the source, if anything is.
 let {pub} trouble : mut model -> option string / work :=
@@ -122,21 +113,10 @@ let letter_at : u32 -> mut (vec u8) -> u8 :=
   | i letters when i < vec.len letters -> letters[i]
   | _ _ -> 0
 
-// The number of a word, the same for the same letters.
-let {pub} intern : bytes -> makes :=
-  | word m -> (
-    let hash := mixed 0 (hash_of 0 (slice.len word) word 0);
-    sought hash hash word m
-  )
-
-let hash_of : u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
-  | i end word hash when i < slice.len word ∧ i < end ->
-    hash_of (i + 1) end word (stirred hash (u32 word[i]))
-  | _ _ _ hash -> hash
-
 let stirred : u32 -> u32 -> u32 :=
   | hash c -> (hash ^ c) * 0x9e3779b1 + (hash >> 17)
 
+// The number of a word, the same for the same letters.
 let sought : u32 -> u32 -> bytes -> mut model -> u32 / work :=
   | hash i word m -> (
     let i := i & (named_len m - 1);
@@ -144,7 +124,7 @@ let sought : u32 -> u32 -> bytes -> mut model -> u32 / work :=
       | 0  -> (
         let name  := vec.len m.names >> 2;
         let start := vec.len m.letters;
-        copied 0 word m.letters;
+        copied word m.letters;
         push_four start (slice.len word) (flags_of word) hash m.names;
         zeros 4 m.info;
         set i (name + 1) m.named;
@@ -187,12 +167,10 @@ let sown : u32 -> u32 -> mut {r} (vec u32) -> () / state r, diverge :=
       | _ -> sown (i + 1) id table
   )
 
-let copied : u32 -> bytes -> mut (vec u8) -> () / work :=
-  | i word out when i < slice.len word -> (
-    letter word[i] out;
-    copied (i + 1) word out
-  )
-  | _ _ _ -> ()
+let copied : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | word out -> match vec.append word out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let is_same : u32 -> bytes -> u32 -> mut (vec u8) -> bool / state, diverge :=
   | i word start letters when i < slice.len word -> (
@@ -307,7 +285,7 @@ let line_end : u32 -> bytes -> u32 / diverge :=
   | i _ -> i
 
 // The place behind a text in quotes, or in three of them.
-let quoted : u32 -> bytes -> mut model -> u32 / work :=
+let quoted : u32 -> bytes -> makes :=
   | i src m -> match (next_to i 1 src, next_to i 2 src) with
     | (34, 34) -> triple_end (i + 3) src m
     | _        -> quote_end (i + 1) src m
@@ -340,7 +318,7 @@ let quote_end : u32 -> bytes -> mut model -> u32 / work :=
   )
 
 // Notes the token and gives the place behind it.
-let token : u32 -> u8 -> u8 -> bytes -> mut model -> u32 / work :=
+let token : u32 -> u8 -> u8 -> bytes -> makes :=
   | i c d src m -> match is_letter c ∨ is_digit c with
     | true  -> word i i 0 src m
     | false -> (

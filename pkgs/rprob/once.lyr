@@ -1,0 +1,474 @@
+// Finds what need not be computed again and again. What the relations that do not change
+// decide alone is computed once for each choice of them. What is used in several places is
+// computed once for each state, or for each step.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32, u64),
+)
+let env.package.(
+  tables.(
+    at_config, at_doubt, at_late, at_state, changes, code_at, code_len, code_push,
+    kid_at, makes, model, note, now, stack_len, stack_push
+  ),
+  cells.(at, mixed, push, set, wide_set, work, zeros),
+  packs.(closure_of, pack, read_closure),
+  gates.(all_from, cell, high, in_slot, kind_at, low, support, test),
+)
+
+let survey := (
+  // Three numbers for each node. First what it depends on: 1 if only on what does not change,
+  // 2 on the state and 3 on the state after a step, or 0 before the node was looked at. Then
+  // the first node that is the same, and how many places use it, or for 1 the node that reads
+  // what was computed of it.
+  seen : vec u32,
+  // A table that finds the same node.
+  table : vec u32,
+  // The nodes that take some work, each behind its parts.
+  heavy : vec u32,
+  // What the words of computed values depend on.
+  levels : vec u32,
+  // Whether uses count. A reachable is not looked for any more once it is found.
+  counts : bool
+)
+
+let {pub} settle : changes :=
+  | m -> (
+    let v := mut (
+      survey (
+        seen   := vec.empty (),
+        table  := vec.empty (),
+        heavy  := vec.empty (),
+        levels := vec.empty (),
+        counts := true
+      )
+    );
+    zeros (code_len m * 3) v.seen;
+    zeros (size_for 64 (code_len m)) v.table;
+    parted 0 v m;
+    checked 0 0 v m;
+    ruled 0 v m;
+    noted (at_doubt + 2) v m;
+    noted (at_doubt + 3) v m;
+    v.counts := false;
+    checked 0 1 v m;
+    shared 0 v m
+  )
+
+let size_for : u32 -> u32 -> u32 / diverge :=
+  | size n -> match size < n with
+    | true  -> size_for (size * 2) n
+    | false -> size
+
+// Steps
+
+// Each step with the part of its condition that depends on the state, and the other one.
+let parted : u32 -> mut survey -> mut model -> () / work :=
+  | i v m when i < vec.len m.steps -> (
+    let guard := at (i + 1) m.steps;
+    match (kind_at guard m, now at_config m) with
+      | (4, more) when 0 < more -> (
+        let before := part false guard v m;
+        turn i (part true guard v m) before m
+      )
+      | _ -> (
+        match level_of guard v m with
+          | 1 -> turn i 1 guard m
+          | _ -> turn i (reading guard v m) 1 m
+      );
+    settled (i + 2)  v m;
+    settled (i + 3)  v m;
+    settled (i + 10) v m;
+    let sets := at (i + 6) m.steps;
+    listed sets (sets + at (i + 7) m.steps * 4) 4 v m;
+    let laws := at (i + 8) m.steps;
+    listed (laws + 1) (laws + at (i + 9) m.steps * 2) 2 v m;
+    parted (i + 12) v m
+  )
+  | _ _ _ -> ()
+
+let turn : u32 -> u32 -> u32 -> changes :=
+  | step condition before m -> (
+    push step      m.turns;
+    push condition m.turns;
+    push before    m.turns
+  )
+
+// A condition of a step.
+let settled : u32 -> mut survey -> changes :=
+  | i v m -> set i (reading (at i m.steps) v m) m.steps
+
+let listed : u32 -> u32 -> u32 -> mut survey -> mut model -> () / work :=
+  | i end by v m when i < end -> (
+    set i (reading (kid_at i m) v m) m.kids;
+    listed (i + by) end by v m
+  )
+  | _ _ _ _ _ -> ()
+
+// The conditions of an all that depend on the state, or those that do not.
+let part : bool -> u32 -> mut survey -> makes :=
+  | wanted id v m -> (
+    let from := stack_len m;
+    let (end, _, count, _) := parts_of id m;
+    part_tests wanted (id + 1) end m;
+    part_others wanted end count v m;
+    all_from from m
+  )
+
+let part_tests : bool -> u32 -> u32 -> mut model -> () / work :=
+  | wanted i end m when i < end -> (
+    match (wanted, now at_config m ≤ cell i m) with
+      | (true, true)   -> stack_test i m
+      | (false, false) -> stack_test i m
+      | _              -> ();
+    part_tests wanted (i + 3) end m
+  )
+  | _ _ _ _ -> ()
+
+let stack_test : u32 -> changes :=
+  | i m -> (
+    let one := test (code_at i m) (code_at (i + 1) m) (code_at (i + 2) m) m;
+    stack_push one m
+  )
+
+let part_others : bool -> u32 -> u32 -> mut survey -> mut model -> () / work :=
+  | _ _ 0 _ _ -> ()
+  | wanted i count v m -> (
+    let id := cell i m;
+    match (wanted, level_of id v m) with
+      | (false, 1) -> stack_push id m
+      | (false, _) -> ()
+      | (true, 1)  -> ()
+      | (true, _)  -> stack_push (reading id v m) m;
+    part_others wanted (i + 1) (count - 1) v m
+  )
+
+// Properties
+
+// The conditions of those that are reachables, or of the others.
+let checked : u32 -> u32 -> mut survey -> mut model -> () / work :=
+  | i reachables v m when i < vec.len m.checks -> (
+    let id := at (i + 3) m.checks;
+    match (at (i + 1) m.checks & 1 ^ reachables, level_of id v m) with
+      | (1, _) -> ()
+      | (_, 1) -> ()
+      | _      -> set (i + 3) (reading id v m) m.checks;
+    checked (i + 4) reachables v m
+  )
+  | _ _ _ _ -> ()
+
+let ruled : u32 -> mut survey -> mut model -> () / work :=
+  | i v m when i < vec.len m.laws -> (
+    match at (i + 1) m.laws with
+      | 0 -> (
+        let condition := reading (at (i + 3) m.laws) v m;
+        push i m.rules;
+        push condition m.rules
+      )
+      | _ -> ();
+    ruled (i + 4) v m
+  )
+  | _ _ _ -> ()
+
+let noted : u32 -> mut survey -> changes :=
+  | i v m -> note i (reading (now i m) v m) m
+
+// Nodes
+
+// What a node depends on.
+let level_of : u32 -> mut survey -> mut model -> u32 / work :=
+  | id v m -> match at (id * 3) v.seen with
+    | 0     -> looked_at id v m
+    | level -> level
+
+let looked_at : u32 -> mut survey -> mut model -> u32 / work :=
+  | id v m when id < 4 -> 1
+  | id v m -> (
+    pack id m;
+    let (first, by, count, _) := parts_of id m;
+    let level := deepest first by count (own_level id v m) v m;
+    set (id * 3) level v.seen;
+    match id < now at_late m with
+      | true  -> ()
+      | false -> shortened id level v m;
+    level
+  )
+
+// Lets a node read what is computed elsewhere, and finds the same one. The nodes for the
+// first states stay as they are, since nothing is computed yet when these are looked for.
+let shortened : u32 -> u32 -> mut survey -> mut model -> () / work :=
+  | id level v m -> (
+    match kind_at id m with
+      | 46 -> close id v m
+      | _  -> ();
+    let (first, by, count, length) := parts_of id m;
+    replaced first by count level v m;
+    let same := the_same id length v m;
+    set (id * 3 + 1) same v.seen;
+    match (same ^ id, 1 < level ∧ is_heavy (kind_at id m)) with
+      | (0, true) -> push id v.heavy
+      | _         -> ()
+  )
+
+let deepest : u32 -> u32 -> u32 -> u32 -> mut survey -> mut model -> u32 / work :=
+  | _ _ 0 level _ _ -> level
+  | i by count level v m -> (
+    let other := level_of (cell i m) v m;
+    let level := match level < other with
+      | true  -> other
+      | false -> level;
+    deepest (i + by) by (count - 1) level v m
+  )
+
+// Puts for each part of a node the one to read in its place.
+let replaced : u32 -> u32 -> u32 -> u32 -> mut survey -> mut model -> () / work :=
+  | _ _ 0 _ _ _ -> ()
+  | i by count level v m -> (
+    let id := match level with
+      | 1 -> first_same (cell i m) v
+      | _ -> reading (cell i m) v m;
+    wide_set i (u64 id) m.code;
+    replaced (i + by) by (count - 1) level v m
+  )
+
+let first_same : u32 -> mut survey -> u32 :=
+  | id v -> match at (id * 3 + 1) v.seen with
+    | 0    -> id
+    | same -> same
+
+// The node to read in place of another one where the state is known.
+let reading : u32 -> mut survey -> mut model -> u32 / work :=
+  | id v m -> (
+    let level := level_of id v m;
+    let id    := first_same id v;
+    let uses  := at (id * 3 + 2) v.seen;
+    match (level, uses, is_short (kind_at id m)) with
+      | (1, _, true) -> id
+      | (1, 0, _)    -> (
+        let made := in_slot id (next_slot v m) m;
+        push (next_slot v m) m.once;
+        push id m.once;
+        push 1  v.levels;
+        set (id * 3 + 2) made v.seen;
+        made
+      )
+      | (1, made, _) -> made
+      | _ -> (
+        match v.counts with
+          | true  -> set (id * 3 + 2) (uses + 1) v.seen
+          | false -> ();
+        id
+      )
+  )
+
+// The first word that nothing uses yet.
+let next_slot : mut survey -> mut model -> u32 / state :=
+  | v m -> (now at_config m + now at_state m) * 2 + vec.len v.levels
+
+let slot : u32 -> u32 -> u32 -> mut survey -> changes :=
+  | level word id v m -> (
+    push level v.levels;
+    match level with
+      | 2 -> (
+        push word m.each;
+        push id   m.each
+      )
+      | _ -> (
+        push word m.later;
+        push id   m.later
+      )
+  )
+
+// Computes a closure as a whole, if the relation changes, and reads its rows from there.
+let close : u32 -> mut survey -> changes :=
+  | id v m -> match word_level (high (code_at id m)) v m with
+    | 1     -> ()
+    | level -> (
+      let made := closure_of id m;
+      let old  := match (made, level) with
+        | (0, _) -> 0
+        | (_, 2) -> slot_of 0 made (vec.view m.each)  (vec.view m.code)
+        | _      -> slot_of 0 made (vec.view m.later) (vec.view m.code);
+      match (made, old, v.counts) with
+        | (0, _, _)     -> ()
+        | (_, 0, false) -> ()
+        | (_, 0, true)  -> (
+          let word := next_slot v m;
+          slot level word made v m;
+          read_closure id word m
+        )
+        | _             -> read_closure id old m
+    )
+
+// The word of a closure that was there before, or 0.
+let slot_of : u32 -> u32 -> slice u32 -> slice u64 -> u32 / diverge :=
+  | i id slots code when i < slice.len slots ∧ 1 < slice.len slots - i -> (
+    match is_closure slots[i + 1] id 5 code with
+      | true  -> slots[i]
+      | false -> slot_of (i + 2) id slots code
+  )
+  | _ _ _ _ -> 0
+
+let is_closure : u32 -> u32 -> u32 -> slice u64 -> bool / diverge :=
+  | a b count code when 0 < count ∧ a < slice.len code ∧ b < slice.len code -> (
+    match code[a] ^ code[b] with
+      | 0 -> is_closure (a + 1) (b + 1) (count - 1) code
+      | _ -> false
+  )
+  | _ _ count _ -> decide_bool (count = 0)
+
+// Nodes that are used more than once become fields of words with what was computed.
+let shared : u32 -> mut survey -> mut model -> () / work :=
+  | i v m when i < vec.len v.heavy -> (
+    let id := at i v.heavy;
+    match 1 < at (id * 3 + 2) v.seen with
+      | false -> ()
+      | true  -> (
+        let (_, _, _, length) := parts_of id m;
+        let word  := next_slot v m;
+        let atoms := support id m;
+        let copy  := code_len m;
+        copied id (id + length) m;
+        slot (at (id * 3) v.seen) word copy v m;
+        wide_set id ((u64 word << 32) | 33) m.code;
+        wide_set (id + 2) atoms m.code;
+        wide_set (id + 3) 0     m.code
+      );
+    shared (i + 1) v m
+  )
+  | _ _ _ -> ()
+
+let copied : u32 -> u32 -> mut model -> () / work :=
+  | i end m when i < end -> (
+    code_push (code_at i m) m;
+    copied (i + 1) end m
+  )
+  | _ _ _ -> ()
+
+// Finds the first node with the same numbers, which may be this one.
+let the_same : u32 -> u32 -> mut survey -> makes :=
+  | id length v m -> sought (hash_of id (id + length) 0 m) id length v m
+
+let hash_of : u32 -> u32 -> u32 -> mut model -> u32 / diverge :=
+  | i end hash m when i < end -> (
+    let x := code_at i m;
+    hash_of (i + 1) end (mixed (mixed hash (low x)) (high x)) m
+  )
+  | _ _ hash _ -> hash
+
+let sought : u32 -> u32 -> u32 -> mut survey -> mut model -> u32 / work :=
+  | i id length v m -> (
+    let i := i & (vec.len v.table - 1);
+    match at i v.table with
+      | 0     -> (
+        set i id v.table;
+        id
+      )
+      | other -> (
+        match is_same other id length m with
+          | true  -> other
+          | false -> sought (i + 1) id length v m
+      )
+  )
+
+let is_same : u32 -> u32 -> u32 -> mut model -> bool / diverge :=
+  | _ _ 0 _ -> true
+  | a b length m -> match code_at a m ^ code_at b m with
+    | 0 -> is_same (a + 1) (b + 1) (length - 1) m
+    | _ -> false
+
+// Where the nodes are that a node is made of, how far from each other, and how many. Then how
+// many numbers the node has.
+let parts_of : u32 -> mut model -> (u32, u32, u32, u32) :=
+  | id m -> (
+    let count := u32 ((code_at id m >> 8) & 0xffffff);
+    match kind_at id m with
+      | 2  -> (id, 1, 0, 4)
+      | 3  -> (id, 1, 0, 4)
+      | 33 -> (id, 1, 0, 4)
+      | 4  -> (
+        let more := high (code_at id m);
+        (id + 1 + count * 3, 1, more, 1 + count * 3 + more)
+      )
+      | 34 -> (id + 2, 1, 2, 4)
+      | 35 -> (id + 2, 1, 2, 4)
+      | 36 -> (id + 2, 1, 2, 4)
+      | 37 -> (id + 2, 1, 3, 5)
+      | 38 -> (id + 2, 2, count + 1, count * 2 + 3)
+      | 39 -> (id + 4, 2, count, count * 2 + 3)
+      | 40 -> (id + 3, 2, count, count * 2 + 3)
+      | 41 -> (id + 2, 1, 1, 3)
+      | 42 -> (id + 2, 2, count + 1, count * 2 + 3)
+      | 43 -> (id + 2, 1, 1, 4)
+      | 44 -> (id + 2, 1, 1, 4)
+      | 45 -> (id + 2, 1, 1, 6)
+      | 46 -> (id + 2, 1, 1, 6)
+      | 47 -> (id, 1, 0, 5)
+      | 48 -> (id + 2, 1, 1, 6)
+      | 65 -> (id + 1, 1, 1, 3)
+      | 66 -> (id + 1, 1, 1, 3)
+      | 70 -> (id + 1, 1, 1, 3)
+      | 71 -> (id + 1, 1, 1, 3)
+      | 72 -> (id + 1, 1, 3, 4)
+      | 74 -> (id + 1, 1, 1, 3)
+      | kind when 5  < kind ∧ kind < 10 -> (id + 1, 1, 1, 2)
+      | kind when 9  < kind ∧ kind < 15 -> (id + 1, 1, 2, 3)
+      | kind when 66 < kind ∧ kind < 70 -> (id + 1, 1, 2, 3)
+      | _                               -> (id, 1, 0, 2)
+  )
+
+// What a node itself depends on by the words that it reads.
+let own_level : u32 -> mut survey -> makes :=
+  | id v m -> match kind_at id m with
+    | 2  -> word_level (cell (id + 1) m) v m
+    | 3  -> word_level (cell (id + 1) m) v m
+    | 4  -> (
+      let (end, _, _, _) := parts_of id m;
+      tests_level (id + 1) end 1 v m
+    )
+    | 33 -> word_level (high (code_at id m)) v m
+    | 45 -> word_level (high (code_at id m)) v m
+    | 46 -> word_level (high (code_at id m)) v m
+    | 48 -> word_level (high (code_at id m)) v m
+    | _  -> 1
+
+let tests_level : u32 -> u32 -> u32 -> mut survey -> mut model -> u32 / work :=
+  | i end level v m when i < end -> (
+    let other := word_level (cell i m) v m;
+    match level < other with
+      | true  -> tests_level (i + 3) end other v m
+      | false -> tests_level (i + 3) end level v m
+  )
+  | _ _ level _ _ -> level
+
+let word_level : u32 -> mut survey -> mut model -> u32 / state :=
+  | word v m -> (
+    let config := now at_config m;
+    let width  := config + now at_state m;
+    match (word < config, word < width, word < width * 2) with
+      | (true, _, _) -> 1
+      | (_, true, _) -> 2
+      | (_, _, true) -> 3
+      | _            -> at (word - width * 2) v.levels
+  )
+
+// Whether a node needs no more work than to read a word.
+let is_short : u32 -> bool :=
+  | 32   -> true
+  | 33   -> true
+  | 64   -> true
+  | 73   -> true
+  | kind -> kind < 4
+
+// Whether a node goes through several rows or conditions.
+let is_heavy : u32 -> bool :=
+  | 38 -> true
+  | 39 -> true
+  | 40 -> true
+  | 42 -> true
+  | 45 -> true
+  | 46 -> true
+  | 48 -> true
+  | _  -> false

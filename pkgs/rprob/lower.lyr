@@ -8,29 +8,27 @@ let env.core.(
   mem.(mut),
   num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
     at_after, at_base, at_config, at_fixed, at_ints, at_numbers, at_start, at_state,
-    at_step, changes, doubt_len, failed, field_at, first_of, info_at, info_set,
-    known_at, kid_at, local_at, local_cut, local_len, local_push, local_set, makes,
-    mask_of, model, note, now, relation_at, row_cut, row_len, sort_at, span, stack_at,
-    stack_cut, stack_len, stack_push
+    at_step, changes, doubt_len, failed, field_at, info_at, info_set, kid_at, known_at,
+    local_at, local_cut, local_len, local_push, makes, mask_of, model, note, now,
+    relation_at, row_cut, row_len, sort_at, span, stack_at, stack_cut, stack_len,
+    stack_push
   ),
-  cells.(bit, lowest, work),
+  cells.(set, wide, bit, lowest, work),
   trees.(first, kind, second, third),
   gates.(
     all_from, and, any_from, behind, behind_all, constant, doubted, either, empty,
-    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support,
-    union
+    field, has, lowest_of, negate, or, pairs_node, place_of_field, set_if, support
   ),
   numbers.(
     arithmetic, at_most, divided, greatest, integer_of, less, literal, number_if, only
   ),
   values.(
     agreed, any, as_number, as_relation, as_set, chosen, closure, equal_values,
-    inside_value, is_integer, join, keys, many, new_rows, product, reached_from, row,
-    row_to, size, together, without_keys
+    inside_value, is_integer, join, keys, many, new_rows, product, reached_from, row_to,
+    size, together, without_keys
   ),
   words.(fault, name_of),
 )
@@ -47,7 +45,7 @@ let found : u32 -> u32 -> mut model -> u32 / state, diverge :=
     )
 
 // Only a behavior or a check may have the name as well.
-let {pub} bind : u32 -> (u32, u32, u32, u32) -> mut model -> () / work :=
+let {pub} bind : u32 -> (u32, u32, u32, u32) -> changes :=
   | word (what, sort, a, b) m ->
     match (mod (info_at (word * 4) m) 5, found (local_len m) word m) with
       | (0, 0xffffffff) -> (
@@ -156,7 +154,7 @@ let given : u32 -> u32 -> u32 -> mut model -> () / work :=
 let named_as : u32 -> u32 -> u32 -> u32 -> mut model -> () / work :=
   | i count words here m when i < count -> (
     let word := kid_at (words + i) m;
-    local_set (here + i * 5) word m;
+    set (here + i * 5) word m.locals;
     match mod (info_at (word * 4) m) 5 with
       | 0 -> ()
       | _ -> (
@@ -210,7 +208,7 @@ let may_read : u32 -> changes :=
 // What a field holds, in the words of the state from the given one on.
 let {pub} field_value : u32 -> bool -> u32 -> makes :=
   | id fixed words m -> match fixed with
-    | true  -> constant (first_of id m) m
+    | true  -> constant (wide (id >> 2) m.firsts) m
     | false -> field (place id words m) (span id m) 0 m
 
 let {pub} place : u32 -> u32 -> mut model -> u64 / state :=
@@ -367,15 +365,13 @@ let binary : u32 -> u32 -> u32 -> mut model -> (u32, u32, u32, u32) / work :=
       | _              -> together 2 0 x y m
   )
 
-let calculated :
-  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+let calculated : u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> makes :=
   | kind x y m -> (
     let a := as_number x m;
     arithmetic kind a (as_number y m) m
   )
 
-let shared_out :
-  u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> mut model -> u32 / work :=
+let shared_out : u64 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> makes :=
   | kind x y m -> (
     let a := as_number x m;
     divided kind a (as_number y m) m
@@ -512,7 +508,7 @@ let set_atoms : u64 -> mut model -> () / work :=
     set_atoms (atoms & (atoms - 1)) m
   )
 
-let in_domain : u32 -> u32 -> mut model -> u32 / work :=
+let in_domain : u32 -> u32 -> makes :=
   | 0 _ _      -> 1
   | set atom m -> has (bit atom) set m
 

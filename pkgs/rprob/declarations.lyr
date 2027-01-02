@@ -7,15 +7,13 @@ let env.core.(
   num.(u32),
   text.(str),
 )
-let env.std.vec
 let env.package.(
   tables.(
-    action_four, at_ints, at_integers, at_lowest, at_place, changes, check_four,
-    fact_push, failed, info_at, info_set, init_push, kid_at, kid_push, law_four, makes,
-    model, note, now, relation_four, sort_four, sort_len, stack_at, stack_cut,
-    stack_len, stack_push, stack_set, token_at
+    action_four, at_integers, at_ints, at_lowest, changes, info_at, info_set, kid_at,
+    makes, model, note, now, relation_four, sort_four, sort_len, stack_at, stack_cut,
+    stack_len, stack_push, stack_set
   ),
-  cells.(work),
+  cells.(push_four, push, work),
   grammar.(
     not_expected, block, block_parts, block_rest, drop, expect, expression, formula,
     named, number, peek, peek_next, signed, skip, take, unexpected, value
@@ -74,7 +72,7 @@ let declarations : mut model -> () / work :=
       )
   )
 
-let declaration : u32 -> mut model -> () / work :=
+let declaration : u32 -> changes :=
   | word m -> match word with
     | 28 -> entity m
     | 5  -> enumeration m
@@ -137,7 +135,7 @@ let ends : mut model -> bool / state :=
   )
 
 // A text, or texts for several languages in braces.
-let description : mut model -> () / work :=
+let description : changes :=
   | m -> match take 86 m with
     | true  -> texts m
     | false -> text m
@@ -209,7 +207,7 @@ let members : mut model -> () / work :=
         | false -> expect 87 m
     )
 
-let enumeration : mut model -> () / work :=
+let enumeration : changes :=
   | m -> (
     let word := named m;
     expect 102 m;
@@ -228,7 +226,7 @@ let parts : u32 -> mut model -> () / work :=
       | _             -> ()
   )
 
-let sum : mut model -> () / work :=
+let sum : changes :=
   | m -> (
     let word := named m;
     expect 102 m;
@@ -239,7 +237,7 @@ let sum : mut model -> () / work :=
 
 // Relations
 
-let many : u32 -> mut model -> u32 / work :=
+let many : u32 -> makes :=
   | word m -> match word with
     | 15 -> 0
     | 17 -> 1
@@ -250,7 +248,7 @@ let many : u32 -> mut model -> u32 / work :=
       0
     )
 
-let relation : u32 -> mut model -> () / work :=
+let relation : u32 -> changes :=
   | is_var m -> (
     let word := named m;
     expect 92 m;
@@ -275,12 +273,12 @@ let relation : u32 -> mut model -> () / work :=
   )
 
 // The name of a sort, which may also be Int, Nat or Bool.
-let sort_name : mut model -> u32 / work :=
+let sort_name : makes :=
   | m -> named m
 
 // Conditions
 
-let conditions : u32 -> bool -> mut model -> () / work :=
+let conditions : u32 -> bool -> changes :=
   | from first m -> (
     each from first m;
     stack_cut from m
@@ -289,13 +287,13 @@ let conditions : u32 -> bool -> mut model -> () / work :=
 let each : u32 -> bool -> mut model -> () / work :=
   | i first m when i < vec.len m.stack -> (
     match first with
-      | true  -> init_push (stack_at i m) m
-      | false -> fact_push (stack_at i m) m;
+      | true  -> push (stack_at i m) m.inits
+      | false -> push (stack_at i m) m.facts;
     each (i + 1) first m
   )
   | _ _ _ -> ()
 
-let expectation : mut model -> () / work :=
+let expectation : changes :=
   | m -> match take 53 m with
     | false -> ()
     | true  -> match peek m with
@@ -305,16 +303,16 @@ let expectation : mut model -> () / work :=
       | 79 -> skip m
       | _  -> unexpected "holds, violated, reachable or unreachable" m
 
-let property : u32 -> mut model -> () / work :=
+let property : u32 -> changes :=
   | kind m -> (
     let word := named m;
     declare word 5 0 0 m;
     expectation m;
     let condition := block m;
-    check_four word kind condition 0 m
+    push_four word kind condition 0 m.checks
   )
 
-let deadlock : mut model -> () / work :=
+let deadlock : changes :=
   | m -> (
     let word := named m;
     declare word 5 0 0 m;
@@ -325,10 +323,10 @@ let deadlock : mut model -> () / work :=
         block m
       )
       | _        -> node 21 0 0 0 m;
-    check_four word 2 condition 0 m
+    push_four word 2 condition 0 m.checks
   )
 
-let transition : mut model -> () / work :=
+let transition : changes :=
   | m -> (
     let word := named m;
     declare word 5 0 0 m;
@@ -340,10 +338,10 @@ let transition : mut model -> () / work :=
     let from := stack_len m;
     lets m;
     let body := block_rest m;
-    law_four word on (within from body m) 0 m
+    push_four word on (within from body m) 0 m.laws
   )
 
-let derivation : mut model -> () / work :=
+let derivation : changes :=
   | m -> (
     let word  := named m;
     let words := stack_len m;
@@ -424,7 +422,7 @@ let within : u32 -> u32 -> mut model -> u32 / work :=
 
 // What is said of other first values, which are not looked at. The values that they give stay
 // open.
-let config : mut model -> () / work :=
+let config : changes :=
   | m -> (
     let _ := named m;
     expect 86 m;
@@ -534,7 +532,7 @@ let pairs : u32 -> mut model -> (u32, u32) / work :=
     (start, count)
   )
 
-let behavior : mut model -> () / work :=
+let behavior : changes :=
   | m -> (
     let (word, start, count) := header m;
     let from := stack_len m;
@@ -563,7 +561,7 @@ let behavior : mut model -> () / work :=
   )
 
 // The older way to write one: conditions, and assignments with a ' behind the name.
-let old_action : mut model -> () / work :=
+let old_action : changes :=
   | m -> (
     let (word, start, count) := header m;
     let from  := stack_len m;
@@ -669,7 +667,7 @@ let place_of : u32 -> u32 -> mut model -> u32 / state, diverge :=
   | _ _ _ -> 0xffffffff
 
 // An assignment with the word 0 has been replaced by this one and gives it its place.
-let assigned : u32 -> u32 -> u32 -> mut model -> () / work :=
+let assigned : u32 -> u32 -> u32 -> changes :=
   | from word one m -> match (place_of from word m, place_of from 0 m) with
     | (0xffffffff, 0xffffffff) -> (
       stack_push word m;
@@ -761,7 +759,7 @@ let lowered : u32 -> u32 -> mut model -> () / work :=
     )
 
 // Gives the assignments from here on to the braces around.
-let spread : u32 -> u32 -> mut model -> () / work :=
+let spread : u32 -> u32 -> changes :=
   | from here m -> (
     let count := stack_len m - here;
     let start := moved here m;

@@ -23,19 +23,17 @@ let word : slice u64 -> u32 -> u64 :=
 
 // Most conditions are one test of a word. Gives 0 for false, 1 for true and 2 for others.
 let {pub} tested : slice u64 -> slice u64 -> u32 -> u32 :=
+  | _ _ 0 -> 0
+  | _ _ 1 -> 1
   | code now id when id < slice.len code ∧ 3 < slice.len code - id -> (
     let kind := u32 (code[id] & 255);
     match kind < 4 with
       | false -> 2
       | true  -> (
         let have := word now (low code[id + 1]) & code[id + 2];
-        match (kind, have ^ code[id + 3]) with
-          | (2, 0) -> 1
-          | (2, _) -> 0
-          | (3, 0) -> 0
-          | (3, _) -> 1
-          | (1, _) -> 1
-          | _      -> 0
+        match decide_bool (have = code[id + 3]) with
+          | true  -> kind & 1 ^ 1
+          | false -> kind & 1
       )
   )
   | _ _ _ -> 0
@@ -47,6 +45,25 @@ let {pub} holds : slice u64 -> slice u64 -> u32 -> bool / diverge :=
     | _ -> compound code now id
 
 let {pub} compound : slice u64 -> slice u64 -> u32 -> bool / diverge :=
+  | code now id -> turned code now id false
+
+// The same, or the opposite. So a not takes no call of its own.
+let turned : slice u64 -> slice u64 -> u32 -> bool -> bool / diverge :=
+  | code now id opposite when id < slice.len code ∧ 1 < slice.len code - id -> (
+    match (u32 (code[id] & 255), opposite) with
+      | (6, _) -> turned code now (low code[id + 1]) (other opposite)
+      | (kind, _) when kind < 4 -> (
+        match (tested code now id, opposite) with
+          | (0, _)     -> opposite
+          | (_, false) -> true
+          | _          -> false
+      )
+      | (_, false) -> plain code now id
+      | _          -> other (plain code now id)
+  )
+  | _ _ _ opposite -> opposite
+
+let plain : slice u64 -> slice u64 -> u32 -> bool / diverge :=
   | code now id when id < slice.len code ∧ 3 < slice.len code - id -> (
     let head := code[id];
     let a    := low code[id + 1];
@@ -59,7 +76,6 @@ let {pub} compound : slice u64 -> slice u64 -> u32 -> bool / diverge :=
           | true  -> all_hold code now end (end + high head)
           | false -> false
       )
-      | 6  -> other (holds code now a)
       | 10 -> (
         let a := set code now a;
         let b := set code now b;
@@ -150,19 +166,19 @@ let computed : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
     let b    := low code[id + 3];
     let end  := id + 3 + u32 ((head >> 8) & 0xffffff) * 2;
     match u32 (head & 255) with
-      | 34 -> (
+      | 34   -> (
         let a := set code now a;
         a | set code now b
       )
-      | 35 -> (
+      | 35   -> (
         let a := set code now a;
         a & set code now b
       )
-      | 36 -> (
+      | 36   -> (
         let a := set code now a;
         a & (set code now b ^ 0xffffffffffffffff)
       )
-      | 37 -> (
+      | 37   -> (
         match holds code now a with
           | true  -> set code now b
           | false -> (
@@ -170,25 +186,46 @@ let computed : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
             set code now other
           )
       )
-      | 38 -> rows code now (set code now a) (id + 3) end 0
-      | 39 -> keys code now (id + 3) end code[id + 2]
-      | 40 -> picked code now (id + 3) end code[id + 2]
-      | 41 -> (
+      | 38   -> rows code now (set code now a) (id + 3) end 0
+      | 39   -> keys code now (id + 3) end code[id + 2]
+      | 40   -> picked code now (id + 3) end code[id + 2]
+      | 41   -> (
         let atoms := set code now a;
         atoms & (0 - atoms)
       )
-      | 42 -> (
+      | 42   -> (
         let from := set code now a;
         reached code now from from (id + 3) end
       )
-      | 43 -> (
+      | 43   -> (
         let all   := code[id + 1];
         let place := number code now a - code[id + 3];
         match place < 64 with
           | true  -> up (all & (0 - all)) (low place) & all
           | false -> 0
       )
-      | _  -> shifted (set code now a) code[id + 3] & code[id + 1]
+      | 44   -> shifted (set code now a) code[id + 3] & code[id + 1]
+      | kind -> (
+        let have  := down (word now (high head)) (u32 ((head >> 8) & 255));
+        let raise := u32 ((head >> 16) & 255);
+        let by    := u32 ((head >> 24) & 255);
+        match kind with
+          | 47 -> (
+            let count := low (word code (id + 4));
+            closed count 0 0 by code[id + 2] code[id + 3] (have & code[id + 1])
+          )
+          | _  -> (
+            let keys  := set code now a;
+            let keyed := word code (id + 4);
+            let first := low (word code (id + 5));
+            let row   := code[id + 3];
+            let from  := down (keys & keyed) first;
+            match kind with
+              | 46 -> led keys keys have by row raise keyed first
+              | 45 -> up (packed from have by row 0) raise
+              | _  -> (up (packed from have by row 0) raise | keys)
+          )
+      )
   )
   | _ _ _ -> 0
 
@@ -219,6 +256,32 @@ let picked : slice u64 -> slice u64 -> u32 -> u32 -> u64 -> u64 / diverge :=
     picked code now (i + 2) end found
   )
   | _ _ _ _ found -> found
+
+// The rows of a closure. For each atom in turn, a row that has it gets all that its own row
+// has. The product puts that row into all of these at once.
+let closed : u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> u64 -> u64 / diverge :=
+  | 0 _ _ _ _ _ all -> all
+  | count atom lower by row starts all -> (
+    let those := down all atom & starts;
+    let more  := those * (down all lower & row);
+    closed (count - 1) (atom + 1) (lower + by) by row starts (all | more)
+  )
+
+// The rows of these keys, where one is that far behind the other.
+let packed : u64 -> u64 -> u32 -> u64 -> u64 -> u64 / diverge :=
+  | 0 _ _ row found -> found & row
+  | keys have by row found -> (
+    let found := found | (have & (0 - (keys & 1)));
+    packed (keys >> 1) (down have by) by row found
+  )
+
+let led : u64 -> u64 -> u64 -> u32 -> u64 -> u32 -> u64 -> u32 -> u64 / diverge :=
+  | 0 all _ _ _ _ _ _ -> all
+  | fresh all have by row raise keyed first -> (
+    let next := up (packed (down (fresh & keyed) first) have by row 0) raise;
+    let more := next & (all ^ 0xffffffffffffffff);
+    led more (all | more) have by row raise keyed first
+  )
 
 // Follows the rows of the atoms that are new until there are none.
 let reached : slice u64 -> slice u64 -> u64 -> u64 -> u32 -> u32 -> u64 / diverge :=
@@ -265,7 +328,22 @@ let {pub} number : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
           | true  -> number code now b
           | false -> number code now (low code[id + 3])
       )
+      | 73 -> word now a
       | _  -> u64 (lowest (top (set code now a))) + code[id + 2]
+  )
+  | _ _ _ -> 0
+
+// Any node. A condition gives 1 or 0.
+let {pub} value : slice u64 -> slice u64 -> u32 -> u64 / diverge :=
+  | code now id when id < slice.len code -> (
+    match u32 (code[id] & 255) with
+      | kind when kind < 32 -> (
+        match holds code now id with
+          | true  -> 1
+          | false -> 0
+      )
+      | kind when kind < 64 -> set code now id
+      | _                   -> number code now id
   )
   | _ _ _ -> 0
 

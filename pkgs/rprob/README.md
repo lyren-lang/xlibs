@@ -53,13 +53,19 @@ The port takes some models that the crate refuses, and gives the answer that fol
 - A single integer or a `choose` that no condition guards, if no state reads it while it is missing. If one does, `missing` is true and nothing else counts.
 - Parameters of a `derive` are not tested for their types, nor is a `derive` that nothing uses, nor what a `config` says about things that do not count
 
+The limit on the states also counts what is tried for the first states, but not in the same order as in the crate. So of a model without any first state one can say `Empty` where the other gives up with `Unknown`. This was so for 2 of 22,000 random models.
+
 Messages for errors are not those of the crate.
 
 A comparison tests that both say the same about random models and about damaged ones. Of the models in the repository of Idealis the crate takes 262 and this port 174 of those, and it agrees with the crate on all of them, also with limits of 7, 60 and 400 states. Of the other 88, 43 need `data` and 21 sequences.
 
 ## How it works
 
-Sets are bits in the words of a state. A behavior becomes one step for each choice of its parameters, with its condition and what it does to the words, and what is known before the search is worked out then. Most conditions are a test of one word. Steps that each turn one bit, if it is not turned yet, are taken from the bits that are left, as in the crate. The search goes through the states in the order of their depth and keeps them in one vector with a table of their places.
+Sets are bits in the words of a state. A behavior becomes one step for each choice of its parameters, with its condition and what it does to the words, and what is known before the search is worked out then. Most conditions are a test of one word. Steps that each turn one bit, if it is not turned yet, are taken from the bits that are left, as in the crate.
+
+What the relations that do not change decide alone is computed once for each choice of them, and steps that this rules out are not tried in any state. Parts that several properties or steps ask for are found once and computed once for each state. A closure is computed for all its rows together where they fit into one word.
+
+The search goes through the states in the order of their depth and keeps them in one vector with a table of their places.
 
 ## Speed
 
@@ -68,18 +74,21 @@ A speed above 1 is faster than the crate. The time has the reading of the model 
 <!-- speed -->
 | case | crate | port | speed |
 | --- | ---: | ---: | ---: |
-| rprob.analyze/parcels/20 | 879 µs | 292 µs | 3.00 |
-| rprob.analyze/grants/10 | 1.56 ms | 1.32 ms | 1.18 |
-| rprob.analyze/heap/20 | 225 µs | 103 µs | 2.16 |
-| rprob.analyze/roads/10 | 99.8 µs | 79.2 µs | 1.26 |
-| rprob.analyze/small/500 | 53.1 µs | 19.5 µs | 2.72 |
+| rprob.analyze/parcels/20 | 1.06 ms | 309 µs | 3.44 |
+| rprob.analyze/grants/10 | 1.88 ms | 1.08 ms | 1.74 |
+| rprob.analyze/heap/20 | 270 µs | 109 µs | 2.47 |
+| rprob.analyze/roads/10 | 120 µs | 86.8 µs | 1.38 |
+| rprob.analyze/shelves/10 | 943 µs | 943 µs | 1.00 |
+| rprob.analyze/trains/10 | 821 µs | 782 µs | 1.05 |
+| rprob.analyze/small/500 | 62.1 µs | 19.7 µs | 3.14 |
+| rprob.analyze/names/2000 | 4.90 µs | 4.77 µs | 1.03 |
 
-x86_64, rustc 1.100.1, Lyren 1c2cdd68, 2027-01-01.
+x86_64, rustc 1.100.1, Lyren 1c2cdd68, 2027-01-02.
 <!-- /speed -->
 
 `just speeds rprob` times them again.
 
-On the 174 models of Idealis the median was 2.9. Seven were below 0.8, from 0.53 to 0.78. Three of them declare one enum and nothing else, where the port needs 8 µs and the crate 4. The others evaluate large conditions in each of many states.
+On the 174 models of Idealis the median was 3.3. The slowest had 0.81 times the speed of the crate, and two more were below 1.
 
 ## Licence
 

@@ -38,6 +38,14 @@
 //   42  reached   as rows, but all that the atoms of the set lead to, and themselves
 //   43  integer   a number and the lowest one of the scope: its atom if it is in the scope
 //   44  shifted   a set of integers and by how much they are raised
+//   45  rows      the same as 38 and 42 where the rows stand in one word. The first number
+//   46  reached   has that, how far to shift down for the first row and then up, and how far
+//                 from each other the rows are. Then the set, all atoms that a row may have
+//                 before it is shifted up, the atoms that have a row and the first of them
+//   47  closed    all rows of a closure, as far from each other as those of its relation. The
+//                 first number has where these are, as above. Then all bits of them, those of
+//                 one row, the lowest bit of each row and how many places for rows there are
+//   48  onward    as 45, and the set itself
 //
 // Numbers:
 //
@@ -51,22 +59,21 @@
 //   70  quotient  a number and a constant that is not 0. The rest is never negative
 //   71  rest      the same
 //   72  if        a condition and two numbers
+//   73  stored    a word
 //   74  greatest  a set of integers and the same
 let env.core.(
   array.(vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, state),
   mem.(mut),
-  num.(i64, u32, u64),
+  num.(u32, u64),
 )
-let env.std.vec
 let env.package.(
   tables.(
-    at_first, at_integers, at_lowest, changes, code_at, code_len, code_push, doubt_at,
-    doubt_cut, doubt_len, doubt_push, doubt_set, makes, model, now, stack_at, stack_cut,
-    stack_len, stack_push, stack_set, test_at, test_cut, test_len, test_push, test_set
+    changes, code_at, code_len, code_push, doubt_at, doubt_len, doubt_set, makes, model,
+    stack_at, stack_cut, stack_len, stack_push, stack_set, test_at, test_len, test_push
   ),
-  cells.(bit, down, lowest, ones, up, work),
+  cells.(wide_set, push, bit, down, lowest, ones, up, work),
 )
 
 let {pub} kind_at : u32 -> mut model -> u32 :=
@@ -317,6 +324,16 @@ let {pub} negate : u32 -> makes :=
       made
     )
 
+// Reads what was computed for a node and put into a word.
+let {pub} in_slot : u32 -> u32 -> makes :=
+  | id word m -> match kind_at id m with
+    | kind when kind < 32 -> four 2 (u64 word) 1 1 m
+    | kind when kind < 64 -> (
+      let atoms := support id m;
+      four ((u64 word << 32) | 33) atoms atoms 0 m
+    )
+    | _                   -> unary 73 word m
+
 // Whether all conditions hold that the stack has from a place on. The tests of one word
 // become one test.
 let {pub} all_from : u32 -> makes :=
@@ -327,7 +344,7 @@ let {pub} all_from : u32 -> makes :=
     let whole := match holds with
       | false -> 0
       | true  -> all_node tests end m;
-    test_cut tests m;
+    vec.truncate tests m.tests;
     stack_cut from m;
     whole
   )
@@ -403,8 +420,8 @@ let tested : u32 -> u64 -> u64 -> u64 -> mut model -> bool / work :=
         let given := test_at (i + 2) m;
         match (values ^ given) & bits & other with
           | 0 -> (
-            test_set (i + 1) (bits   | other) m;
-            test_set (i + 2) (values | given) m;
+            wide_set (i + 1) (bits   | other) m.tests;
+            wide_set (i + 2) (values | given) m.tests;
             true
           )
           | _ -> false
@@ -722,7 +739,7 @@ let {pub} doubted : u32 -> changes :=
 
 let {pub} missed : u32 -> changes :=
   | 0 _     -> ()
-  | doubt m -> doubt_push doubt m
+  | doubt m -> push doubt m.doubts
 
 // The doubts from a place on count only if a condition holds.
 let {pub} behind : u32 -> u32 -> mut model -> () / work :=
@@ -734,7 +751,7 @@ let {pub} behind : u32 -> u32 -> mut model -> () / work :=
   | _ _ _ -> ()
 
 // The same for all conditions that the stack has from a place on.
-let {pub} behind_all : u32 -> u32 -> mut model -> () / work :=
+let {pub} behind_all : u32 -> u32 -> changes :=
   | i from m -> match (i < doubt_len m, from < stack_len m) with
     | (true, true) -> (
       let end := stack_len m;
@@ -756,7 +773,7 @@ let {pub} all_doubts : u32 -> makes :=
   | from m -> (
     let end := stack_len m;
     doubts_from from m;
-    doubt_cut from m;
+    vec.truncate from m.doubts;
     any_from end m
   )
 
