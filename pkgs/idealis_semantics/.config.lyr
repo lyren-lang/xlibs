@@ -7,6 +7,7 @@ let front := [
   external (package := "rprob", name := "words"),
   external (package := "rprob", name := "trees"),
   external (package := "rprob", name := "scanner"),
+  external (package := "rprob", name := "grammar"),
   external (package := "rprob", name := "numbers"),
   external (package := "rprob", name := "ranges"),
   external (package := "rprob", name := "arms"),

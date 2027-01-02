@@ -87,13 +87,15 @@ let {pub} search := (
   inside   : bool,
   valid    : bool,
   // What a path is looked for to: a property, by its number, with the transitions behind all
-  // others, or one of the numbers below. Then the path: the values of the relations that do not
-  // change, the states, for each step its action and where its arguments are, and these.
-  target : u32,
-  config : vec u32,
-  path   : vec u32,
-  calls  : vec u32,
-  given  : vec u64,
+  // others, or one of the numbers below. Then whether there is one, and the path: the values of
+  // the relations that do not change, the states, for each step its action and where its
+  // arguments are, and these.
+  target   : u32,
+  has_path : bool,
+  config   : vec u32,
+  path     : vec u32,
+  calls    : vec u32,
+  given    : vec u64,
   // The choice of its parameters that a path is looked for to, or nothing for any. Then the
   // one that was found.
   only  : u64,
@@ -146,6 +148,7 @@ let {pub} empty : u64 -> u64 -> search / alloc :=
       inside          := true,
       valid           := true,
       target          := nothing,
+      has_path        := false,
       config          := vec.empty (),
       path            := vec.empty (),
       calls           := vec.empty (),

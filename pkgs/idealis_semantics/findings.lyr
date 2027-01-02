@@ -54,7 +54,9 @@ let {pub} add : string -> outcome -> mut (vec u8) -> () / (alloc, fail oom, stat
   )
 
 // Why the search ended before all states were found.
-let stop : mut model -> mut world -> mut search -> mut (vec u8) -> () / work :=
+let {pub} stop :
+  mut model -> mut world -> mut search -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
   | m w s out -> (
     let a := s.where;
     let b := s.what;
@@ -170,7 +172,7 @@ let each_choice :
         let ask    := at q s.asked;
         let states := at (place + 1) s.trapped;
         put "  (" out;
-        arguments i ask m w out;
+        arguments (u64 i) ask m w out;
         put "): ${states} from depth ${depth}\n" out;
         left - 1
       )
@@ -179,16 +181,20 @@ let each_choice :
   )
   | _ _ _ left _ _ _ _ _ -> left
 
-let arguments : u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+// The values of a choice of parameters.
+let {pub} arguments :
+  u64 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
   | i ask m w out -> (
     let place := ask_at (ask + 4) w;
     let n     := ask_at (ask + 5) w;
-    bound place n (u64 i) w;
+    bound place n i w;
     each_argument 0 place n m w out
   )
 
-let each_argument :
-  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) -> () / work :=
+let {pub} each_argument :
+  u32 -> u32 -> u32 -> mut model -> mut world -> mut (vec u8) ->
+    () / (alloc, diverge, fail oom, state) :=
   | _ _ 0 _ _ _ -> ()
   | i place n m w out -> (
     match i with

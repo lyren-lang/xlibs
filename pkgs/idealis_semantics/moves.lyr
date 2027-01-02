@@ -26,7 +26,7 @@
 // conditions and transitions go to the stack of the front end, as nothing or the number of the
 // transition, and a node.
 let env.core.(
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
@@ -609,19 +609,21 @@ let returned : u32 -> u32 -> mut model -> mut world -> u32 / work :=
 // Transitions
 
 // Those on a behavior judge all steps that it is part of. They see the parameters of the step
-// and what the behavior returns.
+// and what the behavior returns. Those of asking.lyr judge only the steps that are not part of
+// others.
 let laws :
   u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut model -> mut world -> () / work :=
   | law behavior action top root back m w -> match law < vec.len m.laws with
     | false -> ()
     | true  -> (
-      match tables.law_at (law + 1) m ^ behavior with
-        | 0 -> (
+      let own := tables.law_at (law + 3) m < 1 ∨ decide_bool (top = root);
+      match (tables.law_at (law + 1) m ^ behavior, own) with
+        | (0, true) -> (
           let id := law_of (tables.law_at (law + 2) m) action top root back m w;
           tables.stack_push law m;
           tables.stack_push id  m
         )
-        | _ -> ();
+        | _         -> ();
       laws (law + 4) behavior action top root back m w
     )
 

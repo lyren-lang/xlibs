@@ -41,6 +41,7 @@ let called : u32 -> u32 -> mut search -> () / work :=
 
 let begun : mut world -> mut search -> () / work :=
   | w s -> (
+    s.has_path := true;
     vec.truncate 0 s.config;
     vec.truncate 0 s.path;
     vec.truncate 0 s.calls;

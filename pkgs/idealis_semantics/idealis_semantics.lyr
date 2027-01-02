@@ -11,7 +11,7 @@ let env.core.(
   num.(u32, u64),
   option.(option),
   text.(str, string),
-  bool.(true),
+  bool.(bool, true),
 )
 let env.package.(
   layout.(lay),
@@ -21,6 +21,10 @@ let env.package.(
   search.(explore),
 )
 let env.package.findings
+
+let env.package.asking
+
+let env.package.paths
 
 let env.package.found
 let env.package.worlds
@@ -91,3 +95,32 @@ let {pub} analyze : mut world -> u64 -> search / (alloc, diverge, fail oom, stat
 let {pub} report :
   mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
   | m w s -> findings.report m w s
+
+// Paths
+
+// Adds a question to what was read, before it gets its meaning: for a state that no step leads on
+// from, and where the condition of a reachable does not hold, or any for "". Gives the name of
+// the question.
+let {pub} ask_deadlock :
+  str -> mut model -> string / (alloc, diverge, fail oom, state) :=
+  | unless m -> asking.deadlock unless m
+
+// The same for a step of a behavior with a condition on it, as in a transition.
+let {pub} ask_step :
+  str -> str -> mut model -> string / (alloc, diverge, fail oom, state) :=
+  | behavior condition m -> asking.step behavior condition m
+
+// Searches as analyze does, and notes the path to what a name stands for: a property or a
+// transition, or "Scope" and "Declarations". For an always reachable the values of its parameters
+// can be given as they are in a report, or "". With is_quiet steps that change nothing are no
+// way on from a deadlock. none if there is no such name or value.
+let {pub} find_path :
+  str -> str -> bool -> mut model -> mut world -> u64 ->
+    option search / (alloc, diverge, fail oom, state) :=
+  | name values is_quiet m w most -> paths.sought name values is_quiet m w most
+
+// What was found of it, and the path: the relations that do not change, the first state, and each
+// step with the state behind it.
+let {pub} path :
+  mut model -> mut world -> mut search -> string / (alloc, diverge, fail oom, state) :=
+  | m w s -> paths.told m w s
